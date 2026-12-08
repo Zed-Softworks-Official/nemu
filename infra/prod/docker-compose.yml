@@ -98,6 +98,34 @@ services:
       timeout: 5s
       retries: 5
 
+  # Core's memory-only cache of Home reads (ADR-0051). It saves nothing to
+  # disk and has no volume, so backups and rollback snapshots leave it out.
+  # Homes installed before it have no VALKEY_PASSWORD until the Updater adds
+  # one, so it falls back to the PostgreSQL password.
+  valkey:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    # The password reaches valkey-server on stdin, so no process lists it.
+    user: valkey
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-${POSTGRES_PASSWORD}}
+    command:
+      - sh
+      - -c
+      - |
+        exec valkey-server - --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no <<EOF
+        requirepass $$VALKEY_PASSWORD
+        EOF
+    # nemu-core reaches it on the host loopback. Nothing off the host can, and
+    # it stays off the nemu network so the other containers can't either.
+    ports:
+      - "127.0.0.1:6371:6379"
+
   nemu-core:
     image: ghcr.io/zed-softworks-official/nemu-core:latest
     restart: unless-stopped
@@ -117,6 +145,9 @@ services:
         condition: service_started
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@127.0.0.1:6370/${POSTGRES_DB:-nemu}
+      # Core starts without waiting for Valkey, and reads PostgreSQL while it's
+      # down.
+      NEMU_VALKEY_URL: redis://:${VALKEY_PASSWORD:-${POSTGRES_PASSWORD}}@127.0.0.1:6371
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: zigbee2mqtt

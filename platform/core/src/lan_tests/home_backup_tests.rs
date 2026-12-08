@@ -1,4 +1,3 @@
-
 use std::io::{Read, Write};
 use std::sync::Mutex;
 
@@ -267,7 +266,7 @@ pub(super) async fn backups() -> Backups {
 }
 
 impl Backups {
-    async fn save(&self) -> (Vec<u8>, Value) {
+    pub(super) async fn save(&self) -> (Vec<u8>, Value) {
         let started = self
             .home
             .ask(&self.owner, json!({ "type": "saveLocalBackup" }))
@@ -834,7 +833,10 @@ async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
     let owner = AuthenticatedClient {
         access_client_id: backups.owner.access_client_id.parse().unwrap(),
         label: "phone".into(),
-        user_id: Some("owner-1".into()),
+        member: nemu_home::pairing::members::find_member_by_user_id(&state.db, "owner-1")
+            .await
+            .unwrap()
+            .unwrap(),
     };
     let download_id = save_local_backup(state, &owner)
         .await
@@ -1223,7 +1225,6 @@ async fn an_access_client_revoked_after_the_backup_stays_revoked_after_the_resto
     let refused = backups.home.ask(&backups.member, session).await;
     assert_eq!(refused["ok"], false, "{refused}");
 }
-
 
 async fn restored_core_starts(backups: &Backups) {
     nemu_home::home_backups::keep_after_restore(&backups.home.state)

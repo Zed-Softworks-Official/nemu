@@ -1,4 +1,3 @@
-
 #![expect(
     clippy::redundant_field_names,
     reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
@@ -234,6 +233,14 @@ pub(super) struct RecomputedRollups {
 }
 
 impl RecomputedRollups {
+    fn earliest_start(&self) -> Option<DateTime<Utc>> {
+        let power = self.power.iter().map(|(_, row)| row.bucket.start);
+        let gauge = self.gauge.iter().map(|(_, row)| row.bucket.start);
+        let energy = self.energy.iter().map(|(_, row)| row.bucket.start);
+        let epochs = self.epochs.iter().map(|epoch| epoch.started_at);
+        power.chain(gauge).chain(energy).chain(epochs).min()
+    }
+
     fn empty() -> Self {
         Self {
             power: Vec::new(),
@@ -828,12 +835,17 @@ pub(super) fn apply_planned_drops(
     Ok(drops)
 }
 
+pub(super) struct BudgetSweep {
+    pub(super) running: bool,
+    pub(super) dropped: bool,
+}
+
 pub(super) async fn sweep_budget(
     pool: &crate::state::DbPool,
     data_dir: std::sync::Arc<super::history_budget::PostgresDataDir>,
     now: DateTime<Utc>,
     already_running: bool,
-) -> Result<bool, String> {
+) -> Result<BudgetSweep, String> {
     let conn = pool.get().await.map_err(|error| error.to_string())?;
     conn.interact(move |conn| apply_budget_sweep(conn, &data_dir, now, already_running))
         .await
@@ -845,9 +857,12 @@ fn apply_budget_sweep(
     data_dir: &super::history_budget::PostgresDataDir,
     now: DateTime<Utc>,
     already_running: bool,
-) -> Result<bool, String> {
+) -> Result<BudgetSweep, String> {
     let Some(snapshot) = load_sweep_snapshot(conn, data_dir, now, already_running)? else {
-        return Ok(false);
+        return Ok(BudgetSweep {
+            running: false,
+            dropped: false,
+        });
     };
     let drops = apply_planned_drops(&snapshot, |range| {
         delete_history_range(conn, range).map_err(|error| error.to_string())
@@ -861,11 +876,10 @@ fn apply_budget_sweep(
         snapshot.budget_bytes,
         snapshot.already_running,
     );
-    Ok(history_cleanup_running(
-        remaining,
-        snapshot.budget_bytes,
-        started,
-    ))
+    Ok(BudgetSweep {
+        running: history_cleanup_running(remaining, snapshot.budget_bytes, started),
+        dropped: !drops.is_empty(),
+    })
 }
 
 fn delete_history_range(
@@ -1277,22 +1291,28 @@ pub(super) struct WrittenObservation {
 pub(super) fn after_observation_write(
     conn: &mut PgConnection,
     written: &[WrittenObservation],
-) -> Result<(), diesel::result::Error> {
+) -> Result<Option<DateTime<Utc>>, diesel::result::Error> {
+    let mut earliest = written
+        .iter()
+        .filter(|row| row.newly_inserted)
+        .map(|row| row.observed_at)
+        .min();
     let mut groups: HashMap<Uuid, Vec<&WrittenObservation>> = HashMap::new();
     for row in written {
         groups.entry(row.capability_id).or_default().push(row);
     }
     for (capability_id, rows) in groups {
-        recompute_capability(conn, capability_id, &rows)?;
+        let rewritten = recompute_capability(conn, capability_id, &rows)?;
+        earliest = earliest.into_iter().chain(rewritten).min();
     }
-    Ok(())
+    Ok(earliest)
 }
 
 fn recompute_capability(
     conn: &mut PgConnection,
     capability_id: Uuid,
     rows: &[&WrittenObservation],
-) -> Result<(), diesel::result::Error> {
+) -> Result<Option<DateTime<Utc>>, diesel::result::Error> {
     let kind = rows[0].kind;
     let newly_inserted = rows.iter().any(|row| row.newly_inserted);
     let latest_received = rows
@@ -1327,7 +1347,7 @@ fn recompute_capability(
     let ordered = ordered_points(&points);
     let buckets = affected_buckets(kind, &ordered, &accepted);
     if buckets.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     if !newly_inserted
         && rollup_rerun(
@@ -1337,7 +1357,7 @@ fn recompute_capability(
             &buckets,
         ) == RollupRerun::Noop
     {
-        return Ok(());
+        return Ok(None);
     }
     let (resolution, freshness) = constraint_for(rows);
     let gaps = load_gaps(conn, capability_id, latest_received)?;
@@ -1356,7 +1376,7 @@ fn recompute_capability(
     let rollups = recompute_series(&request).map_err(|error| failure(error.to_string()))?;
     persist_rollups(conn, capability_id, kind, &rollups)?;
     mark_rollup_checkpoints(conn, capability_id, kind, &buckets)?;
-    Ok(())
+    Ok(rollups.earliest_start())
 }
 
 fn constraint_for(rows: &[&WrittenObservation]) -> (i64, Duration) {

@@ -1,4 +1,3 @@
-
 use crate::error::ErrorKind;
 
 use diesel::prelude::*;
@@ -67,7 +66,7 @@ fn require_active(
 }
 
 pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
-    let user_id = caller.user_id.clone();
+    let user_id = caller.user_id();
     let controller_id = state.identity.controller_id.clone();
     let conn = state
         .db
@@ -139,6 +138,7 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
         .map_err(|e| Error::internal(format!("db interact error: {e}")))?
         .map_err(|e| Error::internal(format!("leave failed: {e}")))?;
     let access_client_ids = outcome.map_err(AccessExitError::into_error)?;
+    crate::members::memberships_changed(state).await;
     for id in access_client_ids {
         state.drop_access_client(id);
     }
@@ -154,14 +154,9 @@ pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Resul
         caller.access_client_id,
         &caller.label,
     ));
-    let deleted = delete_access_client(
-        &state.db,
-        &state.identity.controller_id,
-        caller.access_client_id,
-        audit,
-    )
-    .await
-    .map_err(Error::internal)?;
+    let deleted = delete_access_client(state, caller.access_client_id, audit)
+        .await
+        .map_err(Error::internal)?;
     state.drop_access_client(caller.access_client_id);
     crate::backup_key::announce(state)
         .await
@@ -287,7 +282,7 @@ mod tests {
         AuthenticatedClient {
             access_client_id: row.id,
             label: row.label,
-            user_id: member.user_id,
+            member,
         }
     }
 

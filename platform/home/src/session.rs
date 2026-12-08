@@ -1,10 +1,8 @@
-
 use serde::Serialize;
 
 use crate::caller::AuthenticatedClient;
 use crate::error::Result;
 use crate::pairing::members::{MembershipRole, active_membership};
-use crate::state::Home;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,8 +22,8 @@ impl SessionResource {
     }
 }
 
-pub async fn read_session(state: &Home, auth: &AuthenticatedClient) -> Result<SessionResource> {
-    let (_, role) = active_membership(&state.db, auth).await?;
+pub fn read_session(auth: &AuthenticatedClient) -> Result<SessionResource> {
+    let (_, role) = active_membership(auth)?;
     Ok(SessionResource::new(role))
 }
 

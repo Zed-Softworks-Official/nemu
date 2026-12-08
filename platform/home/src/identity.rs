@@ -200,15 +200,21 @@ pub const INITIAL_IDENTITY_EPOCH: u64 = 1;
 
 pub const IDENTITY_EPOCH_SETTING: &str = "identity_epoch";
 
-pub fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
-    Ok(get_string(conn, IDENTITY_EPOCH_SETTING)?
+pub(crate) fn parse_identity_epoch(stored: Option<String>) -> u64 {
+    stored
         .and_then(|value| value.parse().ok())
-        .unwrap_or(INITIAL_IDENTITY_EPOCH))
+        .unwrap_or(INITIAL_IDENTITY_EPOCH)
 }
 
-pub async fn current_identity_epoch(state: &crate::Home) -> Result<u64, String> {
-    let conn = state
-        .db
+pub fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
+    Ok(parse_identity_epoch(get_string(
+        conn,
+        IDENTITY_EPOCH_SETTING,
+    )?))
+}
+
+pub async fn current_identity_epoch(pool: &DbPool) -> Result<u64, String> {
+    let conn = pool
         .get()
         .await
         .map_err(|e| format!("db pool error: {e}"))?;

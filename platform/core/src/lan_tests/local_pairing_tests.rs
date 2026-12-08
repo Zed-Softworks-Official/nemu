@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -645,9 +644,7 @@ async fn only_a_pending_invitation_activates() {
     let (home, invited) = home_with_invitation().await;
     let db = &home.state.db;
 
-    delete_member(db, CONTROLLER_ID, invited, None)
-        .await
-        .unwrap();
+    delete_member(&home.state, invited, None).await.unwrap();
     assert!(
         activate_member(db, invited, "guest-1", None, None)
             .await

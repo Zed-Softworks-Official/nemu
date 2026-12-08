@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
@@ -17,6 +16,12 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::test_support;
 
+mod automations_cache;
+mod history;
+mod history_cache;
+mod live_readings_cache;
+mod membership_cache;
+mod rooms_cache;
 mod service_log;
 
 const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
@@ -27,6 +32,7 @@ async fn empty_home() -> DbPool {
     test_support::clear_rooms(&pool).await;
     test_support::clear_health_trend(&pool).await;
     test_support::clear_automations(&pool).await;
+    test_support::clear_cloud_backup_schedule(&pool).await;
     pool
 }
 
@@ -466,6 +472,53 @@ async fn the_role_is_read_on_every_request() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_membership_change_decides_the_very_next_request() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_member", "member", 2).await;
+    let db = &home.state().home.db;
+
+    let sent = client.seal(
+        "r1",
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+    );
+    assert_eq!(
+        error_code(&home.exchange(&client, &sent).await),
+        "owner_required"
+    );
+
+    test_support::set_member_role(db, "user_member", "owner").await;
+    let sent = client.seal(
+        "r2",
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+    );
+    assert_eq!(
+        home.exchange(&client, &sent).await["timezone"],
+        "Europe/London"
+    );
+
+    test_support::set_member_role(db, "user_member", "member").await;
+    let sent = client.seal(
+        "r3",
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+    );
+    assert_eq!(
+        error_code(&home.exchange(&client, &sent).await),
+        "owner_required"
+    );
+    let sent = client.seal("r4", json!({ "type": "getHomeTimezone" }));
+    assert!(home.exchange(&client, &sent).await["error"].is_null());
+
+    test_support::set_member_status(db, "user_member", "suspended").await;
+    let sent = client.seal("r5", json!({ "type": "getHomeTimezone" }));
+    assert_eq!(
+        error_code(&home.exchange(&client, &sent).await),
+        "inactive_membership"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -511,6 +564,27 @@ async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
     client.epoch = 2;
     let sent = client.seal("r1", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_new_identity_epoch_is_enforced_on_the_next_request_after_a_warm_one() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+
+    let conn = home.state().home.db.get().await.unwrap();
+    conn.interact(|conn| nemu_home::identity::set_string(conn, IDENTITY_EPOCH_SETTING, "2"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let sent = client.seal("r2", json!({ "type": "getSession" }));
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "retired_epoch");
+    assert_eq!(reply["error"]["details"]["identityEpoch"], 2);
 }
 
 #[tokio::test]
@@ -563,6 +637,27 @@ async fn unknown_and_tombstoned_access_clients_are_told_to_pair_again() {
             .unwrap()
             .contains("Pair it again")
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_whose_keys_were_revoked_is_told_to_pair_again() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut signing = home.client("user_signing", "owner", 1).await;
+    let mut encryption = home.client("user_encryption", "member", 2).await;
+    let db = &home.state().home.db;
+
+    test_support::tombstone_keys(db, signing.signing.verifying_key().to_bytes(), [9; 32]).await;
+    test_support::tombstone_keys(db, [8; 32], hpke::public_key(&[102; 32])).await;
+
+    for client in [&mut signing, &mut encryption] {
+        let sent = client.seal("r1", json!({ "type": "getSession" }));
+        assert_eq!(
+            error_code(&home.exchange(client, &sent).await),
+            "tombstoned_access_client"
+        );
+    }
 }
 
 #[tokio::test]
@@ -675,6 +770,30 @@ async fn a_replayed_counter_is_refused_even_after_a_restart() {
     assert_eq!(error_code(&reply), "replayed");
     assert_eq!(reply["error"]["details"]["highestCounter"], 1);
     assert_eq!(home.count_rooms("Once Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replayed_request_is_refused_while_its_answer_is_cached() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let rooms = client.seal("r1", json!({ "type": "getRooms" }));
+    assert_eq!(home.exchange(&client, &rooms).await["type"], "rooms");
+    let members = client.seal("r2", json!({ "type": "listMembers" }));
+    assert_eq!(home.exchange(&client, &members).await["type"], "members");
+    let room = client.seal("r3", json!({ "type": "createRoom", "name": "Warm Room" }));
+    assert_eq!(home.exchange(&client, &room).await["type"], "room");
+    let rooms_again = client.seal("r4", json!({ "type": "getRooms" }));
+    assert_eq!(home.exchange(&client, &rooms_again).await["type"], "rooms");
+
+    for sent in [&rooms, &members, &room, &rooms_again] {
+        let replayed = home.exchange(&client, sent).await;
+        assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+        let replayed = home.exchange_on(home.local_link(), &client, sent).await;
+        assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    }
+    assert_eq!(home.count_rooms("Warm Room").await, 1);
 }
 
 #[tokio::test]
@@ -1001,7 +1120,6 @@ async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
     assert_eq!(read, expected);
 }
 
-
 use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
 use nemu_home::relay_crypto::envelope::{SealedPush, open_push};
 use nemu_home::relay_crypto::replay::ReplayWindow;
@@ -1203,7 +1321,6 @@ async fn removing_a_member_ends_their_watches_at_once() {
     assert_eq!(sealed.len(), 1);
     assert_eq!(pushes_on(&sealed, &owner_watch).len(), 1);
 }
-
 
 use nemu_home::commissioning_progress::{
     CommissioningFailureReason, CommissioningProgress, CommissioningStep,
@@ -1422,6 +1539,39 @@ async fn an_approval_request_is_pushed_to_each_approver_down_one_path() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_approval_request_skips_a_watcher_whose_keys_were_tombstoned() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut tombstoned = home.client("user_owner_2", "owner", 2).await;
+    home.client("user_member", "member", 3).await;
+    let mut relay = push_loop(&home);
+    let mut owner_watch = owner.watch(&home, "owner-relay", None).await;
+    tombstoned.watch(&home, "tombstoned-relay", None).await;
+    test_support::tombstone_keys(
+        &home.state().home.db,
+        tombstoned.signing.verifying_key().to_bytes(),
+        [9; 32],
+    )
+    .await;
+
+    test_support::request_approval(&home.state().home, "user_member", "new phone", 9).await;
+
+    let pushed = next_push(&mut relay).await;
+    assert_eq!(pushed.header.request_id, "owner-relay");
+    assert_eq!(
+        owner.open_push(&mut owner_watch, &pushed)["type"],
+        "accessClientApproval"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        relay.try_recv().is_err(),
+        "the tombstoned Access Client was pushed the approval"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -1543,7 +1693,6 @@ async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
         }
     }
 }
-
 
 use crate::registration::{
     ControllerSession, ControllerSessions, ConvexAuthTransport, RegisterBody, SessionBody,
@@ -1676,7 +1825,6 @@ async fn the_convex_loops_end_once_convex_retires_this_controller() {
     }
 }
 
-
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
@@ -1769,7 +1917,6 @@ async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
     }
 }
 
-
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
@@ -1794,7 +1941,6 @@ async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
     let on_relay = next_push(&mut relay).await;
     assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
 }
-
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]

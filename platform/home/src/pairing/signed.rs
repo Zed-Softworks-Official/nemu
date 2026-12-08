@@ -1,4 +1,3 @@
-
 use crate::error::ErrorKind;
 use diesel::Connection;
 use uuid::Uuid;
@@ -189,6 +188,7 @@ pub async fn authorize_and_bind(
         .map_err(|error| Error::internal(format!("db interact error: {error}")))?
         .map_err(Error::from)?
     };
+    crate::members::memberships_changed(state).await;
     let Bound {
         membership_id,
         access_client_id,

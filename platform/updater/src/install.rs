@@ -112,6 +112,7 @@ pub trait ContainerRuntime {
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
+    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
 
@@ -464,6 +465,7 @@ fn apply_release(
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
+    keep_valkey_password(controller_dir)?;
     migrate_zigbee(controller_dir, manifest)?;
     let defined = env
         .runtime
@@ -482,6 +484,12 @@ fn apply_release(
             .map_err(InstallError::Unavailable)?;
         installing.add(1);
     }
+    let listed: Vec<&str> = manifest
+        .services
+        .iter()
+        .map(|service| service.service.as_str())
+        .collect();
+    remove_unlisted(env.runtime, running, &listed).map_err(InstallError::Unavailable)?;
     if changed_stacks
         .iter()
         .any(|path| path == MATTER_TRUST_ROOT_SCRIPT)
@@ -502,6 +510,22 @@ fn apply_release(
         }
     }
     Ok(())
+}
+
+pub(crate) fn remove_unlisted(
+    runtime: &dyn ContainerRuntime,
+    running: &[RunningService],
+    listed: &[&str],
+) -> Result<(), String> {
+    let unlisted: Vec<&str> = running
+        .iter()
+        .map(|item| item.service.as_str())
+        .filter(|service| crate::RELEASE_SERVICES.contains(service) && !listed.contains(service))
+        .collect();
+    if unlisted.is_empty() {
+        return Ok(());
+    }
+    runtime.stop_and_remove(&unlisted)
 }
 
 fn service_changed(
@@ -610,6 +634,39 @@ pub(crate) fn write_stack_files(
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     }
     Ok(())
+}
+
+const ENV_FILE: &str = ".env";
+const VALKEY_PASSWORD: &str = "VALKEY_PASSWORD=";
+
+pub(crate) fn keep_valkey_password(controller_dir: &Path) -> Result<(), InstallError> {
+    use std::io::{Read, Write};
+
+    let unavailable = |error: std::io::Error| InstallError::Unavailable(error.to_string());
+    let path = controller_dir.join(ENV_FILE);
+    let env = match std::fs::read_to_string(&path) {
+        Ok(env) => env,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(unavailable(error)),
+    };
+    if env.lines().any(|line| line.starts_with(VALKEY_PASSWORD)) {
+        return Ok(());
+    }
+    let mut random = [0u8; 24];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut random))
+        .map_err(unavailable)?;
+    let password: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let separator = if env.is_empty() || env.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| writeln!(file, "{separator}{VALKEY_PASSWORD}{password}"))
+        .map_err(unavailable)
 }
 
 pub(crate) fn migrate_zigbee(
@@ -1016,9 +1073,10 @@ mod tests {
             fs::read_to_string(home.path().join("mosquitto/mosquitto.conf")).unwrap(),
             "listener 1883\nallow_anonymous false\n"
         );
-        assert_eq!(
-            fs::read_to_string(home.path().join(".env")).unwrap(),
-            "POSTGRES_PASSWORD=secret-value\nNEMU_ZIGBEE_DEVICE=/dev/ttyUSB0\n"
+        assert!(
+            fs::read_to_string(home.path().join(".env"))
+                .unwrap()
+                .starts_with("POSTGRES_PASSWORD=secret-value\nNEMU_ZIGBEE_DEVICE=/dev/ttyUSB0\n")
         );
         assert_eq!(
             fs::read_to_string(home.path().join("docker-compose.override.yml")).unwrap(),
@@ -1121,6 +1179,48 @@ mod tests {
             .unwrap()
             .set_len(bytes)
             .unwrap();
+    }
+
+    fn installed_env(home: &Path, env: &str) -> String {
+        fs::write(home.join(".env"), env).unwrap();
+        let world = World::new(home);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = release_manifest(pinned_services(9), false);
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+        run_install(home, &world, &host).expect("install");
+        fs::read_to_string(home.join(".env")).unwrap()
+    }
+
+    #[test]
+    fn an_install_gives_a_home_without_one_a_valkey_password() {
+        let home = TempHome::new();
+        seed_home(home.path());
+
+        let env = installed_env(home.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
+
+        let (kept, added) = env
+            .split_once("VALKEY_PASSWORD=")
+            .unwrap_or_else(|| panic!("{env}"));
+        assert_eq!(kept, "POSTGRES_PASSWORD=secret-value\nTZ=UTC\n");
+        let password = added.strip_suffix('\n').unwrap_or_else(|| panic!("{env}"));
+        assert_eq!(password.len(), 48, "{env}");
+        assert!(
+            password.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{env}"
+        );
+        let other = TempHome::new();
+        seed_home(other.path());
+        let theirs = installed_env(other.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
+        assert_ne!(env, theirs, "each Home gets its own");
+    }
+
+    #[test]
+    fn an_install_keeps_the_valkey_password_a_home_has() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let env = "POSTGRES_PASSWORD=secret-value\nVALKEY_PASSWORD=chosen\n";
+
+        assert_eq!(installed_env(home.path(), env), env);
     }
 
     #[test]
@@ -2307,6 +2407,102 @@ volumes:
         );
         assert!(home.path().join(SNAPSHOT_DIR).is_dir());
         assert!(!home.path().join(MAINTENANCE_FILE).is_file());
+    }
+
+    fn without_valkey<T>(services: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
+        services
+            .into_iter()
+            .filter(|service| name(service) != "valkey")
+            .collect()
+    }
+
+    fn running_names(world: &World) -> Vec<String> {
+        world
+            .services
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|running| running.service.clone())
+            .collect()
+    }
+
+    fn removals(world: &World) -> Vec<String> {
+        world
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|line| line.strip_prefix("remove "))
+            .map(|rest| {
+                rest.split(" maintenance=")
+                    .next()
+                    .unwrap_or(rest)
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rollback_to_a_release_without_valkey_stops_and_removes_it() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        let before = without_valkey(running_like_release(3), |s| &s.service);
+        *world.services.lock().unwrap() = before.clone();
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+        run_install(home.path(), &world, &host).expect("install");
+        assert!(running_names(&world).contains(&"valkey".to_string()));
+
+        run_rollback(home.path(), &world, &host).expect("rollback");
+
+        assert_eq!(
+            running_names(&world),
+            before
+                .iter()
+                .map(|running| running.service.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(removals(&world), ["valkey"]);
+    }
+
+    #[test]
+    fn a_rollback_to_a_release_with_valkey_removes_nothing() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+        run_install(home.path(), &world, &host).expect("install");
+
+        run_rollback(home.path(), &world, &host).expect("rollback");
+
+        assert_eq!(running_names(&world).len(), crate::RELEASE_SERVICES.len());
+        assert!(removals(&world).is_empty(), "{:?}", removals(&world));
+    }
+
+    #[test]
+    fn an_install_of_a_release_without_valkey_stops_and_removes_it() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = release_manifest(without_valkey(pinned_services(9), |s| &s.service), false);
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert!(!running_names(&world).contains(&"valkey".to_string()));
+        assert_eq!(
+            running_names(&world).len(),
+            crate::RELEASE_SERVICES.len() - 1
+        );
+        assert_eq!(removals(&world), ["valkey"]);
     }
 
     #[test]

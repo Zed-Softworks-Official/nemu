@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use uuid::Uuid;
@@ -94,29 +93,13 @@ pub(crate) fn keys_in_use_on(
     .get_result(conn)
 }
 
-pub async fn find_access_client(
-    pool: &DbPool,
+pub async fn touch_access_client(
+    state: &crate::Home,
     id: Uuid,
-) -> Result<Option<(AccessClient, Member)>, String> {
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(move |conn| {
-        access_clients::table
-            .inner_join(members::table)
-            .filter(access_clients::id.eq(id))
-            .select((AccessClient::as_select(), Member::as_select()))
-            .first(conn)
-            .optional()
-            .map_err(|e| format!("access client lookup failed: {e}"))
-    })
-    .await
-    .map_err(|e| format!("db interact error: {e}"))?
-}
-
-pub async fn touch_access_client(pool: &DbPool, id: Uuid, at: DateTime<Utc>) -> Result<(), String> {
-    let conn = pool
+    at: DateTime<Utc>,
+) -> Result<(), String> {
+    let conn = state
+        .db
         .get()
         .await
         .map_err(|e| format!("db pool error: {e}"))?;
@@ -128,7 +111,12 @@ pub async fn touch_access_client(pool: &DbPool, id: Uuid, at: DateTime<Utc>) -> 
             .map_err(|e| format!("access client touch failed: {e}"))
     })
     .await
-    .map_err(|e| format!("db interact error: {e}"))?
+    .map_err(|e| format!("db interact error: {e}"))??;
+    state
+        .cache
+        .forget(crate::cache::CacheKey::access_clients())
+        .await;
+    Ok(())
 }
 
 pub(crate) async fn list_access_clients(
@@ -151,38 +139,42 @@ pub(crate) async fn list_access_clients(
 }
 
 pub(crate) async fn delete_access_client(
-    pool: &DbPool,
-    controller_id: &str,
+    state: &crate::Home,
     id: Uuid,
     audit: Option<AuditWrite>,
 ) -> Result<bool, String> {
-    let controller_id = controller_id.to_string();
-    let conn = pool
+    let controller_id = state.identity.controller_id.clone();
+    let conn = state
+        .db
         .get()
         .await
         .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(move |conn| {
-        conn.transaction(|conn| -> Result<bool, anyhow::Error> {
-            let owner: Option<Member> = access_clients::table
-                .inner_join(members::table)
-                .filter(access_clients::id.eq(id))
-                .select(members::all_columns)
-                .first::<Member>(conn)
-                .optional()?
-                .filter(|member| member.role == "owner" && member.status == "active");
-            let deleted = diesel::delete(access_clients::table.find(id)).execute(conn)?;
-            if deleted > 0
-                && let Some(audit) = &audit
-            {
-                audit::insert_on(conn, audit)?;
-            }
-            if deleted > 0 && owner.is_some() {
-                crate::backup_key::rotate_on(conn, &controller_id).map_err(anyhow::Error::msg)?;
-            }
-            Ok(deleted > 0)
+    let deleted = conn
+        .interact(move |conn| {
+            conn.transaction(|conn| -> Result<bool, anyhow::Error> {
+                let owner: Option<Member> = access_clients::table
+                    .inner_join(members::table)
+                    .filter(access_clients::id.eq(id))
+                    .select(members::all_columns)
+                    .first::<Member>(conn)
+                    .optional()?
+                    .filter(|member| member.role == "owner" && member.status == "active");
+                let deleted = diesel::delete(access_clients::table.find(id)).execute(conn)?;
+                if deleted > 0
+                    && let Some(audit) = &audit
+                {
+                    audit::insert_on(conn, audit)?;
+                }
+                if deleted > 0 && owner.is_some() {
+                    crate::backup_key::rotate_on(conn, &controller_id)
+                        .map_err(anyhow::Error::msg)?;
+                }
+                Ok(deleted > 0)
+            })
+            .map_err(|error| error.to_string())
         })
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|e| format!("db interact error: {e}"))?
+        .await
+        .map_err(|e| format!("db interact error: {e}"))??;
+    crate::members::memberships_changed(state).await;
+    Ok(deleted)
 }

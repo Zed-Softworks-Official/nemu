@@ -1,10 +1,10 @@
-
 use crate::error::ErrorKind;
 use diesel::pg::PgConnection;
 use diesel::prelude::*;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::{DeviceIdentity, PhysicalScope};
 use crate::db::models::{NewRoom, Room, UpdateDevice, UpdateRoom};
@@ -190,7 +190,7 @@ pub async fn read_device(
     auth: &AuthenticatedClient,
     device_id: &str,
 ) -> Result<DeviceResource, SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     let device = state
         .registry
         .get(parse_id(device_id)?)
@@ -249,7 +249,7 @@ pub async fn rename_device(
     device_id: &str,
     name: &str,
 ) -> Result<DeviceResource, SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     refuse_during_backup(state)?;
     let device_id = parse_id(device_id)?;
     let name = parse_name(name)?;
@@ -290,7 +290,7 @@ pub async fn assign_room(
     auth: &AuthenticatedClient,
     assignment: RoomAssignment,
 ) -> Result<DeviceResource, SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     let device_id = parse_id(&assignment.device_id)?;
     let component_id = assignment
         .component_id
@@ -328,6 +328,7 @@ pub async fn assign_room(
                 .map_err(SetupError::Internal)?;
         }
     }
+    rooms_changed(state).await;
     let device = state
         .registry
         .get(device_id)
@@ -341,7 +342,7 @@ pub async fn check_room_target(
     auth: &AuthenticatedClient,
     room_id: Option<&str>,
 ) -> Result<(), SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     ensure_room_exists(state, parse_room_target(room_id)?).await
 }
 
@@ -403,7 +404,7 @@ pub async fn remove_device(
     auth: &AuthenticatedClient,
     device_id: &str,
 ) -> Result<(), SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     refuse_during_backup(state)?;
     let device_id = parse_id(device_id)?;
     let existing = state
@@ -416,7 +417,7 @@ pub async fn remove_device(
         &state.db,
         AuditWrite {
             kind: AuditKind::DeviceRemoval,
-            actor_user_id: auth.user_id.clone(),
+            actor_user_id: auth.user_id(),
             summary: format!("removed device {device_id}"),
             detail: serde_json::json!({
                 "deviceId": device_id,
@@ -448,7 +449,7 @@ pub async fn create_room(
     name: &str,
     sort_order: Option<i32>,
 ) -> Result<RoomResource, SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     let name = parse_name(name)?;
     let sort_order = sort_order.unwrap_or(0);
     let room = with_conn(state, move |conn| {
@@ -461,6 +462,7 @@ pub async fn create_room(
             .get_result::<Room>(conn)
     })
     .await?;
+    rooms_changed(state).await;
     Ok(RoomResource::from(&room))
 }
 
@@ -471,7 +473,7 @@ pub async fn update_room(
     name: Option<&str>,
     sort_order: Option<i32>,
 ) -> Result<RoomResource, SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     let room_id = parse_id(room_id)?;
     let update = UpdateRoom {
         name: name.map(parse_name).transpose()?,
@@ -489,6 +491,7 @@ pub async fn update_room(
     })
     .await?
     .ok_or(SetupError::RoomNotFound)?;
+    rooms_changed(state).await;
     Ok(RoomResource::from(&room))
 }
 
@@ -498,9 +501,9 @@ pub async fn delete_room(
     room_id: &str,
     destination: Option<&str>,
 ) -> Result<(), SetupError> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     let (room_id, destination) = parse_room_deletion(room_id, destination)?;
-    let actor = auth.user_id.clone();
+    let actor = auth.user_id();
     let deletion = with_conn(state, move |conn| {
         setup_store::delete_room_moving_contents(conn, room_id, destination, |moved| {
             room_deletion_audit(actor, moved)
@@ -509,6 +512,7 @@ pub async fn delete_room(
     .await?;
     match deletion {
         RoomDeletion::Deleted(_) => {
+            rooms_changed(state).await;
             state
                 .registry
                 .load_from_db(&state.db)
@@ -522,6 +526,10 @@ pub async fn delete_room(
     }
 }
 
+async fn rooms_changed(state: &Home) {
+    state.cache.forget(CacheKey::rooms()).await;
+}
+
 fn refuse_during_backup(state: &Home) -> Result<(), SetupError> {
     if state.backup_activity.blocks_device_management() {
         Err(SetupError::BackupRunning)
@@ -530,12 +538,11 @@ fn refuse_during_backup(state: &Home) -> Result<(), SetupError> {
     }
 }
 
-async fn authorize_caller(state: &Home, auth: &AuthenticatedClient) -> Result<(), SetupError> {
-    match active_membership(&state.db, auth).await {
+fn authorize_caller(auth: &AuthenticatedClient) -> Result<(), SetupError> {
+    match active_membership(auth) {
         Ok(_) => Ok(()),
         Err(MembershipRefusal::Unauthenticated) => Err(SetupError::Unauthenticated),
         Err(MembershipRefusal::Inactive) => Err(SetupError::Forbidden),
-        Err(MembershipRefusal::Internal(error)) => Err(SetupError::Internal(error)),
     }
 }
 
@@ -571,7 +578,7 @@ pub async fn rename_outlet(
     outlet_id: &str,
     name: &str,
 ) -> crate::error::Result<()> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     refuse_during_backup(state)?;
     let device_id = parse_id(device_id)?;
     let device = state
@@ -609,23 +616,27 @@ pub async fn rename_outlet(
 }
 
 pub async fn load_rooms(state: &crate::Home) -> crate::error::Result<Vec<RoomResource>> {
-    let conn = state
-        .db
-        .get()
-        .await
-        .map_err(|e| Error::internal(e.to_string()))?;
-    let rows = conn
-        .interact(|conn| {
-            rooms::table
-                .order(rooms::sort_order.asc())
-                .select(Room::as_select())
-                .load::<Room>(conn)
+    state
+        .cache
+        .get_or_load(&CacheKey::rooms(), || async {
+            let conn = state
+                .db
+                .get()
+                .await
+                .map_err(|e| Error::internal(e.to_string()))?;
+            let rows = conn
+                .interact(|conn| {
+                    rooms::table
+                        .order(rooms::sort_order.asc())
+                        .select(Room::as_select())
+                        .load::<Room>(conn)
+                })
+                .await
+                .map_err(|e| Error::internal(e.to_string()))?
+                .map_err(|e| Error::internal(e.to_string()))?;
+            Ok(rows.iter().map(RoomResource::from).collect())
         })
         .await
-        .map_err(|e| Error::internal(e.to_string()))?
-        .map_err(|e| Error::internal(e.to_string()))?;
-
-    Ok(rows.iter().map(RoomResource::from).collect())
 }
 
 #[cfg(test)]

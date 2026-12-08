@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use deadpool_diesel::postgres::{Manager, Pool, Runtime};
@@ -18,6 +17,7 @@ mod log_reader;
 mod retention;
 mod tls_provider;
 mod updater_control;
+mod valkey_cache;
 
 use config::Config;
 use nemu_api::ApiState;
@@ -187,6 +187,9 @@ async fn main() {
         backup_keys: Arc::default(),
         home_backups: Arc::default(),
         cloud_backups: Arc::default(),
+        cache: Arc::new(nemu_home::cache::Cache::new(home_cache(
+            config.valkey_url.as_deref(),
+        ))),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
         archiver,
@@ -208,7 +211,8 @@ async fn main() {
         warn!(%error, "failed to make the Home's Backup key");
     }
     home.capabilities.spawn_freshness_loop();
-    home.capabilities.spawn_history_loop();
+    home.capabilities
+        .spawn_history_loop(std::sync::Arc::clone(&home.cache));
     retention::spawn(home.clone());
     nemu_home::system::spawn_sampler(home.clone());
     nemu_home::trustworthy_time::spawn(home.clone());
@@ -257,6 +261,20 @@ async fn main() {
         .unwrap_or_else(|e| panic!("failed to bind {}: {e}", config.listen_addr));
 
     listen::serve(listener, app).await.expect("server error");
+}
+
+fn home_cache(url: Option<&str>) -> Arc<dyn nemu_home::cache::HomeCache> {
+    let Some(url) = url else {
+        warn!("NEMU_VALKEY_URL unset; reading everything from PostgreSQL");
+        return Arc::new(nemu_home::cache::NoCache);
+    };
+    match valkey_cache::ValkeyCache::new(url) {
+        Ok(cache) => Arc::new(cache),
+        Err(error) => {
+            warn!(%error, "NEMU_VALKEY_URL is unusable; reading everything from PostgreSQL");
+            Arc::new(nemu_home::cache::NoCache)
+        }
+    }
 }
 
 fn init_tracing() {

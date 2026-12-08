@@ -1,4 +1,3 @@
-
 use std::fmt;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
@@ -60,9 +59,7 @@ impl fmt::Display for ClaimStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenOutcome {
-    Opened {
-        expires_at: DateTime<Utc>,
-    },
+    Opened { expires_at: DateTime<Utc> },
     AlreadyClaimed(ClaimStatus),
     Unregistered,
 }

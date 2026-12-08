@@ -1,4 +1,3 @@
-
 use crate::devices::{DeviceLimits, DeviceType};
 
 #[derive(Debug, Clone)]

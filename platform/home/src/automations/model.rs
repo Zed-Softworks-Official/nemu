@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value as JsonValue};
@@ -61,15 +60,9 @@ impl From<Weekday> for chrono::Weekday {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StateMatch {
-    Equals {
-        value: JsonValue,
-    },
-    Above {
-        threshold: f64,
-    },
-    Below {
-        threshold: f64,
-    },
+    Equals { value: JsonValue },
+    Above { threshold: f64 },
+    Below { threshold: f64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,7 +238,7 @@ pub struct Automation {
     pub actions: Vec<Action>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRunSummary {
     pub id: Uuid,

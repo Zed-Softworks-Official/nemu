@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, SubsecRound, TimeZone, Utc};
@@ -849,11 +848,7 @@ async fn outlet_power(engine: &Engine, strip: &Device, watts: i64) {
         }],
     }))
     .unwrap();
-    engine
-        .home
-        .state
-        .capabilities
-        .admit_adapter(manifest, report, Utc::now())
+    nemu_home::capabilities::admit_adapter(&engine.home.state, manifest, report, Utc::now())
         .await
         .unwrap();
     engine.tick().await;

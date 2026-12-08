@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Utc};
 use serde_json::{Value as JsonValue, json};
 use tracing::warn;
@@ -9,17 +8,16 @@ pub use crate::open_links::LocalLinkId;
 use crate::state::RelayState;
 use crate::store;
 use nemu_home::caller::AuthenticatedClient;
-pub use nemu_home::identity::{
-    IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, current_identity_epoch,
-};
-use nemu_home::pairing::access_clients::{find_access_client, touch_access_client};
+pub use nemu_home::identity::{IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH};
+use nemu_home::pairing::access_clients::touch_access_client;
 use nemu_home::pairing::outbox::ConvexDeployment;
-use nemu_home::pairing::tombstones::access_client_status;
+use nemu_home::pairing::tombstones::authenticate_access_client;
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RelayRejection, RequestHeader, RequestKeys, RequestPolicy, SealedRequest,
     SealedResponse, TOMBSTONED_ACCESS_CLIENT, UNKNOWN_ACCESS_CLIENT, open_request, reply_keys,
     seal_response,
 };
+use nemu_home::relay_crypto::replay::ReplayWindow;
 use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
@@ -68,14 +66,10 @@ async fn handle(
     path: RequestPath,
     sealed: &SealedRequest,
 ) -> Result<Option<SealedResponse>, String> {
-    let identity_epoch = current_identity_epoch(&state.home).await?;
     let now_ms = u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0);
 
-    let (status, caller) = lookup(state, &sealed.header.access_client_id).await?;
-    let window = match &caller {
-        Some(caller) => relay_requests::load_window(&state.home.db, caller.id).await?,
-        None => Default::default(),
-    };
+    let (status, caller, window, identity_epoch) =
+        lookup(state, &sealed.header.access_client_id).await?;
 
     let policy = RequestPolicy {
         controller_id: &state.home.identity.controller_id,
@@ -114,7 +108,7 @@ async fn handle(
         .last_seen_at
         .is_none_or(|seen| now - seen >= LAST_SEEN_RESOLUTION)
     {
-        touch_access_client(&state.home.db, caller.id, now).await?;
+        touch_access_client(&state.home, caller.id, now).await?;
     }
 
     let reply = match dispatch::parse_action(&opened.plaintext, path) {
@@ -137,31 +131,18 @@ async fn handle(
 async fn lookup(
     state: &RelayState,
     access_client_id: &str,
-) -> Result<(AccessClientStatus, Option<Caller>), String> {
-    let status = access_client_status(&state.home.db, access_client_id).await?;
-    let AccessClientStatus::Active { .. } = status else {
-        return Ok((status, None));
-    };
-    let Ok(id) = Uuid::parse_str(access_client_id) else {
-        return Ok((AccessClientStatus::Unknown, None));
-    };
-    let Some((access_client, member)) = find_access_client(&state.home.db, id).await? else {
-        return Ok((AccessClientStatus::Unknown, None));
-    };
-    let last_seen_at = access_client.last_seen_at;
-    let auth = AuthenticatedClient {
-        access_client_id: access_client.id,
-        label: access_client.label,
-        user_id: member.user_id,
-    };
-    Ok((
-        status,
-        Some(Caller {
-            auth,
-            id,
-            last_seen_at,
-        }),
-    ))
+) -> Result<(AccessClientStatus, Option<Caller>, ReplayWindow, u64), String> {
+    let lookup = authenticate_access_client(&state.home.db, access_client_id).await?;
+    let caller = lookup.client.map(|(access_client, member)| Caller {
+        id: access_client.id,
+        last_seen_at: access_client.last_seen_at,
+        auth: AuthenticatedClient {
+            access_client_id: access_client.id,
+            label: access_client.label,
+            member,
+        },
+    });
+    Ok((lookup.status, caller, lookup.window, lookup.identity_epoch))
 }
 
 async fn run(

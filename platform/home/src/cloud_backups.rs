@@ -1,4 +1,3 @@
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
@@ -13,6 +12,7 @@ use uuid::Uuid;
 
 use crate::archiver_control::{ArchiverError, BackupDestination, take_backup};
 use crate::backup_key::SuppliedBackupKey;
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::cloud_backup_schedule as schedule;
 use crate::db_conn::query;
@@ -121,7 +121,6 @@ impl CloudBackups {
     }
 }
 
-
 #[derive(Debug, Clone, Queryable)]
 struct ScheduleRow {
     enabled: bool,
@@ -207,8 +206,7 @@ fn at_local(tz: Tz, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LastBackup {
     pub state: String,
@@ -219,7 +217,7 @@ pub struct LastBackup {
     pub at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudBackupStatus {
     pub enabled: bool,
@@ -235,8 +233,16 @@ pub struct CloudBackupStatus {
 }
 
 pub async fn status(home: &Home, auth: &AuthenticatedClient) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
-    status_at(home, Utc::now()).await
+    require_owner(auth)?;
+    home.cache
+        .get_or_load(&CacheKey::cloud_backup_status(), || {
+            status_at(home, Utc::now())
+        })
+        .await
+}
+
+async fn forget_status(home: &Home) {
+    home.cache.forget(CacheKey::cloud_backup_status()).await;
 }
 
 pub async fn status_at(home: &Home, now: DateTime<Utc>) -> Result<CloudBackupStatus> {
@@ -280,7 +286,6 @@ fn next_run(row: &ScheduleRow, tz: Tz, now: DateTime<Utc>) -> Option<DateTime<Ut
     at_local(tz, today.succ_opt()?, time)
 }
 
-
 fn cloud_error(error: &CloudError) -> Error {
     match error {
         CloudError::NotEntitled => Error::forbidden(
@@ -308,7 +313,7 @@ pub async fn set_enabled(
     auth: &AuthenticatedClient,
     on: bool,
 ) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let link = home.cloud_backups.link().map_err(|e| cloud_error(&e))?;
     link.set_opt_in(on).await.map_err(|e| cloud_error(&e))?;
     load(home).await?;
@@ -328,6 +333,7 @@ pub async fn set_enabled(
         }
     })
     .await?;
+    forget_status(home).await;
     status_at(home, Utc::now()).await
 }
 
@@ -336,7 +342,7 @@ pub async fn set_time(
     auth: &AuthenticatedClient,
     time: &str,
 ) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let parsed = NaiveTime::parse_from_str(time, "%H:%M").map_err(|_| {
         Error::bad_request(
             "invalid_backup_time",
@@ -353,9 +359,9 @@ pub async fn set_time(
             .execute(conn)
     })
     .await?;
+    forget_status(home).await;
     status_at(home, Utc::now()).await
 }
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Occasion {
@@ -491,12 +497,15 @@ async fn keep_cleaned(home: &Home, generation: u32) -> Result<()> {
 }
 
 async fn attempt(home: &Home, occasion: Occasion, now: DateTime<Utc>) -> Result<Attempt> {
-    let Ok(_running) = home.cloud_backups.running.try_lock() else {
+    let Ok(running) = home.cloud_backups.running.try_lock() else {
         return Err(archiver_busy());
     };
+    forget_status(home).await;
     let outcome = take(home).await;
-    record(home, occasion, &outcome, now).await?;
-    Ok(outcome)
+    let recorded = record(home, occasion, &outcome, now).await;
+    drop(running);
+    forget_status(home).await;
+    recorded.map(|()| outcome)
 }
 
 fn archiver_busy() -> Error {
@@ -589,7 +598,7 @@ pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>>
 }
 
 pub async fn back_up_now(home: &Home, auth: &AuthenticatedClient) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let row = load(home).await?;
     if !row.enabled {
         return Err(cloud_error(&CloudError::NotOptedIn));
@@ -600,14 +609,16 @@ pub async fn back_up_now(home: &Home, auth: &AuthenticatedClient) -> Result<Clou
     let job_home = home.clone();
     let (started, on_started) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        let _running = running;
         let _ = started.send(());
         let outcome = take(&job_home).await;
         if let Err(error) = record(&job_home, Occasion::OnDemand, &outcome, Utc::now()).await {
             tracing::warn!(error = %error.message, "the Cloud backup's outcome wasn't kept");
         }
+        drop(running);
+        forget_status(&job_home).await;
     });
     let _ = on_started.await;
+    forget_status(home).await;
     status_at(home, Utc::now()).await
 }
 
@@ -667,7 +678,6 @@ pub fn spawn_rotation_watch(home: Home) {
     });
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum CloudRestoreProgress {
@@ -682,7 +692,7 @@ pub async fn restore_cloud_backup(
     download_url: &str,
     key: RestoreKey,
 ) -> Result<CloudRestoreProgress> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     if !confirmation.confirm {
         return Err(Error::bad_request(
             "confirmation_required",
@@ -717,7 +727,7 @@ pub async fn restore_progress(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<Option<CloudRestoreProgress>> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     Ok(home
         .cloud_backups
         .restore

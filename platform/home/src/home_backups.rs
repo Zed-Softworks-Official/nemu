@@ -1,4 +1,3 @@
-
 use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +15,7 @@ use crate::archiver_control::{
     last_restore, last_restore_from, restore_backup, take_backup,
 };
 use crate::backup_key::{self, BackupKeyHeader, SuppliedBackupKey};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::local_backups;
 use crate::db_conn::query;
@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::members::require_owner;
 use crate::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
 use crate::state::Home;
+use crate::updater_control;
 
 pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
@@ -68,7 +69,7 @@ impl HomeBackups {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBackupRecord {
     pub id: Uuid,
@@ -79,7 +80,7 @@ pub struct LocalBackupRecord {
     pub key_generation: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedBy {
     pub user_id: Option<String>,
@@ -155,7 +156,6 @@ impl RestoreKey {
     }
 }
 
-
 #[derive(Queryable)]
 struct RecordRow {
     id: Uuid,
@@ -198,30 +198,39 @@ async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
             .execute(conn)
             .map(|_| ())
     })
-    .await
+    .await?;
+    home.cache.forget(CacheKey::local_backups()).await;
+    Ok(())
 }
 
 pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<BackupList> {
-    require_owner(home, auth).await?;
-    let local_backups = query(home, |conn| {
-        local_backups::table
-            .select((
-                local_backups::id,
-                local_backups::created_at,
-                local_backups::saved_by_user_id,
-                local_backups::saved_by_email,
-                local_backups::bytes,
-                local_backups::platform_version,
-                local_backups::key_generation,
-            ))
-            .order((local_backups::created_at.desc(), local_backups::id))
-            .load::<RecordRow>(conn)
-    })
-    .await?
-    .into_iter()
-    .map(LocalBackupRecord::from)
-    .collect();
-    let key_generation = backup_key::current_public_key(&home.db)
+    require_owner(auth)?;
+    let local_backups = home
+        .cache
+        .get_or_load(&CacheKey::local_backups(), || async {
+            Ok::<_, Error>(
+                query(home, |conn| {
+                    local_backups::table
+                        .select((
+                            local_backups::id,
+                            local_backups::created_at,
+                            local_backups::saved_by_user_id,
+                            local_backups::saved_by_email,
+                            local_backups::bytes,
+                            local_backups::platform_version,
+                            local_backups::key_generation,
+                        ))
+                        .order((local_backups::created_at.desc(), local_backups::id))
+                        .load::<RecordRow>(conn)
+                })
+                .await?
+                .into_iter()
+                .map(LocalBackupRecord::from)
+                .collect::<Vec<_>>(),
+            )
+        })
+        .await?;
+    let key_generation = backup_key::current_public_half(home)
         .await
         .map_err(Error::internal)?
         .map(|key| key.generation);
@@ -236,7 +245,7 @@ pub async fn delete_local_backup(
     auth: &AuthenticatedClient,
     backup_id: &str,
 ) -> Result<Uuid> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let not_found =
         || Error::not_found("backup_not_found", "There is no such local backup record.");
     let id = Uuid::parse_str(backup_id).map_err(|_| not_found())?;
@@ -244,12 +253,12 @@ pub async fn delete_local_backup(
         diesel::delete(local_backups::table.find(id)).execute(conn)
     })
     .await?;
+    home.cache.forget(CacheKey::local_backups()).await;
     if deleted == 0 {
         return Err(not_found());
     }
     Ok(id)
 }
-
 
 struct Download {
     id: Uuid,
@@ -266,7 +275,7 @@ pub async fn save_local_backup(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<LocalBackupStarted> {
-    let owner = require_owner(home, auth).await?;
+    let owner = require_owner(auth)?;
     let mut download = home.home_backups.download.lock().await;
     let saving = download
         .as_ref()
@@ -322,7 +331,7 @@ pub async fn read_local_backup(
     download_id: &str,
     offset: u64,
 ) -> Result<LocalBackupPiece> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let mut slot = home.home_backups.download.lock().await;
     let not_found = || {
         Error::not_found(
@@ -424,7 +433,6 @@ fn watch_download(home: Home, id: Uuid) {
     });
 }
 
-
 struct Upload {
     id: Uuid,
     access_client_id: Option<Uuid>,
@@ -460,7 +468,7 @@ pub async fn begin_restore(
     confirmation: RestoreConfirmation,
     key: RestoreKey,
 ) -> Result<RestoreUpload> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     if !confirmation.confirm {
         return Err(Error::bad_request(
             "confirmation_required",
@@ -734,11 +742,9 @@ fn refuse_unknown_signer(home: &Home, header: &BackupKeyHeader) -> Result<()> {
 }
 
 async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<()> {
-    let updater = home.updater.clone();
-    let installed = tokio::task::spawn_blocking(move || updater.status_check())
+    let installed = updater_control::check_status(&home.updater)
         .await
         .ok()
-        .and_then(|status| status.ok())
         .map(|status| status.platform_version);
     let newer = installed.is_some_and(|installed| {
         match (
@@ -867,7 +873,7 @@ pub async fn restore_outcome(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<Option<RestoreOutcome>> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     outcome(home).await
 }
 
@@ -939,7 +945,9 @@ async fn retired_epoch(home: &Home, controller_id: &str) -> Result<u64> {
 }
 
 pub async fn keep_after_restore(home: &Home) -> std::result::Result<(), String> {
-    keep_after_restore_on(&home.db, &home.archiver).await
+    let kept = keep_after_restore_on(&home.db, &home.archiver).await;
+    home.cache.forget_everything();
+    kept
 }
 
 pub async fn keep_after_restore_on(
@@ -1066,7 +1074,6 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
 fn not_a_backup() -> Error {
     archiver_error(&ArchiverError::NotAnArchive)
 }
-
 
 fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     use nemu_backup_format::ArchiveError;

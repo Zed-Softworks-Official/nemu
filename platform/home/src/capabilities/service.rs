@@ -27,6 +27,11 @@ struct CachedManifest {
     registered: Vec<RegisteredCapability>,
 }
 
+pub(crate) struct Reconciled<T> {
+    pub(crate) value: T,
+    pub(crate) changed: bool,
+}
+
 pub struct CapabilityService {
     repository: CapabilityRepository,
     current: Arc<CurrentState>,
@@ -36,6 +41,7 @@ pub struct CapabilityService {
     history_journal_path: std::path::PathBuf,
     postgres_data_dir: Arc<super::history_budget::PostgresDataDir>,
     admission: Arc<super::admission_journal::AdmissionStatus>,
+    history_horizon: Arc<super::history_cache::HistoryHorizon>,
     diagnostic_tx: mpsc::UnboundedSender<DiagnosticWrite>,
 }
 
@@ -66,15 +72,16 @@ impl CapabilityService {
             history_journal_path: config.history_journal_path,
             postgres_data_dir,
             admission,
+            history_horizon: Arc::default(),
             diagnostic_tx,
         }
     }
 
-    pub async fn register_adapter_manifest(
+    pub(crate) async fn register_adapter_manifest(
         &self,
         manifest: AdapterCapabilityManifest,
         received_at: DateTime<Utc>,
-    ) -> Result<Vec<RegisteredCapability>, CapabilityServiceError> {
+    ) -> Result<Reconciled<Vec<RegisteredCapability>>, CapabilityServiceError> {
         self.reconcile_cached(manifest, received_at).await
     }
 
@@ -96,24 +103,30 @@ impl CapabilityService {
         self.ingest_report(resolved, received_at)
     }
 
-    pub async fn admit_adapter(
+    pub(crate) async fn admit_adapter(
         &self,
         manifest: AdapterCapabilityManifest,
         report: AdapterObservationReport,
         received_at: DateTime<Utc>,
-    ) -> Result<Admission, CapabilityServiceError> {
+    ) -> Result<Reconciled<Admission>, CapabilityServiceError> {
         let supported_versions = manifest.supported_observation_envelope_versions.clone();
-        let registered = self.reconcile_cached(manifest, received_at).await?;
+        let Reconciled {
+            value: registered,
+            changed,
+        } = self.reconcile_cached(manifest, received_at).await?;
         let resolved = resolve_adapter_report(&registered, &supported_versions, &report)?;
         let ingest = self.ingest_report(resolved, received_at)?;
-        Ok(Admission { registered, ingest })
+        Ok(Reconciled {
+            value: Admission { registered, ingest },
+            changed,
+        })
     }
 
     async fn reconcile_cached(
         &self,
         manifest: AdapterCapabilityManifest,
         received_at: DateTime<Utc>,
-    ) -> Result<Vec<RegisteredCapability>, CapabilityServiceError> {
+    ) -> Result<Reconciled<Vec<RegisteredCapability>>, CapabilityServiceError> {
         if let Some(cached) = self
             .manifests
             .lock()
@@ -122,7 +135,10 @@ impl CapabilityService {
             && cached.declarations == manifest.capabilities
             && cached.supported_versions == manifest.supported_observation_envelope_versions
         {
-            return Ok(cached.registered.clone());
+            return Ok(Reconciled {
+                value: cached.registered.clone(),
+                changed: false,
+            });
         }
 
         let device = manifest.device.clone();
@@ -141,7 +157,10 @@ impl CapabilityService {
                     registered: registered.clone(),
                 },
             );
-        Ok(registered)
+        Ok(Reconciled {
+            value: registered,
+            changed: true,
+        })
     }
 
     pub(crate) async fn reconcile_manifest(
@@ -159,7 +178,7 @@ impl CapabilityService {
         Ok(registered)
     }
 
-    pub async fn tombstone_device(
+    pub(crate) async fn tombstone_device(
         &self,
         device: &DeviceIdentity,
         removed_at: DateTime<Utc>,
@@ -240,13 +259,19 @@ impl CapabilityService {
         self.current.subscribe()
     }
 
-    pub fn spawn_history_loop(&self) {
+    pub fn spawn_history_loop(&self, cache: Arc<crate::cache::Cache>) {
         super::history::spawn_loop(
             Arc::clone(&self.history),
             self.history_store.clone(),
+            cache,
+            Arc::clone(&self.history_horizon),
             self.history_journal_path.clone(),
             Arc::clone(&self.admission),
         );
+    }
+
+    pub(crate) fn history_horizon(&self) -> &super::history_cache::HistoryHorizon {
+        &self.history_horizon
     }
 
     pub fn history_health(&self) -> super::admission_journal::HistoryHealth {

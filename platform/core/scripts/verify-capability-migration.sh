@@ -4,6 +4,7 @@ set -euo pipefail
 database_name="nemu_capability_test"
 test_root=""
 container=""
+valkey_container=""
 
 require() {
     for command in "$@"; do
@@ -15,6 +16,9 @@ require() {
 }
 
 cleanup() {
+    if [[ -n "${valkey_container}" ]]; then
+        docker rm -f "${valkey_container}" >/dev/null 2>&1 || true
+    fi
     if [[ -n "${container}" ]]; then
         docker rm -f "${container}" >/dev/null 2>&1 || true
     fi
@@ -61,6 +65,29 @@ start_container_postgres() {
     exit 1
 }
 
+start_container_valkey() {
+    require docker
+    local password
+    password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    valkey_container="nemu-valkey-$$-${RANDOM}"
+    docker run -d --name "${valkey_container}" --label nemu.verify-capability-migration \
+        -p 127.0.0.1::6379 valkey/valkey:9-alpine \
+        valkey-server --requirepass "${password}" --save "" --appendonly no >/dev/null
+    local attempt
+    for ((attempt = 0; attempt < 30; attempt++)); do
+        if docker exec "${valkey_container}" valkey-cli -a "${password}" --no-auth-warning ping 2>/dev/null | grep -q PONG; then
+            local address
+            address="$(docker port "${valkey_container}" 6379/tcp | head -n 1)"
+            valkey_url="redis://:${password}@127.0.0.1:${address##*:}"
+            return
+        fi
+        sleep 1
+    done
+    echo "Valkey container ${valkey_container} did not accept connections" >&2
+    docker logs "${valkey_container}" >&2 || true
+    exit 1
+}
+
 require diesel cargo
 if command -v initdb >/dev/null 2>&1; then
     start_local_postgres
@@ -69,6 +96,8 @@ else
 fi
 export DATABASE_URL="${database_url}"
 export CAPABILITY_TEST_DATABASE_URL="${database_url}"
+start_container_valkey
+export CACHE_TEST_VALKEY_URL="${valkey_url}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 db_dir="$(cd "${script_dir}/../../db" && pwd)"
@@ -83,6 +112,7 @@ cargo test --locked -p nemu-home -- --ignored
 # The Diagnostic tests leave partitions behind; regenerating must ignore them.
 diesel print-schema | diff -u src/schema.rs -
 cargo test --locked -p nemu-relay -- --ignored
+cargo test --locked -p nemu-mqtt -- --ignored
 cargo test --locked -p nemu -- --ignored
 # The Archiver dumps and loads the Home with the local pg_dump and psql, which
 # need the server's major version.

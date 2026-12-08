@@ -1,4 +1,3 @@
-
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -72,7 +71,7 @@ pub async fn commission_matter(
     via: Via,
     request: CommissionRequest,
 ) -> Result<(), Error> {
-    let member = authorize_caller(state, auth).await?;
+    let member = authorize_caller(auth)?;
     state.backup_activity.device_management()?;
     let code = request.code.trim().to_string();
     if code.is_empty() {
@@ -127,7 +126,7 @@ pub async fn cancel_matter_commission(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<(), Error> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     state
         .commands
         .cancel_commission()
@@ -140,11 +139,16 @@ pub async fn read_matter_wifi(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<MatterWifi, Error> {
-    authorize_caller(state, auth).await?;
-    let saved = load_wifi(state).await?;
+    authorize_caller(auth)?;
+    let network_name = state
+        .cache
+        .get_or_load(&crate::cache::CacheKey::matter_wifi(), || async {
+            Ok::<_, Error>(load_wifi(state).await?.map(|(ssid, _)| ssid))
+        })
+        .await?;
     Ok(MatterWifi {
-        configured: saved.is_some(),
-        network_name: saved.map(|(ssid, _)| ssid),
+        configured: network_name.is_some(),
+        network_name,
     })
 }
 
@@ -154,7 +158,7 @@ pub async fn save_matter_wifi(
     wifi_ssid: &str,
     wifi_password: &str,
 ) -> Result<MatterWifi, Error> {
-    authorize_caller(state, auth).await?;
+    authorize_caller(auth)?;
     let ssid = validate_wifi_credentials(wifi_ssid, wifi_password)?;
     save_wifi(state, ssid, wifi_password).await?;
     Ok(MatterWifi {
@@ -169,7 +173,7 @@ pub async fn permit_zigbee_join(
     via: Via,
     seconds: Option<u32>,
 ) -> Result<u32, Error> {
-    let member = authorize_caller(state, auth).await?;
+    let member = authorize_caller(auth)?;
     let seconds = permit_join_seconds(seconds);
     if seconds > 0 {
         state.backup_activity.device_management()?;
@@ -205,8 +209,8 @@ async fn audit_relay_start(
         .map_err(Error::internal)
 }
 
-async fn authorize_caller(state: &Home, auth: &AuthenticatedClient) -> Result<Member, Error> {
-    let (member, _) = active_membership(&state.db, auth).await?;
+fn authorize_caller(auth: &AuthenticatedClient) -> Result<Member, Error> {
+    let (member, _) = active_membership(auth)?;
     Ok(member)
 }
 
@@ -265,7 +269,12 @@ async fn save_wifi(state: &Home, ssid: &str, password: &str) -> Result<(), Error
     })
     .await
     .map_err(|error| Error::internal(format!("db interact error: {error}")))?
-    .map_err(Error::internal)
+    .map_err(Error::internal)?;
+    state
+        .cache
+        .forget(crate::cache::CacheKey::matter_wifi())
+        .await;
+    Ok(())
 }
 
 fn cloak_key(state: &Home) -> String {
@@ -338,7 +347,7 @@ mod tests {
         AuthenticatedClient {
             access_client_id: Uuid::new_v4(),
             label: "Kitchen phone".into(),
-            user_id: Some("user-member".into()),
+            member: member("member"),
         }
     }
 

@@ -1,4 +1,3 @@
-
 use serde::{Deserialize, Deserializer};
 
 pub fn required_nullable<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>

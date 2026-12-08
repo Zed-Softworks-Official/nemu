@@ -1,4 +1,3 @@
-
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -222,7 +221,6 @@ fn verify(signing_key: &[u8; 32], message: &[u8], signature: &str) -> Result<(),
         .map_err(|_| RelayRejection::BadSignature)
 }
 
-
 pub fn seal_request(
     header: RequestHeader,
     plaintext: &[u8],
@@ -360,7 +358,6 @@ pub fn reply_keys(
     Ok(RequestKeys::export(&ctx))
 }
 
-
 pub fn seal_response(
     request: &SealedRequest,
     keys: &RequestKeys,
@@ -413,7 +410,6 @@ pub fn open_response(
     hpke::aead_open(&keys.response_key, nonce, &aad, body)
         .map_err(|_| RelayRejection::DecryptFailed)
 }
-
 
 pub fn seal_push(
     watch: &RequestHeader,

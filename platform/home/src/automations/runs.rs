@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -10,6 +9,7 @@ use uuid::Uuid;
 use super::engine::FIRST_RUN_DEPTH;
 use super::model::{AccountRef, Automation, NeedsAttention, TriggerKind};
 use super::store::{self, account_ref, from_json, interact, to_json};
+use crate::cache::{CacheKey, Namespace, Stale};
 use crate::caller::AuthenticatedClient;
 use crate::commands::{CommandError, FinalCommandOutcome, execute_set};
 use crate::db::schema::automation_runs as runs;
@@ -182,7 +182,7 @@ pub fn command_id(automation_id: Uuid, run_id: Uuid, position: usize) -> String 
     format!("automation:{automation_id}:{run_id}:{position}")
 }
 
-#[derive(Debug, Clone, Queryable, Selectable, Insertable)]
+#[derive(Debug, Clone, Queryable, Selectable, Insertable, Serialize, Deserialize)]
 #[diesel(table_name = runs)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 struct RunRow {
@@ -244,7 +244,7 @@ pub async fn run_now_for_client(
     auth: &AuthenticatedClient,
     automation_id: Uuid,
 ) -> Result<AutomationRunReply> {
-    let member = require_active_member(home, auth).await?;
+    let member = require_active_member(auth)?;
     let automation = load(home, automation_id)
         .await?
         .ok_or_else(store::not_found)?;
@@ -288,29 +288,35 @@ pub async fn list_runs_for_client(
     cursor: Option<String>,
     limit: Option<RunsPageLimit>,
 ) -> Result<AutomationRunsPage> {
-    require_active_member(home, auth).await?;
+    require_active_member(auth)?;
     let after = cursor.as_deref().map(parse_cursor).transpose()?;
     let limit = i64::from(limit.map_or(MAX_RUNS_PAGE, |limit| limit.0));
-    let (exists, rows) = interact(&home.db, move |conn| {
-        if store::find(conn, automation_id)?.is_none() {
-            return Ok((false, Vec::new()));
-        }
-        let mut query = runs::table
-            .filter(runs::automation_id.eq(automation_id))
-            .select(RunRow::as_select())
-            .order((runs::due_at.desc(), runs::id.desc()))
-            .limit(limit + 1)
-            .into_boxed();
-        if let Some((due_at, id)) = after {
-            query = query.filter(
-                runs::due_at
-                    .lt(due_at)
-                    .or(runs::due_at.eq(due_at).and(runs::id.lt(id))),
-            );
-        }
-        Ok((true, query.load::<RunRow>(conn)?))
-    })
-    .await?;
+    let after_cursor = after.map(|(due_at, id)| cursor_of(due_at, id));
+    let key = CacheKey::automation_runs(automation_id, limit, after_cursor.as_deref());
+    let (exists, rows) = home
+        .cache
+        .get_or_load(&key, || {
+            interact(&home.db, move |conn| {
+                if store::find(conn, automation_id)?.is_none() {
+                    return Ok((false, Vec::new()));
+                }
+                let mut query = runs::table
+                    .filter(runs::automation_id.eq(automation_id))
+                    .select(RunRow::as_select())
+                    .order((runs::due_at.desc(), runs::id.desc()))
+                    .limit(limit + 1)
+                    .into_boxed();
+                if let Some((due_at, id)) = after {
+                    query = query.filter(
+                        runs::due_at
+                            .lt(due_at)
+                            .or(runs::due_at.eq(due_at).and(runs::id.lt(id))),
+                    );
+                }
+                Ok((true, query.load::<RunRow>(conn)?))
+            })
+        })
+        .await?;
     if !exists {
         return Err(store::not_found());
     }
@@ -351,9 +357,9 @@ fn parse_cursor(cursor: &str) -> Result<(DateTime<Utc>, Uuid)> {
 
 pub async fn sweep_runs(home: &Home) -> Result<()> {
     let cutoff = home.automations.now() - Duration::days(RUN_RETENTION_DAYS);
-    interact(&home.db, move |conn| {
-        diesel::delete(runs::table.filter(runs::due_at.lt(cutoff))).execute(conn)?;
-        diesel::sql_query(
+    let deleted = interact(&home.db, move |conn| {
+        let expired = diesel::delete(runs::table.filter(runs::due_at.lt(cutoff))).execute(conn)?;
+        let surplus = diesel::sql_query(
             "DELETE FROM automation_runs AS run USING (
                  SELECT id, row_number() OVER (
                      PARTITION BY automation_id ORDER BY due_at DESC, id DESC
@@ -364,9 +370,14 @@ pub async fn sweep_runs(home: &Home) -> Result<()> {
         )
         .bind::<diesel::sql_types::BigInt, _>(MAX_RUNS_PER_AUTOMATION)
         .execute(conn)?;
-        Ok(())
+        Ok(expired + surplus)
     })
-    .await
+    .await?;
+    if deleted > 0 {
+        home.cache.forget(Namespace::AutomationRuns).await;
+        store::forget(home).await;
+    }
+    Ok(())
 }
 
 pub(crate) async fn load(home: &Home, automation_id: Uuid) -> Result<Option<Automation>> {
@@ -398,7 +409,7 @@ pub(crate) async fn skip(
         actions: Vec::new(),
         finished_at: Some(due_at),
     };
-    insert(&home.db, &run).await?;
+    insert(home, &run).await?;
     announce(home, &run);
     Ok(run)
 }
@@ -438,7 +449,7 @@ pub(crate) async fn run(
             .collect(),
         finished_at: None,
     };
-    insert(&home.db, &run).await?;
+    insert(home, &run).await?;
 
     let outcomes = home.command_outcomes.subscribe();
     let mut sends = tokio::task::JoinSet::new();
@@ -497,6 +508,9 @@ async fn settle(home: &Home, run: &mut AutomationRun) -> Result<()> {
             .execute(conn)
     })
     .await?;
+    if updated > 0 {
+        runs_changed(home, run.automation_id).await;
+    }
     if finished && updated > 0 {
         announce(home, run);
     }
@@ -665,16 +679,25 @@ pub(crate) async fn resume_unfinished(home: &Home) -> Result<()> {
     Ok(())
 }
 
-async fn insert(db: &DbPool, run: &AutomationRun) -> Result<()> {
-    let run = run.clone();
-    interact(db, move |conn| {
-        let row = RunRow::of(&run)?;
+async fn insert(home: &Home, run: &AutomationRun) -> Result<()> {
+    let saved = run.clone();
+    interact(&home.db, move |conn| {
+        let row = RunRow::of(&saved)?;
         diesel::insert_into(runs::table)
             .values(&row)
             .execute(conn)?;
         Ok(())
     })
-    .await
+    .await?;
+    runs_changed(home, run.automation_id).await;
+    Ok(())
+}
+
+async fn runs_changed(home: &Home, automation_id: Uuid) {
+    home.cache
+        .forget(Stale::automation_runs(automation_id))
+        .await;
+    store::forget(home).await;
 }
 
 fn announce(home: &Home, run: &AutomationRun) {

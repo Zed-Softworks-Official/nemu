@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use serde_json::{Value as JsonValue, json};
@@ -201,6 +200,113 @@ impl ServiceLogReader for MissingLogReader {
     }
 }
 
+type Stored = (Vec<u8>, std::time::Instant);
+
+#[derive(Debug, Default)]
+pub struct MemoryCache {
+    values: std::sync::Mutex<std::collections::HashMap<String, Stored>>,
+    refuses_deletes: std::sync::atomic::AtomicBool,
+    delayed_writes: std::sync::Mutex<Option<Vec<(String, Stored)>>>,
+}
+
+impl MemoryCache {
+    pub fn refuse_deletes(&self) {
+        self.refuses_deletes
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn holds(&self, needle: &str) -> bool {
+        self.values().values().any(|(value, _)| {
+            value
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes())
+        })
+    }
+
+    pub fn delay_writes(&self) {
+        *self.delayed_writes.lock().unwrap() = Some(Vec::new());
+    }
+
+    pub fn heal(&self) {
+        self.refuses_deletes
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let landed = self.delayed_writes.lock().unwrap().take();
+        self.values().extend(landed.into_iter().flatten());
+    }
+
+    fn values(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Stored>> {
+        self.values.lock().unwrap()
+    }
+
+    fn deleting<'a>(
+        &'a self,
+        matches: impl Fn(&str) -> bool + Send + 'a,
+    ) -> crate::cache::CacheFuture<'a, ()> {
+        Box::pin(async move {
+            if self
+                .refuses_deletes
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Err(crate::cache::CacheFailure("the test refused".to_string()));
+            }
+            self.values().retain(|key, _| !matches(key));
+            Ok(())
+        })
+    }
+}
+
+impl crate::cache::HomeCache for MemoryCache {
+    fn get<'a>(&'a self, key: &'a str) -> crate::cache::CacheFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let values = self.values();
+            Ok(values
+                .get(key)
+                .filter(|(_, expires_at)| *expires_at > std::time::Instant::now())
+                .map(|(value, _)| value.clone()))
+        })
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: std::time::Duration,
+    ) -> crate::cache::CacheFuture<'a, ()> {
+        Box::pin(async move {
+            let expires_at = std::time::Instant::now() + ttl;
+            if let Some(delayed) = self.delayed_writes.lock().unwrap().as_mut() {
+                delayed.push((key.to_string(), (value.to_vec(), expires_at)));
+                return Err(crate::cache::CacheFailure(
+                    "the test delayed the write past its timeout".to_string(),
+                ));
+            }
+            self.values()
+                .insert(key.to_string(), (value.to_vec(), expires_at));
+            Ok(())
+        })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> crate::cache::CacheFuture<'a, ()> {
+        self.deleting(move |stored| stored == key)
+    }
+
+    fn delete_prefix<'a>(&'a self, prefix: &'a str) -> crate::cache::CacheFuture<'a, ()> {
+        self.deleting(move |stored| stored.starts_with(prefix))
+    }
+
+    fn clear(&self) -> crate::cache::CacheFuture<'_, ()> {
+        self.deleting(|_| true)
+    }
+}
+
+pub fn cache_over(port: Arc<dyn crate::cache::HomeCache>) -> Arc<crate::cache::Cache> {
+    Arc::new(crate::cache::Cache::new(port))
+}
+
+pub fn down_cache() -> Arc<crate::cache::Cache> {
+    cache_over(Arc::new(crate::cache::NoCache))
+}
+
 fn test_journal_path() -> std::path::PathBuf {
     test_file(crate::config::HISTORY_JOURNAL_FILE)
 }
@@ -329,6 +435,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         backup_keys: Arc::default(),
         home_backups: Arc::default(),
         cloud_backups: Arc::default(),
+        cache: cache_over(Arc::new(MemoryCache::default())),
         account_verifier: None,
     }
 }
@@ -389,6 +496,17 @@ pub async fn clear_health_trend(pool: &DbPool) {
     .await;
 }
 
+pub async fn clear_cloud_backup_schedule(pool: &DbPool) {
+    use crate::db::schema::cloud_backup_schedule;
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(cloud_backup_schedule::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
 pub async fn roll_back_health_trend(pool: &DbPool, at: chrono::DateTime<chrono::Utc>) {
     use crate::db::schema::{health_trend_samples, health_trend_service_events};
     use diesel::prelude::*;
@@ -414,6 +532,38 @@ pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     on_test_database(pool, move |conn| {
         diesel::update(members::table.filter(members::user_id.eq(user_id)))
             .set(members::role.eq(role))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
+pub async fn set_member_status(pool: &DbPool, user_id: &str, status: &str) {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    let (user_id, status) = (user_id.to_string(), status.to_string());
+    on_test_database(pool, move |conn| {
+        diesel::update(members::table.filter(members::user_id.eq(user_id)))
+            .set(members::status.eq(status))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
+pub async fn tombstone_keys(pool: &DbPool, signing_key: [u8; 32], encryption_key: [u8; 32]) {
+    use crate::db::schema::access_client_tombstones;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::insert_into(access_client_tombstones::table)
+            .values((
+                access_client_tombstones::access_client_id.eq(uuid::Uuid::new_v4()),
+                access_client_tombstones::signing_key.eq(signing_key.as_slice()),
+                access_client_tombstones::encryption_key.eq(encryption_key.as_slice()),
+                access_client_tombstones::revoked_at.eq(chrono::Utc::now()),
+            ))
             .execute(conn)
             .map(|_| ())
     })
@@ -466,6 +616,12 @@ pub async fn try_request_approval(
     )
     .await
     .map_err(crate::error::Error::from)
+}
+
+pub async fn sweep_approvals(home: &Home) {
+    crate::pairing::approvals::sweep(home)
+        .await
+        .expect("the approval sweep runs");
 }
 
 pub async fn seed_health_trend(
@@ -539,6 +695,12 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
         Ok(())
     })
     .await;
+}
+
+pub async fn execute_sql(pool: &DbPool, sql: String) {
+    use diesel::connection::SimpleConnection;
+
+    on_test_database(pool, move |conn| conn.batch_execute(&sql)).await;
 }
 
 pub async fn clear_automations(pool: &DbPool) {

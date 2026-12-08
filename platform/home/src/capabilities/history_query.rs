@@ -1,4 +1,3 @@
-
 #![expect(
     clippy::redundant_field_names,
     reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
@@ -8,14 +7,15 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, SmallInt, Text, Timestamptz, Uuid as SqlUuid};
+use diesel::sql_types::{Array, BigInt, Nullable, SmallInt, Text, Timestamptz, Uuid as SqlUuid};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
-use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 use super::CapabilityKind;
@@ -24,6 +24,7 @@ use super::contributor_breakdown::{
     self, AlignedBucket, BreakdownInput, BreakdownMeter, BreakdownQuantity, BreakdownScope,
     ContributorBreakdown, HomeMeterScope, SeriesProvenance,
 };
+use super::history_cache;
 use super::history_retention::{self, Resolution as RetainedResolution};
 use super::home_calendar::{self, TimezonePeriod};
 
@@ -195,7 +196,7 @@ pub enum HistoryQueryRequest {
     Query(HistoryQueryBody),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQueryBody {
     pub(crate) scope: HistoryScope,
@@ -227,14 +228,14 @@ impl<'de> Deserialize<'de> for HistoryQueryRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Provenance {
     Measured,
     Estimated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum IntervalKind {
     History,
@@ -244,14 +245,14 @@ pub(crate) enum IntervalKind {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Coverage {
     pub(crate) covered_ns: i64,
     pub(crate) elapsed_ns: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryInterval {
     pub(crate) kind: IntervalKind,
@@ -261,7 +262,7 @@ pub(crate) struct HistoryInterval {
     pub(crate) reason: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryPoint {
     pub(crate) start: DateTime<Utc>,
@@ -274,7 +275,7 @@ pub(crate) struct HistoryPoint {
     pub(crate) partial: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistorySeries {
     pub(crate) capability_id: Uuid,
@@ -286,7 +287,7 @@ pub(crate) struct HistorySeries {
     pub(crate) recording_since: DateTime<Utc>,
     pub(crate) available_since: Option<DateTime<Utc>>,
     pub(crate) meter_epoch_boundaries: Vec<DateTime<Utc>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) designation_boundaries: Vec<DateTime<Utc>>,
     pub(crate) gaps: Vec<HistoryInterval>,
     pub(crate) missing: Vec<HistoryInterval>,
@@ -330,7 +331,7 @@ pub(crate) enum RestartReason {
     CursorUnknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Span {
     start: DateTime<Utc>,
     end: DateTime<Utc>,
@@ -1070,7 +1071,7 @@ pub async fn query_for_client(
     auth: &AuthenticatedClient,
     request: HistoryQueryRequest,
 ) -> Result<HistoryQueryOutcome, HistoryQueryError> {
-    let role = caller_role(state, auth).await?;
+    let role = caller_role(auth)?;
     match request {
         HistoryQueryRequest::Continuation { cursor } => {
             let mut cursors = state
@@ -1090,89 +1091,173 @@ pub async fn query_for_client(
                 .get()
                 .await
                 .map_err(|_| HistoryQueryError::Database)?;
-            let mut loaded = conn
-                .interact(move |conn| load_query(conn, &request, freshness))
-                .await
-                .map_err(|_| HistoryQueryError::Database)?
-                .map_err(|error| match error {
-                    QueryLoadError::Invalid => HistoryQueryError::InvalidQuery,
-                    QueryLoadError::Database(message) => {
-                        tracing::warn!(error = %message, "history query failed");
-                        HistoryQueryError::Database
-                    }
-                })?;
-            let breakdown = loaded.breakdown_input.take().map(|mut input| {
-                fill_breakdown_accuracy(
-                    &mut input,
-                    &state.capabilities,
-                    loaded.query.start,
-                    loaded.query.end,
-                );
-                contributor_breakdown::calculate_contributor_breakdown(&input)
-            });
+            let now = Utc::now();
+            let (assembled, breakdown) = match finished_query(&conn, &request, now).await? {
+                Some(finished) => {
+                    state
+                        .capabilities
+                        .history_horizon()
+                        .extend(finished.period_start);
+                    let loaded = state
+                        .cache
+                        .get_or_load(&finished.key, || {
+                            load_finished(&conn, &request, freshness, &finished)
+                        })
+                        .await;
+                    let mut assembled = match loaded {
+                        Ok(assembled) | Err(FinishedLoad::Uncacheable(assembled)) => assembled,
+                        Err(FinishedLoad::Failed(error)) => return Err(error),
+                    };
+                    assembled.as_of = now;
+                    (assembled, None)
+                }
+                None => {
+                    let mut loaded = run_query(&conn, request.clone(), freshness).await?;
+                    let breakdown = loaded.breakdown_input.take().map(|mut input| {
+                        fill_breakdown_accuracy(
+                            &mut input,
+                            &state.capabilities,
+                            loaded.query.start,
+                            loaded.query.end,
+                        );
+                        contributor_breakdown::calculate_contributor_breakdown(&input)
+                    });
+                    (assemble(loaded)?, breakdown)
+                }
+            };
             let health = state.capabilities.history_health();
             let now = Utc::now();
             let mut cursors = state
                 .history_cursors
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            finish_response(role, loaded, breakdown, &health, &mut cursors, now)
+            Ok(finish_response(
+                role,
+                request,
+                assembled,
+                breakdown,
+                &health,
+                &mut cursors,
+                now,
+            ))
         }
     }
 }
 
-async fn caller_role(
-    state: &Home,
-    auth: &AuthenticatedClient,
-) -> Result<HistoryRole, HistoryQueryError> {
-    let Some(user_id) = auth.user_id.as_deref() else {
-        return Err(HistoryQueryError::Unauthenticated);
-    };
-    let member = find_member_by_user_id(&state.db, user_id)
+type HistoryConnection = deadpool_diesel::postgres::Object;
+
+async fn run_query(
+    conn: &HistoryConnection,
+    request: HistoryQueryBody,
+    freshness: Duration,
+) -> Result<LoadedQuery, HistoryQueryError> {
+    conn.interact(move |conn| load_query(conn, &request, freshness))
         .await
-        .map_err(|_| HistoryQueryError::Database)?;
-    let Some(member) = member else {
-        return Err(HistoryQueryError::Unauthenticated);
-    };
+        .map_err(|_| HistoryQueryError::Database)?
+        .map_err(|error| match error {
+            QueryLoadError::Invalid => HistoryQueryError::InvalidQuery,
+            QueryLoadError::Database(message) => {
+                tracing::warn!(error = %message, "history query failed");
+                HistoryQueryError::Database
+            }
+        })
+}
+
+struct FinishedQuery {
+    key: CacheKey,
+    capability_ids: Vec<Uuid>,
+    period_start: DateTime<Utc>,
+}
+
+async fn finished_query(
+    conn: &HistoryConnection,
+    request: &HistoryQueryBody,
+    now: DateTime<Utc>,
+) -> Result<Option<FinishedQuery>, HistoryQueryError> {
+    if request.scope == HistoryScope::Home || request.end > now {
+        return Ok(None);
+    }
+    let scope = request.scope.clone();
+    let (periods, capability_ids) = conn
+        .interact(move |conn| {
+            Ok::<_, diesel::result::Error>((
+                load_periods(conn)?,
+                scope_capability_ids(conn, &scope)?,
+            ))
+        })
+        .await
+        .map_err(|_| HistoryQueryError::Database)?
+        .map_err(|error| {
+            tracing::warn!(%error, "history query failed");
+            HistoryQueryError::Database
+        })?;
+    let home_day = calendar_owner(false, now, &periods).ok();
+    let period_start = history_cache::current_period_start(now, home_day.map(|day| day.start));
+    if request.end > period_start {
+        return Ok(None);
+    }
+    let digest = serde_json::to_vec(&(request, &capability_ids))
+        .map(|bytes| hex::encode(Sha256::digest(bytes)))
+        .map_err(|_| HistoryQueryError::InvalidQuery)?;
+    Ok(Some(FinishedQuery {
+        key: CacheKey::history(&digest),
+        capability_ids,
+        period_start,
+    }))
+}
+
+enum FinishedLoad {
+    Failed(HistoryQueryError),
+    Uncacheable(AssembledHistory),
+}
+
+async fn load_finished(
+    conn: &HistoryConnection,
+    request: &HistoryQueryBody,
+    freshness: Duration,
+    finished: &FinishedQuery,
+) -> Result<AssembledHistory, FinishedLoad> {
+    let loaded = run_query(conn, request.clone(), freshness)
+        .await
+        .map_err(FinishedLoad::Failed)?;
+    let same_capabilities = loaded.capability_ids == finished.capability_ids;
+    let assembled = assemble(loaded).map_err(FinishedLoad::Failed)?;
+    let settled = assembled.series.iter().all(|series| {
+        series
+            .available_since
+            .is_some_and(|since| since < finished.period_start)
+    });
+    if same_capabilities && settled {
+        Ok(assembled)
+    } else {
+        Err(FinishedLoad::Uncacheable(assembled))
+    }
+}
+
+fn caller_role(auth: &AuthenticatedClient) -> Result<HistoryRole, HistoryQueryError> {
+    let member = auth
+        .membership()
+        .ok_or(HistoryQueryError::Unauthenticated)?;
     authorize_history_read(&member.role, &member.status)
 }
 
-fn finish_response(
-    role: HistoryRole,
-    loaded: LoadedQuery,
-    breakdown: Option<ContributorBreakdown>,
-    health: &HistoryHealth,
-    cursors: &mut HistoryCursorStore,
-    now: DateTime<Utc>,
-) -> Result<HistoryQueryOutcome, HistoryQueryError> {
-    if let Some(mut series) = loaded.home_series {
-        if role != HistoryRole::Owner {
-            for row in &mut series {
-                for gap in &mut row.gaps {
-                    gap.reason = None;
-                }
-            }
-        }
-        let series_have_gaps = series.iter().any(|row| !row.gaps.is_empty());
-        return Ok(HistoryQueryOutcome::Page(Box::new(cursors.open_page(
-            now,
-            MaterializedHistory {
-                role,
-                query: loaded.query,
-                as_of: loaded.as_of,
-                snapshot: loaded.snapshot,
-                buckets: loaded.home_buckets,
-                series,
-                reasons: safe_reasons(health, series_have_gaps),
-                health: match role {
-                    HistoryRole::Owner => Some(health.clone()),
-                    HistoryRole::Member => None,
-                },
-                breakdown,
-            },
-        ))));
+#[derive(Serialize, Deserialize)]
+struct AssembledHistory {
+    as_of: DateTime<Utc>,
+    snapshot: String,
+    buckets: Vec<Span>,
+    series: Vec<HistorySeries>,
+}
+
+fn assemble(loaded: LoadedQuery) -> Result<AssembledHistory, HistoryQueryError> {
+    if let Some(series) = loaded.home_series {
+        return Ok(AssembledHistory {
+            as_of: loaded.as_of,
+            snapshot: loaded.snapshot,
+            buckets: loaded.home_buckets,
+            series,
+        });
     }
-    let reveal = role == HistoryRole::Owner;
     let mut series = Vec::with_capacity(loaded.series.len());
     let mut buckets = Vec::new();
     for row in loaded.series {
@@ -1195,18 +1280,48 @@ fn finish_response(
             meter_epoch_boundaries: row.meter_epoch_boundaries,
             freshness: row.freshness,
             point_limit: row.point_limit,
-            reveal_gap_reasons: reveal,
+            reveal_gap_reasons: true,
             periods: row.periods,
         })?);
     }
+    Ok(AssembledHistory {
+        as_of: loaded.as_of,
+        snapshot: loaded.snapshot,
+        buckets,
+        series,
+    })
+}
+
+fn finish_response(
+    role: HistoryRole,
+    query: HistoryQueryBody,
+    assembled: AssembledHistory,
+    breakdown: Option<ContributorBreakdown>,
+    health: &HistoryHealth,
+    cursors: &mut HistoryCursorStore,
+    now: DateTime<Utc>,
+) -> HistoryQueryOutcome {
+    let AssembledHistory {
+        as_of,
+        snapshot,
+        buckets,
+        mut series,
+    } = assembled;
+    if role != HistoryRole::Owner {
+        for row in &mut series {
+            for gap in &mut row.gaps {
+                gap.reason = None;
+            }
+        }
+    }
     let series_have_gaps = series.iter().any(|row| !row.gaps.is_empty());
-    Ok(HistoryQueryOutcome::Page(Box::new(cursors.open_page(
+    HistoryQueryOutcome::Page(Box::new(cursors.open_page(
         now,
         MaterializedHistory {
             role,
-            query: loaded.query,
-            as_of: loaded.as_of,
-            snapshot: loaded.snapshot,
+            query,
+            as_of,
+            snapshot,
             buckets,
             series,
             reasons: safe_reasons(health, series_have_gaps),
@@ -1214,9 +1329,9 @@ fn finish_response(
                 HistoryRole::Owner => Some(health.clone()),
                 HistoryRole::Member => None,
             },
-            breakdown: None,
+            breakdown,
         },
-    ))))
+    )))
 }
 
 enum QueryLoadError {
@@ -1243,6 +1358,7 @@ struct LoadedQuery {
     as_of: DateTime<Utc>,
     snapshot: String,
     query: HistoryQueryBody,
+    capability_ids: Vec<Uuid>,
     series: Vec<LoadedSeries>,
     home_series: Option<Vec<HistorySeries>>,
     home_buckets: Vec<Span>,
@@ -1947,27 +2063,34 @@ fn load_breakdown_input(
         .iter()
         .map(|series| series.capability_id)
         .collect();
+    let rows: Vec<(ContributorIdentityRow, CapabilityKind)> = load_contributor_identities(conn)?
+        .into_iter()
+        .filter_map(|row| {
+            let kind = CapabilityKind::parse(&row.kind).ok()?;
+            (metric_reads_kind(request.metric, kind) && !home_ids.contains(&row.id))
+                .then_some((row, kind))
+        })
+        .collect();
+    let range = Span {
+        start: request.start,
+        end: request.end,
+    };
+    let kinds: Vec<(Uuid, CapabilityKind)> =
+        rows.iter().map(|(row, kind)| (row.id, *kind)).collect();
+    let ids: Vec<Uuid> = kinds.iter().map(|(id, _)| *id).collect();
+    let mut points = load_series_points(
+        conn,
+        &kinds,
+        request.metric,
+        home.series[0].resolution,
+        range,
+        request.max_points.min(ABSOLUTE_POINT_CAP),
+    )?;
+    let mut gaps = load_series_gaps(conn, &ids, range)?;
     let mut contributors = Vec::new();
-    for row in load_contributor_identities(conn)? {
-        let Some(kind) = CapabilityKind::parse(&row.kind).ok() else {
-            continue;
-        };
-        if !metric_reads_kind(request.metric, kind) || home_ids.contains(&row.id) {
-            continue;
-        }
+    for (row, kind) in rows {
         let component_path = contributor_component_path(&row);
-        let (mut samples, observations) = load_points(
-            conn,
-            row.id,
-            kind,
-            request.metric,
-            home.series[0].resolution,
-            Span {
-                start: request.start,
-                end: request.end,
-            },
-            request.max_points.min(ABSOLUTE_POINT_CAP),
-        )?;
+        let (mut samples, observations) = points.remove(&row.id).unwrap_or_default();
         for observation in observations {
             samples.push(RollupSample {
                 start: observation.at,
@@ -1980,7 +2103,7 @@ fn load_breakdown_input(
                 sum_values: false,
             });
         }
-        let gaps = load_gaps(conn, row.id, request.start, request.end)?;
+        let history_gaps = gaps.remove(&row.id).is_some_and(|gaps| !gaps.is_empty());
         let covered_ns = samples.iter().map(|sample| sample.covered_ns.max(0)).sum();
         let elapsed_ns = samples.iter().map(|sample| sample.elapsed_ns.max(0)).sum();
         contributors.push(BreakdownMeter {
@@ -2000,7 +2123,7 @@ fn load_breakdown_input(
             },
             covered_ns,
             elapsed_ns,
-            history_gaps: !gaps.is_empty(),
+            history_gaps,
             accuracy: None,
             buckets: samples_on_buckets(&samples, &buckets),
         });
@@ -2242,6 +2365,7 @@ fn load_query(
                 as_of,
                 snapshot,
                 query: request.clone(),
+                capability_ids: Vec::new(),
                 series: Vec::new(),
                 home_series: Some(home.series),
                 home_buckets: home.buckets,
@@ -2249,28 +2373,32 @@ fn load_query(
             });
         }
         let identities = load_identities(conn, &request.scope)?;
-        let mut pending = Vec::new();
-        for identity in identities {
-            let Some(row) = identity_ref(&identity) else {
-                continue;
-            };
-            if !capability_in_scope(&request.scope, &row)
-                || !metric_reads_kind(request.metric, row.kind)
-            {
-                continue;
-            }
-            let Some(recording_since) = load_recording_since(conn, row.id)? else {
-                continue;
-            };
-            pending.push(PendingSeries {
-                id: row.id,
-                kind: row.kind,
-                component_path: row.component_path,
-                recording_since,
-                available_since: load_available_since(conn, row.id)?,
-                raw_points: load_raw_count(conn, row.id, request.start, request.end)?,
-            });
-        }
+        let capability_ids = sorted_ids(&identities);
+        let candidates: Vec<CapabilityRef> = identities
+            .iter()
+            .filter_map(identity_ref)
+            .filter(|row| {
+                capability_in_scope(&request.scope, row)
+                    && metric_reads_kind(request.metric, row.kind)
+            })
+            .collect();
+        let candidate_ids: Vec<Uuid> = candidates.iter().map(|row| row.id).collect();
+        let mut bounds = load_series_bounds(conn, &candidate_ids)?;
+        let mut raw_counts = load_raw_counts(conn, &candidate_ids, request.start, request.end)?;
+        let pending: Vec<PendingSeries> = candidates
+            .into_iter()
+            .filter_map(|row| {
+                let bound = bounds.remove(&row.id)?;
+                Some(PendingSeries {
+                    id: row.id,
+                    kind: row.kind,
+                    component_path: row.component_path,
+                    recording_since: bound.recording_since,
+                    available_since: bound.available_since,
+                    raw_points: raw_counts.remove(&row.id).unwrap_or(0),
+                })
+            })
+            .collect();
         let estimates: Vec<SeriesEstimate> = pending
             .iter()
             .map(|row| SeriesEstimate {
@@ -2292,22 +2420,31 @@ fn load_query(
         };
         let mut series = Vec::new();
         if let Some(plan) = plan {
+            let range = Span {
+                start: request.start,
+                end: request.end,
+            };
+            let kinds: Vec<(Uuid, CapabilityKind)> =
+                pending.iter().map(|row| (row.id, row.kind)).collect();
+            let ids: Vec<Uuid> = kinds.iter().map(|(id, _)| *id).collect();
+            let mut points = load_series_points(
+                conn,
+                &kinds,
+                request.metric,
+                plan.resolution,
+                range,
+                plan.point_limit,
+            )?;
+            let mut gaps = load_series_gaps(conn, &ids, range)?;
+            let mut rejected = load_series_rejected_intervals(conn, &ids, range)?;
+            let mut epochs = load_series_epoch_boundaries(conn, &ids, range)?;
             for row in pending {
-                let (samples, observations) = load_points(
-                    conn,
-                    row.id,
-                    row.kind,
-                    request.metric,
-                    plan.resolution,
-                    Span {
-                        start: request.start,
-                        end: request.end,
-                    },
-                    plan.point_limit,
-                )?;
-                let mut quality = load_gaps(conn, row.id, request.start, request.end)?;
-                let rejected = load_rejected_intervals(conn, row.id, request.start, request.end)?;
-                append_rejected_intervals(&mut quality, &rejected);
+                let (samples, observations) = points.remove(&row.id).unwrap_or_default();
+                let mut quality = gaps.remove(&row.id).unwrap_or_default();
+                append_rejected_intervals(
+                    &mut quality,
+                    &rejected.remove(&row.id).unwrap_or_default(),
+                );
                 if plan.resolution != QueryResolution::Raw {
                     for sample in &samples {
                         if sample.covered_ns <= 0 {
@@ -2328,20 +2465,12 @@ fn load_query(
                     provenance: series_provenance(request.metric, row.kind),
                     recording_since: row.recording_since,
                     available_since: row.available_since,
-                    range: Span {
-                        start: request.start,
-                        end: request.end,
-                    },
+                    range,
                     buckets: plan.buckets.clone(),
                     samples,
                     observations,
                     quality,
-                    meter_epoch_boundaries: load_epoch_boundaries(
-                        conn,
-                        row.id,
-                        request.start,
-                        request.end,
-                    )?,
+                    meter_epoch_boundaries: epochs.remove(&row.id).unwrap_or_default(),
                     freshness,
                     point_limit: plan.point_limit,
                     periods: periods.clone(),
@@ -2352,6 +2481,7 @@ fn load_query(
             as_of,
             snapshot,
             query: request.clone(),
+            capability_ids,
             series,
             home_series: None,
             home_buckets: Vec::new(),
@@ -2424,24 +2554,26 @@ struct IdentityRow {
 
 #[derive(QueryableByName)]
 struct BoundRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     recording_since: DateTime<Utc>,
-}
-
-#[derive(QueryableByName)]
-struct InstantRow {
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    instant: Option<DateTime<Utc>>,
+    available_since: Option<DateTime<Utc>>,
 }
 
 #[derive(QueryableByName)]
 struct CountRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = BigInt)]
     count: i64,
 }
 
 #[derive(QueryableByName)]
 struct PowerRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     bucket_start: DateTime<Utc>,
     #[diesel(sql_type = Timestamptz)]
@@ -2462,6 +2594,8 @@ struct PowerRow {
 
 #[derive(QueryableByName)]
 struct GaugeRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     bucket_start: DateTime<Utc>,
     #[diesel(sql_type = Timestamptz)]
@@ -2476,6 +2610,8 @@ struct GaugeRow {
 
 #[derive(QueryableByName)]
 struct EnergyRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     bucket_start: DateTime<Utc>,
     #[diesel(sql_type = Timestamptz)]
@@ -2490,6 +2626,8 @@ struct EnergyRow {
 
 #[derive(QueryableByName)]
 struct ObservationRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     observed_at: DateTime<Utc>,
     #[diesel(sql_type = BigInt)]
@@ -2500,6 +2638,8 @@ struct ObservationRow {
 
 #[derive(QueryableByName)]
 struct GapRow {
+    #[diesel(sql_type = Nullable<SqlUuid>)]
+    capability_id: Option<Uuid>,
     #[diesel(sql_type = Text)]
     reason: String,
     #[diesel(sql_type = Timestamptz)]
@@ -2510,6 +2650,8 @@ struct GapRow {
 
 #[derive(QueryableByName)]
 struct EpochRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     started_at: DateTime<Utc>,
 }
@@ -2562,6 +2704,19 @@ fn load_identities(
     }
 }
 
+fn sorted_ids(identities: &[IdentityRow]) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = identities.iter().map(|row| row.id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn scope_capability_ids(
+    conn: &mut PgConnection,
+    scope: &HistoryScope,
+) -> Result<Vec<Uuid>, diesel::result::Error> {
+    Ok(sorted_ids(&load_identities(conn, scope)?))
+}
+
 fn identity_ref(row: &IdentityRow) -> Option<CapabilityRef> {
     let kind = CapabilityKind::parse(&row.kind).ok()?;
     let component_path = if row.component_path.is_empty() {
@@ -2577,37 +2732,47 @@ fn identity_ref(row: &IdentityRow) -> Option<CapabilityRef> {
     })
 }
 
-fn load_recording_since(
-    conn: &mut PgConnection,
-    capability_id: Uuid,
-) -> Result<Option<DateTime<Utc>>, diesel::result::Error> {
-    let row = diesel::sql_query(
-        "SELECT recording_since FROM capability_recording_bounds WHERE capability_id = $1",
-    )
-    .bind::<SqlUuid, _>(capability_id)
-    .get_result::<BoundRow>(conn)
-    .optional()?;
-    Ok(row.map(|row| row.recording_since))
+struct SeriesBound {
+    recording_since: DateTime<Utc>,
+    available_since: Option<DateTime<Utc>>,
 }
 
-fn load_available_since(
+fn load_series_bounds(
     conn: &mut PgConnection,
-    capability_id: Uuid,
-) -> Result<Option<DateTime<Utc>>, diesel::result::Error> {
-    let row = diesel::sql_query(
-        "SELECT MIN(instant) AS instant FROM (
-            SELECT MIN(observed_at) AS instant FROM capability_observations WHERE capability_id = $1
-            UNION ALL
-            SELECT MIN(bucket_start) FROM power_rollups WHERE capability_id = $1
-            UNION ALL
-            SELECT MIN(bucket_start) FROM gauge_rollups WHERE capability_id = $1
-            UNION ALL
-            SELECT MIN(bucket_start) FROM energy_counter_rollups WHERE capability_id = $1
-        ) retained",
+    capability_ids: &[Uuid],
+) -> Result<HashMap<Uuid, SeriesBound>, diesel::result::Error> {
+    if capability_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = diesel::sql_query(
+        "SELECT b.capability_id, b.recording_since,
+                LEAST(
+                    (SELECT MIN(observed_at) FROM capability_observations
+                     WHERE capability_id = b.capability_id),
+                    (SELECT MIN(bucket_start) FROM power_rollups
+                     WHERE capability_id = b.capability_id),
+                    (SELECT MIN(bucket_start) FROM gauge_rollups
+                     WHERE capability_id = b.capability_id),
+                    (SELECT MIN(bucket_start) FROM energy_counter_rollups
+                     WHERE capability_id = b.capability_id)
+                ) AS available_since
+         FROM capability_recording_bounds b
+         WHERE b.capability_id = ANY($1)",
     )
-    .bind::<SqlUuid, _>(capability_id)
-    .get_result::<InstantRow>(conn)?;
-    Ok(row.instant)
+    .bind::<Array<SqlUuid>, _>(capability_ids)
+    .load::<BoundRow>(conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.capability_id,
+                SeriesBound {
+                    recording_since: row.recording_since,
+                    available_since: row.available_since,
+                },
+            )
+        })
+        .collect())
 }
 
 fn load_raw_count(
@@ -2616,16 +2781,47 @@ fn load_raw_count(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<u32, diesel::result::Error> {
-    let row = diesel::sql_query(
-        "SELECT COUNT(*)::bigint AS count
+    Ok(load_raw_counts(conn, &[capability_id], start, end)?
+        .remove(&capability_id)
+        .unwrap_or(0))
+}
+
+fn load_raw_counts(
+    conn: &mut PgConnection,
+    capability_ids: &[Uuid],
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<HashMap<Uuid, u32>, diesel::result::Error> {
+    if capability_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = diesel::sql_query(
+        "SELECT capability_id, COUNT(*)::bigint AS count
          FROM capability_observations
-         WHERE capability_id = $1 AND observed_at >= $2 AND observed_at < $3",
+         WHERE capability_id = ANY($1) AND observed_at >= $2 AND observed_at < $3
+         GROUP BY capability_id",
     )
-    .bind::<SqlUuid, _>(capability_id)
+    .bind::<Array<SqlUuid>, _>(capability_ids)
     .bind::<Timestamptz, _>(start)
     .bind::<Timestamptz, _>(end)
-    .get_result::<CountRow>(conn)?;
-    Ok(u32::try_from(row.count.max(0)).unwrap_or(u32::MAX))
+    .load::<CountRow>(conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.capability_id,
+                u32::try_from(row.count.max(0)).unwrap_or(u32::MAX),
+            )
+        })
+        .collect())
+}
+
+fn group_by_capability<T>(rows: impl IntoIterator<Item = (Uuid, T)>) -> HashMap<Uuid, Vec<T>> {
+    let mut grouped: HashMap<Uuid, Vec<T>> = HashMap::new();
+    for (capability_id, row) in rows {
+        grouped.entry(capability_id).or_default().push(row);
+    }
+    grouped
 }
 
 fn duration_predicate(resolution: QueryResolution) -> Option<&'static str> {
@@ -2641,94 +2837,150 @@ fn duration_predicate(resolution: QueryResolution) -> Option<&'static str> {
     }
 }
 
+type SeriesPoints = (Vec<RollupSample>, Vec<ObservationSample>);
+
 fn load_points(
     conn: &mut PgConnection,
     capability_id: Uuid,
     kind: CapabilityKind,
     metric: HistoryMetric,
     resolution: QueryResolution,
+    range: Span,
+    point_limit: u32,
+) -> Result<SeriesPoints, diesel::result::Error> {
+    Ok(load_series_points(
+        conn,
+        &[(capability_id, kind)],
+        metric,
+        resolution,
+        range,
+        point_limit,
+    )?
+    .remove(&capability_id)
+    .unwrap_or_default())
+}
+
+fn load_series_points(
+    conn: &mut PgConnection,
+    series: &[(Uuid, CapabilityKind)],
+    metric: HistoryMetric,
+    resolution: QueryResolution,
+    range: Span,
+    point_limit: u32,
+) -> Result<HashMap<Uuid, SeriesPoints>, diesel::result::Error> {
+    let mut points: HashMap<Uuid, SeriesPoints> = HashMap::new();
+    if series.is_empty() {
+        return Ok(points);
+    }
+    if resolution == QueryResolution::Raw {
+        let ids: Vec<Uuid> = series.iter().map(|(id, _)| *id).collect();
+        for (capability_id, observations) in load_observations(conn, &ids, range, point_limit)? {
+            points.entry(capability_id).or_default().1 = observations;
+        }
+        return Ok(points);
+    }
+    let Some(predicate) = duration_predicate(resolution) else {
+        return Ok(points);
+    };
+    let mut energy = Vec::new();
+    let mut power = Vec::new();
+    let mut gauges = Vec::new();
+    for (capability_id, kind) in series {
+        match kind {
+            CapabilityKind::ImportedEnergy | CapabilityKind::ExportedEnergy => {
+                energy.push(*capability_id);
+            }
+            CapabilityKind::Power => power.push(*capability_id),
+            _ => gauges.push((*capability_id, kind.as_str().to_string())),
+        }
+    }
+    let samples = load_energy(conn, &energy, range, predicate)?
+        .into_iter()
+        .chain(load_power(conn, &power, metric, range, predicate)?)
+        .chain(load_gauge(conn, &gauges, range, predicate)?);
+    for (capability_id, samples) in samples {
+        points.entry(capability_id).or_default().0 = samples;
+    }
+    Ok(points)
+}
+
+fn load_observations(
+    conn: &mut PgConnection,
+    capability_ids: &[Uuid],
     Span { start, end }: Span,
     point_limit: u32,
-) -> Result<(Vec<RollupSample>, Vec<ObservationSample>), diesel::result::Error> {
-    if resolution == QueryResolution::Raw {
-        let limit = i64::from(point_limit.min(ABSOLUTE_POINT_CAP));
-        let rows = diesel::sql_query(
-            "SELECT observed_at, value, scale
+) -> Result<HashMap<Uuid, Vec<ObservationSample>>, diesel::result::Error> {
+    let limit = i64::from(point_limit.min(ABSOLUTE_POINT_CAP));
+    let rows = diesel::sql_query(
+        "SELECT series.capability_id, o.observed_at, o.value, o.scale
+         FROM unnest($1::uuid[]) AS series(capability_id)
+         CROSS JOIN LATERAL (
+             SELECT observed_at, value, scale
              FROM capability_observations
-             WHERE capability_id = $1 AND observed_at >= $2 AND observed_at < $3
+             WHERE capability_id = series.capability_id
+               AND observed_at >= $2 AND observed_at < $3
              ORDER BY observed_at
-             LIMIT $4",
-        )
-        .bind::<SqlUuid, _>(capability_id)
-        .bind::<Timestamptz, _>(start)
-        .bind::<Timestamptz, _>(end)
-        .bind::<BigInt, _>(limit)
-        .load::<ObservationRow>(conn)?;
-        let observations = rows
-            .into_iter()
-            .map(|row| ObservationSample {
+             LIMIT $4
+         ) o
+         ORDER BY series.capability_id, o.observed_at",
+    )
+    .bind::<Array<SqlUuid>, _>(capability_ids)
+    .bind::<Timestamptz, _>(start)
+    .bind::<Timestamptz, _>(end)
+    .bind::<BigInt, _>(limit)
+    .load::<ObservationRow>(conn)?;
+    Ok(group_by_capability(rows.into_iter().map(|row| {
+        (
+            row.capability_id,
+            ObservationSample {
                 at: row.observed_at,
                 value: row.value,
                 scale: u8::try_from(row.scale).unwrap_or(0),
-            })
-            .collect();
-        return Ok((Vec::new(), observations));
-    }
-
-    let Some(predicate) = duration_predicate(resolution) else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let samples = if matches!(
-        kind,
-        CapabilityKind::ImportedEnergy | CapabilityKind::ExportedEnergy
-    ) {
-        load_energy(conn, capability_id, start, end, predicate)?
-    } else if kind == CapabilityKind::Power {
-        load_power(conn, capability_id, metric, start, end, predicate)?
-    } else {
-        load_gauge(conn, capability_id, kind, start, end, predicate)?
-    };
-    Ok((samples, Vec::new()))
+            },
+        )
+    })))
 }
 
 fn load_power(
     conn: &mut PgConnection,
-    capability_id: Uuid,
+    capability_ids: &[Uuid],
     metric: HistoryMetric,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    Span { start, end }: Span,
     predicate: &str,
-) -> Result<Vec<RollupSample>, diesel::result::Error> {
+) -> Result<HashMap<Uuid, Vec<RollupSample>>, diesel::result::Error> {
+    if capability_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let sql = format!(
-        "SELECT bucket_start, bucket_end, scale, mean_value, estimated_import, estimated_export,
-                coverage_ns, gap_ns
+        "SELECT capability_id, bucket_start, bucket_end, scale, mean_value, estimated_import,
+                estimated_export, coverage_ns, gap_ns
          FROM power_rollups
-         WHERE capability_id = $1 AND bucket_end > $2 AND bucket_start < $3 AND {predicate}
-         ORDER BY bucket_start"
+         WHERE capability_id = ANY($1) AND bucket_end > $2 AND bucket_start < $3 AND {predicate}
+         ORDER BY capability_id, bucket_start"
     );
     let rows = diesel::sql_query(sql)
-        .bind::<SqlUuid, _>(capability_id)
+        .bind::<Array<SqlUuid>, _>(capability_ids)
         .bind::<Timestamptz, _>(start)
         .bind::<Timestamptz, _>(end)
         .load::<PowerRow>(conn)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let elapsed = elapsed_ns(row.bucket_start, row.bucket_end);
-            let (value, provenance, sum_values) = match metric {
-                HistoryMetric::ImportedEnergy => {
-                    (Some(row.estimated_import), Provenance::Estimated, true)
-                }
-                HistoryMetric::ExportedEnergy => {
-                    (Some(row.estimated_export), Provenance::Estimated, true)
-                }
-                _ => (row.mean_value, Provenance::Measured, false),
-            };
-            let covered_ns = if row.coverage_ns <= 0 || row.gap_ns < 0 {
-                0
-            } else {
-                row.coverage_ns
-            };
+    Ok(group_by_capability(rows.into_iter().map(|row| {
+        let elapsed = elapsed_ns(row.bucket_start, row.bucket_end);
+        let (value, provenance, sum_values) = match metric {
+            HistoryMetric::ImportedEnergy => {
+                (Some(row.estimated_import), Provenance::Estimated, true)
+            }
+            HistoryMetric::ExportedEnergy => {
+                (Some(row.estimated_export), Provenance::Estimated, true)
+            }
+            _ => (row.mean_value, Provenance::Measured, false),
+        };
+        let covered_ns = if row.coverage_ns <= 0 || row.gap_ns < 0 {
+            0
+        } else {
+            row.coverage_ns
+        };
+        (
+            row.capability_id,
             RollupSample {
                 start: row.bucket_start,
                 end: row.bucket_end,
@@ -2738,78 +2990,89 @@ fn load_power(
                 elapsed_ns: elapsed,
                 provenance,
                 sum_values,
-            }
-        })
-        .collect())
+            },
+        )
+    })))
 }
 
 fn load_gauge(
     conn: &mut PgConnection,
-    capability_id: Uuid,
-    kind: CapabilityKind,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    gauges: &[(Uuid, String)],
+    Span { start, end }: Span,
     predicate: &str,
-) -> Result<Vec<RollupSample>, diesel::result::Error> {
+) -> Result<HashMap<Uuid, Vec<RollupSample>>, diesel::result::Error> {
+    if gauges.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (capability_ids, kinds): (Vec<Uuid>, Vec<String>) = gauges.iter().cloned().unzip();
     let sql = format!(
-        "SELECT bucket_start, bucket_end, scale, mean_value, coverage_ns
+        "SELECT capability_id, bucket_start, bucket_end, scale, mean_value, coverage_ns
          FROM gauge_rollups
-         WHERE capability_id = $1 AND gauge_kind = $2
+         WHERE (capability_id, gauge_kind) IN (
+                   SELECT * FROM unnest($1::uuid[], $2::text[])
+               )
            AND bucket_end > $3 AND bucket_start < $4 AND {predicate}
-         ORDER BY bucket_start"
+         ORDER BY capability_id, bucket_start"
     );
     let rows = diesel::sql_query(sql)
-        .bind::<SqlUuid, _>(capability_id)
-        .bind::<Text, _>(kind.as_str())
+        .bind::<Array<SqlUuid>, _>(&capability_ids)
+        .bind::<Array<Text>, _>(&kinds)
         .bind::<Timestamptz, _>(start)
         .bind::<Timestamptz, _>(end)
         .load::<GaugeRow>(conn)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| RollupSample {
-            start: row.bucket_start,
-            end: row.bucket_end,
-            value: row.mean_value,
-            scale: u8::try_from(row.scale).unwrap_or(0),
-            covered_ns: row.coverage_ns,
-            elapsed_ns: elapsed_ns(row.bucket_start, row.bucket_end),
-            provenance: Provenance::Measured,
-            sum_values: false,
-        })
-        .collect())
+    Ok(group_by_capability(rows.into_iter().map(|row| {
+        (
+            row.capability_id,
+            RollupSample {
+                start: row.bucket_start,
+                end: row.bucket_end,
+                value: row.mean_value,
+                scale: u8::try_from(row.scale).unwrap_or(0),
+                covered_ns: row.coverage_ns,
+                elapsed_ns: elapsed_ns(row.bucket_start, row.bucket_end),
+                provenance: Provenance::Measured,
+                sum_values: false,
+            },
+        )
+    })))
 }
 
 fn load_energy(
     conn: &mut PgConnection,
-    capability_id: Uuid,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    capability_ids: &[Uuid],
+    Span { start, end }: Span,
     predicate: &str,
-) -> Result<Vec<RollupSample>, diesel::result::Error> {
+) -> Result<HashMap<Uuid, Vec<RollupSample>>, diesel::result::Error> {
+    if capability_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let sql = format!(
-        "SELECT bucket_start, bucket_end, measured_energy, coverage_numerator, coverage_denominator
+        "SELECT capability_id, bucket_start, bucket_end, measured_energy, coverage_numerator,
+                coverage_denominator
          FROM energy_counter_rollups
-         WHERE capability_id = $1 AND bucket_end > $2 AND bucket_start < $3 AND {predicate}
-         ORDER BY bucket_start"
+         WHERE capability_id = ANY($1) AND bucket_end > $2 AND bucket_start < $3 AND {predicate}
+         ORDER BY capability_id, bucket_start"
     );
     let rows = diesel::sql_query(sql)
-        .bind::<SqlUuid, _>(capability_id)
+        .bind::<Array<SqlUuid>, _>(capability_ids)
         .bind::<Timestamptz, _>(start)
         .bind::<Timestamptz, _>(end)
         .load::<EnergyRow>(conn)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| RollupSample {
-            start: row.bucket_start,
-            end: row.bucket_end,
-            value: Some(row.measured_energy),
-            scale: 0,
-            covered_ns: row.coverage_numerator,
-            elapsed_ns: row.coverage_denominator,
-            provenance: Provenance::Measured,
-            sum_values: true,
-        })
-        .collect())
+    Ok(group_by_capability(rows.into_iter().map(|row| {
+        (
+            row.capability_id,
+            RollupSample {
+                start: row.bucket_start,
+                end: row.bucket_end,
+                value: Some(row.measured_energy),
+                scale: 0,
+                covered_ns: row.coverage_numerator,
+                elapsed_ns: row.coverage_denominator,
+                provenance: Provenance::Measured,
+                sum_values: true,
+            },
+        )
+    })))
 }
 
 fn append_rejected_intervals(quality: &mut Vec<InputInterval>, rejected: &[Span]) {
@@ -2846,27 +3109,46 @@ fn load_rejected_intervals(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<Vec<Span>, diesel::result::Error> {
-    let rows = diesel::sql_query(
-        "SELECT started_at, ended_at
-         FROM history_missing_intervals
-         WHERE capability_id = $1 AND started_at < $3 AND ended_at > $2
-         ORDER BY started_at",
+    Ok(
+        load_series_rejected_intervals(conn, &[capability_id], Span { start, end })?
+            .remove(&capability_id)
+            .unwrap_or_default(),
     )
-    .bind::<SqlUuid, _>(capability_id)
+}
+
+fn load_series_rejected_intervals(
+    conn: &mut PgConnection,
+    capability_ids: &[Uuid],
+    Span { start, end }: Span,
+) -> Result<HashMap<Uuid, Vec<Span>>, diesel::result::Error> {
+    if capability_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = diesel::sql_query(
+        "SELECT capability_id, started_at, ended_at
+         FROM history_missing_intervals
+         WHERE capability_id = ANY($1) AND started_at < $3 AND ended_at > $2
+         ORDER BY capability_id, started_at",
+    )
+    .bind::<Array<SqlUuid>, _>(capability_ids)
     .bind::<Timestamptz, _>(start)
     .bind::<Timestamptz, _>(end)
     .load::<RejectedIntervalRow>(conn)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| Span {
-            start: row.started_at,
-            end: row.ended_at,
-        })
-        .collect())
+    Ok(group_by_capability(rows.into_iter().map(|row| {
+        (
+            row.capability_id,
+            Span {
+                start: row.started_at,
+                end: row.ended_at,
+            },
+        )
+    })))
 }
 
 #[derive(QueryableByName)]
 struct RejectedIntervalRow {
+    #[diesel(sql_type = SqlUuid)]
+    capability_id: Uuid,
     #[diesel(sql_type = Timestamptz)]
     started_at: DateTime<Utc>,
     #[diesel(sql_type = Timestamptz)]
@@ -2879,25 +3161,50 @@ fn load_gaps(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<Vec<InputInterval>, diesel::result::Error> {
+    Ok(
+        load_series_gaps(conn, &[capability_id], Span { start, end })?
+            .remove(&capability_id)
+            .unwrap_or_default(),
+    )
+}
+
+fn load_series_gaps(
+    conn: &mut PgConnection,
+    capability_ids: &[Uuid],
+    Span { start, end }: Span,
+) -> Result<HashMap<Uuid, Vec<InputInterval>>, diesel::result::Error> {
+    let mut gaps: HashMap<Uuid, Vec<InputInterval>> = HashMap::new();
+    if capability_ids.is_empty() {
+        return Ok(gaps);
+    }
     let rows = diesel::sql_query(
-        "SELECT reason::text AS reason, onset, until
+        "SELECT capability_id, reason::text AS reason, onset, until
          FROM history_gaps
-         WHERE (capability_id = $1 OR capability_id IS NULL) AND onset < $3 AND (until IS NULL OR until > $2)
+         WHERE (capability_id = ANY($1) OR capability_id IS NULL)
+           AND onset < $3 AND (until IS NULL OR until > $2)
          ORDER BY onset",
     )
-    .bind::<SqlUuid, _>(capability_id)
+    .bind::<Array<SqlUuid>, _>(capability_ids)
     .bind::<Timestamptz, _>(start)
     .bind::<Timestamptz, _>(end)
     .load::<GapRow>(conn)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| InputInterval {
+    for row in rows {
+        let interval = InputInterval {
             kind: IntervalKind::History,
             start: row.onset,
             end: row.until.unwrap_or(end),
             reason: parse_gap_reason(&row.reason),
-        })
-        .collect())
+        };
+        match row.capability_id {
+            Some(capability_id) => gaps.entry(capability_id).or_default().push(interval),
+            None => {
+                for capability_id in capability_ids {
+                    gaps.entry(*capability_id).or_default().push(interval);
+                }
+            }
+        }
+    }
+    Ok(gaps)
 }
 
 struct MaterializedHistory {
@@ -3098,16 +3405,34 @@ fn load_epoch_boundaries(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<Vec<DateTime<Utc>>, diesel::result::Error> {
-    let rows = diesel::sql_query(
-        "SELECT started_at FROM meter_epochs
-         WHERE capability_id = $1 AND started_at >= $2 AND started_at < $3
-         ORDER BY started_at",
+    Ok(
+        load_series_epoch_boundaries(conn, &[capability_id], Span { start, end })?
+            .remove(&capability_id)
+            .unwrap_or_default(),
     )
-    .bind::<SqlUuid, _>(capability_id)
+}
+
+fn load_series_epoch_boundaries(
+    conn: &mut PgConnection,
+    capability_ids: &[Uuid],
+    Span { start, end }: Span,
+) -> Result<HashMap<Uuid, Vec<DateTime<Utc>>>, diesel::result::Error> {
+    if capability_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = diesel::sql_query(
+        "SELECT capability_id, started_at FROM meter_epochs
+         WHERE capability_id = ANY($1) AND started_at >= $2 AND started_at < $3
+         ORDER BY capability_id, started_at",
+    )
+    .bind::<Array<SqlUuid>, _>(capability_ids)
     .bind::<Timestamptz, _>(start)
     .bind::<Timestamptz, _>(end)
     .load::<EpochRow>(conn)?;
-    Ok(rows.into_iter().map(|row| row.started_at).collect())
+    Ok(group_by_capability(
+        rows.into_iter()
+            .map(|row| (row.capability_id, row.started_at)),
+    ))
 }
 
 #[cfg(test)]

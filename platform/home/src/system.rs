@@ -1,4 +1,3 @@
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -9,6 +8,7 @@ use nemu_system::{CpuTimes, FilesystemUsage, Host, HostModel};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
@@ -16,7 +16,7 @@ use crate::health::check_db;
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::state::Home;
-use crate::updater_control::ReleaseStatus;
+use crate::updater_control::{self, ReleaseStatus};
 
 const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
@@ -30,7 +30,7 @@ const CONVEX_DEGRADED_AFTER: Duration = Duration::minutes(5);
 const CONVEX_DOWN_AFTER: Duration = Duration::minutes(15);
 const SAMPLER_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Unit {
     Percent,
@@ -39,7 +39,7 @@ pub enum Unit {
     Seconds,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Severity {
     Ok,
@@ -85,19 +85,20 @@ impl<T> Reading<T> {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Level {
+    Ok,
+    Warning,
+    Critical,
+    Unavailable,
+}
+
 impl<T: Serialize> Serialize for Reading<T> {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        enum Level {
-            Ok,
-            Warning,
-            Critical,
-            Unavailable,
-        }
         let (value, level) = match &self.measured {
             Some((value, Severity::Ok)) => (Some(value), Level::Ok),
             Some((value, Severity::Warning)) => (Some(value), Level::Warning),
@@ -109,6 +110,30 @@ impl<T: Serialize> Serialize for Reading<T> {
         reading.serialize_field("unit", &self.unit)?;
         reading.serialize_field("level", &level)?;
         reading.end()
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Reading<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire<T> {
+            value: Option<T>,
+            unit: Unit,
+            level: Level,
+        }
+        let Wire { value, unit, level } = Wire::deserialize(deserializer)?;
+        let severity = match level {
+            Level::Ok => Some(Severity::Ok),
+            Level::Warning => Some(Severity::Warning),
+            Level::Critical => Some(Severity::Critical),
+            Level::Unavailable => None,
+        };
+        Ok(Self {
+            measured: value.zip(severity),
+            unit,
+        })
     }
 }
 
@@ -150,7 +175,7 @@ impl ServiceStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceReport {
     pub service: Service,
@@ -159,14 +184,14 @@ pub struct ServiceReport {
     pub since: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "name", rename_all = "camelCase")]
 pub enum Hardware {
     Model(String),
     Architecture(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
     pub platform_version: Option<String>,
@@ -177,7 +202,7 @@ pub struct Identity {
     pub hardware: Option<Hardware>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
     pub cpu: Reading<f64>,
@@ -186,7 +211,7 @@ pub struct HostStatus {
     pub memory_total: Reading<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Storage {
     pub disk_total: Reading<u64>,
@@ -198,7 +223,7 @@ pub struct Storage {
     pub free_space_floor: Reading<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemStatus {
     pub identity: Identity,
@@ -448,7 +473,10 @@ pub async fn tick(home: &Home) {
         monitor.record_convex_success();
     }
     let gathering = monitor.start_gathering();
-    let release = home.updater.status_check();
+    let release = updater_control::check_status(&home.updater).await;
+    if let Ok(status) = &release {
+        home.canary_convex.follow(Ok(status)).await;
+    }
     monitor.remember_release(&release);
     let statuses = service_statuses(home, &release).await;
     let readings = monitor.host.readings();
@@ -486,10 +514,16 @@ pub fn spawn_sampler(home: Home) {
 }
 
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
-    active_membership(&home.db, auth).await?;
+    active_membership(auth)?;
+    home.cache
+        .get_or_load(&CacheKey::system_status(), || gather_system_status(home))
+        .await
+}
+
+async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
     let monitor = &home.system;
     let gathering = monitor.start_gathering();
-    let release = home.updater.status_check();
+    let release = updater_control::check_status(&home.updater).await;
     if let Ok(status) = &release {
         home.canary_convex.follow(Ok(status)).await;
     }

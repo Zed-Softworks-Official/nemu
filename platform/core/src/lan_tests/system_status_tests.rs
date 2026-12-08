@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -50,7 +49,7 @@ pub(super) struct Household {
 
 pub(super) async fn household() -> Household {
     let host = Arc::new(FakeHost::new(healthy_host()));
-    let home = Home::on_host(host.clone()).await;
+    let home = Home::uncached_on_host(host.clone()).await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
@@ -419,6 +418,30 @@ async fn a_service_status_change_moves_its_since() {
     assert_eq!(changed["services"][3]["status"], "up");
     assert!(since(&changed, "zigbee") >= down_since + Duration::minutes(10));
     assert_eq!(since(&changed, "matter"), since(&first, "matter"));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_health_sample_observes_a_service_change_without_a_system_status_read() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let down_since = since(&household.status().await, "zigbee");
+
+    household
+        .home
+        .state
+        .health
+        .set_bridge(nemu_home::devices::Protocol::Zigbee, true);
+    household.home.state.system.advance(Duration::minutes(10));
+    household.sample().await;
+    household.home.state.system.advance(Duration::minutes(5));
+
+    let up_since = since(&household.status().await, "zigbee");
+    assert!(up_since >= down_since + Duration::minutes(10), "{up_since}");
+    assert!(
+        up_since < down_since + Duration::minutes(15),
+        "the change is dated by the sample, not the later read: {up_since}"
+    );
 }
 
 #[tokio::test]

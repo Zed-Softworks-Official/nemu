@@ -1,4 +1,3 @@
-
 use diesel::PgConnection;
 use serde::Serialize;
 
@@ -58,7 +57,7 @@ pub async fn replace_recovery_key(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<ReplacedRecoveryKey> {
-    require_owner(state, auth).await?;
+    require_owner(auth)?;
     let controller_id = state.identity.controller_id.clone();
     let audit = replacement_audit(auth);
     let conn = state
@@ -88,7 +87,7 @@ pub async fn replace_recovery_key(
 fn replacement_audit(auth: &AuthenticatedClient) -> AuditWrite {
     AuditWrite {
         kind: AuditKind::RecoveryKeyReplacement,
-        actor_user_id: auth.user_id.clone(),
+        actor_user_id: auth.user_id(),
         summary: format!("replaced the Recovery Key from {}", auth.label),
         detail: serde_json::json!({
             "accessClientId": auth.access_client_id,

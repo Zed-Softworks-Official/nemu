@@ -756,6 +756,25 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_from_before_valkey_is_still_a_release() {
+        let home = TempHome::new();
+        write_stack_files(home.path());
+        write_installed(home.path(), "stable", "0.4.9");
+        let without_valkey: Vec<ServiceImage> = pinned_services()
+            .into_iter()
+            .filter(|service| service.service != "valkey")
+            .collect();
+        let host = FakeHost {
+            manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", without_valkey))],
+            tags: Vec::new(),
+        };
+
+        let report = read_status(home.path(), &host, &release_signing_key()).expect("status");
+
+        assert!(report.newer_release_available);
+    }
+
+    #[test]
     fn a_moved_canary_or_latest_tag_is_not_a_release() {
         let key = release_signing_key();
 

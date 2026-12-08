@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -6,6 +5,7 @@ use serde_json::json;
 
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::automations::needs_attention;
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::home_location as location;
 use crate::error::{Error, Result};
@@ -44,10 +44,12 @@ pub struct HomeLocation {
 }
 
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
-    active_membership(&home.db, auth).await?;
-    Ok(HomeLocation {
-        location: read(&home.db).await?,
-    })
+    active_membership(auth)?;
+    let location = home
+        .cache
+        .get_or_load(&CacheKey::home_location(), || read(&home.db))
+        .await?;
+    Ok(HomeLocation { location })
 }
 
 pub async fn set_for_client(
@@ -56,14 +58,14 @@ pub async fn set_for_client(
     latitude: f64,
     longitude: f64,
 ) -> Result<HomeLocation> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let coordinates = Coordinates::rounded(latitude, longitude).ok_or_else(|| {
         Error::bad_request(
             "invalid_location",
             "Latitude must be between -90 and 90 and longitude between -180 and 180",
         )
     })?;
-    let actor = auth.user_id.clone();
+    let actor = auth.user_id();
     let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let previous = load(conn)?;
@@ -94,15 +96,15 @@ pub async fn set_for_client(
         })
     })
     .await?;
-    announce(home, changed);
+    announce(home, changed).await;
     Ok(HomeLocation {
         location: Some(coordinates),
     })
 }
 
 pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
-    require_owner(home, auth).await?;
-    let actor = auth.user_id.clone();
+    require_owner(auth)?;
+    let actor = auth.user_id();
     let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let cleared = diesel::delete(location::table).execute(conn)? > 0;
@@ -116,12 +118,13 @@ pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result
     })
     .await?;
     let (changed, flagged) = changed;
-    announce(home, changed);
-    needs_attention::announce(home, flagged);
+    announce(home, changed).await;
+    needs_attention::announce(home, flagged).await;
     Ok(HomeLocation { location: None })
 }
 
-fn announce(home: &Home, changed: bool) {
+async fn announce(home: &Home, changed: bool) {
+    home.cache.forget(CacheKey::home_location()).await;
     if changed {
         home.emit(DeviceEvent::HomeLocationChanged);
     }

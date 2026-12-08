@@ -1,3 +1,4 @@
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -228,6 +229,23 @@ pub trait UpdaterControl: Send + Sync {
     fn clock_sync(&self) -> ClockSync {
         ClockSync::Unknown
     }
+}
+
+pub(crate) async fn check_status(
+    updater: &Arc<dyn UpdaterControl>,
+) -> Result<ReleaseStatus, String> {
+    let updater = Arc::clone(updater);
+    tokio::task::spawn_blocking(move || updater.status_check())
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|status| status)
+}
+
+pub(crate) async fn check_maintenance_mode(updater: &Arc<dyn UpdaterControl>) -> bool {
+    let updater = Arc::clone(updater);
+    tokio::task::spawn_blocking(move || updater.maintenance_mode())
+        .await
+        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
 }
 
 pub const UPDATER_UNAVAILABLE: &str =

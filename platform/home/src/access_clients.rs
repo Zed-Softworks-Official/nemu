@@ -1,14 +1,15 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::audit::{AuditKind, AuditWrite};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::error::{Error, Result};
 use crate::members::require_owner;
 use crate::pairing::access_clients::{delete_access_client, list_access_clients};
 use crate::state::Home;
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientResource {
     pub(crate) id: String,
@@ -19,6 +20,13 @@ pub struct AccessClientResource {
 }
 
 pub async fn list_household_access_clients(state: &Home) -> Result<Vec<AccessClientResource>> {
+    state
+        .cache
+        .get_or_load(&CacheKey::access_clients(), || load_access_clients(state))
+        .await
+}
+
+async fn load_access_clients(state: &Home) -> Result<Vec<AccessClientResource>> {
     let access_clients = list_access_clients(&state.db)
         .await
         .map_err(Error::internal)?;
@@ -53,20 +61,20 @@ pub async fn revoke_household_access_client(
     let id = Uuid::parse_str(access_client_id)
         .map_err(|_| Error::bad_request("invalid_id", "The Access Client ID must be a UUID"))?;
 
-    let target = list_household_access_clients(state)
+    let target = load_access_clients(state)
         .await?
         .into_iter()
         .find(|client| client.id == id.to_string())
         .ok_or_else(not_found)?;
 
-    let is_self =
-        auth.access_client_id == id || (auth.user_id.is_some() && auth.user_id == target.user_id);
+    let is_self = auth.access_client_id == id
+        || (auth.member.user_id.is_some() && auth.member.user_id == target.user_id);
     if !is_self {
-        require_owner(state, auth).await?;
+        require_owner(auth)?;
     }
 
     let audit = Some(revocation_audit(auth, id, &target.label));
-    let deleted = delete_access_client(&state.db, &state.identity.controller_id, id, audit)
+    let deleted = delete_access_client(state, id, audit)
         .await
         .map_err(Error::internal)?;
     state.drop_access_client(id);
@@ -84,7 +92,7 @@ pub(crate) fn revocation_audit(
 ) -> AuditWrite {
     AuditWrite {
         kind: AuditKind::AccessClientRevoked,
-        actor_user_id: auth.user_id.clone(),
+        actor_user_id: auth.user_id(),
         summary: format!("revoked access client {label}"),
         detail: serde_json::json!({
             "action": "revoke",

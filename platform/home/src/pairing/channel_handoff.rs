@@ -1,4 +1,3 @@
-
 use serde::{Deserialize, Serialize};
 
 use crate::caller::AuthenticatedClient;
@@ -62,7 +61,7 @@ pub async fn approve_channel_handoff(
     auth: &AuthenticatedClient,
     handoff: ChannelHandoff,
 ) -> Result<ApprovedChannelHandoff> {
-    let approver = require_active_member(state, auth).await?;
+    let approver = require_active_member(auth)?;
     let signing_key = public_key(&handoff.signing_key, acceptable_signing_key)?;
     let encryption_key = public_key(&handoff.encryption_key, acceptable_encryption_key)?;
     let account = verify_account(state, &handoff.pairing_token).await?;

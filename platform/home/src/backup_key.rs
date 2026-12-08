@@ -1,4 +1,3 @@
-
 use diesel::PgConnection;
 use diesel::prelude::*;
 use rand::Rng;
@@ -216,6 +215,10 @@ pub async fn ensure(state: &Home) -> Result<(), String> {
 }
 
 pub(crate) async fn announce(state: &Home) -> Result<(), String> {
+    state
+        .cache
+        .forget(crate::cache::CacheKey::backup_public_key())
+        .await;
     let generation = current_generation(&state.db).await?;
     state.backup_keys.announce(generation);
     Ok(())
@@ -230,7 +233,21 @@ pub(crate) async fn current_generation(pool: &DbPool) -> Result<Option<u32>, Str
     .await
 }
 
-pub async fn current_public_key(pool: &DbPool) -> Result<Option<BackupPublicKey>, String> {
+pub(crate) async fn current_public_half(state: &Home) -> Result<Option<BackupPublicKey>, String> {
+    let kept = state
+        .cache
+        .get_or_load(&crate::cache::CacheKey::backup_public_key(), || async {
+            Ok::<_, String>(
+                current_public_key(&state.db)
+                    .await?
+                    .map(|half| (half.key, half.generation)),
+            )
+        })
+        .await?;
+    Ok(kept.map(|(key, generation)| BackupPublicKey { key, generation }))
+}
+
+async fn current_public_key(pool: &DbPool) -> Result<Option<BackupPublicKey>, String> {
     with_conn(pool, |conn| {
         current_on(conn)
             .map_err(|e| format!("reading the Backup key failed: {e}"))
@@ -251,7 +268,7 @@ pub struct BackupKeyResource {
 }
 
 pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<BackupKeyResource> {
-    require_owner(state, auth).await?;
+    require_owner(auth)?;
     let controller_id = state.identity.controller_id.clone();
     let key = with_conn(&state.db, move |conn| {
         transaction(conn, |conn| {
@@ -264,6 +281,10 @@ pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<
     })
     .await
     .map_err(Error::internal)?;
+    state
+        .cache
+        .forget(crate::cache::CacheKey::backup_public_key())
+        .await;
     Ok(BackupKeyResource {
         generation: key.generation(),
         public_key: b64url_encode(&public_half(&key).key),

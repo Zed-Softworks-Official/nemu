@@ -1,4 +1,3 @@
-
 #![expect(
     clippy::redundant_field_names,
     reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
@@ -11,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::CapabilityKind;
 use crate::members::require_owner;
-use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 pub(crate) fn close_period_sql() -> &'static str {
@@ -110,7 +109,7 @@ impl DesignationSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignationPeriod {
     pub(crate) id: Uuid,
@@ -436,17 +435,22 @@ pub async fn read_designation_for_client(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<Option<DesignationPeriod>, DesignationClientError> {
-    let (role, status, _) = caller(state, auth).await?;
+    let (role, status, _) = caller(auth)?;
     authorize(&role, &status, DesignationAccess::Read).map_err(DesignationClientError::Reject)?;
-    let conn = state
-        .db
-        .get()
+    state
+        .cache
+        .get_or_load(&CacheKey::home_meter_designation(), || async {
+            let conn = state
+                .db
+                .get()
+                .await
+                .map_err(|error| DesignationClientError::Database(error.to_string()))?;
+            conn.interact(load_open_period)
+                .await
+                .map_err(|error| DesignationClientError::Database(error.to_string()))?
+                .map_err(|error| DesignationClientError::Database(error.to_string()))
+        })
         .await
-        .map_err(|error| DesignationClientError::Database(error.to_string()))?;
-    conn.interact(load_open_period)
-        .await
-        .map_err(|error| DesignationClientError::Database(error.to_string()))?
-        .map_err(|error| DesignationClientError::Database(error.to_string()))
 }
 
 pub async fn designate_for_client(
@@ -454,10 +458,9 @@ pub async fn designate_for_client(
     auth: &AuthenticatedClient,
     selection: DesignationSelection,
 ) -> Result<DesignationPeriod, DesignationClientError> {
-    let member = require_owner(state, auth)
-        .await
+    let member = require_owner(auth)
         .map_err(|_| DesignationClientError::Reject(DesignationReject::Forbidden))?;
-    let actor = auth.user_id.clone();
+    let actor = auth.user_id();
     let role = member.role.clone();
     let status = member.status.clone();
     let conn = state
@@ -465,42 +468,49 @@ pub async fn designate_for_client(
         .get()
         .await
         .map_err(|error| DesignationClientError::Database(error.to_string()))?;
-    conn.interact(move |conn| {
-        conn.transaction(|conn| {
-            let candidates = load_candidates(conn, &selection)?;
-            let open = load_open_period(conn)?;
-            let at = Utc::now();
-            let outcome = decide_designation(
-                &role,
-                &status,
-                &selection,
-                &candidates,
-                open.as_ref(),
-                at,
-                actor.clone(),
-            )
-            .map_err(StoreError::Reject)?;
-            match outcome {
-                DesignationOutcome::Unchanged => open.ok_or_else(|| {
-                    StoreError::Database(diesel::result::Error::RollbackTransaction)
-                }),
-                DesignationOutcome::Changed(commit) => {
-                    if let Some(closed) = &commit.closed {
-                        close_period(conn, closed)?;
+    let designated = conn
+        .interact(move |conn| {
+            conn.transaction(|conn| {
+                let candidates = load_candidates(conn, &selection)?;
+                let open = load_open_period(conn)?;
+                let at = Utc::now();
+                let outcome = decide_designation(
+                    &role,
+                    &status,
+                    &selection,
+                    &candidates,
+                    open.as_ref(),
+                    at,
+                    actor.clone(),
+                )
+                .map_err(StoreError::Reject)?;
+                match outcome {
+                    DesignationOutcome::Unchanged => open.ok_or_else(|| {
+                        StoreError::Database(diesel::result::Error::RollbackTransaction)
+                    }),
+                    DesignationOutcome::Changed(commit) => {
+                        if let Some(closed) = &commit.closed {
+                            close_period(conn, closed)?;
+                        }
+                        insert_period(conn, &commit.opened)?;
+                        audit::insert_on(conn, &commit.audit)?;
+                        Ok(commit.opened)
                     }
-                    insert_period(conn, &commit.opened)?;
-                    audit::insert_on(conn, &commit.audit)?;
-                    Ok(commit.opened)
                 }
-            }
+            })
         })
-    })
-    .await
-    .map_err(|error| DesignationClientError::Database(error.to_string()))?
-    .map_err(|error| match error {
-        StoreError::Reject(reject) => DesignationClientError::Reject(reject),
-        StoreError::Database(error) => DesignationClientError::Database(error.to_string()),
-    })
+        .await
+        .map_err(|error| DesignationClientError::Database(error.to_string()))?
+        .map_err(|error| match error {
+            StoreError::Reject(reject) => DesignationClientError::Reject(reject),
+            StoreError::Database(error) => DesignationClientError::Database(error.to_string()),
+        });
+    designation_changed(state).await;
+    designated
+}
+
+pub(crate) async fn designation_changed(state: &Home) {
+    state.cache.forget(CacheKey::home_meter_designation()).await;
 }
 
 enum StoreError {
@@ -520,22 +530,17 @@ impl From<DesignationReject> for StoreError {
     }
 }
 
-async fn caller(
-    state: &Home,
+fn caller(
     auth: &AuthenticatedClient,
 ) -> Result<(String, String, Option<String>), DesignationClientError> {
-    let Some(user_id) = auth.user_id.clone() else {
-        return Err(DesignationClientError::Reject(
-            DesignationReject::Unauthenticated,
-        ));
-    };
-    let member = find_member_by_user_id(&state.db, &user_id)
-        .await
-        .map_err(|error| DesignationClientError::Database(error.to_string()))?
-        .ok_or(DesignationClientError::Reject(
-            DesignationReject::Unauthenticated,
-        ))?;
-    Ok((member.role, member.status, Some(user_id)))
+    let member = auth.membership().ok_or(DesignationClientError::Reject(
+        DesignationReject::Unauthenticated,
+    ))?;
+    Ok((
+        member.role.clone(),
+        member.status.clone(),
+        member.user_id.clone(),
+    ))
 }
 
 pub(crate) fn on_device_tombstoned(

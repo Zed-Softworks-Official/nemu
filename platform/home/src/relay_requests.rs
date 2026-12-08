@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
 use uuid::Uuid;
@@ -25,24 +24,6 @@ async fn interact<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-
-pub async fn load_window(pool: &DbPool, access_client_id: Uuid) -> Result<ReplayWindow, String> {
-    let row = interact(pool, move |conn| {
-        relay_replay_windows::table
-            .find(access_client_id)
-            .select((relay_replay_windows::highest, relay_replay_windows::seen))
-            .first::<(i64, i64)>(conn)
-            .optional()
-    })
-    .await?;
-    Ok(
-        row.map_or_else(ReplayWindow::default, |(highest, seen)| ReplayWindow {
-            highest: highest as u64,
-            seen: seen as u64,
-        }),
-    )
-}
-
 pub async fn accept_counter(
     pool: &DbPool,
     access_client_id: Uuid,
@@ -65,10 +46,7 @@ pub async fn accept_counter(
                 .select((relay_replay_windows::highest, relay_replay_windows::seen))
                 .for_update()
                 .first::<(i64, i64)>(conn)?;
-            let window = ReplayWindow {
-                highest: highest as u64,
-                seen: seen as u64,
-            };
+            let window = ReplayWindow::stored(highest, seen);
             let Ok(next) = window.accept(counter) else {
                 return Ok(false);
             };
@@ -84,7 +62,6 @@ pub async fn accept_counter(
     })
     .await
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {

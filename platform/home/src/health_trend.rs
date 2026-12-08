@@ -1,4 +1,3 @@
-
 mod journal;
 
 use std::collections::HashMap;
@@ -7,6 +6,7 @@ use chrono::{DateTime, Duration, DurationRound, Utc};
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::{health_trend_samples as samples, health_trend_service_events as events};
 use crate::error::{Error, Result};
@@ -43,7 +43,7 @@ pub struct ServiceEvent {
     pub at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthTrend {
     pub samples: Vec<TrendSample>,
@@ -281,7 +281,16 @@ pub async fn read_health_trend(
     auth: &AuthenticatedClient,
     since: Option<DateTime<Utc>>,
 ) -> Result<HealthTrend> {
-    active_membership(&home.db, auth).await?;
+    active_membership(auth)?;
+    if since.is_some() {
+        return load_health_trend(home, since).await;
+    }
+    home.cache
+        .get_or_load(&CacheKey::health_trend(), || load_health_trend(home, None))
+        .await
+}
+
+async fn load_health_trend(home: &Home, since: Option<DateTime<Utc>>) -> Result<HealthTrend> {
     interact(&home.db, move |conn| {
         let mut sample_query = samples::table.order(samples::sampled_at).into_boxed();
         let mut event_query = events::table

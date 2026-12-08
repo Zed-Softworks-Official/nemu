@@ -1,4 +1,3 @@
-
 use std::sync::Mutex;
 use std::time::Duration as StdDuration;
 
@@ -280,6 +279,22 @@ where
     Ok(value)
 }
 
+async fn read<T, F>(state: &Home, body: F) -> Result<T, ApprovalError>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut PgConnection, DateTime<Utc>) -> Result<T, ApprovalError> + Send + 'static,
+{
+    let now = state.approvals.now();
+    let conn = state
+        .db
+        .get()
+        .await
+        .map_err(|e| ApprovalError::Internal(format!("db pool error: {e}")))?;
+    conn.interact(move |conn| body(conn, now))
+        .await
+        .map_err(|e| ApprovalError::Internal(format!("db interact error: {e}")))?
+}
+
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) async fn request(
     state: &Home,
@@ -345,15 +360,15 @@ pub(crate) async fn request(
 
 pub async fn status(state: &Home, approval_id: &str) -> Result<ApprovalStatus, ApprovalError> {
     let approval_id = approval_id.to_string();
-    let status = with_expiry(state, move |conn, _| {
+    read(state, move |conn, now| {
         let row: Row = access_client_approvals::table
             .filter(access_client_approvals::approval_id.eq(approval_id))
             .select(Row::as_select())
             .first(conn)
             .optional()?
             .ok_or(ApprovalError::NotFound)?;
-        let status = match row.status.as_str() {
-            "pending" => ApprovalStatus::Pending {
+        Ok(match row.status.as_str() {
+            "pending" if row.expires_at > now => ApprovalStatus::Pending {
                 expires_at: row.expires_at,
             },
             "approved" => ApprovalStatus::Approved {
@@ -367,11 +382,9 @@ pub async fn status(state: &Home, approval_id: &str) -> Result<ApprovalStatus, A
             },
             "denied" => ApprovalStatus::Denied,
             _ => ApprovalStatus::Expired,
-        };
-        Ok((status, None))
+        })
     })
-    .await?;
-    Ok(status)
+    .await
 }
 
 pub(crate) async fn list_pending(
@@ -379,10 +392,11 @@ pub(crate) async fn list_pending(
     approver: &Member,
 ) -> Result<Vec<AccessClientApproval>, ApprovalError> {
     let approver = approver.clone();
-    let approvals = with_expiry(state, move |conn, _| {
+    read(state, move |conn, now| {
         let mut query = access_client_approvals::table
             .inner_join(members::table)
             .filter(access_client_approvals::status.eq("pending"))
+            .filter(access_client_approvals::expires_at.gt(now))
             .into_boxed();
         if approver.role != "owner" {
             query = query.filter(access_client_approvals::member_id.eq(approver.id));
@@ -391,15 +405,13 @@ pub(crate) async fn list_pending(
             .order(access_client_approvals::created_at.asc())
             .select((Row::as_select(), members::email))
             .load(conn)?;
-        let approvals = rows
+        Ok(rows
             .iter()
             .map(|(row, email)| view(row, email))
             .filter(|approval| approval.eligible(&approver))
-            .collect();
-        Ok((approvals, None))
+            .collect())
     })
-    .await?;
-    Ok(approvals)
+    .await
 }
 
 pub(crate) async fn decide(
@@ -541,6 +553,7 @@ pub(crate) async fn decide(
         Ok((decided.clone(), Some(decided)))
     })
     .await?;
+    crate::members::memberships_changed(state).await;
     Ok(decided)
 }
 
@@ -604,7 +617,7 @@ pub async fn list_access_client_approvals(
     state: &crate::Home,
     auth: &crate::caller::AuthenticatedClient,
 ) -> crate::error::Result<Vec<AccessClientApproval>> {
-    let approver = crate::members::require_active_member(state, auth).await?;
+    let approver = crate::members::require_active_member(auth)?;
     Ok(list_pending(state, &approver).await?)
 }
 
@@ -614,7 +627,7 @@ pub async fn decide_access_client_approval(
     approval_id: &str,
     decision: Decision,
 ) -> crate::error::Result<AccessClientApproval> {
-    let approver = crate::members::require_active_member(state, auth).await?;
+    let approver = crate::members::require_active_member(auth)?;
     Ok(decide(
         state,
         &approver,

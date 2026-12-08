@@ -1,4 +1,3 @@
-
 pub(crate) fn lower_this_thread() {
     // SAFETY: `gettid` takes no arguments and cannot fail.
     let tid = unsafe { libc::gettid() };

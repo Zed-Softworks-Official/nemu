@@ -364,7 +364,13 @@ fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<
             .recreate(&service.service, &service.digest, ImagePull::Missing)
             .map_err(RollbackError::Unavailable)?;
     }
-    Ok(())
+    let running = env.runtime.services().map_err(RollbackError::Unavailable)?;
+    let listed: Vec<&str> = runtime
+        .services
+        .iter()
+        .map(|service| service.service.as_str())
+        .collect();
+    install::remove_unlisted(env.runtime, &running, &listed).map_err(RollbackError::Unavailable)
 }
 
 fn read_runtime(snapshot_root: &Path) -> Result<SnapshotRuntime, RollbackError> {

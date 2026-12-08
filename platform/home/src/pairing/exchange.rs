@@ -1,4 +1,3 @@
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -519,6 +518,7 @@ pub async fn bind_access_client(
         .map_err(|error| Error::internal(format!("db interact error: {error}")))?
         .map_err(Error::from)?
     };
+    crate::members::memberships_changed(state).await;
     Ok(grant_for(state, bound, member.id, &binding))
 }
 
