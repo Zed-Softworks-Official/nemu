@@ -456,6 +456,23 @@ impl ContainerRuntime for DockerComposeRuntime {
         }
     }
 
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
+        let output = Command::new("docker")
+            .args(["images", "--digests", "--format", "{{.Digest}}", repository])
+            .output()
+            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "container runtime is unavailable: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        for digest in superseded_digests(&String::from_utf8_lossy(&output.stdout), keep) {
+            let _ = docker(&["rmi", &format!("{repository}@{digest}")]);
+        }
+        Ok(())
+    }
+
     fn recreate(&self, service: &str, _digest: &str, pull: ImagePull) -> Result<(), String> {
         self.compose(&recreate_args(service, pull))
     }
@@ -627,6 +644,14 @@ fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
     ]
 }
 
+fn superseded_digests<'a>(listing: &'a str, keep: &[&str]) -> Vec<&'a str> {
+    listing
+        .lines()
+        .map(str::trim)
+        .filter(|digest| digest.starts_with("sha256:") && !keep.contains(digest))
+        .collect()
+}
+
 fn digest_from_reference(image: &str) -> Option<String> {
     image
         .split_once('@')
@@ -703,7 +728,7 @@ mod tests {
 
     use super::{
         config_hash_label, containers_of, digest_from_reference, log_reader_answers,
-        mounted_stack_files, parse_config_hashes, parse_health, recreate_args,
+        mounted_stack_files, parse_config_hashes, parse_health, recreate_args, superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
@@ -853,6 +878,16 @@ services:
             Some(digest)
         );
         assert_eq!(digest_from_reference("example/nemu-matter:latest"), None);
+    }
+
+    #[test]
+    fn only_listed_digests_outside_the_kept_set_are_superseded() {
+        let listing = "sha256:aa\nsha256:bb\n<none>\n\nsha256:cc\n";
+
+        assert_eq!(
+            superseded_digests(listing, &["sha256:bb"]),
+            vec!["sha256:aa", "sha256:cc"]
+        );
     }
 
     #[test]

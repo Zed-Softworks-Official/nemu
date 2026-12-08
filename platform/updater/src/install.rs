@@ -105,6 +105,7 @@ pub trait ContainerRuntime {
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
     fn pull(&self, reference: &str) -> Result<(), String>;
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String>;
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
@@ -190,6 +191,8 @@ pub fn install(
     let binary = decode_binary(&manifest, env.arch)?;
     let host_binaries = decode_host_binaries(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
+    let running = env.runtime.services().map_err(InstallError::Unavailable)?;
+    remove_superseded_images(controller_dir, &manifest, &running, env);
     let space = env.space.report().map_err(InstallError::Unavailable)?;
     let snapshot_bytes = snapshot_size(controller_dir);
     let available = space
@@ -199,7 +202,6 @@ pub fn install(
         return Err(InstallError::InsufficientSpace);
     }
 
-    let running = env.runtime.services().map_err(InstallError::Unavailable)?;
     pull_changed_images(&manifest, &running, env)?;
 
     let before = env.health.before_install();
@@ -279,6 +281,38 @@ pub fn install(
     set_maintenance(controller_dir, false)?;
     update::close(controller_dir);
     Ok(())
+}
+
+fn remove_superseded_images(
+    controller_dir: &Path,
+    manifest: &ReleaseManifest,
+    running: &[RunningService],
+    env: &InstallEnv<'_>,
+) {
+    let keep: Vec<&str> = running
+        .iter()
+        .map(|service| service.digest.as_str())
+        .chain(
+            manifest
+                .services
+                .iter()
+                .map(|service| service.digest.as_str()),
+        )
+        .collect();
+    let stored = read_stored_release(controller_dir)
+        .ok()
+        .flatten()
+        .map(|stored| stored.services)
+        .unwrap_or_default();
+    let mut repositories: Vec<&str> = Vec::new();
+    for service in manifest.services.iter().chain(stored.iter()) {
+        if !repositories.contains(&service.image.as_str()) {
+            repositories.push(&service.image);
+        }
+    }
+    for repository in repositories {
+        let _ = env.runtime.remove_images_except(repository, &keep);
+    }
 }
 
 fn pull_changed_images(
@@ -1267,6 +1301,64 @@ mod tests {
         assert_eq!(
             read_stored(home.path()).platform_version.as_deref(),
             Some("0.4.10")
+        );
+    }
+
+    #[test]
+    fn superseded_release_images_are_removed_to_make_room_for_the_next_release() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_postgres(home.path(), 3 * GIB);
+        let world = World::new(home.path());
+        world.free.store(GIB, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        *world.images.lock().unwrap() = [7, 8, 3]
+            .into_iter()
+            .map(|n| ("example/nemu-matter".to_string(), digest(n), 2 * GIB))
+            .collect();
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        run_install(home.path(), &world, &host).expect("superseded images make room");
+
+        let kept: Vec<String> = world
+            .images
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(repository, _, _)| repository == "example/nemu-matter")
+            .map(|(_, digest, _)| digest.clone())
+            .collect();
+        assert_eq!(kept, vec![digest(3), digest(9)]);
+    }
+
+    #[test]
+    fn an_incoming_image_downloaded_by_an_earlier_attempt_is_kept() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        *world.images.lock().unwrap() = [3, 9]
+            .into_iter()
+            .map(|n| ("example/nemu-matter".to_string(), digest(n), GIB))
+            .collect();
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert!(
+            world
+                .images
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, held, bytes)| *held == digest(9) && *bytes == GIB),
+            "the downloaded incoming image was removed and downloaded again"
         );
     }
 
