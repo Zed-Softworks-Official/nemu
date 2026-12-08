@@ -27,18 +27,26 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
+    Automations,
+    AutomationRuns,
+    AutomationAttention,
 }
 
 impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
+            Self::Automations => "automations",
+            Self::AutomationRuns => "automation-runs",
+            Self::AutomationAttention => "automation-attention",
         }
     }
 
     fn ttl(self) -> Duration {
         match self {
-            Self::Rooms => DEFAULT_TTL,
+            Self::Rooms | Self::Automations | Self::AutomationRuns | Self::AutomationAttention => {
+                DEFAULT_TTL
+            }
         }
     }
 
@@ -65,6 +73,25 @@ impl CacheKey {
         Self::new(Namespace::Rooms, "all")
     }
 
+    pub fn automations() -> Self {
+        Self::new(Namespace::Automations, "all")
+    }
+
+    pub fn automation(automation_id: uuid::Uuid) -> Self {
+        Self::new(Namespace::Automations, &automation_id.to_string())
+    }
+
+    pub fn automation_runs(automation_id: uuid::Uuid, page: &str) -> Self {
+        Self::new(
+            Namespace::AutomationRuns,
+            &format!("{automation_id}:{page}"),
+        )
+    }
+
+    pub fn automation_attention() -> Self {
+        Self::new(Namespace::AutomationAttention, "all")
+    }
+
     fn as_str(&self) -> &str {
         &self.key
     }
@@ -74,6 +101,13 @@ impl CacheKey {
 pub enum Stale {
     Key(CacheKey),
     Namespace(Namespace),
+    Scope(Namespace, String),
+}
+
+impl Stale {
+    pub fn automation_runs(automation_id: uuid::Uuid) -> Self {
+        Self::Scope(Namespace::AutomationRuns, automation_id.to_string())
+    }
 }
 
 impl From<CacheKey> for Stale {
@@ -188,6 +222,10 @@ impl Cache {
         let result = match stale.into() {
             Stale::Key(key) => self.port.delete(key.as_str()).await,
             Stale::Namespace(namespace) => self.port.delete_prefix(&namespace.prefix()).await,
+            Stale::Scope(namespace, scope) => {
+                let prefix = format!("{}{scope}:", namespace.prefix());
+                self.port.delete_prefix(&prefix).await
+            }
         };
         if let Err(error) = result {
             self.mark_dirty(&error);

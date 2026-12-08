@@ -1195,7 +1195,7 @@ pub async fn import_for_client(
         .await
         .map_err(|_| BackupClientError::Failed)?
         .map_err(|_| BackupClientError::Failed)?;
-    automations::announce_restored(state, &automations);
+    automations::announce_restored(state, &automations).await;
     if timezone_changed {
         state.emit(DeviceEvent::HomeTimezoneChanged);
     }
