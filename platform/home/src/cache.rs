@@ -337,7 +337,7 @@ impl Cache {
         !freshness.dirty
     }
 
-    pub async fn answers(&self) -> Option<bool> {
+    pub async fn answers_if_configured(&self) -> Option<bool> {
         if !self.port.configured() {
             return None;
         }

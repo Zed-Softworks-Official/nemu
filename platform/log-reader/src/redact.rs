@@ -409,6 +409,9 @@ static VALKEY_QUOTES_NO_VALUE: LazyLock<RegexSet> = LazyLock::new(|| {
     .expect("redaction pattern")
 });
 
+static VALKEY_QUOTED: LazyLock<Regex> = LazyLock::new(|| regex(r#"(^|[^\w])'[^']*'|"[^"]*""#));
+static VALKEY_OPENING_QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|[^\w])'"));
+
 fn valkey(line: &str) -> Redacted {
     if VALKEY_SIGNAL.is_match(line) {
         return Ok(line.to_string());
@@ -418,9 +421,17 @@ fn valkey(line: &str) -> Redacted {
     if VALKEY_QUOTES_NO_VALUE.is_match(message) {
         return Ok(line.to_string());
     }
-    mask_spans(message, &['\'', '"'])
-        .map(|message| format!("{}{message}", &parts[1]))
-        .ok_or(Unredactable)
+    let masked = VALKEY_QUOTED.replace_all(message, |quoted: &Captures| match quoted.get(1) {
+        Some(before) => format!("{}'[redacted]'", before.as_str()),
+        None => "\"[redacted]\"".to_string(),
+    });
+    let unmasked = masked
+        .replace("'[redacted]'", "")
+        .replace("\"[redacted]\"", "");
+    if unmasked.contains('"') || VALKEY_OPENING_QUOTE.is_match(&unmasked) {
+        return Err(Unredactable);
+    }
+    Ok(format!("{}{masked}", &parts[1]))
 }
 
 static Z2M_PREFIX: LazyLock<Regex> =
