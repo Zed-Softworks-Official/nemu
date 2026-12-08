@@ -356,6 +356,7 @@ fn valkey_masks_quoted_values_without_pairing_an_apostrophe() {
             "7:M 08 Dec 2026 08:51:08.000 # Can't use 'secret' it's bad".to_string(),
             "7:M 08 Dec 2026 08:51:08.000 # Bad 'secret here".to_string(),
             "7:M 08 Dec 2026 08:51:08.000 # Bad \"secret here".to_string(),
+            "7:M 08 Dec 2026 08:51:08.000 # Bad 'pass'word'".to_string(),
         ],
     );
     let replies = request(&source, json!({"op": "snapshot", "service": "valkey"}));
@@ -363,6 +364,7 @@ fn valkey_masks_quoted_values_without_pairing_an_apostrophe() {
         lines_of(&replies[0]),
         [
             "7:M 08 Dec 2026 08:51:08.000 # Can't use '[redacted]' it's bad",
+            "[redacted line]",
             "[redacted line]",
             "[redacted line]",
         ]
