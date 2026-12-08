@@ -15,7 +15,7 @@ use crate::health::check_db;
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::state::Home;
-use crate::updater_control::ReleaseStatus;
+use crate::updater_control::{self, ReleaseStatus};
 
 const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
@@ -447,7 +447,7 @@ pub async fn tick(home: &Home) {
         monitor.record_convex_success();
     }
     let gathering = monitor.start_gathering();
-    let release = home.updater.status_check();
+    let release = updater_control::check_status(&home.updater).await;
     monitor.remember_release(&release);
     let statuses = service_statuses(home, &release).await;
     let readings = monitor.host.readings();
@@ -488,7 +488,7 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
     active_membership(auth)?;
     let monitor = &home.system;
     let gathering = monitor.start_gathering();
-    let release = home.updater.status_check();
+    let release = updater_control::check_status(&home.updater).await;
     if let Ok(status) = &release {
         home.canary_convex.follow(Ok(status)).await;
     }

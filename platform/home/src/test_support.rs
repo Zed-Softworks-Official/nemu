@@ -499,6 +499,12 @@ pub async fn try_request_approval(
     .map_err(crate::error::Error::from)
 }
 
+pub async fn sweep_approvals(home: &Home) {
+    crate::pairing::approvals::sweep(home)
+        .await
+        .expect("the approval sweep runs");
+}
+
 pub async fn seed_health_trend(
     pool: &DbPool,
     at: Vec<chrono::DateTime<chrono::Utc>>,
@@ -570,6 +576,12 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
         Ok(())
     })
     .await;
+}
+
+pub async fn execute_sql(pool: &DbPool, sql: String) {
+    use diesel::connection::SimpleConnection;
+
+    on_test_database(pool, move |conn| conn.batch_execute(&sql)).await;
 }
 
 pub async fn clear_automations(pool: &DbPool) {
