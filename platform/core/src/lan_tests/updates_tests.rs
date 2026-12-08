@@ -287,21 +287,24 @@ impl SwitchingUpdater {
     }
 
     fn pass_gate(&self, call: &str) -> Result<(), String> {
-        let Some(gate) = &self.gate else {
-            return Ok(());
-        };
-        gate.reached.send(call.to_string()).unwrap();
-        gate.let_through
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| format!("{call} was never let through"))
+        self.gate.as_ref().map_or(Ok(()), |gate| gate.pass(call))
     }
 }
 
 struct Gate {
     reached: tokio::sync::mpsc::UnboundedSender<String>,
     let_through: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Gate {
+    fn pass(&self, call: &str) -> Result<(), String> {
+        self.reached.send(call.to_string()).unwrap();
+        self.let_through
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| format!("{call} was never let through"))
+    }
 }
 
 struct GateKeeper {
@@ -770,4 +773,107 @@ async fn a_failed_startup_status_check_is_retried_until_the_canary_convex_is_joi
     let _startup = home.state.canary_convex.spawn_startup_follow(updater);
 
     eventually("the Canary registration", || clouds.canary.registered()).await;
+}
+
+struct GatedStatusUpdater {
+    gate: Gate,
+}
+
+impl UpdaterControl for GatedStatusUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        self.gate.pass("status")?;
+        Ok(idle())
+    }
+
+    fn status_check(&self) -> Result<ReleaseStatus, String> {
+        self.gate.pass("status_check")?;
+        Ok(idle())
+    }
+
+    fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn switch_channel(&self, _channel: &str) -> Result<SwitchChannelOutcome, String> {
+        Err("not under test".to_string())
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<nemu_home::updater_control::UpdaterLinkAnswer, String> {
+        Err("not under test".to_string())
+    }
+}
+
+async fn gated_status() -> (Household, GateKeeper) {
+    let (gate, keeper) = gate();
+    let mut household = household().await;
+    household.home.state.updater = Arc::new(GatedStatusUpdater { gate });
+    household.home = household.home.rebuilt();
+    (household, keeper)
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_system_status_read_asks_the_updater_without_holding_an_async_worker() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated_status().await;
+
+    let (body, ()) = tokio::join!(household.status(), keeper.let_through(&["status_check"]));
+
+    assert_eq!(
+        super::system_status_tests::service(&body, "updater")["status"],
+        "up",
+        "{body}"
+    );
+    assert_eq!(body["identity"]["platformVersion"], "0.4.10");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_health_sample_asks_the_updater_without_holding_an_async_worker() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated_status().await;
+
+    tokio::join!(household.sample(), keeper.let_through(&["status_check"]));
+
+    let trend = body_of(
+        household
+            .home
+            .ask(&household.owner, json!({ "type": "getHealthTrend" }))
+            .await,
+        "healthTrend",
+    );
+    let updater: Vec<&Value> = trend["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["service"] == "updater")
+        .map(|event| &event["status"])
+        .collect();
+    assert_eq!(updater, [&json!("up")], "{trend}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_release_status_read_asks_the_updater_without_holding_an_async_worker() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated_status().await;
+
+    let (body, ()) = tokio::join!(
+        release_status(&household, &household.owner),
+        keeper.let_through(&["status_check", "status"]),
+    );
+
+    assert_eq!(body["platformVersion"], "0.4.10", "{body}");
 }
