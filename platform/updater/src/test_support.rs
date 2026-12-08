@@ -226,14 +226,21 @@ impl crate::install::ContainerRuntime for World {
             .expect("recreated")
             .push((service.to_string(), digest.to_string()));
         let definition = self.defined(service);
-        if let Some(running) = self
-            .services
-            .lock()
-            .expect("services")
+        let mut services = self.services.lock().expect("services");
+        match services
             .iter_mut()
             .find(|running| running.service == service)
         {
-            running.definition_hash = definition;
+            Some(running) => {
+                running.digest = digest.to_string();
+                running.definition_hash = definition;
+            }
+            None => services.push(RunningService {
+                service: service.to_string(),
+                digest: digest.to_string(),
+                mounted_stack_files: Vec::new(),
+                definition_hash: definition,
+            }),
         }
         Ok(())
     }
@@ -266,6 +273,15 @@ impl crate::install::ContainerRuntime for World {
 
     fn stop(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("stop {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("remove {}", services.join(" ")));
+        self.services
+            .lock()
+            .expect("services")
+            .retain(|running| !services.contains(&running.service.as_str()));
         Ok(())
     }
 
