@@ -28,26 +28,21 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
-    Automations,
-    AutomationRuns,
-    AutomationAttention,
+    History,
 }
 
 impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
-            Self::Automations => "automations",
-            Self::AutomationRuns => "automation-runs",
-            Self::AutomationAttention => "automation-attention",
+            Self::History => "history",
         }
     }
 
     fn ttl(self) -> Duration {
         match self {
-            Self::Rooms | Self::Automations | Self::AutomationRuns | Self::AutomationAttention => {
-                DEFAULT_TTL
-            }
+            Self::Rooms => DEFAULT_TTL,
+            Self::History => DEFAULT_TTL,
         }
     }
 
@@ -74,23 +69,8 @@ impl CacheKey {
         Self::new(Namespace::Rooms, "all")
     }
 
-    pub fn automations() -> Self {
-        Self::new(Namespace::Automations, "all")
-    }
-
-    pub fn automation(automation_id: uuid::Uuid) -> Self {
-        Self::new(Namespace::Automations, &automation_id.to_string())
-    }
-
-    pub fn automation_runs(automation_id: uuid::Uuid, page: &str) -> Self {
-        Self::new(
-            Namespace::AutomationRuns,
-            &format!("{automation_id}:{page}"),
-        )
-    }
-
-    pub fn automation_attention() -> Self {
-        Self::new(Namespace::AutomationAttention, "all")
+    pub fn history(digest: &str) -> Self {
+        Self::new(Namespace::History, digest)
     }
 
     fn as_str(&self) -> &str {

@@ -6,6 +6,7 @@ mod gauge_rollup;
 mod history;
 pub mod history_backup;
 pub mod history_budget;
+mod history_cache;
 pub mod history_query;
 mod history_retention;
 pub mod home_calendar;
@@ -30,11 +31,15 @@ pub async fn sweep_history_budget(
     now: chrono::DateTime<chrono::Utc>,
     already_running: bool,
 ) -> Result<bool, String> {
-    history_retention::sweep_budget(
+    let sweep = history_retention::sweep_budget(
         &home.db,
         home.capabilities.postgres_data_dir(),
         now,
         already_running,
     )
-    .await
+    .await?;
+    if sweep.dropped {
+        home.cache.forget(crate::cache::Namespace::History).await;
+    }
+    Ok(sweep.running)
 }

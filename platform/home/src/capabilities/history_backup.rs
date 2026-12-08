@@ -1195,7 +1195,8 @@ pub async fn import_for_client(
         .await
         .map_err(|_| BackupClientError::Failed)?
         .map_err(|_| BackupClientError::Failed)?;
-    automations::announce_restored(state, &automations).await;
+    state.cache.forget(crate::cache::Namespace::History).await;
+    automations::announce_restored(state, &automations);
     if timezone_changed {
         state.emit(DeviceEvent::HomeTimezoneChanged);
     }

@@ -211,7 +211,8 @@ async fn main() {
         warn!(%error, "failed to make the Home's Backup key");
     }
     home.capabilities.spawn_freshness_loop();
-    home.capabilities.spawn_history_loop();
+    home.capabilities
+        .spawn_history_loop(std::sync::Arc::clone(&home.cache));
     retention::spawn(home.clone());
     nemu_home::system::spawn_sampler(home.clone());
     nemu_home::trustworthy_time::spawn(home.clone());
