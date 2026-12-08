@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub const DEFAULT_TTL: Duration = Duration::from_secs(5 * 60);
+pub const LIVE_TTL: Duration = Duration::from_secs(15);
 
 const KEY_ROOT: &str = "nemu:";
 
@@ -28,6 +29,13 @@ pub trait HomeCache: Send + Sync {
 pub enum Namespace {
     Rooms,
     History,
+    SystemStatus,
+    HealthTrend,
+    CloudBackupStatus,
+    Members,
+    AccessClients,
+    Settings,
+    LocalBackups,
 }
 
 impl Namespace {
@@ -35,6 +43,13 @@ impl Namespace {
         match self {
             Self::Rooms => "rooms",
             Self::History => "history",
+            Self::SystemStatus => "system_status",
+            Self::HealthTrend => "health_trend",
+            Self::CloudBackupStatus => "cloud_backup_status",
+            Self::Members => "members",
+            Self::AccessClients => "access-clients",
+            Self::Settings => "settings",
+            Self::LocalBackups => "local-backups",
         }
     }
 
@@ -42,6 +57,11 @@ impl Namespace {
         match self {
             Self::Rooms => DEFAULT_TTL,
             Self::History => DEFAULT_TTL,
+            Self::SystemStatus | Self::HealthTrend | Self::CloudBackupStatus => LIVE_TTL,
+            Self::Members => DEFAULT_TTL,
+            Self::AccessClients => DEFAULT_TTL,
+            Self::Settings => DEFAULT_TTL,
+            Self::LocalBackups => DEFAULT_TTL,
         }
     }
 
@@ -70,6 +90,55 @@ impl CacheKey {
 
     pub fn history(digest: &str) -> Self {
         Self::new(Namespace::History, digest)
+    }
+
+    pub fn system_status() -> Self {
+        Self::new(Namespace::SystemStatus, "all")
+    }
+
+    pub fn health_trend(since: Option<chrono::DateTime<chrono::Utc>>) -> Self {
+        let since = since.map_or_else(|| "all".to_string(), |since| since.to_rfc3339());
+        Self::new(Namespace::HealthTrend, &since)
+    }
+
+    pub fn cloud_backup_status() -> Self {
+        Self::new(Namespace::CloudBackupStatus, "all")
+    }
+
+    pub fn members() -> Self {
+        Self::new(Namespace::Members, "all")
+    }
+
+    pub fn access_clients() -> Self {
+        Self::new(Namespace::AccessClients, "all")
+    }
+
+    pub fn identity_epoch() -> Self {
+        Self::new(Namespace::Settings, "identity-epoch")
+    }
+
+    pub fn home_timezone() -> Self {
+        Self::new(Namespace::Settings, "home-timezone")
+    }
+
+    pub fn home_location() -> Self {
+        Self::new(Namespace::Settings, "home-location")
+    }
+
+    pub fn home_meter_designation() -> Self {
+        Self::new(Namespace::Settings, "home-meter-designation")
+    }
+
+    pub fn backup_public_key() -> Self {
+        Self::new(Namespace::Settings, "backup-public-key")
+    }
+
+    pub fn matter_wifi() -> Self {
+        Self::new(Namespace::Settings, "matter-wifi")
+    }
+
+    pub fn local_backups() -> Self {
+        Self::new(Namespace::LocalBackups, "all")
     }
 
     fn as_str(&self) -> &str {
@@ -199,6 +268,12 @@ impl Cache {
         if let Err(error) = result {
             self.mark_dirty(&error);
         }
+    }
+
+    pub fn forget_everything(&self) {
+        let mut freshness = self.freshness();
+        freshness.generation += 1;
+        freshness.dirty = true;
     }
 
     async fn ready(&self) -> bool {

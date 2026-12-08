@@ -84,6 +84,7 @@ fn router(state: HomeState) -> Router {
 pub(super) struct Home {
     pub(super) state: HomeState,
     app: Router,
+    uncached: bool,
 }
 
 impl Home {
@@ -93,11 +94,20 @@ impl Home {
 
     fn serving(state: HomeState) -> Self {
         let app = router(state.clone());
-        Self { state, app }
+        Self {
+            state,
+            app,
+            uncached: false,
+        }
     }
 
-    pub(super) async fn on_host(host: Arc<dyn nemu_system::Host>) -> Self {
-        Self::serving(app_state_on_host(empty_home().await, host))
+    pub(super) async fn uncached_on_host(host: Arc<dyn nemu_system::Host>) -> Self {
+        let mut state = app_state_on_host(empty_home().await, host);
+        state.cache = nemu_home::test_support::down_cache();
+        Self {
+            uncached: true,
+            ..Self::serving(state)
+        }
     }
 
     pub(super) fn restarted_on(&self, host: Arc<dyn nemu_system::Host>) -> Self {
@@ -112,7 +122,13 @@ impl Home {
     pub(super) fn moved_to_new_hardware(&self, host: Arc<dyn nemu_system::Host>) -> Self {
         let mut state = app_state_on_host(self.state.db.clone(), host);
         state.identity = Arc::clone(&self.state.identity);
-        Self::serving(state)
+        if self.uncached {
+            state.cache = nemu_home::test_support::down_cache();
+        }
+        Self {
+            uncached: self.uncached,
+            ..Self::serving(state)
+        }
     }
 
     pub(super) async fn unregistered() -> Self {
@@ -144,7 +160,10 @@ impl Home {
     }
 
     pub(super) fn rebuilt(self) -> Self {
-        Self::serving(self.state)
+        Self {
+            uncached: self.uncached,
+            ..Self::serving(self.state)
+        }
     }
 
     pub(super) async fn handshake(&self, message: Value) -> Value {

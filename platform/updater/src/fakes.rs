@@ -118,6 +118,10 @@ impl ContainerRuntime for FakeRuntime {
         Ok(())
     }
 
+    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String> {
+        self.call(format!("remove {}", services.join(" ")))
+    }
+
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.call(format!("start {}", services.join(" ")))?;
         self.stopped
