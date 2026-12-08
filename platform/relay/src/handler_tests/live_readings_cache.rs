@@ -390,3 +390,27 @@ async fn a_home_timezone_change_shows_in_cloud_backup_status_on_the_next_read() 
     assert_eq!(after["timezone"], "Pacific/Auckland", "{after}");
     assert_ne!(after["nextBackupAt"], before["nextBackupAt"], "{after}");
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_new_test_home_starts_with_the_default_cloud_backup_schedule() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let (home, _cloud) = cloud_home(test_support::down_cache()).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    for (request_id, action) in [
+        ("on", json!({ "type": "setCloudBackup", "on": true })),
+        (
+            "time",
+            json!({ "type": "setCloudBackupTime", "time": "01:17" }),
+        ),
+    ] {
+        set_cloud_backup(&home, &mut owner, request_id, action).await;
+    }
+
+    let (next, _cloud) = cloud_home(test_support::down_cache()).await;
+    let mut owner = next.client("user_owner", "owner", 1).await;
+
+    let fresh = cloud_backup_status(&next, &mut owner, "next").await;
+    assert_eq!(fresh["enabled"], false, "{fresh}");
+    assert_eq!(fresh["backupTime"], "03:30", "{fresh}");
+}
