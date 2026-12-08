@@ -420,6 +420,7 @@ jobs:
             mosquitto=$(resolve eclipse-mosquitto:2)
             zigbee=$(resolve koenkk/zigbee2mqtt)
             postgres=$(resolve postgres:16-alpine)
+            valkey=$(resolve valkey/valkey:9-alpine)
             base64 -w0 updater-bins/updater-amd64/updater > "$work/amd64.b64"
             base64 -w0 updater-bins/updater-arm64/updater > "$work/arm64.b64"
             base64 -w0 log-reader-bins/log-reader-amd64/log-reader > "$work/log-reader-amd64.b64"
@@ -431,6 +432,7 @@ jobs:
               --arg zigbee "$zigbee" \
               --arg matter "$MATTER_DIGEST" \
               --arg postgres "$postgres" \
+              --arg valkey "$valkey" \
               --arg core "$CORE_DIGEST" \
               --rawfile compose infra/prod/docker-compose.yml \
               --rawfile mosquittoConf infra/prod/mosquitto/mosquitto.conf \
@@ -446,7 +448,8 @@ jobs:
                   {service: "zigbee2mqtt", image: "koenkk/zigbee2mqtt", digest: $zigbee},
                   {service: "nemu-matter", image: "ghcr.io/zed-softworks-official/nemu-matter", digest: $matter},
                   {service: "postgres", image: "postgres:16-alpine", digest: $postgres},
-                  {service: "nemu-core", image: "ghcr.io/zed-softworks-official/nemu-core", digest: $core}
+                  {service: "nemu-core", image: "ghcr.io/zed-softworks-official/nemu-core", digest: $core},
+                  {service: "valkey", image: "valkey/valkey:9-alpine", digest: $valkey}
                 ],
                 stackFiles: [
                   {path: "docker-compose.yml", contents: $compose},

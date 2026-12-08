@@ -1,0 +1,252 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub const DEFAULT_TTL: Duration = Duration::from_secs(5 * 60);
+
+const KEY_ROOT: &str = "nemu:";
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the Home cache is unavailable: {0}")]
+pub struct CacheFailure(pub String);
+
+pub type CacheFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, CacheFailure>> + Send + 'a>>;
+
+pub trait HomeCache: Send + Sync {
+    fn get<'a>(&'a self, key: &'a str) -> CacheFuture<'a, Option<Vec<u8>>>;
+    fn set<'a>(&'a self, key: &'a str, value: &'a [u8], ttl: Duration) -> CacheFuture<'a, ()>;
+    fn delete<'a>(&'a self, key: &'a str) -> CacheFuture<'a, ()>;
+    fn delete_prefix<'a>(&'a self, prefix: &'a str) -> CacheFuture<'a, ()>;
+    fn clear(&self) -> CacheFuture<'_, ()>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Namespace {
+    Rooms,
+}
+
+impl Namespace {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rooms => "rooms",
+        }
+    }
+
+    fn ttl(self) -> Duration {
+        match self {
+            Self::Rooms => DEFAULT_TTL,
+        }
+    }
+
+    fn prefix(self) -> String {
+        format!("{KEY_ROOT}{}:", self.name())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheKey {
+    namespace: Namespace,
+    key: String,
+}
+
+impl CacheKey {
+    fn new(namespace: Namespace, name: &str) -> Self {
+        Self {
+            namespace,
+            key: format!("{}{name}", namespace.prefix()),
+        }
+    }
+
+    pub fn rooms() -> Self {
+        Self::new(Namespace::Rooms, "all")
+    }
+
+    fn as_str(&self) -> &str {
+        &self.key
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stale {
+    Key(CacheKey),
+    Namespace(Namespace),
+}
+
+impl From<CacheKey> for Stale {
+    fn from(key: CacheKey) -> Self {
+        Self::Key(key)
+    }
+}
+
+impl From<Namespace> for Stale {
+    fn from(namespace: Namespace) -> Self {
+        Self::Namespace(namespace)
+    }
+}
+
+#[derive(Debug)]
+struct Freshness {
+    dirty: bool,
+    generation: u64,
+}
+
+pub struct Cache {
+    port: Arc<dyn HomeCache>,
+    freshness: Mutex<Freshness>,
+}
+
+impl std::fmt::Debug for Cache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cache")
+            .field("freshness", &self.freshness)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Cache {
+    pub fn new(port: Arc<dyn HomeCache>) -> Self {
+        Self {
+            port,
+            freshness: Mutex::new(Freshness {
+                dirty: true,
+                generation: 0,
+            }),
+        }
+    }
+
+    fn freshness(&self) -> std::sync::MutexGuard<'_, Freshness> {
+        self.freshness
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn generation(&self) -> u64 {
+        self.freshness().generation
+    }
+
+    pub async fn get_or_load<T, E, F, Fut>(&self, key: &CacheKey, load: F) -> Result<T, E>
+    where
+        T: Serialize + DeserializeOwned,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
+        let mut usable = self.ready().await;
+        if usable {
+            match self.port.get(key.as_str()).await {
+                Ok(Some(bytes)) => {
+                    if let Ok(value) = serde_json::from_slice(&bytes) {
+                        return Ok(value);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::debug!(%error, key = key.as_str(), "reading the Home cache failed");
+                    usable = false;
+                }
+            }
+        }
+        let generation = self.generation();
+        let value = load().await?;
+        if usable && let Ok(bytes) = serde_json::to_vec(&value) {
+            self.keep(key, &bytes, generation).await;
+        }
+        Ok(value)
+    }
+
+    async fn keep(&self, key: &CacheKey, bytes: &[u8], loaded_at: u64) {
+        if self.generation() != loaded_at {
+            return;
+        }
+        if let Err(error) = self
+            .port
+            .set(key.as_str(), bytes, key.namespace.ttl())
+            .await
+        {
+            tracing::debug!(%error, key = key.as_str(), "writing the Home cache failed");
+            return;
+        }
+        if self.generation() != loaded_at
+            && let Err(error) = self.port.delete(key.as_str()).await
+        {
+            self.mark_dirty(&error);
+        }
+    }
+
+    pub async fn forget(&self, stale: impl Into<Stale>) {
+        let dirty = {
+            let mut freshness = self.freshness();
+            freshness.generation += 1;
+            freshness.dirty
+        };
+        if dirty {
+            return;
+        }
+        let result = match stale.into() {
+            Stale::Key(key) => self.port.delete(key.as_str()).await,
+            Stale::Namespace(namespace) => self.port.delete_prefix(&namespace.prefix()).await,
+        };
+        if let Err(error) = result {
+            self.mark_dirty(&error);
+        }
+    }
+
+    async fn ready(&self) -> bool {
+        let generation = {
+            let freshness = self.freshness();
+            if !freshness.dirty {
+                return true;
+            }
+            freshness.generation
+        };
+        if let Err(error) = self.port.clear().await {
+            tracing::debug!(%error, "clearing the Home cache failed");
+            return false;
+        }
+        let mut freshness = self.freshness();
+        if freshness.generation == generation {
+            freshness.dirty = false;
+            tracing::info!("cleared the Home cache");
+        }
+        !freshness.dirty
+    }
+
+    fn mark_dirty(&self, error: &CacheFailure) {
+        tracing::warn!(%error, "the Home cache missed an invalidation; it is cleared once it answers");
+        self.freshness().dirty = true;
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct NoCache;
+
+impl NoCache {
+    fn unavailable<'a, T: Send + 'a>() -> CacheFuture<'a, T> {
+        Box::pin(async { Err(CacheFailure("no Home cache is configured".to_string())) })
+    }
+}
+
+impl HomeCache for NoCache {
+    fn get<'a>(&'a self, _key: &'a str) -> CacheFuture<'a, Option<Vec<u8>>> {
+        Self::unavailable()
+    }
+
+    fn set<'a>(&'a self, _key: &'a str, _value: &'a [u8], _ttl: Duration) -> CacheFuture<'a, ()> {
+        Self::unavailable()
+    }
+
+    fn delete<'a>(&'a self, _key: &'a str) -> CacheFuture<'a, ()> {
+        Self::unavailable()
+    }
+
+    fn delete_prefix<'a>(&'a self, _prefix: &'a str) -> CacheFuture<'a, ()> {
+        Self::unavailable()
+    }
+
+    fn clear(&self) -> CacheFuture<'_, ()> {
+        Self::unavailable()
+    }
+}

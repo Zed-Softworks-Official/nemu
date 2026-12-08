@@ -200,6 +200,94 @@ impl ServiceLogReader for MissingLogReader {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct MemoryCache {
+    values: std::sync::Mutex<std::collections::HashMap<String, (Vec<u8>, std::time::Instant)>>,
+    refuses_deletes: std::sync::atomic::AtomicBool,
+}
+
+impl MemoryCache {
+    pub fn refuse_deletes(&self) {
+        self.refuses_deletes
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn heal(&self) {
+        self.refuses_deletes
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn values(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, (Vec<u8>, std::time::Instant)>>
+    {
+        self.values.lock().unwrap()
+    }
+
+    fn deleting<'a>(
+        &'a self,
+        matches: impl Fn(&str) -> bool + Send + 'a,
+    ) -> crate::cache::CacheFuture<'a, ()> {
+        Box::pin(async move {
+            if self
+                .refuses_deletes
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Err(crate::cache::CacheFailure("the test refused".to_string()));
+            }
+            self.values().retain(|key, _| !matches(key));
+            Ok(())
+        })
+    }
+}
+
+impl crate::cache::HomeCache for MemoryCache {
+    fn get<'a>(&'a self, key: &'a str) -> crate::cache::CacheFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let values = self.values();
+            Ok(values
+                .get(key)
+                .filter(|(_, expires_at)| *expires_at > std::time::Instant::now())
+                .map(|(value, _)| value.clone()))
+        })
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: std::time::Duration,
+    ) -> crate::cache::CacheFuture<'a, ()> {
+        Box::pin(async move {
+            self.values().insert(
+                key.to_string(),
+                (value.to_vec(), std::time::Instant::now() + ttl),
+            );
+            Ok(())
+        })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> crate::cache::CacheFuture<'a, ()> {
+        self.deleting(move |stored| stored == key)
+    }
+
+    fn delete_prefix<'a>(&'a self, prefix: &'a str) -> crate::cache::CacheFuture<'a, ()> {
+        self.deleting(move |stored| stored.starts_with(prefix))
+    }
+
+    fn clear(&self) -> crate::cache::CacheFuture<'_, ()> {
+        self.deleting(|_| true)
+    }
+}
+
+pub fn cache_over(port: Arc<dyn crate::cache::HomeCache>) -> Arc<crate::cache::Cache> {
+    Arc::new(crate::cache::Cache::new(port))
+}
+
+pub fn down_cache() -> Arc<crate::cache::Cache> {
+    cache_over(Arc::new(crate::cache::NoCache))
+}
+
 fn test_journal_path() -> std::path::PathBuf {
     test_file(crate::config::HISTORY_JOURNAL_FILE)
 }
@@ -328,6 +416,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         backup_keys: Arc::default(),
         home_backups: Arc::default(),
         cloud_backups: Arc::default(),
+        cache: cache_over(Arc::new(MemoryCache::default())),
         account_verifier: None,
     }
 }
