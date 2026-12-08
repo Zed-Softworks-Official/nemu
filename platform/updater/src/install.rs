@@ -464,6 +464,7 @@ fn apply_release(
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
+    keep_valkey_password(controller_dir)?;
     migrate_zigbee(controller_dir, manifest)?;
     let defined = env
         .runtime
@@ -610,6 +611,39 @@ pub(crate) fn write_stack_files(
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     }
     Ok(())
+}
+
+const ENV_FILE: &str = ".env";
+const VALKEY_PASSWORD: &str = "VALKEY_PASSWORD=";
+
+pub(crate) fn keep_valkey_password(controller_dir: &Path) -> Result<(), InstallError> {
+    use std::io::{Read, Write};
+
+    let unavailable = |error: std::io::Error| InstallError::Unavailable(error.to_string());
+    let path = controller_dir.join(ENV_FILE);
+    let env = match std::fs::read_to_string(&path) {
+        Ok(env) => env,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(unavailable(error)),
+    };
+    if env.lines().any(|line| line.starts_with(VALKEY_PASSWORD)) {
+        return Ok(());
+    }
+    let mut random = [0u8; 24];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut random))
+        .map_err(unavailable)?;
+    let password: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let separator = if env.is_empty() || env.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| writeln!(file, "{separator}{VALKEY_PASSWORD}{password}"))
+        .map_err(unavailable)
 }
 
 pub(crate) fn migrate_zigbee(
@@ -1016,9 +1050,10 @@ mod tests {
             fs::read_to_string(home.path().join("mosquitto/mosquitto.conf")).unwrap(),
             "listener 1883\nallow_anonymous false\n"
         );
-        assert_eq!(
-            fs::read_to_string(home.path().join(".env")).unwrap(),
-            "POSTGRES_PASSWORD=secret-value\nNEMU_ZIGBEE_DEVICE=/dev/ttyUSB0\n"
+        assert!(
+            fs::read_to_string(home.path().join(".env"))
+                .unwrap()
+                .starts_with("POSTGRES_PASSWORD=secret-value\nNEMU_ZIGBEE_DEVICE=/dev/ttyUSB0\n")
         );
         assert_eq!(
             fs::read_to_string(home.path().join("docker-compose.override.yml")).unwrap(),
@@ -1121,6 +1156,48 @@ mod tests {
             .unwrap()
             .set_len(bytes)
             .unwrap();
+    }
+
+    fn installed_env(home: &Path, env: &str) -> String {
+        fs::write(home.join(".env"), env).unwrap();
+        let world = World::new(home);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = release_manifest(pinned_services(9), false);
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+        run_install(home, &world, &host).expect("install");
+        fs::read_to_string(home.join(".env")).unwrap()
+    }
+
+    #[test]
+    fn an_install_gives_a_home_without_one_a_valkey_password() {
+        let home = TempHome::new();
+        seed_home(home.path());
+
+        let env = installed_env(home.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
+
+        let (kept, added) = env
+            .split_once("VALKEY_PASSWORD=")
+            .unwrap_or_else(|| panic!("{env}"));
+        assert_eq!(kept, "POSTGRES_PASSWORD=secret-value\nTZ=UTC\n");
+        let password = added.strip_suffix('\n').unwrap_or_else(|| panic!("{env}"));
+        assert_eq!(password.len(), 48, "{env}");
+        assert!(
+            password.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{env}"
+        );
+        let other = TempHome::new();
+        seed_home(other.path());
+        let theirs = installed_env(other.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
+        assert_ne!(env, theirs, "each Home gets its own");
+    }
+
+    #[test]
+    fn an_install_keeps_the_valkey_password_a_home_has() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let env = "POSTGRES_PASSWORD=secret-value\nVALKEY_PASSWORD=chosen\n";
+
+        assert_eq!(installed_env(home.path(), env), env);
     }
 
     #[test]

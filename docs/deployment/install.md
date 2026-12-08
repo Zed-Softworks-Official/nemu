@@ -58,8 +58,8 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 
 Under `/opt/nemu`:
 
-- `docker-compose.yml` and `mosquitto/mosquitto.conf` — stack files from the signed Release. Every image is pinned by digest: mosquitto, zigbee2mqtt, `nemu-matter`, postgres, `nemu-core`. Each service's Docker log is capped (`json-file`, 10 MB per file, 3 files), so logs can't fill the disk
-- `.env` — Postgres password and Convex settings
+- `docker-compose.yml` and `mosquitto/mosquitto.conf` — stack files from the signed Release. Every image is pinned by digest: mosquitto, zigbee2mqtt, `nemu-matter`, postgres, `nemu-core`, valkey. Each service's Docker log is capped (`json-file`, 10 MB per file, 3 files), so logs can't fill the disk
+- `.env` — Postgres and Valkey passwords and Convex settings. The installer and the Updater add a Valkey password to a Home that has none
 - `zigbee2mqtt/configuration.yaml` — seeded on first install, then left alone
 - `docker-compose.override.yml` — USB serial mapping when an adapter is detected. A re-run keeps it when no adapter is attached at that moment
 - `volumes/postgres`, `volumes/matter`, `mosquitto/data` — Home data, as bind mounts so the Updater can snapshot them
@@ -113,7 +113,7 @@ A claimed Controller refuses `claim open` and any further claim. Over the LAN, `
 
 Controller API: `http://<host-ip>:6368`, plain HTTP. It serves only `/api/health`, `/api/identify`, and the app's Local link at `ws://<host-ip>:6368/link`; anything else answers `protocol_mismatch`, telling an older app to update. The browser reaches Core over a WebRTC Local link on UDP 6368, whose setup offers pass through Convex (ADR-0044). Access Clients seal every request end to end, so Core holds no TLS certificate. Pair from [https://app.nemu.sh](https://app.nemu.sh).
 
-`nemu-core` runs with host networking, so it offers its real LAN addresses for WebRTC and binds 6368 directly on the host. It reaches PostgreSQL (port 6370) and Mosquitto on `127.0.0.1`, where both publish their ports on loopback only.
+`nemu-core` runs with host networking, so it offers its real LAN addresses for WebRTC and binds 6368 directly on the host. It reaches PostgreSQL (port 6370), Valkey (port 6371) and Mosquitto on `127.0.0.1`, where they publish their ports on loopback only. Valkey is Core's memory-only cache (ADR-0051): it saves nothing to disk, so backups and Rollback snapshots leave it out, and Core keeps working from PostgreSQL while it's down.
 
 Update status: `http://<host-ip>:6369`, served by the host Updater. It is read-only and unauthenticated, and returns only whether an Update is running, its kind, its step and the step's progress, so the app can follow an Update while Core restarts (ADR-0043). The browser reads the same status over a WebRTC link to the Updater on UDP 6369, which only Core can set up (ADR-0044). If a firewall restricts the host, open TCP and UDP 6368 (Core) and TCP and UDP 6369 (the Updater) to the LAN.
 

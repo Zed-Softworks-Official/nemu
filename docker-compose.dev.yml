@@ -63,5 +63,24 @@ services:
       # tokens, and devices. `compose down -v` still destroys it.
       - postgres_data:/var/lib/postgresql/data
 
+  # Core's memory-only cache (ADR-0051), as on a Controller. Core runs on the
+  # host and reaches it on 6371.
+  valkey:
+    image: valkey/valkey:9-alpine
+    command:
+      - valkey-server
+      - --requirepass
+      - nemu
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    ports:
+      - "127.0.0.1:6371:6379"
+
 volumes:
   postgres_data:
