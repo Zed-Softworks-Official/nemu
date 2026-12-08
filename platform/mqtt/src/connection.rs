@@ -855,6 +855,7 @@ async fn handle_capability_manifest(
         {
             warn!(error = %error, "failed to tombstone cleared Capability manifest");
         }
+        nemu_home::capabilities::home_meter::designation_changed(state).await;
         return Ok(());
     }
 
@@ -874,6 +875,7 @@ async fn handle_capability_manifest(
         .register_adapter_manifest(manifest.clone(), received_at)
         .await
         .map_err(|error| error.to_string())?;
+    nemu_home::capabilities::home_meter::designation_changed(state).await;
     let message = registration_message(&manifest.device, &registered);
     let topic = format!(
         "{}/{topic_segment}/capability-ids",

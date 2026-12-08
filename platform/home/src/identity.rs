@@ -207,14 +207,19 @@ pub fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
 }
 
 pub async fn current_identity_epoch(state: &crate::Home) -> Result<u64, String> {
-    let conn = state
-        .db
-        .get()
+    state
+        .cache
+        .get_or_load(&crate::cache::CacheKey::identity_epoch(), || async {
+            let conn = state
+                .db
+                .get()
+                .await
+                .map_err(|e| format!("db pool error: {e}"))?;
+            conn.interact(identity_epoch_on)
+                .await
+                .map_err(|e| format!("db interact error: {e}"))?
+        })
         .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(identity_epoch_on)
-        .await
-        .map_err(|e| format!("db interact error: {e}"))?
 }
 
 pub const REGISTERED_CONTROLLER_ID_SETTING: &str = "registered_controller_id";
