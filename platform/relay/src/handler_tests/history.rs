@@ -313,7 +313,12 @@ async fn device_history_reads_raw_gauge_and_estimated_series() {
     let device = MeteredDevice::seed(&home).await;
 
     let raw = history(&home, &mut owner, device_scope(&device, "power", "raw")).await;
-    let voltage = history(&home, &mut owner, device_scope(&device, "voltage", "hourly")).await;
+    let voltage = history(
+        &home,
+        &mut owner,
+        device_scope(&device, "voltage", "hourly"),
+    )
+    .await;
     let exported = history(
         &home,
         &mut owner,
@@ -401,14 +406,21 @@ async fn component_history_reads_only_that_component() {
         available_since: "2026-03-01T00:00:00Z",
         meter_epoch_boundaries: Vec::new(),
         gaps: vec![queue_loss()],
-        missing: (1..6).map(|start| interval("missing", start, start + 1)).collect(),
+        missing: (1..6)
+            .map(|start| interval("missing", start, start + 1))
+            .collect(),
         points: vec![bucket(0, value, 0, provenance, 60)],
     };
     assert_eq!(
         series,
         sorted(vec![
             component(device.outlet_power, "estimated", "2026-02-23T00:00:00Z", 40),
-            component(device.outlet_imported, "measured", "2026-02-24T00:00:00Z", 7),
+            component(
+                device.outlet_imported,
+                "measured",
+                "2026-02-24T00:00:00Z",
+                7
+            ),
         ])
     );
 }
