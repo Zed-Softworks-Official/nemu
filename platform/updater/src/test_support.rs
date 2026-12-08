@@ -84,6 +84,7 @@ pub(crate) struct World {
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
+    pub(crate) images: Mutex<Vec<(String, String, u64)>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
@@ -107,6 +108,7 @@ impl World {
             recreate_failures: AtomicU64::new(0),
             pull_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
+            images: Mutex::new(Vec::new()),
             reran_trust_roots: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
@@ -195,12 +197,36 @@ impl crate::install::ContainerRuntime for World {
             self.pull_failures.fetch_sub(1, Ordering::SeqCst);
             return Err("pull failed".to_string());
         }
-        if let Some((_, digest)) = reference.split_once('@') {
+        if let Some((repository, digest)) = reference.split_once('@') {
             self.missing_images
                 .lock()
                 .expect("missing images")
                 .retain(|missing| missing != digest);
+            let mut images = self.images.lock().expect("images");
+            if !images
+                .iter()
+                .any(|(stored, held, _)| stored == repository && held == digest)
+            {
+                images.push((repository.to_string(), digest.to_string(), 0));
+            }
         }
+        Ok(())
+    }
+
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
+        self.note(&format!("remove-images {repository}"));
+        let mut freed = 0u64;
+        self.images
+            .lock()
+            .expect("images")
+            .retain(|(stored, digest, bytes)| {
+                let removed = stored == repository && !keep.contains(&digest.as_str());
+                if removed {
+                    freed = freed.saturating_add(*bytes);
+                }
+                !removed
+            });
+        self.free.fetch_add(freed, Ordering::SeqCst);
         Ok(())
     }
 
