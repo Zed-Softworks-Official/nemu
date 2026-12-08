@@ -1936,27 +1936,34 @@ fn load_breakdown_input(
         .iter()
         .map(|series| series.capability_id)
         .collect();
+    let rows: Vec<(ContributorIdentityRow, CapabilityKind)> = load_contributor_identities(conn)?
+        .into_iter()
+        .filter_map(|row| {
+            let kind = CapabilityKind::parse(&row.kind).ok()?;
+            (metric_reads_kind(request.metric, kind) && !home_ids.contains(&row.id))
+                .then_some((row, kind))
+        })
+        .collect();
+    let range = Span {
+        start: request.start,
+        end: request.end,
+    };
+    let kinds: Vec<(Uuid, CapabilityKind)> =
+        rows.iter().map(|(row, kind)| (row.id, *kind)).collect();
+    let ids: Vec<Uuid> = kinds.iter().map(|(id, _)| *id).collect();
+    let mut points = load_series_points(
+        conn,
+        &kinds,
+        request.metric,
+        home.series[0].resolution,
+        range,
+        request.max_points.min(ABSOLUTE_POINT_CAP),
+    )?;
+    let mut gaps = load_series_gaps(conn, &ids, range)?;
     let mut contributors = Vec::new();
-    for row in load_contributor_identities(conn)? {
-        let Some(kind) = CapabilityKind::parse(&row.kind).ok() else {
-            continue;
-        };
-        if !metric_reads_kind(request.metric, kind) || home_ids.contains(&row.id) {
-            continue;
-        }
+    for (row, kind) in rows {
         let component_path = contributor_component_path(&row);
-        let (mut samples, observations) = load_points(
-            conn,
-            row.id,
-            kind,
-            request.metric,
-            home.series[0].resolution,
-            Span {
-                start: request.start,
-                end: request.end,
-            },
-            request.max_points.min(ABSOLUTE_POINT_CAP),
-        )?;
+        let (mut samples, observations) = points.remove(&row.id).unwrap_or_default();
         for observation in observations {
             samples.push(RollupSample {
                 start: observation.at,
@@ -1969,7 +1976,7 @@ fn load_breakdown_input(
                 sum_values: false,
             });
         }
-        let gaps = load_gaps(conn, row.id, request.start, request.end)?;
+        let history_gaps = gaps.remove(&row.id).is_some_and(|gaps| !gaps.is_empty());
         let covered_ns = samples.iter().map(|sample| sample.covered_ns.max(0)).sum();
         let elapsed_ns = samples.iter().map(|sample| sample.elapsed_ns.max(0)).sum();
         contributors.push(BreakdownMeter {
@@ -1989,7 +1996,7 @@ fn load_breakdown_input(
             },
             covered_ns,
             elapsed_ns,
-            history_gaps: !gaps.is_empty(),
+            history_gaps,
             accuracy: None,
             buckets: samples_on_buckets(&samples, &buckets),
         });

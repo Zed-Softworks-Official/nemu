@@ -13,10 +13,11 @@ use crate::open_links::OpenLinks;
 use crate::state::RelayState;
 use nemu_home::capabilities::CapabilityChange;
 use nemu_home::events::DeviceEvent;
-use nemu_home::pairing::access_clients::find_access_client;
 use nemu_home::pairing::approvals::AccessClientApproval;
 use nemu_home::pairing::outbox::ConvexDeployment;
-use nemu_home::pairing::tombstones::access_client_status;
+use nemu_home::pairing::tombstones::{
+    AccessClientLookup, access_client_status, authenticate_access_client,
+};
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RequestHeader, RequestKeys, SealedPush, seal_push,
 };
@@ -242,8 +243,14 @@ impl CapabilityPushes {
     async fn approvers(&self, approval: &AccessClientApproval) -> Vec<Uuid> {
         let mut approvers = Vec::new();
         for id in self.state.capability_watches.access_client_ids() {
-            match find_access_client(&self.state.home.db, id).await {
-                Ok(Some((_, member))) if approval.eligible(&member) => approvers.push(id),
+            match authenticate_access_client(&self.state.home.db, &id.to_string()).await {
+                Ok(AccessClientLookup {
+                    client: Some((_, member)),
+                    ..
+                }) if approval.eligible(&member) => approvers.push(id),
+                Ok(AccessClientLookup { client: None, .. }) => {
+                    self.state.capability_watches.end(id)
+                }
                 Ok(_) => {}
                 Err(error) => warn!(%error, "approval push check failed; skipping the watch"),
             }

@@ -93,27 +93,6 @@ pub(crate) fn keys_in_use_on(
     .get_result(conn)
 }
 
-pub async fn find_access_client(
-    pool: &DbPool,
-    id: Uuid,
-) -> Result<Option<(AccessClient, Member)>, String> {
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(move |conn| {
-        access_clients::table
-            .inner_join(members::table)
-            .filter(access_clients::id.eq(id))
-            .select((AccessClient::as_select(), Member::as_select()))
-            .first(conn)
-            .optional()
-            .map_err(|e| format!("access client lookup failed: {e}"))
-    })
-    .await
-    .map_err(|e| format!("db interact error: {e}"))?
-}
-
 pub async fn touch_access_client(pool: &DbPool, id: Uuid, at: DateTime<Utc>) -> Result<(), String> {
     let conn = pool
         .get()
