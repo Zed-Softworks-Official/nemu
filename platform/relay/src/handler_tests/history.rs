@@ -424,3 +424,231 @@ async fn component_history_reads_only_that_component() {
         ])
     );
 }
+
+struct MeteredHome {
+    grid_power: Uuid,
+    grid_imported: Uuid,
+    heater_imported: Uuid,
+    heater_power: Uuid,
+    fridge_power: Uuid,
+    strip_l1: Uuid,
+    strip_l2: Uuid,
+    idle_imported: Uuid,
+}
+
+impl MeteredHome {
+    /// A Home meter on the grid device and several contributors: a Device with
+    /// a measured counter and power, a Device with power only, a power strip
+    /// with two outlets, an idle counter, and series the breakdown ignores.
+    async fn seed(home: &Home) -> Self {
+        let seeded = Self {
+            grid_power: Uuid::new_v4(),
+            grid_imported: Uuid::new_v4(),
+            heater_imported: Uuid::new_v4(),
+            heater_power: Uuid::new_v4(),
+            fridge_power: Uuid::new_v4(),
+            strip_l1: Uuid::new_v4(),
+            strip_l2: Uuid::new_v4(),
+            idle_imported: Uuid::new_v4(),
+        };
+        let MeteredHome {
+            grid_power,
+            grid_imported,
+            heater_imported,
+            heater_power,
+            fridge_power,
+            strip_l1,
+            strip_l2,
+            idle_imported,
+        } = seeded;
+        let heater_voltage = Uuid::new_v4();
+        let retired = Uuid::new_v4();
+        let tag = Uuid::new_v4().simple();
+        let energy = |capability: Uuid, hour: u32, value: i64| {
+            format!(
+                "('{capability}', '{start}', '{end}', '{start}', 0, '{end}', {value}, {value},
+                  3600000000000, 3600000000000, 'exact', 'measured_from_counter')",
+                start = self::hour(hour),
+                end = self::hour(hour + 1),
+            )
+        };
+        let power = |capability: Uuid, hour: u32, mean: i64, import: i64| {
+            format!(
+                "('{capability}', '{start}', '{end}', 0, {mean}, {mean}, {mean}, {import}, 0,
+                  3600000000000, 0)",
+                start = self::hour(hour),
+                end = self::hour(hour + 1),
+            )
+        };
+        let observation = |capability: Uuid, minute: u32, value: i64| {
+            format!(
+                "('{capability}-{minute}', '{capability}', 'power', 'W', {value}, 0, 'r1', 1,
+                  'trustworthy', '2026-03-01T00:{minute:02}:00Z', '2026-03-01T00:{minute:02}:00Z')"
+            )
+        };
+        let pool = &home.state().home.db;
+        test_support::clear_home_timezone_and_location(pool).await;
+        test_support::execute_sql(
+            pool,
+            format!(
+                "DELETE FROM home_meter_designation_periods;
+                 UPDATE capability_identities SET tombstoned_at = now() WHERE tombstoned_at IS NULL;
+
+                 INSERT INTO capability_identities (
+                     id, protocol, device_external_id, component_path, kind,
+                     physical_scope_kind, physical_scope_component_id
+                 ) VALUES
+                     ('{grid_power}', 'zigbee', 'grid-{tag}', '{{}}', 'power', 'device', ''),
+                     ('{grid_imported}', 'zigbee', 'grid-{tag}', '{{}}', 'importedEnergy', 'device', ''),
+                     ('{heater_imported}', 'zigbee', 'heater-{tag}', '{{}}', 'importedEnergy', 'device', ''),
+                     ('{heater_power}', 'zigbee', 'heater-{tag}', '{{}}', 'power', 'device', ''),
+                     ('{heater_voltage}', 'zigbee', 'heater-{tag}', '{{}}', 'voltage', 'device', ''),
+                     ('{fridge_power}', 'matter', 'fridge-{tag}', '{{}}', 'power', 'device', ''),
+                     ('{strip_l1}', 'zigbee', 'strip-{tag}', '{{l1}}', 'importedEnergy', 'component', 'l1'),
+                     ('{strip_l2}', 'zigbee', 'strip-{tag}', '{{l2}}', 'importedEnergy', 'component', 'l2'),
+                     ('{idle_imported}', 'zigbee', 'idle-{tag}', '{{}}', 'importedEnergy', 'device', ''),
+                     ('{retired}', 'zigbee', 'retired-{tag}', '{{}}', 'importedEnergy', 'device', '');
+                 UPDATE capability_identities SET tombstoned_at = now() WHERE id = '{retired}';
+
+                 INSERT INTO home_meter_designation_periods (
+                     id, effective_from, effective_until, power_capability_id,
+                     imported_energy_capability_id, exported_energy_capability_id,
+                     protocol, device_external_id, component_path,
+                     physical_scope_kind, physical_scope_component_id
+                 ) VALUES (
+                     '{designation}', '2026-02-01T00:00:00Z', NULL, '{grid_power}',
+                     '{grid_imported}', NULL, 'zigbee', 'grid-{tag}', '{{}}', 'home', ''
+                 );
+
+                 INSERT INTO capability_recording_bounds (capability_id, recording_since)
+                 SELECT id, '2026-02-01T00:00:00Z' FROM capability_identities
+                 WHERE device_external_id LIKE '%-{tag}';
+
+                 INSERT INTO energy_counter_rollups (
+                     capability_id, bucket_start, bucket_end, first_observed_at, first_value,
+                     last_observed_at, last_value, measured_energy, coverage_numerator,
+                     coverage_denominator, allocation, provenance
+                 ) VALUES {energy};
+
+                 INSERT INTO power_rollups (
+                     capability_id, bucket_start, bucket_end, scale, mean_value, observed_min,
+                     observed_max, estimated_import, estimated_export, coverage_ns, gap_ns
+                 ) VALUES {power};
+
+                 INSERT INTO capability_observations (
+                     observation_id, capability_id, kind, unit, value, scale,
+                     constraint_revision_id, schema_version, time_trust, observed_at, received_at
+                 ) VALUES {observations};
+
+                 INSERT INTO energy_counter_rollups (
+                     capability_id, bucket_start, bucket_end, first_observed_at, first_value,
+                     last_observed_at, last_value, measured_energy, coverage_numerator,
+                     coverage_denominator, allocation, provenance
+                 ) VALUES {retired_energy};
+
+                 INSERT INTO history_gaps (capability_id, reason, onset, until) VALUES
+                     ('{fridge_power}', 'storage_failure', '{gap_start}', '{gap_end}');",
+                designation = Uuid::new_v4(),
+                energy = [
+                    energy(grid_imported, 0, 100),
+                    energy(grid_imported, 1, 80),
+                    energy(heater_imported, 0, 40),
+                    energy(heater_imported, 1, 30),
+                    energy(strip_l1, 0, 12),
+                    energy(strip_l1, 1, 8),
+                    energy(strip_l2, 0, 5),
+                ]
+                .join(","),
+                power = [
+                    power(grid_power, 0, 2000, 100),
+                    power(grid_power, 1, 1600, 80),
+                    power(heater_power, 0, 900, 45),
+                    power(heater_power, 1, 700, 35),
+                    power(fridge_power, 0, 300, 15),
+                    power(fridge_power, 1, 200, 10),
+                ]
+                .join(","),
+                observations = [
+                    observation(grid_power, 10, 2100),
+                    observation(grid_power, 40, 1900),
+                    observation(heater_power, 15, 950),
+                    observation(fridge_power, 20, 310),
+                    observation(fridge_power, 50, 290),
+                ]
+                .join(","),
+                retired_energy = energy(retired, 0, 500),
+                gap_start = self::hour(1),
+                gap_end = self::hour(2),
+            ),
+        )
+        .await;
+        seeded
+    }
+}
+
+async fn home_breakdown(home: &Home, client: &mut Client, metric: &str, resolution: &str) -> Value {
+    let sent = client.seal(
+        "home-history",
+        json!({
+            "type": "historyQuery",
+            "scope": { "type": "home" },
+            "metric": metric,
+            "resolution": resolution,
+            "breakdown": true,
+            "start": hour(0),
+            "end": hour(2),
+            "freshnessLimitMs": 60_000,
+            "maxPoints": 1000,
+        }),
+    );
+    let reply = home.exchange(client, &sent).await;
+    assert_eq!(reply["type"], "historyQueryResult", "{reply}");
+    reply["breakdown"].clone()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn home_history_breaks_down_every_contributor() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let metered = MeteredHome::seed(&home).await;
+
+    let imported = home_breakdown(&home, &mut owner, "importedEnergy", "hourly").await;
+    let power = home_breakdown(&home, &mut owner, "power", "hourly").await;
+    let raw = home_breakdown(&home, &mut owner, "power", "raw").await;
+
+    let ranked =
+        |metric: &str, capability_id: Uuid, path: &str, rank: Option<u32>, value: Option<i64>| {
+            json!({
+                "capabilityId": capability_id,
+                "label": format!("{metric} {path}{capability_id}"),
+                "rank": rank,
+                "value": value,
+                "scale": 0,
+            })
+        };
+    let rankings = |consuming: Vec<Value>| json!({ "consuming": consuming, "producing": [], "status": "rankingsOnly" });
+    let energy = |capability_id, path, rank, value| {
+        ranked("importedEnergy", capability_id, path, rank, value)
+    };
+    assert_eq!(
+        imported,
+        rankings(vec![
+            energy(metered.grid_power, "", Some(1), Some(180)),
+            energy(metered.heater_imported, "", Some(2), Some(70)),
+            energy(metered.fridge_power, "", Some(3), Some(25)),
+            energy(metered.strip_l1, "l1 ", Some(4), Some(20)),
+            energy(metered.idle_imported, "", None, None),
+            energy(metered.strip_l2, "l2 ", None, None),
+        ])
+    );
+    assert_eq!(
+        power,
+        rankings(vec![
+            ranked("power", metered.heater_power, "", Some(1), Some(700)),
+            ranked("power", metered.fridge_power, "", Some(2), Some(200)),
+        ])
+    );
+    assert_eq!(raw, rankings(Vec::new()));
+}
