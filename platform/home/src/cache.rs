@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub const DEFAULT_TTL: Duration = Duration::from_secs(5 * 60);
+pub const LIVE_TTL: Duration = Duration::from_secs(15);
 
 const KEY_ROOT: &str = "nemu:";
 
@@ -27,18 +28,25 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
+    SystemStatus,
+    HealthTrend,
+    CloudBackupStatus,
 }
 
 impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
+            Self::SystemStatus => "system_status",
+            Self::HealthTrend => "health_trend",
+            Self::CloudBackupStatus => "cloud_backup_status",
         }
     }
 
     fn ttl(self) -> Duration {
         match self {
             Self::Rooms => DEFAULT_TTL,
+            Self::SystemStatus | Self::HealthTrend | Self::CloudBackupStatus => LIVE_TTL,
         }
     }
 
@@ -63,6 +71,19 @@ impl CacheKey {
 
     pub fn rooms() -> Self {
         Self::new(Namespace::Rooms, "all")
+    }
+
+    pub fn system_status() -> Self {
+        Self::new(Namespace::SystemStatus, "all")
+    }
+
+    pub fn health_trend(since: Option<chrono::DateTime<chrono::Utc>>) -> Self {
+        let since = since.map_or_else(|| "all".to_string(), |since| since.to_rfc3339());
+        Self::new(Namespace::HealthTrend, &since)
+    }
+
+    pub fn cloud_backup_status() -> Self {
+        Self::new(Namespace::CloudBackupStatus, "all")
     }
 
     fn as_str(&self) -> &str {
