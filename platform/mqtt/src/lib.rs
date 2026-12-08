@@ -1,4 +1,3 @@
-
 mod bridge_devices;
 mod config;
 mod connection;

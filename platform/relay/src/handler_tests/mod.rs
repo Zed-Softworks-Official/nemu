@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
@@ -1002,7 +1001,6 @@ async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
     assert_eq!(read, expected);
 }
 
-
 use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
 use nemu_home::relay_crypto::envelope::{SealedPush, open_push};
 use nemu_home::relay_crypto::replay::ReplayWindow;
@@ -1204,7 +1202,6 @@ async fn removing_a_member_ends_their_watches_at_once() {
     assert_eq!(sealed.len(), 1);
     assert_eq!(pushes_on(&sealed, &owner_watch).len(), 1);
 }
-
 
 use nemu_home::commissioning_progress::{
     CommissioningFailureReason, CommissioningProgress, CommissioningStep,
@@ -1545,7 +1542,6 @@ async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
     }
 }
 
-
 use crate::registration::{
     ControllerSession, ControllerSessions, ConvexAuthTransport, RegisterBody, SessionBody,
 };
@@ -1677,7 +1673,6 @@ async fn the_convex_loops_end_once_convex_retires_this_controller() {
     }
 }
 
-
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
@@ -1770,7 +1765,6 @@ async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
     }
 }
 
-
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
@@ -1795,7 +1789,6 @@ async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
     let on_relay = next_push(&mut relay).await;
     assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
 }
-
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]

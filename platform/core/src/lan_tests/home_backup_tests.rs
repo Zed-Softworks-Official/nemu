@@ -1,4 +1,3 @@
-
 use std::io::{Read, Write};
 use std::sync::Mutex;
 
@@ -1223,7 +1222,6 @@ async fn an_access_client_revoked_after_the_backup_stays_revoked_after_the_resto
     let refused = backups.home.ask(&backups.member, session).await;
     assert_eq!(refused["ok"], false, "{refused}");
 }
-
 
 async fn restored_core_starts(backups: &Backups) {
     nemu_home::home_backups::keep_after_restore(&backups.home.state)

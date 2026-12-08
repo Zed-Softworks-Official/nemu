@@ -1,4 +1,3 @@
-
 pub(crate) const REPLAY_WINDOW_SIZE: u64 = 64;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

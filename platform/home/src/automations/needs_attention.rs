@@ -1,4 +1,3 @@
-
 use diesel::PgJsonbExpressionMethods;
 use diesel::prelude::*;
 use serde_json::{Value as JsonValue, json};
