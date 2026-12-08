@@ -474,6 +474,9 @@ pub async fn tick(home: &Home) {
     }
     let gathering = monitor.start_gathering();
     let release = updater_control::check_status(&home.updater).await;
+    if let Ok(status) = &release {
+        home.canary_convex.follow(Ok(status)).await;
+    }
     monitor.remember_release(&release);
     let statuses = service_statuses(home, &release).await;
     let readings = monitor.host.readings();
