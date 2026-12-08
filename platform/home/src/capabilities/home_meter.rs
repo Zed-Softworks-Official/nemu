@@ -509,7 +509,7 @@ pub async fn designate_for_client(
     designated
 }
 
-pub async fn designation_changed(state: &Home) {
+pub(crate) async fn designation_changed(state: &Home) {
     state.cache.forget(CacheKey::home_meter_designation()).await;
 }
 

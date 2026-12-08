@@ -802,10 +802,13 @@ async fn handle_device_state(
             retained,
             &assigned,
         ) {
-            match state
-                .capabilities
-                .admit_adapter(meter.manifest, meter.report, received_at)
-                .await
+            match nemu_home::capabilities::admit_adapter(
+                state,
+                meter.manifest,
+                meter.report,
+                received_at,
+            )
+            .await
             {
                 Ok(admission) => {
                     zigbee_journal.remember_ids(&external_id, &admission.registered);
@@ -848,14 +851,11 @@ async fn handle_capability_manifest(
             protocol: protocol.as_str().into(),
             external_id: device.external_id,
         };
-        if let Err(error) = state
-            .capabilities
-            .tombstone_device(&identity, Utc::now())
-            .await
+        if let Err(error) =
+            nemu_home::capabilities::tombstone_device(state, &identity, Utc::now()).await
         {
             warn!(error = %error, "failed to tombstone cleared Capability manifest");
         }
-        nemu_home::capabilities::home_meter::designation_changed(state).await;
         return Ok(());
     }
 
@@ -870,12 +870,10 @@ async fn handle_capability_manifest(
         return Ok(());
     }
     let received_at = Utc::now();
-    let registered = state
-        .capabilities
-        .register_adapter_manifest(manifest.clone(), received_at)
-        .await
-        .map_err(|error| error.to_string())?;
-    nemu_home::capabilities::home_meter::designation_changed(state).await;
+    let registered =
+        nemu_home::capabilities::register_adapter_manifest(state, manifest.clone(), received_at)
+            .await
+            .map_err(|error| error.to_string())?;
     let message = registration_message(&manifest.device, &registered);
     let topic = format!(
         "{}/{topic_segment}/capability-ids",
@@ -1177,6 +1175,43 @@ mod tests {
 
             let manifest = meter.manifest();
             meter.receive(&manifest).await;
+
+            assert_eq!(meter.designation().await, json!(meter.power));
+        }
+
+        #[tokio::test]
+        #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+        async fn a_meter_report_that_brings_its_manifest_back_restores_the_designation_read() {
+            let _home = test_support::HOME_TABLES.lock().await;
+            let mut meter = Meter::designated().await;
+            meter.receive("").await;
+            assert_eq!(meter.designation().await, Value::Null);
+
+            let mut manifest: Value = serde_json::from_str(&meter.manifest()).unwrap();
+            manifest["supportedObservationEnvelopeVersions"] = json!([1]);
+            let identity = manifest["capabilities"][0]["identity"].clone();
+            let report = json!({
+                "schemaVersion": 1,
+                "observationId": format!("obs-{}", Uuid::new_v4().simple()),
+                "observedAt": chrono::Utc::now(),
+                "timeTrust": "trustworthy",
+                "observations": [{
+                    "identity": identity,
+                    "reading": { "status": "value", "value": {
+                        "value": 1_000,
+                        "scale": 3,
+                        "constraintRevisionId": "matter-electrical-v1",
+                    } },
+                }],
+            });
+            nemu_home::capabilities::admit_adapter(
+                &meter.state,
+                serde_json::from_value(manifest).unwrap(),
+                serde_json::from_value(report).unwrap(),
+                chrono::Utc::now(),
+            )
+            .await
+            .unwrap();
 
             assert_eq!(meter.designation().await, json!(meter.power));
         }
