@@ -881,6 +881,7 @@ mod tests {
                 "nemu-core",
                 "ghcr.io/zed-softworks-official/nemu-core:canary",
             ),
+            ("valkey", "valkey/valkey:9-alpine"),
         ];
         images
             .into_iter()
@@ -906,6 +907,8 @@ mod tests {
             "    image: postgres:16-alpine",
             "  nemu-core:",
             "    image: ghcr.io/zed-softworks-official/nemu-core:latest",
+            "  valkey:",
+            "    image: valkey/valkey:9-alpine",
             "  watchtower:",
             "    image: nickfedor/watchtower:latest",
             "",
@@ -1089,6 +1092,7 @@ mod tests {
         }
         let compose = &manifest.stack_files[0].contents;
         assert!(compose.contains("eclipse-mosquitto@sha256:"));
+        assert!(compose.contains("image: valkey/valkey@sha256:"));
         assert!(compose.contains("image: nickfedor/watchtower:latest"));
         assert!(!compose.contains("nemu-core:latest"));
     }

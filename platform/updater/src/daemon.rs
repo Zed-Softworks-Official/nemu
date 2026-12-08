@@ -872,7 +872,7 @@ mod tests {
             assert!(ends_full(&progress_in(&updates, "preparing")));
             assert_eq!(
                 progress_in(&updates, "installing"),
-                [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5)]
+                [(0, 6), (1, 6), (2, 6), (3, 6), (4, 6), (5, 6)]
             );
             assert_eq!(
                 progress_in(&updates, "checkingHealth"),
