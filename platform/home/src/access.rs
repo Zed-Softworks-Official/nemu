@@ -1,4 +1,3 @@
-
 use crate::error::ErrorKind;
 
 use diesel::prelude::*;

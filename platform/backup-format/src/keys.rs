@@ -1,4 +1,3 @@
-
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use subtle::ConstantTimeEq;
 

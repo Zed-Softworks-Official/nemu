@@ -1,4 +1,3 @@
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
@@ -121,7 +120,6 @@ impl CloudBackups {
     }
 }
 
-
 #[derive(Debug, Clone, Queryable)]
 struct ScheduleRow {
     enabled: bool,
@@ -207,7 +205,6 @@ fn at_local(tz: Tz, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LastBackup {
@@ -279,7 +276,6 @@ fn next_run(row: &ScheduleRow, tz: Tz, now: DateTime<Utc>) -> Option<DateTime<Ut
     }
     at_local(tz, today.succ_opt()?, time)
 }
-
 
 fn cloud_error(error: &CloudError) -> Error {
     match error {
@@ -355,7 +351,6 @@ pub async fn set_time(
     .await?;
     status_at(home, Utc::now()).await
 }
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Occasion {
@@ -666,7 +661,6 @@ pub fn spawn_rotation_watch(home: Home) {
         }
     });
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]

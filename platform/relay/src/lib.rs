@@ -1,4 +1,3 @@
-
 mod canary;
 mod claim_window;
 mod client;

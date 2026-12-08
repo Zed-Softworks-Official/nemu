@@ -1,4 +1,3 @@
-
 use nemu_home::devices::{DeviceDescriptor, DeviceLimits, DeviceType, ValueRange};
 use serde::Deserialize;
 use serde_json::Value as JsonValue;

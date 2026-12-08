@@ -1,4 +1,3 @@
-
 use serde_json::Value as JsonValue;
 
 use nemu_home::command_publisher::{CommandPublisher, PublishFuture};

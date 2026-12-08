@@ -1,4 +1,3 @@
-
 use std::future::Future;
 use std::pin::Pin;
 
@@ -12,12 +11,8 @@ use nemu_home::relay_crypto::envelope::{SealedPush, SealedRequest, SealedRespons
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Inbound {
-    Request {
-        sealed: SealedRequest,
-    },
-    Handshake {
-        message: JsonValue,
-    },
+    Request { sealed: SealedRequest },
+    Handshake { message: JsonValue },
     Keepalive,
 }
 
