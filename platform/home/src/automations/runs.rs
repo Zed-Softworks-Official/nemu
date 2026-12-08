@@ -360,9 +360,9 @@ fn parse_cursor(cursor: &str) -> Result<(DateTime<Utc>, Uuid)> {
 
 pub async fn sweep_runs(home: &Home) -> Result<()> {
     let cutoff = home.automations.now() - Duration::days(RUN_RETENTION_DAYS);
-    interact(&home.db, move |conn| {
-        diesel::delete(runs::table.filter(runs::due_at.lt(cutoff))).execute(conn)?;
-        diesel::sql_query(
+    let deleted = interact(&home.db, move |conn| {
+        let expired = diesel::delete(runs::table.filter(runs::due_at.lt(cutoff))).execute(conn)?;
+        let surplus = diesel::sql_query(
             "DELETE FROM automation_runs AS run USING (
                  SELECT id, row_number() OVER (
                      PARTITION BY automation_id ORDER BY due_at DESC, id DESC
@@ -373,11 +373,13 @@ pub async fn sweep_runs(home: &Home) -> Result<()> {
         )
         .bind::<diesel::sql_types::BigInt, _>(MAX_RUNS_PER_AUTOMATION)
         .execute(conn)?;
-        Ok(())
+        Ok(expired + surplus)
     })
     .await?;
-    home.cache.forget(Namespace::AutomationRuns).await;
-    store::forget(home).await;
+    if deleted > 0 {
+        home.cache.forget(Namespace::AutomationRuns).await;
+        store::forget(home).await;
+    }
     Ok(())
 }
 
