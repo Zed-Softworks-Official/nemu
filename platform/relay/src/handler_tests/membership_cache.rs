@@ -464,3 +464,43 @@ async fn the_home_meter_is_designated_and_read_while_the_cache_is_down() {
     let home = Home::configured(|home| home.cache = test_support::down_cache()).await;
     the_home_meter_is_read_after_each_designation(&home).await;
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_approved_access_client_is_listed_on_the_next_read_while_the_cache_is_warm() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let member = home.client("user_member", "member", 2).await;
+    let labels = |listed: &[Value]| {
+        let mut labels: Vec<String> = listed
+            .iter()
+            .map(|access_client| access_client["label"].as_str().unwrap().to_string())
+            .collect();
+        labels.sort();
+        labels
+    };
+    assert_eq!(
+        access_client_ids(&home, &mut owner).await,
+        sorted(&[&owner.id, &member.id])
+    );
+    let approval =
+        test_support::request_approval(&home.state().home, "user_member", "tablet", 7).await;
+
+    let approved = ask(
+        &home,
+        &mut owner,
+        json!({
+            "type": "decideAccessClientApproval",
+            "approvalId": approval,
+            "decision": "approve",
+        }),
+    )
+    .await;
+    assert_eq!(approved["approval"]["state"], "approved", "{approved}");
+
+    assert_eq!(
+        labels(&access_clients(&home, &mut owner).await),
+        ["phone", "phone", "tablet"]
+    );
+}
