@@ -103,9 +103,8 @@ impl CacheKey {
         Self::new(Namespace::SystemStatus, "all")
     }
 
-    pub fn health_trend(since: Option<chrono::DateTime<chrono::Utc>>) -> Self {
-        let since = since.map_or_else(|| "all".to_string(), |since| since.to_rfc3339());
-        Self::new(Namespace::HealthTrend, &since)
+    pub fn health_trend() -> Self {
+        Self::new(Namespace::HealthTrend, "all")
     }
 
     pub fn cloud_backup_status() -> Self {
