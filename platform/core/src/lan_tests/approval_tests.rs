@@ -495,3 +495,74 @@ async fn approvals_survive_a_restart() {
     .unwrap();
     collect(&home, &waiting, household.member).await;
 }
+
+async fn approval_rows(
+    home: &Home,
+) -> Vec<(String, String, Option<chrono::DateTime<chrono::Utc>>)> {
+    use diesel::prelude::*;
+    use nemu_db::schema::access_client_approvals;
+    let conn = home.state.db.get().await.unwrap();
+    conn.interact(|conn| {
+        access_client_approvals::table
+            .order(access_client_approvals::approval_id.asc())
+            .select((
+                access_client_approvals::approval_id,
+                access_client_approvals::status,
+                access_client_approvals::decided_at,
+            ))
+            .load(conn)
+            .unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn listing_overdue_approvals_writes_nothing_and_each_expiry_is_audited_once() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let home = &household.home;
+
+    let mine = request(home, 16, "member-1").await;
+    let other = home
+        .member(Some("member-2"), "other@example.com", "member", "active")
+        .await;
+    let theirs = request(home, 17, "member-2").await;
+    home.state
+        .approvals
+        .advance(APPROVAL_TTL + chrono::Duration::seconds(1));
+
+    let rows = approval_rows(home).await;
+    let records = home.audit_records().await;
+    assert!(list(home, &household.member_client).await.is_empty());
+    assert!(list(home, &household.owner_client).await.is_empty());
+    assert_eq!(status(home, &mine).await, json!({ "state": "expired" }));
+    assert_eq!(approval_rows(home).await, rows);
+    assert_eq!(home.audit_records().await, records);
+
+    test_support::sweep_approvals(&home.state).await;
+    test_support::sweep_approvals(&home.state).await;
+    assert_eq!(
+        decide(
+            home,
+            &household.owner_client,
+            &theirs.approval_id,
+            "approve"
+        )
+        .await
+        .err(),
+        refused("approval_not_pending")
+    );
+    assert!(list(home, &household.owner_client).await.is_empty());
+
+    let records = home.audit_records().await;
+    assert_eq!(
+        approval_records(&records, "approval_expired", household.member).len(),
+        1
+    );
+    assert_eq!(
+        approval_records(&records, "approval_expired", other).len(),
+        1
+    );
+}
