@@ -410,7 +410,7 @@ static VALKEY_QUOTES_NO_VALUE: LazyLock<RegexSet> = LazyLock::new(|| {
 });
 
 static VALKEY_QUOTED: LazyLock<Regex> = LazyLock::new(|| regex(r#"(^|[^\w])'[^']*'|"[^"]*""#));
-static VALKEY_OPENING_QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|[^\w])'"));
+static VALKEY_LOOSE_QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|[^\w])'|'(?:[^\w]|$)"));
 
 fn valkey(line: &str) -> Redacted {
     if VALKEY_SIGNAL.is_match(line) {
@@ -428,7 +428,7 @@ fn valkey(line: &str) -> Redacted {
     let unmasked = masked
         .replace("'[redacted]'", "")
         .replace("\"[redacted]\"", "");
-    if unmasked.contains('"') || VALKEY_OPENING_QUOTE.is_match(&unmasked) {
+    if unmasked.contains('"') || VALKEY_LOOSE_QUOTE.is_match(&unmasked) {
         return Err(Unredactable);
     }
     Ok(format!("{}{masked}", &parts[1]))
