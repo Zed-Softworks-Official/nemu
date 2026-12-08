@@ -43,6 +43,7 @@ pub struct Home {
     pub backup_keys: Arc<crate::backup_key::BackupKeyGenerations>,
     pub home_backups: Arc<crate::home_backups::HomeBackups>,
     pub cloud_backups: Arc<crate::cloud_backups::CloudBackups>,
+    pub cache: Arc<crate::cache::Cache>,
 }
 
 #[derive(Debug, Default)]

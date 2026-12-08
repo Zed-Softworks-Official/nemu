@@ -4,6 +4,7 @@ use diesel::prelude::*;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::{CacheKey, Namespace};
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::{DeviceIdentity, PhysicalScope};
 use crate::db::models::{NewRoom, Room, UpdateDevice, UpdateRoom};
@@ -327,6 +328,7 @@ pub async fn assign_room(
                 .map_err(SetupError::Internal)?;
         }
     }
+    rooms_changed(state).await;
     let device = state
         .registry
         .get(device_id)
@@ -460,6 +462,7 @@ pub async fn create_room(
             .get_result::<Room>(conn)
     })
     .await?;
+    rooms_changed(state).await;
     Ok(RoomResource::from(&room))
 }
 
@@ -488,6 +491,7 @@ pub async fn update_room(
     })
     .await?
     .ok_or(SetupError::RoomNotFound)?;
+    rooms_changed(state).await;
     Ok(RoomResource::from(&room))
 }
 
@@ -508,6 +512,7 @@ pub async fn delete_room(
     .await?;
     match deletion {
         RoomDeletion::Deleted(_) => {
+            rooms_changed(state).await;
             state
                 .registry
                 .load_from_db(&state.db)
@@ -519,6 +524,10 @@ pub async fn delete_room(
         RoomDeletion::DestinationIsRoom => Err(SetupError::InvalidDestination),
         RoomDeletion::DestinationNotFound => Err(SetupError::DestinationNotFound),
     }
+}
+
+async fn rooms_changed(state: &Home) {
+    state.cache.forget(Namespace::Rooms).await;
 }
 
 fn refuse_during_backup(state: &Home) -> Result<(), SetupError> {
@@ -607,23 +616,27 @@ pub async fn rename_outlet(
 }
 
 pub async fn load_rooms(state: &crate::Home) -> crate::error::Result<Vec<RoomResource>> {
-    let conn = state
-        .db
-        .get()
-        .await
-        .map_err(|e| Error::internal(e.to_string()))?;
-    let rows = conn
-        .interact(|conn| {
-            rooms::table
-                .order(rooms::sort_order.asc())
-                .select(Room::as_select())
-                .load::<Room>(conn)
+    state
+        .cache
+        .get_or_load(&CacheKey::rooms(), || async {
+            let conn = state
+                .db
+                .get()
+                .await
+                .map_err(|e| Error::internal(e.to_string()))?;
+            let rows = conn
+                .interact(|conn| {
+                    rooms::table
+                        .order(rooms::sort_order.asc())
+                        .select(Room::as_select())
+                        .load::<Room>(conn)
+                })
+                .await
+                .map_err(|e| Error::internal(e.to_string()))?
+                .map_err(|e| Error::internal(e.to_string()))?;
+            Ok(rows.iter().map(RoomResource::from).collect())
         })
         .await
-        .map_err(|e| Error::internal(e.to_string()))?
-        .map_err(|e| Error::internal(e.to_string()))?;
-
-    Ok(rows.iter().map(RoomResource::from).collect())
 }
 
 #[cfg(test)]
