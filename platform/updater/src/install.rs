@@ -292,6 +292,12 @@ fn remove_superseded_images(
     let keep: Vec<&str> = running
         .iter()
         .map(|service| service.digest.as_str())
+        .chain(
+            manifest
+                .services
+                .iter()
+                .map(|service| service.digest.as_str()),
+        )
         .collect();
     let stored = read_stored_release(controller_dir)
         .ok()
@@ -1326,6 +1332,34 @@ mod tests {
             .map(|(_, digest, _)| digest.clone())
             .collect();
         assert_eq!(kept, vec![digest(3), digest(9)]);
+    }
+
+    #[test]
+    fn an_incoming_image_downloaded_by_an_earlier_attempt_is_kept() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        *world.images.lock().unwrap() = [3, 9]
+            .into_iter()
+            .map(|n| ("example/nemu-matter".to_string(), digest(n), GIB))
+            .collect();
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert!(
+            world
+                .images
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, held, bytes)| *held == digest(9) && *bytes == GIB),
+            "the downloaded incoming image was removed and downloaded again"
+        );
     }
 
     #[test]
