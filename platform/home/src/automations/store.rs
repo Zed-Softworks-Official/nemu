@@ -542,7 +542,7 @@ pub(crate) fn restore_on(
 
 pub(crate) async fn forget(home: &Home) {
     home.cache.forget(Namespace::Automations).await;
-    home.cache.forget(Namespace::AutomationAttention).await;
+    home.cache.forget(CacheKey::automation_attention()).await;
 }
 
 pub(crate) async fn announce_restored(home: &Home, restored: &RestoredAutomations) {
