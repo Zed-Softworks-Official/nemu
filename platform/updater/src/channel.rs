@@ -213,6 +213,10 @@ mod tests {
             Ok(())
         }
 
+        fn remove_images_except(&self, _repository: &str, _keep: &[&str]) -> Result<(), String> {
+            Ok(())
+        }
+
         fn recreate(
             &self,
             _service: &str,
