@@ -541,6 +541,12 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
     .await;
 }
 
+pub async fn execute_sql(pool: &DbPool, sql: String) {
+    use diesel::connection::SimpleConnection;
+
+    on_test_database(pool, move |conn| conn.batch_execute(&sql)).await;
+}
+
 pub async fn clear_automations(pool: &DbPool) {
     use crate::db::schema::{automation_runs, automations};
     use diesel::prelude::*;
