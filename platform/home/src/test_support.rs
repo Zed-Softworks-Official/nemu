@@ -477,6 +477,17 @@ pub async fn clear_health_trend(pool: &DbPool) {
     .await;
 }
 
+pub async fn clear_cloud_backup_schedule(pool: &DbPool) {
+    use crate::db::schema::cloud_backup_schedule;
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(cloud_backup_schedule::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
 pub async fn roll_back_health_trend(pool: &DbPool, at: chrono::DateTime<chrono::Utc>) {
     use crate::db::schema::{health_trend_samples, health_trend_service_events};
     use diesel::prelude::*;
