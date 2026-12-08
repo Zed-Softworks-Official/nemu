@@ -241,6 +241,13 @@ pub(crate) async fn check_status(
         .and_then(|status| status)
 }
 
+pub(crate) async fn check_maintenance_mode(updater: &Arc<dyn UpdaterControl>) -> bool {
+    let updater = Arc::clone(updater);
+    tokio::task::spawn_blocking(move || updater.maintenance_mode())
+        .await
+        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
+}
+
 pub const UPDATER_UNAVAILABLE: &str =
     "The Updater is not running on this Home. Re-run the installer to install it.";
 
