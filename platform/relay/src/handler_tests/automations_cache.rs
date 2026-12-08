@@ -269,6 +269,63 @@ async fn a_new_run_shows_in_the_runs_and_attention_on_the_next_request() {
     a_new_run_is_read_on_the_next_request(automations(Home::new().await).await).await;
 }
 
+impl Automations {
+    async fn rename_quietly(&self, name: &str) {
+        test_support::execute_sql(
+            &self.home.state().home.db,
+            format!("UPDATE automations SET name = '{name}'"),
+        )
+        .await;
+    }
+
+    async fn sweep(&self) {
+        nemu_home::automations::sweep_runs(&self.home.state().home)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_retention_sweep_that_removes_nothing_keeps_the_cached_automations() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let mut home = automations(Home::new().await).await;
+    home.create("create", "Hall").await;
+    assert_eq!(home.listed("warm").await, owned(&[("Hall", true)]));
+    home.rename_quietly("Quiet").await;
+
+    home.sweep().await;
+
+    assert_eq!(
+        home.listed("listed").await,
+        owned(&[("Hall", true)]),
+        "a change Core didn't make isn't seen while the list is cached"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_retention_sweep_that_removes_a_run_is_read_on_the_next_request() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let mut home = automations(Home::new().await).await;
+    let hall = home.create("create", "Hall").await;
+    home.ask(
+        "run",
+        json!({ "type": "runAutomationNow", "automationId": hall }),
+    )
+    .await;
+    assert_eq!(home.run_ids("warm-runs", &hall).await.len(), 1);
+    test_support::execute_sql(
+        &home.home.state().home.db,
+        "UPDATE automation_runs SET due_at = now() - interval '400 days'".to_string(),
+    )
+    .await;
+
+    home.sweep().await;
+
+    assert_eq!(home.run_ids("runs", &hall).await, Vec::<String>::new());
+}
+
 async fn down() -> Home {
     Home::configured(|home| home.cache = test_support::down_cache()).await
 }
