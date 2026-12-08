@@ -291,11 +291,8 @@ pub async fn list_runs_for_client(
     require_active_member(auth)?;
     let after = cursor.as_deref().map(parse_cursor).transpose()?;
     let limit = i64::from(limit.map_or(MAX_RUNS_PAGE, |limit| limit.0));
-    let page = format!(
-        "{limit}:{}",
-        after.map_or_else(|| "first".to_string(), |(due_at, id)| cursor_of(due_at, id))
-    );
-    let key = CacheKey::automation_runs(automation_id, &page);
+    let after_cursor = after.map(|(due_at, id)| cursor_of(due_at, id));
+    let key = CacheKey::automation_runs(automation_id, limit, after_cursor.as_deref());
     let (exists, rows) = home
         .cache
         .get_or_load(&key, || {
@@ -360,9 +357,9 @@ fn parse_cursor(cursor: &str) -> Result<(DateTime<Utc>, Uuid)> {
 
 pub async fn sweep_runs(home: &Home) -> Result<()> {
     let cutoff = home.automations.now() - Duration::days(RUN_RETENTION_DAYS);
-    interact(&home.db, move |conn| {
-        diesel::delete(runs::table.filter(runs::due_at.lt(cutoff))).execute(conn)?;
-        diesel::sql_query(
+    let deleted = interact(&home.db, move |conn| {
+        let expired = diesel::delete(runs::table.filter(runs::due_at.lt(cutoff))).execute(conn)?;
+        let surplus = diesel::sql_query(
             "DELETE FROM automation_runs AS run USING (
                  SELECT id, row_number() OVER (
                      PARTITION BY automation_id ORDER BY due_at DESC, id DESC
@@ -373,11 +370,13 @@ pub async fn sweep_runs(home: &Home) -> Result<()> {
         )
         .bind::<diesel::sql_types::BigInt, _>(MAX_RUNS_PER_AUTOMATION)
         .execute(conn)?;
-        Ok(())
+        Ok(expired + surplus)
     })
     .await?;
-    home.cache.forget(Namespace::AutomationRuns).await;
-    store::forget(home).await;
+    if deleted > 0 {
+        home.cache.forget(Namespace::AutomationRuns).await;
+        store::forget(home).await;
+    }
     Ok(())
 }
 

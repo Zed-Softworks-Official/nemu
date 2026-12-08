@@ -35,6 +35,8 @@ pub enum Namespace {
     Members,
     AccessClients,
     Settings,
+    HomeMeter,
+    BackupKey,
     LocalBackups,
     Automations,
     AutomationRuns,
@@ -46,12 +48,14 @@ impl Namespace {
         match self {
             Self::Rooms => "rooms",
             Self::History => "history",
-            Self::SystemStatus => "system_status",
-            Self::HealthTrend => "health_trend",
-            Self::CloudBackupStatus => "cloud_backup_status",
+            Self::SystemStatus => "system-status",
+            Self::HealthTrend => "health-trend",
+            Self::CloudBackupStatus => "cloud-backup-status",
             Self::Members => "members",
             Self::AccessClients => "access-clients",
             Self::Settings => "settings",
+            Self::HomeMeter => "home-meter",
+            Self::BackupKey => "backup-key",
             Self::LocalBackups => "local-backups",
             Self::Automations => "automations",
             Self::AutomationRuns => "automation-runs",
@@ -66,7 +70,7 @@ impl Namespace {
             Self::SystemStatus | Self::HealthTrend | Self::CloudBackupStatus => LIVE_TTL,
             Self::Members => DEFAULT_TTL,
             Self::AccessClients => DEFAULT_TTL,
-            Self::Settings => DEFAULT_TTL,
+            Self::Settings | Self::HomeMeter | Self::BackupKey => DEFAULT_TTL,
             Self::LocalBackups => DEFAULT_TTL,
             Self::Automations | Self::AutomationRuns | Self::AutomationAttention => DEFAULT_TTL,
         }
@@ -103,9 +107,8 @@ impl CacheKey {
         Self::new(Namespace::SystemStatus, "all")
     }
 
-    pub fn health_trend(since: Option<chrono::DateTime<chrono::Utc>>) -> Self {
-        let since = since.map_or_else(|| "all".to_string(), |since| since.to_rfc3339());
-        Self::new(Namespace::HealthTrend, &since)
+    pub fn health_trend() -> Self {
+        Self::new(Namespace::HealthTrend, "all")
     }
 
     pub fn cloud_backup_status() -> Self {
@@ -120,10 +123,6 @@ impl CacheKey {
         Self::new(Namespace::AccessClients, "all")
     }
 
-    pub fn identity_epoch() -> Self {
-        Self::new(Namespace::Settings, "identity-epoch")
-    }
-
     pub fn home_timezone() -> Self {
         Self::new(Namespace::Settings, "home-timezone")
     }
@@ -133,11 +132,11 @@ impl CacheKey {
     }
 
     pub fn home_meter_designation() -> Self {
-        Self::new(Namespace::Settings, "home-meter-designation")
+        Self::new(Namespace::HomeMeter, "designation")
     }
 
     pub fn backup_public_key() -> Self {
-        Self::new(Namespace::Settings, "backup-public-key")
+        Self::new(Namespace::BackupKey, "public")
     }
 
     pub fn matter_wifi() -> Self {
@@ -156,10 +155,10 @@ impl CacheKey {
         Self::new(Namespace::Automations, &automation_id.to_string())
     }
 
-    pub fn automation_runs(automation_id: uuid::Uuid, page: &str) -> Self {
+    pub fn automation_runs(automation_id: uuid::Uuid, limit: i64, after: Option<&str>) -> Self {
         Self::new(
             Namespace::AutomationRuns,
-            &format!("{automation_id}:{page}"),
+            &format!("{automation_id}:{limit}:{}", after.unwrap_or("first")),
         )
     }
 
@@ -275,7 +274,7 @@ impl Cache {
             .set(key.as_str(), bytes, key.namespace.ttl())
             .await
         {
-            tracing::debug!(%error, key = key.as_str(), "writing the Home cache failed");
+            self.mark_dirty(&error);
             return;
         }
         if self.generation() != loaded_at

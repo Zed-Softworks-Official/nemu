@@ -27,6 +27,11 @@ struct CachedManifest {
     registered: Vec<RegisteredCapability>,
 }
 
+pub(crate) struct Reconciled<T> {
+    pub(crate) value: T,
+    pub(crate) changed: bool,
+}
+
 pub struct CapabilityService {
     repository: CapabilityRepository,
     current: Arc<CurrentState>,
@@ -72,11 +77,11 @@ impl CapabilityService {
         }
     }
 
-    pub async fn register_adapter_manifest(
+    pub(crate) async fn register_adapter_manifest(
         &self,
         manifest: AdapterCapabilityManifest,
         received_at: DateTime<Utc>,
-    ) -> Result<Vec<RegisteredCapability>, CapabilityServiceError> {
+    ) -> Result<Reconciled<Vec<RegisteredCapability>>, CapabilityServiceError> {
         self.reconcile_cached(manifest, received_at).await
     }
 
@@ -98,24 +103,30 @@ impl CapabilityService {
         self.ingest_report(resolved, received_at)
     }
 
-    pub async fn admit_adapter(
+    pub(crate) async fn admit_adapter(
         &self,
         manifest: AdapterCapabilityManifest,
         report: AdapterObservationReport,
         received_at: DateTime<Utc>,
-    ) -> Result<Admission, CapabilityServiceError> {
+    ) -> Result<Reconciled<Admission>, CapabilityServiceError> {
         let supported_versions = manifest.supported_observation_envelope_versions.clone();
-        let registered = self.reconcile_cached(manifest, received_at).await?;
+        let Reconciled {
+            value: registered,
+            changed,
+        } = self.reconcile_cached(manifest, received_at).await?;
         let resolved = resolve_adapter_report(&registered, &supported_versions, &report)?;
         let ingest = self.ingest_report(resolved, received_at)?;
-        Ok(Admission { registered, ingest })
+        Ok(Reconciled {
+            value: Admission { registered, ingest },
+            changed,
+        })
     }
 
     async fn reconcile_cached(
         &self,
         manifest: AdapterCapabilityManifest,
         received_at: DateTime<Utc>,
-    ) -> Result<Vec<RegisteredCapability>, CapabilityServiceError> {
+    ) -> Result<Reconciled<Vec<RegisteredCapability>>, CapabilityServiceError> {
         if let Some(cached) = self
             .manifests
             .lock()
@@ -124,7 +135,10 @@ impl CapabilityService {
             && cached.declarations == manifest.capabilities
             && cached.supported_versions == manifest.supported_observation_envelope_versions
         {
-            return Ok(cached.registered.clone());
+            return Ok(Reconciled {
+                value: cached.registered.clone(),
+                changed: false,
+            });
         }
 
         let device = manifest.device.clone();
@@ -143,7 +157,10 @@ impl CapabilityService {
                     registered: registered.clone(),
                 },
             );
-        Ok(registered)
+        Ok(Reconciled {
+            value: registered,
+            changed: true,
+        })
     }
 
     pub(crate) async fn reconcile_manifest(
@@ -161,7 +178,7 @@ impl CapabilityService {
         Ok(registered)
     }
 
-    pub async fn tombstone_device(
+    pub(crate) async fn tombstone_device(
         &self,
         device: &DeviceIdentity,
         removed_at: DateTime<Utc>,

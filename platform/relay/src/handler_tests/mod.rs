@@ -568,6 +568,27 @@ async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_new_identity_epoch_is_enforced_on_the_next_request_after_a_warm_one() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+
+    let conn = home.state().home.db.get().await.unwrap();
+    conn.interact(|conn| nemu_home::identity::set_string(conn, IDENTITY_EPOCH_SETTING, "2"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let sent = client.seal("r2", json!({ "type": "getSession" }));
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "retired_epoch");
+    assert_eq!(reply["error"]["details"]["identityEpoch"], 2);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_envelope_past_its_expiry_and_skew_is_refused() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -749,6 +770,30 @@ async fn a_replayed_counter_is_refused_even_after_a_restart() {
     assert_eq!(error_code(&reply), "replayed");
     assert_eq!(reply["error"]["details"]["highestCounter"], 1);
     assert_eq!(home.count_rooms("Once Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replayed_request_is_refused_while_its_answer_is_cached() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let rooms = client.seal("r1", json!({ "type": "getRooms" }));
+    assert_eq!(home.exchange(&client, &rooms).await["type"], "rooms");
+    let members = client.seal("r2", json!({ "type": "listMembers" }));
+    assert_eq!(home.exchange(&client, &members).await["type"], "members");
+    let room = client.seal("r3", json!({ "type": "createRoom", "name": "Warm Room" }));
+    assert_eq!(home.exchange(&client, &room).await["type"], "room");
+    let rooms_again = client.seal("r4", json!({ "type": "getRooms" }));
+    assert_eq!(home.exchange(&client, &rooms_again).await["type"], "rooms");
+
+    for sent in [&rooms, &members, &room, &rooms_again] {
+        let replayed = home.exchange(&client, sent).await;
+        assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+        let replayed = home.exchange_on(home.local_link(), &client, sent).await;
+        assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    }
+    assert_eq!(home.count_rooms("Warm Room").await, 1);
 }
 
 #[tokio::test]

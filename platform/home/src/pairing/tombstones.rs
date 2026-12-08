@@ -1,6 +1,6 @@
 use diesel::dsl::sql;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable};
+use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,15 +25,26 @@ pub struct AccessClientLookup {
     pub status: AccessClientStatus,
     pub client: Option<(AccessClient, Member)>,
     pub window: ReplayWindow,
+    pub identity_epoch: u64,
 }
 
-impl AccessClientLookup {
-    fn refused(status: AccessClientStatus) -> Self {
-        Self {
-            status,
-            client: None,
-            window: ReplayWindow::default(),
-        }
+const IDENTITY_EPOCH_SQL: &str = "(SELECT COALESCE(s.value->>'value', s.value #>> '{}') \
+     FROM settings s WHERE s.key = 'identity_epoch')";
+
+fn refused_on(
+    conn: &mut PgConnection,
+    status: AccessClientStatus,
+) -> QueryResult<AccessClientLookup> {
+    let stored = diesel::select(sql::<Nullable<Text>>(IDENTITY_EPOCH_SQL)).get_result(conn)?;
+    Ok(refused(status, stored))
+}
+
+fn refused(status: AccessClientStatus, identity_epoch: Option<String>) -> AccessClientLookup {
+    AccessClientLookup {
+        status,
+        client: None,
+        window: ReplayWindow::default(),
+        identity_epoch: crate::identity::parse_identity_epoch(identity_epoch),
     }
 }
 
@@ -42,7 +53,7 @@ pub(crate) fn authenticate_access_client_on(
     access_client_id: &str,
 ) -> QueryResult<AccessClientLookup> {
     let Ok(id) = Uuid::parse_str(access_client_id) else {
-        return Ok(AccessClientLookup::refused(AccessClientStatus::Unknown));
+        return refused_on(conn, AccessClientStatus::Unknown);
     };
     let found = access_clients::table
         .inner_join(members::table)
@@ -64,30 +75,43 @@ pub(crate) fn authenticate_access_client_on(
                 "(SELECT w.seen FROM relay_replay_windows w \
                  WHERE w.access_client_id = access_clients.id)",
             ),
+            sql::<Nullable<Text>>(IDENTITY_EPOCH_SQL),
         ))
-        .first::<(AccessClient, Member, bool, Option<i64>, Option<i64>)>(conn)
+        .first::<(
+            AccessClient,
+            Member,
+            bool,
+            Option<i64>,
+            Option<i64>,
+            Option<String>,
+        )>(conn)
         .optional()?;
-    let Some((access_client, member, tombstoned, highest, seen)) = found else {
-        let tombstoned = diesel::select(diesel::dsl::exists(
-            access_client_tombstones::table.find(id),
+    let Some((access_client, member, tombstoned, highest, seen, epoch)) = found else {
+        let (tombstoned, epoch) = diesel::select((
+            diesel::dsl::exists(access_client_tombstones::table.find(id)),
+            sql::<Nullable<Text>>(IDENTITY_EPOCH_SQL),
         ))
-        .get_result::<bool>(conn)?;
-        return Ok(AccessClientLookup::refused(if tombstoned {
-            AccessClientStatus::Tombstoned
-        } else {
-            AccessClientStatus::Unknown
-        }));
+        .get_result::<(bool, Option<String>)>(conn)?;
+        return Ok(refused(
+            if tombstoned {
+                AccessClientStatus::Tombstoned
+            } else {
+                AccessClientStatus::Unknown
+            },
+            epoch,
+        ));
     };
     if tombstoned {
-        return Ok(AccessClientLookup::refused(AccessClientStatus::Tombstoned));
+        return Ok(refused(AccessClientStatus::Tombstoned, epoch));
     }
     let Ok(signing_key) = <[u8; 32]>::try_from(access_client.signing_key.as_slice()) else {
-        return Ok(AccessClientLookup::refused(AccessClientStatus::Unknown));
+        return Ok(refused(AccessClientStatus::Unknown, epoch));
     };
     Ok(AccessClientLookup {
         status: AccessClientStatus::Active { signing_key },
         client: Some((access_client, member)),
         window: ReplayWindow::stored(highest.unwrap_or(0), seen.unwrap_or(0)),
+        identity_epoch: crate::identity::parse_identity_epoch(epoch),
     })
 }
 

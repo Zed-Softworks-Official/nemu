@@ -229,7 +229,7 @@ impl Home {
     }
 
     pub(super) async fn identity_epoch(&self) -> u64 {
-        nemu_home::identity::current_identity_epoch(&self.state)
+        nemu_home::identity::current_identity_epoch(&self.state.db)
             .await
             .unwrap()
     }

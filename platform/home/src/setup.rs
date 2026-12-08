@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
-use crate::cache::{CacheKey, Namespace};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::{DeviceIdentity, PhysicalScope};
 use crate::db::models::{NewRoom, Room, UpdateDevice, UpdateRoom};
@@ -527,7 +527,7 @@ pub async fn delete_room(
 }
 
 async fn rooms_changed(state: &Home) {
-    state.cache.forget(Namespace::Rooms).await;
+    state.cache.forget(CacheKey::rooms()).await;
 }
 
 fn refuse_during_backup(state: &Home) -> Result<(), SetupError> {

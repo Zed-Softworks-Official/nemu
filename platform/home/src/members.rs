@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::account_proof::AccountIdentity;
 use crate::audit::{self, AuditKind, AuditWrite};
-use crate::cache::{CacheKey, Namespace};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::models::Member;
 use crate::error::{Error, Result};
@@ -52,9 +52,8 @@ pub async fn list_household_members(state: &Home) -> Result<Vec<MemberResource>>
 }
 
 pub(crate) async fn memberships_changed(state: &Home) {
-    state.cache.forget(Namespace::Members).await;
-    state.cache.forget(Namespace::AccessClients).await;
-    state.cache.forget(CacheKey::backup_public_key()).await;
+    state.cache.forget(CacheKey::members()).await;
+    state.cache.forget(CacheKey::access_clients()).await;
 }
 
 pub async fn invite_member(
@@ -138,8 +137,7 @@ pub async fn remove_member(
         .map(|(access_client, _)| access_client.id)
         .collect();
     let deleted = delete_member(
-        &state.db,
-        &state.identity.controller_id,
+        state,
         id,
         Some(AuditWrite {
             kind: AuditKind::MembershipChange,
@@ -155,7 +153,6 @@ pub async fn remove_member(
     )
     .await
     .map_err(Error::internal)?;
-    memberships_changed(state).await;
     for access_client in access_clients {
         state.drop_access_client(access_client);
     }
