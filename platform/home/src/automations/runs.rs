@@ -291,11 +291,8 @@ pub async fn list_runs_for_client(
     require_active_member(auth)?;
     let after = cursor.as_deref().map(parse_cursor).transpose()?;
     let limit = i64::from(limit.map_or(MAX_RUNS_PAGE, |limit| limit.0));
-    let page = format!(
-        "{limit}:{}",
-        after.map_or_else(|| "first".to_string(), |(due_at, id)| cursor_of(due_at, id))
-    );
-    let key = CacheKey::automation_runs(automation_id, &page);
+    let after_cursor = after.map(|(due_at, id)| cursor_of(due_at, id));
+    let key = CacheKey::automation_runs(automation_id, limit, after_cursor.as_deref());
     let (exists, rows) = home
         .cache
         .get_or_load(&key, || {
