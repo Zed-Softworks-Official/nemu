@@ -1,12 +1,13 @@
 use diesel::dsl::sql;
 use diesel::prelude::*;
-use diesel::sql_types::Bool;
+use diesel::sql_types::{BigInt, Bool, Nullable};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::db::models::{AccessClient, Member};
 use crate::db::schema::{access_client_tombstones, access_clients, members};
 use crate::relay_crypto::envelope::AccessClientStatus;
+use crate::relay_crypto::replay::ReplayWindow;
 use crate::state::DbPool;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Queryable, Selectable)]
@@ -19,14 +20,29 @@ pub struct ArchivedAccessClientTombstone {
     pub revoked_at: chrono::DateTime<chrono::Utc>,
 }
 
-pub type AuthenticatedAccessClient = (AccessClientStatus, Option<(AccessClient, Member)>);
+#[derive(Debug, Clone)]
+pub struct AccessClientLookup {
+    pub status: AccessClientStatus,
+    pub client: Option<(AccessClient, Member)>,
+    pub window: ReplayWindow,
+}
+
+impl AccessClientLookup {
+    fn refused(status: AccessClientStatus) -> Self {
+        Self {
+            status,
+            client: None,
+            window: ReplayWindow::default(),
+        }
+    }
+}
 
 pub(crate) fn authenticate_access_client_on(
     conn: &mut PgConnection,
     access_client_id: &str,
-) -> QueryResult<AuthenticatedAccessClient> {
+) -> QueryResult<AccessClientLookup> {
     let Ok(id) = Uuid::parse_str(access_client_id) else {
-        return Ok((AccessClientStatus::Unknown, None));
+        return Ok(AccessClientLookup::refused(AccessClientStatus::Unknown));
     };
     let found = access_clients::table
         .inner_join(members::table)
@@ -40,37 +56,45 @@ pub(crate) fn authenticate_access_client_on(
                  OR t.signing_key = access_clients.signing_key \
                  OR t.encryption_key = access_clients.encryption_key)",
             ),
+            sql::<Nullable<BigInt>>(
+                "(SELECT w.highest FROM relay_replay_windows w \
+                 WHERE w.access_client_id = access_clients.id)",
+            ),
+            sql::<Nullable<BigInt>>(
+                "(SELECT w.seen FROM relay_replay_windows w \
+                 WHERE w.access_client_id = access_clients.id)",
+            ),
         ))
-        .first::<(AccessClient, Member, bool)>(conn)
+        .first::<(AccessClient, Member, bool, Option<i64>, Option<i64>)>(conn)
         .optional()?;
-    let Some((access_client, member, tombstoned)) = found else {
+    let Some((access_client, member, tombstoned, highest, seen)) = found else {
         let tombstoned = diesel::select(diesel::dsl::exists(
             access_client_tombstones::table.find(id),
         ))
         .get_result::<bool>(conn)?;
-        let status = if tombstoned {
+        return Ok(AccessClientLookup::refused(if tombstoned {
             AccessClientStatus::Tombstoned
         } else {
             AccessClientStatus::Unknown
-        };
-        return Ok((status, None));
+        }));
     };
     if tombstoned {
-        return Ok((AccessClientStatus::Tombstoned, None));
+        return Ok(AccessClientLookup::refused(AccessClientStatus::Tombstoned));
     }
-    match <[u8; 32]>::try_from(access_client.signing_key.as_slice()) {
-        Ok(signing_key) => Ok((
-            AccessClientStatus::Active { signing_key },
-            Some((access_client, member)),
-        )),
-        Err(_) => Ok((AccessClientStatus::Unknown, None)),
-    }
+    let Ok(signing_key) = <[u8; 32]>::try_from(access_client.signing_key.as_slice()) else {
+        return Ok(AccessClientLookup::refused(AccessClientStatus::Unknown));
+    };
+    Ok(AccessClientLookup {
+        status: AccessClientStatus::Active { signing_key },
+        client: Some((access_client, member)),
+        window: ReplayWindow::stored(highest.unwrap_or(0), seen.unwrap_or(0)),
+    })
 }
 
 pub async fn authenticate_access_client(
     pool: &DbPool,
     access_client_id: &str,
-) -> Result<AuthenticatedAccessClient, String> {
+) -> Result<AccessClientLookup, String> {
     let access_client_id = access_client_id.to_string();
     let conn = pool
         .get()
@@ -88,7 +112,7 @@ pub async fn access_client_status(
 ) -> Result<AccessClientStatus, String> {
     authenticate_access_client(pool, access_client_id)
         .await
-        .map(|(status, _)| status)
+        .map(|lookup| lookup.status)
 }
 
 pub(crate) fn keys_tombstoned_on(
