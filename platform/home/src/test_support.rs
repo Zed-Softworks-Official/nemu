@@ -297,6 +297,10 @@ impl crate::cache::HomeCache for MemoryCache {
     fn clear(&self) -> crate::cache::CacheFuture<'_, ()> {
         self.deleting(|_| true)
     }
+
+    fn ping(&self) -> crate::cache::CacheFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub fn cache_over(port: Arc<dyn crate::cache::HomeCache>) -> Arc<crate::cache::Cache> {

@@ -79,8 +79,9 @@ describe('System reading formatting', () => {
         )
     })
 
-    it('gives the Archiver a Service log, and the links none', () => {
+    it('gives the Archiver and Valkey a Service log, and the links none', () => {
         assert.equal(hasServiceLog('archiver'), true)
+        assert.equal(hasServiceLog('valkey'), true)
         assert.equal(hasServiceLog('relayLink'), false)
     })
 

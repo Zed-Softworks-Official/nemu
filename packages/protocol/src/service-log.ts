@@ -6,6 +6,7 @@ export const loggedServiceSchema = z.enum([
     'core',
     'postgresql',
     'mqttBroker',
+    'valkey',
     'zigbee',
     'matter',
     'updater',
