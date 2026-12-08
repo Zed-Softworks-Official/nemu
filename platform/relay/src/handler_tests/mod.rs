@@ -16,6 +16,7 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::test_support;
 
+mod history;
 mod service_log;
 
 const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
