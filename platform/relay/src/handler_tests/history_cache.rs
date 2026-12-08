@@ -44,11 +44,10 @@ impl Meter {
             external_id,
             capability_id: Uuid::nil(),
         };
-        let registered = state
-            .capabilities
-            .register_adapter_manifest(meter.manifest(), Utc::now())
-            .await
-            .unwrap();
+        let registered =
+            nemu_home::capabilities::register_adapter_manifest(state, meter.manifest(), Utc::now())
+                .await
+                .unwrap();
         meter.capability_id = registered[0].id.into_uuid();
         meter
     }
@@ -98,12 +97,14 @@ impl Meter {
             }],
         }))
         .unwrap();
-        home.state()
-            .home
-            .capabilities
-            .admit_adapter(self.manifest(), report, Utc::now())
-            .await
-            .unwrap();
+        nemu_home::capabilities::admit_adapter(
+            &home.state().home,
+            self.manifest(),
+            report,
+            Utc::now(),
+        )
+        .await
+        .unwrap();
     }
 
     async fn record_quietly(&self, home: &Home, readings: &[(DateTime<Utc>, i64)]) {
