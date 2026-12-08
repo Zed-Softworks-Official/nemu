@@ -483,11 +483,35 @@ impl HistoryGate {
 #[derive(Clone)]
 pub(super) struct HistoryRepository {
     pool: DbPool,
+    cached: Option<CachedHistory>,
+}
+
+#[derive(Clone)]
+struct CachedHistory {
+    cache: Arc<crate::cache::Cache>,
+    horizon: Arc<super::history_cache::HistoryHorizon>,
 }
 
 impl HistoryRepository {
     pub(super) fn new(pool: DbPool) -> Self {
-        Self { pool }
+        Self { pool, cached: None }
+    }
+
+    fn clearing(
+        self,
+        cache: Arc<crate::cache::Cache>,
+        horizon: Arc<super::history_cache::HistoryHorizon>,
+    ) -> Self {
+        Self {
+            cached: Some(CachedHistory { cache, horizon }),
+            ..self
+        }
+    }
+
+    async fn changed(&self, earliest: Option<DateTime<Utc>>) {
+        if let Some(cached) = &self.cached {
+            super::history_cache::after_write(&cached.cache, &cached.horizon, earliest).await;
+        }
     }
 
     async fn commit(&self, batch: HistoryBatch) -> Result<(), HistoryStoreError> {
@@ -495,7 +519,11 @@ impl HistoryRepository {
             return Ok(());
         }
         let conn = self.pool.get().await?;
-        conn.interact(move |conn| commit_sync(conn, &batch)).await?
+        let earliest = conn
+            .interact(move |conn| commit_sync(conn, &batch))
+            .await??;
+        self.changed(earliest).await;
+        Ok(())
     }
 
     async fn insert_rejected(
@@ -505,6 +533,7 @@ impl HistoryRepository {
         if intervals.is_empty() {
             return Ok(());
         }
+        let earliest = intervals.iter().map(|interval| interval.start).min();
         let conn = self.pool.get().await?;
         conn.interact(move |conn| {
             for interval in &intervals {
@@ -518,38 +547,48 @@ impl HistoryRepository {
                 .bind::<Timestamptz, _>(interval.end)
                 .execute(conn)?;
             }
-            Ok(())
+            Ok::<_, HistoryStoreError>(())
         })
-        .await?
+        .await??;
+        self.changed(earliest).await;
+        Ok(())
     }
 
     async fn upsert_finalized(&self, gaps: Vec<FinalizedGap>) -> Result<(), HistoryStoreError> {
         if gaps.is_empty() {
             return Ok(());
         }
+        let earliest = gaps.iter().map(|gap| gap.onset).min();
         let conn = self.pool.get().await?;
         conn.interact(move |conn| {
             for gap in &gaps {
                 admission_journal::upsert_history_gap(conn, gap)?;
             }
-            Ok(())
+            Ok::<_, HistoryStoreError>(())
         })
-        .await?
+        .await??;
+        self.changed(earliest).await;
+        Ok(())
     }
 }
 
-fn commit_sync(conn: &mut PgConnection, batch: &HistoryBatch) -> Result<(), HistoryStoreError> {
+fn commit_sync(
+    conn: &mut PgConnection,
+    batch: &HistoryBatch,
+) -> Result<Option<DateTime<Utc>>, HistoryStoreError> {
     conn.transaction(|conn| {
         diesel::sql_query("SET LOCAL statement_timeout = '2s'").execute(conn)?;
+        let mut new_series = false;
         for (capability_id, recording_since) in &batch.bounds {
-            diesel::insert_into(capability_recording_bounds::table)
+            new_series |= diesel::insert_into(capability_recording_bounds::table)
                 .values((
                     capability_recording_bounds::capability_id.eq(capability_id.into_uuid()),
                     capability_recording_bounds::recording_since.eq(*recording_since),
                 ))
                 .on_conflict(capability_recording_bounds::capability_id)
                 .do_nothing()
-                .execute(conn)?;
+                .execute(conn)?
+                > 0;
         }
         let mut written = Vec::new();
         for row in &batch.observations {
@@ -586,8 +625,12 @@ fn commit_sync(conn: &mut PgConnection, batch: &HistoryBatch) -> Result<(), Hist
                 .execute(conn)?;
             written.push(written_observation(row, true));
         }
-        super::history_retention::after_observation_write(conn, &written)?;
-        Ok(())
+        let earliest = super::history_retention::after_observation_write(conn, &written)?;
+        Ok(if new_series {
+            Some(DateTime::<Utc>::MIN_UTC)
+        } else {
+            earliest
+        })
     })
 }
 
@@ -630,9 +673,12 @@ impl From<std::num::TryFromIntError> for HistoryStoreError {
 pub(super) fn spawn_loop(
     gate: Arc<Mutex<HistoryGate>>,
     store: HistoryRepository,
+    cache: Arc<crate::cache::Cache>,
+    horizon: Arc<super::history_cache::HistoryHorizon>,
     journal_path: std::path::PathBuf,
     status: Arc<admission_journal::AdmissionStatus>,
 ) {
+    let store = store.clearing(cache, horizon);
     tokio::spawn(async move {
         let opened = AdmissionJournal::open(&journal_path).unwrap_or_else(|error| {
             tracing::warn!(%error, "history admission journal unavailable");

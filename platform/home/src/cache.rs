@@ -28,6 +28,7 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
+    History,
     SystemStatus,
     HealthTrend,
     CloudBackupStatus,
@@ -44,6 +45,7 @@ impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
+            Self::History => "history",
             Self::SystemStatus => "system_status",
             Self::HealthTrend => "health_trend",
             Self::CloudBackupStatus => "cloud_backup_status",
@@ -60,6 +62,7 @@ impl Namespace {
     fn ttl(self) -> Duration {
         match self {
             Self::Rooms => DEFAULT_TTL,
+            Self::History => DEFAULT_TTL,
             Self::SystemStatus | Self::HealthTrend | Self::CloudBackupStatus => LIVE_TTL,
             Self::Members => DEFAULT_TTL,
             Self::AccessClients => DEFAULT_TTL,
@@ -90,6 +93,10 @@ impl CacheKey {
 
     pub fn rooms() -> Self {
         Self::new(Namespace::Rooms, "all")
+    }
+
+    pub fn history(digest: &str) -> Self {
+        Self::new(Namespace::History, digest)
     }
 
     pub fn system_status() -> Self {

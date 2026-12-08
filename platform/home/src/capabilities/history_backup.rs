@@ -1195,6 +1195,7 @@ pub async fn import_for_client(
         .await
         .map_err(|_| BackupClientError::Failed)?
         .map_err(|_| BackupClientError::Failed)?;
+    state.cache.forget(crate::cache::Namespace::History).await;
     for restored in [
         crate::cache::CacheKey::home_timezone(),
         crate::cache::CacheKey::home_location(),
