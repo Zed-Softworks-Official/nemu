@@ -89,6 +89,28 @@ async fn the_relay_link_is_listed_only_once_a_relay_is_configured() {
     assert_eq!(status_of(&household, "relayLink").await, "down");
 }
 
+async fn with_valkey(valkey: Arc<nemu_home::test_support::MemoryCache>) -> Household {
+    let mut household = household().await;
+    household.home.state.cache = nemu_home::test_support::cache_over(valkey);
+    household.home = household.home.rebuilt();
+    household
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn valkey_is_listed_only_once_core_has_one_and_follows_its_pings() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    assert!(!listed(&household().await.status().await, "valkey"));
+
+    let answering = with_valkey(Arc::default()).await;
+    assert_eq!(status_of(&answering, "valkey").await, "up");
+
+    let silent = Arc::new(nemu_home::test_support::MemoryCache::default());
+    silent.refuse_pings();
+    let silent = with_valkey(silent).await;
+    assert_eq!(status_of(&silent, "valkey").await, "down");
+}
+
 async fn probe(household: &Household) -> Value {
     let (status, body) = household.home.call("GET", "/api/health").await;
     assert_eq!(status, StatusCode::OK);

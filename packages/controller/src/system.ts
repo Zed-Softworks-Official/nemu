@@ -56,6 +56,7 @@ const SERVICE_LABELS: Record<string, string> = {
     core: 'Core',
     postgresql: 'PostgreSQL',
     mqttBroker: 'MQTT broker',
+    valkey: 'Valkey',
     zigbee: 'Zigbee',
     matter: 'Matter adapter',
     wifi: 'Wi-Fi adapter',
