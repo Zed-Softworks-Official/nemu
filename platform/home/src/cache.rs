@@ -73,6 +73,70 @@ impl CacheKey {
         Self::new(Namespace::History, digest)
     }
 
+    pub fn system_status() -> Self {
+        Self::new(Namespace::SystemStatus, "all")
+    }
+
+    pub fn health_trend(since: Option<chrono::DateTime<chrono::Utc>>) -> Self {
+        let since = since.map_or_else(|| "all".to_string(), |since| since.to_rfc3339());
+        Self::new(Namespace::HealthTrend, &since)
+    }
+
+    pub fn cloud_backup_status() -> Self {
+        Self::new(Namespace::CloudBackupStatus, "all")
+    }
+
+    pub fn members() -> Self {
+        Self::new(Namespace::Members, "all")
+    }
+
+    pub fn access_clients() -> Self {
+        Self::new(Namespace::AccessClients, "all")
+    }
+
+    pub fn home_timezone() -> Self {
+        Self::new(Namespace::Settings, "home-timezone")
+    }
+
+    pub fn home_location() -> Self {
+        Self::new(Namespace::Settings, "home-location")
+    }
+
+    pub fn home_meter_designation() -> Self {
+        Self::new(Namespace::Settings, "home-meter-designation")
+    }
+
+    pub fn backup_public_key() -> Self {
+        Self::new(Namespace::Settings, "backup-public-key")
+    }
+
+    pub fn matter_wifi() -> Self {
+        Self::new(Namespace::Settings, "matter-wifi")
+    }
+
+    pub fn local_backups() -> Self {
+        Self::new(Namespace::LocalBackups, "all")
+    }
+
+    pub fn automations() -> Self {
+        Self::new(Namespace::Automations, "all")
+    }
+
+    pub fn automation(automation_id: uuid::Uuid) -> Self {
+        Self::new(Namespace::Automations, &automation_id.to_string())
+    }
+
+    pub fn automation_runs(automation_id: uuid::Uuid, page: &str) -> Self {
+        Self::new(
+            Namespace::AutomationRuns,
+            &format!("{automation_id}:{page}"),
+        )
+    }
+
+    pub fn automation_attention() -> Self {
+        Self::new(Namespace::AutomationAttention, "all")
+    }
+
     fn as_str(&self) -> &str {
         &self.key
     }

@@ -566,6 +566,27 @@ async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_new_identity_epoch_is_enforced_on_the_next_request_after_a_warm_one() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+
+    let conn = home.state().home.db.get().await.unwrap();
+    conn.interact(|conn| nemu_home::identity::set_string(conn, IDENTITY_EPOCH_SETTING, "2"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let sent = client.seal("r2", json!({ "type": "getSession" }));
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "retired_epoch");
+    assert_eq!(reply["error"]["details"]["identityEpoch"], 2);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_envelope_past_its_expiry_and_skew_is_refused() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
