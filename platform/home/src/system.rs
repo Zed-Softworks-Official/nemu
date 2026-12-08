@@ -439,7 +439,10 @@ async fn service_statuses(
         (Service::Core, Some(ServiceStatus::Up)),
         (Service::Postgresql, Some(flag(check_db(home).await))),
         (Service::MqttBroker, Some(flag(health.mqtt()))),
-        (Service::Valkey, home.cache.answers().await.map(flag)),
+        (
+            Service::Valkey,
+            home.cache.answers_if_configured().await.map(flag),
+        ),
         (Service::Zigbee, Some(flag(health.zigbee()))),
         (Service::Matter, Some(flag(health.matter()))),
         (Service::Wifi, health.wifi().map(flag)),

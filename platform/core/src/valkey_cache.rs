@@ -143,7 +143,13 @@ impl HomeCache for ValkeyCache {
     }
 
     fn ping(&self) -> CacheFuture<'_, ()> {
-        Box::pin(async move { self.run(&redis::cmd("PING")).await })
+        Box::pin(async move {
+            let ping = redis::cmd("PING");
+            match self.run(&ping).await {
+                Ok(()) => Ok(()),
+                Err(_) => self.run(&ping).await,
+            }
+        })
     }
 }
 
@@ -172,6 +178,28 @@ mod tests {
     async fn a_running_valkey_answers_a_ping() {
         let _valkey = VALKEY.lock().await;
         assert_eq!(valkey().ping().await, Ok(()));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs CACHE_TEST_VALKEY_URL"]
+    async fn a_ping_on_a_dropped_connection_answers_over_a_new_one() {
+        let _valkey = VALKEY.lock().await;
+        let cache = valkey();
+        cache.ping().await.unwrap();
+        let killer = valkey();
+        killer
+            .run::<()>(
+                redis::cmd("CLIENT")
+                    .arg("KILL")
+                    .arg("TYPE")
+                    .arg("normal")
+                    .arg("SKIPME")
+                    .arg("yes"),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(cache.ping().await, Ok(()));
     }
 
     #[tokio::test]

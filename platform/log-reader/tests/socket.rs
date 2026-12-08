@@ -343,16 +343,30 @@ fn the_mqtt_broker_masks_topics_and_usernames_at_every_log_type() {
 
 #[test]
 fn valkey_keeps_its_server_lines_and_hides_its_configuration() {
-    let mut expected = fixture_lines("valkey.log");
-    expected[11] =
-        "7:M 08 Dec 2026 08:51:08.000 - Accepted '[redacted]' with \"[redacted]\"".to_string();
-    let error_lines = expected.len() - 4..expected.len();
-    for line in &mut expected[error_lines] {
-        *line = "[redacted line]".to_string();
-    }
     let lines = redacted(Service::Valkey, "valkey", "valkey.log");
-    assert_eq!(lines, expected);
+    assert_eq!(lines, fixture_lines("valkey.redacted.log"));
     assert!(lines.iter().all(|line| !line.contains("s3cretpw")));
+}
+
+#[test]
+fn valkey_masks_quoted_values_without_pairing_an_apostrophe() {
+    let source = Recorded::with(
+        Service::Valkey,
+        vec![
+            "7:M 08 Dec 2026 08:51:08.000 # Can't use 'secret' it's bad".to_string(),
+            "7:M 08 Dec 2026 08:51:08.000 # Bad 'secret here".to_string(),
+            "7:M 08 Dec 2026 08:51:08.000 # Bad \"secret here".to_string(),
+        ],
+    );
+    let replies = request(&source, json!({"op": "snapshot", "service": "valkey"}));
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "7:M 08 Dec 2026 08:51:08.000 # Can't use '[redacted]' it's bad",
+            "[redacted line]",
+            "[redacted line]",
+        ]
+    );
 }
 
 #[test]

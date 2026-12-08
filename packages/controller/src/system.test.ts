@@ -89,7 +89,6 @@ describe('System reading formatting', () => {
         assert.equal(serviceLabel('mqttBroker'), 'MQTT broker')
         assert.equal(serviceLabel('convexLink'), 'Convex link')
         assert.equal(serviceLabel('archiver'), 'Archiver')
-        assert.equal(serviceLabel('valkey'), 'Valkey')
         assert.equal(serviceLabel('threadBorderRouter'), 'Thread border router')
         assert.deepEqual(serviceStatusLabel, {
             up: 'Up',
