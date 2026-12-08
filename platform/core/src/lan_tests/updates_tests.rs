@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use nemu_home::updater_control::{
-    ReleaseChannel, ReleaseStatus, RollbackReason, StepProgress, SwitchChannelOutcome, Update,
-    UpdateKind, UpdateResult, UpdateStep, UpdaterControl,
+    AvailableRelease, ReleaseChannel, ReleaseStatus, RollbackReason, StepProgress,
+    SwitchChannelOutcome, Update, UpdateKind, UpdateResult, UpdateStep, UpdaterControl,
 };
 use serde_json::{Value, json};
 
@@ -775,27 +775,34 @@ async fn a_failed_startup_status_check_is_retried_until_the_canary_convex_is_joi
     eventually("the Canary registration", || clouds.canary.registered()).await;
 }
 
-struct GatedStatusUpdater {
+struct GatedUpdater {
     gate: Gate,
+    status: ReleaseStatus,
+    unavailable: Option<String>,
 }
 
-impl UpdaterControl for GatedStatusUpdater {
+impl GatedUpdater {
+    fn answer<T>(&self, call: &str, answer: T) -> Result<T, String> {
+        self.gate.pass(call)?;
+        self.unavailable.clone().map_or(Ok(answer), Err)
+    }
+}
+
+impl UpdaterControl for GatedUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {
-        self.gate.pass("status")?;
-        Ok(idle())
+        self.answer("status", self.status.clone())
     }
 
     fn status_check(&self) -> Result<ReleaseStatus, String> {
-        self.gate.pass("status_check")?;
-        Ok(idle())
+        self.answer("status_check", self.status.clone())
     }
 
     fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
-        Err("not under test".to_string())
+        self.answer("install", ())
     }
 
     fn rollback(&self) -> Result<(), String> {
-        Err("not under test".to_string())
+        self.answer("rollback", ())
     }
 
     fn switch_channel(&self, _channel: &str) -> Result<SwitchChannelOutcome, String> {
@@ -803,7 +810,8 @@ impl UpdaterControl for GatedStatusUpdater {
     }
 
     fn maintenance_mode(&self) -> bool {
-        false
+        self.answer("maintenance_mode", self.status.maintenance_mode)
+            .unwrap_or(false)
     }
 
     fn open_link(
@@ -815,12 +823,20 @@ impl UpdaterControl for GatedStatusUpdater {
     }
 }
 
-async fn gated_status() -> (Household, GateKeeper) {
+async fn gated(status: ReleaseStatus, unavailable: Option<&str>) -> (Household, GateKeeper) {
     let (gate, keeper) = gate();
     let mut household = household().await;
-    household.home.state.updater = Arc::new(GatedStatusUpdater { gate });
+    household.home.state.updater = Arc::new(GatedUpdater {
+        gate,
+        status,
+        unavailable: unavailable.map(str::to_string),
+    });
     household.home = household.home.rebuilt();
     (household, keeper)
+}
+
+async fn gated_status() -> (Household, GateKeeper) {
+    gated(idle(), None).await
 }
 
 #[tokio::test]
@@ -876,4 +892,146 @@ async fn a_release_status_read_asks_the_updater_without_holding_an_async_worker(
     );
 
     assert_eq!(body["platformVersion"], "0.4.10", "{body}");
+}
+
+fn offering_a_newer_release() -> ReleaseStatus {
+    ReleaseStatus {
+        newer_release_available: true,
+        available_release: Some(AvailableRelease {
+            platform_version: "0.4.11".to_string(),
+            release_notes: None,
+        }),
+        ..idle()
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_install_asks_the_updater_without_holding_an_async_worker() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated(offering_a_newer_release(), None).await;
+
+    let (reply, ()) = tokio::join!(
+        household.home.ask(
+            &household.owner,
+            json!({ "type": "installRelease", "platformVersion": "0.4.11" }),
+        ),
+        keeper.let_through(&["status", "install"]),
+    );
+
+    assert_eq!(body_of(reply, "installRelease"), json!({ "started": true }));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_install_the_unavailable_updater_held_is_refused_as_unavailable() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated(
+        offering_a_newer_release(),
+        Some("the Updater socket is closed"),
+    )
+    .await;
+
+    let (reply, ()) = tokio::join!(
+        household.home.ask(
+            &household.owner,
+            json!({ "type": "installRelease", "platformVersion": "0.4.11" }),
+        ),
+        keeper.let_through(&["status"]),
+    );
+
+    assert_eq!(code(&reply), "updater_unavailable", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "the Updater socket is closed",
+        "{reply}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_rollback_asks_the_updater_without_holding_an_async_worker() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated_status().await;
+
+    let (reply, ()) = tokio::join!(
+        household
+            .home
+            .ask(&household.owner, json!({ "type": "rollbackRelease" })),
+        keeper.let_through(&["rollback"]),
+    );
+
+    assert_eq!(
+        body_of(reply, "rollbackRelease"),
+        json!({ "started": true })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_rollback_the_unavailable_updater_held_is_refused_as_unavailable() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (household, mut keeper) = gated(idle(), Some("the Updater socket is closed")).await;
+
+    let (reply, ()) = tokio::join!(
+        household
+            .home
+            .ask(&household.owner, json!({ "type": "rollbackRelease" })),
+        keeper.let_through(&["rollback"]),
+    );
+
+    assert_eq!(code(&reply), "updater_unavailable", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "the Updater socket is closed",
+        "{reply}"
+    );
+}
+
+async fn command_to_an_unknown_device(household: &Household) -> Value {
+    household
+        .home
+        .ask(
+            &household.owner,
+            json!({
+                "type": "command",
+                "deviceId": "00000000-0000-4000-8000-000000000524",
+                "payload": { "state": "ON" },
+            }),
+        )
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_command_asks_for_maintenance_mode_without_holding_an_async_worker() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let in_maintenance = ReleaseStatus {
+        maintenance_mode: true,
+        ..idle()
+    };
+    let (household, mut keeper) = gated(in_maintenance, None).await;
+
+    let (reply, ()) = tokio::join!(
+        command_to_an_unknown_device(&household),
+        keeper.let_through(&["maintenance_mode"]),
+    );
+
+    assert_eq!(code(&reply), "maintenance", "{reply}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_command_the_unavailable_updater_held_is_not_refused_for_maintenance() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let in_maintenance = ReleaseStatus {
+        maintenance_mode: true,
+        ..idle()
+    };
+    let (household, mut keeper) = gated(in_maintenance, Some("the Updater socket is closed")).await;
+
+    let (reply, ()) = tokio::join!(
+        command_to_an_unknown_device(&household),
+        keeper.let_through(&["maintenance_mode"]),
+    );
+
+    assert_eq!(code(&reply), "device_not_found", "{reply}");
 }

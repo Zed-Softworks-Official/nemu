@@ -8,6 +8,7 @@ use crate::db::models::Device;
 use crate::devices::{device_protocol, device_topic_id};
 use crate::ledger::{self, AdmitDecision, CommandOutcome, CommandRow};
 use crate::state::Home;
+use crate::updater_control;
 
 pub const COMMAND_ID_HEADER: &str = "x-command-id";
 
@@ -122,7 +123,7 @@ pub async fn execute_set(
     if !ledger::valid_command_id(command_id) {
         return Err(CommandError::InvalidId);
     }
-    if state.updater.maintenance_mode() {
+    if updater_control::check_maintenance_mode(&state.updater).await {
         let now = Utc::now();
         let retained = match ledger::get(&state.db, command_id.trim()).await {
             Ok(Some(row)) => row.retain_until > now,
