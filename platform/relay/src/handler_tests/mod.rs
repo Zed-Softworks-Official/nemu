@@ -1489,6 +1489,39 @@ async fn an_approval_request_is_pushed_to_each_approver_down_one_path() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_approval_request_skips_a_watcher_whose_keys_were_tombstoned() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut tombstoned = home.client("user_owner_2", "owner", 2).await;
+    home.client("user_member", "member", 3).await;
+    let mut relay = push_loop(&home);
+    let mut owner_watch = owner.watch(&home, "owner-relay", None).await;
+    tombstoned.watch(&home, "tombstoned-relay", None).await;
+    test_support::tombstone_keys(
+        &home.state().home.db,
+        tombstoned.signing.verifying_key().to_bytes(),
+        [9; 32],
+    )
+    .await;
+
+    test_support::request_approval(&home.state().home, "user_member", "new phone", 9).await;
+
+    let pushed = next_push(&mut relay).await;
+    assert_eq!(pushed.header.request_id, "owner-relay");
+    assert_eq!(
+        owner.open_push(&mut owner_watch, &pushed)["type"],
+        "accessClientApproval"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        relay.try_recv().is_err(),
+        "the tombstoned Access Client was pushed the approval"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
