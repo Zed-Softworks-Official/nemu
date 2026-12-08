@@ -29,6 +29,18 @@ pub trait HomeCache: Send + Sync {
 pub enum Namespace {
     Rooms,
     History,
+    SystemStatus,
+    HealthTrend,
+    CloudBackupStatus,
+    Members,
+    AccessClients,
+    Settings,
+    HomeMeter,
+    BackupKey,
+    LocalBackups,
+    Automations,
+    AutomationRuns,
+    AutomationAttention,
 }
 
 impl Namespace {
@@ -36,6 +48,18 @@ impl Namespace {
         match self {
             Self::Rooms => "rooms",
             Self::History => "history",
+            Self::SystemStatus => "system-status",
+            Self::HealthTrend => "health-trend",
+            Self::CloudBackupStatus => "cloud-backup-status",
+            Self::Members => "members",
+            Self::AccessClients => "access-clients",
+            Self::Settings => "settings",
+            Self::HomeMeter => "home-meter",
+            Self::BackupKey => "backup-key",
+            Self::LocalBackups => "local-backups",
+            Self::Automations => "automations",
+            Self::AutomationRuns => "automation-runs",
+            Self::AutomationAttention => "automation-attention",
         }
     }
 
@@ -43,6 +67,12 @@ impl Namespace {
         match self {
             Self::Rooms => DEFAULT_TTL,
             Self::History => DEFAULT_TTL,
+            Self::SystemStatus | Self::HealthTrend | Self::CloudBackupStatus => LIVE_TTL,
+            Self::Members => DEFAULT_TTL,
+            Self::AccessClients => DEFAULT_TTL,
+            Self::Settings | Self::HomeMeter | Self::BackupKey => DEFAULT_TTL,
+            Self::LocalBackups => DEFAULT_TTL,
+            Self::Automations | Self::AutomationRuns | Self::AutomationAttention => DEFAULT_TTL,
         }
     }
 
@@ -102,11 +132,11 @@ impl CacheKey {
     }
 
     pub fn home_meter_designation() -> Self {
-        Self::new(Namespace::Settings, "home-meter-designation")
+        Self::new(Namespace::HomeMeter, "designation")
     }
 
     pub fn backup_public_key() -> Self {
-        Self::new(Namespace::Settings, "backup-public-key")
+        Self::new(Namespace::BackupKey, "public")
     }
 
     pub fn matter_wifi() -> Self {
@@ -125,10 +155,10 @@ impl CacheKey {
         Self::new(Namespace::Automations, &automation_id.to_string())
     }
 
-    pub fn automation_runs(automation_id: uuid::Uuid, page: &str) -> Self {
+    pub fn automation_runs(automation_id: uuid::Uuid, limit: i64, after: Option<&str>) -> Self {
         Self::new(
             Namespace::AutomationRuns,
-            &format!("{automation_id}:{page}"),
+            &format!("{automation_id}:{limit}:{}", after.unwrap_or("first")),
         )
     }
 
