@@ -4,10 +4,10 @@ use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
 use super::model::{NeedsAttention, RemovedDevice};
-use super::store::{AutomationRow, interact};
+use super::store::{self, AutomationRow, interact};
 use crate::db::schema::automations;
 use crate::error::Result;
-use crate::events::{AutomationChange, DeviceEvent};
+use crate::events::AutomationChange;
 use crate::state::Home;
 
 pub(crate) fn home_location_missing_on(conn: &mut PgConnection) -> QueryResult<Vec<Uuid>> {
@@ -29,12 +29,9 @@ pub(crate) fn home_location_missing_on(conn: &mut PgConnection) -> QueryResult<V
     .get_results(conn)
 }
 
-pub(crate) fn announce(home: &Home, changed: Vec<Uuid>) {
-    for automation_id in changed {
-        home.emit(DeviceEvent::AutomationChanged {
-            automation_id,
-            change: AutomationChange::Updated,
-        });
+pub(crate) async fn announce(home: &Home, changed: Vec<Uuid>) {
+    if !changed.is_empty() {
+        store::all_changed(home, changed, AutomationChange::Updated).await;
     }
 }
 
@@ -81,6 +78,6 @@ pub(crate) async fn device_removed(home: &Home, device_id: Uuid, device_name: &s
         })
     })
     .await?;
-    announce(home, changed);
+    announce(home, changed).await;
     Ok(())
 }

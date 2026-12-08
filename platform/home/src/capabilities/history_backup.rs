@@ -1202,7 +1202,7 @@ pub async fn import_for_client(
     ] {
         state.cache.forget(restored).await;
     }
-    automations::announce_restored(state, &automations);
+    automations::announce_restored(state, &automations).await;
     if timezone_changed {
         state.emit(DeviceEvent::HomeTimezoneChanged);
     }

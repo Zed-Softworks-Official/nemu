@@ -119,7 +119,7 @@ pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result
     .await?;
     let (changed, flagged) = changed;
     announce(home, changed).await;
-    needs_attention::announce(home, flagged);
+    needs_attention::announce(home, flagged).await;
     Ok(HomeLocation { location: None })
 }
 
