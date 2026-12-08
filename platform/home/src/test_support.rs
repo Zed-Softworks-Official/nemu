@@ -204,6 +204,7 @@ impl ServiceLogReader for MissingLogReader {
 pub struct MemoryCache {
     values: std::sync::Mutex<std::collections::HashMap<String, (Vec<u8>, std::time::Instant)>>,
     refuses_deletes: std::sync::atomic::AtomicBool,
+    delayed_writes: std::sync::Mutex<Option<Vec<(String, Vec<u8>, std::time::Instant)>>>,
 }
 
 impl MemoryCache {
@@ -212,9 +213,20 @@ impl MemoryCache {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn delay_writes(&self) {
+        *self.delayed_writes.lock().unwrap() = Some(Vec::new());
+    }
+
     pub fn heal(&self) {
         self.refuses_deletes
             .store(false, std::sync::atomic::Ordering::Relaxed);
+        let landed = self.delayed_writes.lock().unwrap().take();
+        self.values().extend(
+            landed
+                .into_iter()
+                .flatten()
+                .map(|(key, value, expires_at)| (key, (value, expires_at))),
+        );
     }
 
     fn values(
@@ -259,10 +271,15 @@ impl crate::cache::HomeCache for MemoryCache {
         ttl: std::time::Duration,
     ) -> crate::cache::CacheFuture<'a, ()> {
         Box::pin(async move {
-            self.values().insert(
-                key.to_string(),
-                (value.to_vec(), std::time::Instant::now() + ttl),
-            );
+            let expires_at = std::time::Instant::now() + ttl;
+            if let Some(delayed) = self.delayed_writes.lock().unwrap().as_mut() {
+                delayed.push((key.to_string(), value.to_vec(), expires_at));
+                return Err(crate::cache::CacheFailure(
+                    "the test delayed the write past its timeout".to_string(),
+                ));
+            }
+            self.values()
+                .insert(key.to_string(), (value.to_vec(), expires_at));
             Ok(())
         })
     }
