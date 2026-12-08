@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use serde_json::{Value as JsonValue, json};
@@ -466,6 +465,12 @@ pub async fn try_request_approval(
     )
     .await
     .map_err(crate::error::Error::from)
+}
+
+pub async fn sweep_approvals(home: &Home) {
+    crate::pairing::approvals::sweep(home)
+        .await
+        .expect("the approval sweep runs");
 }
 
 pub async fn seed_health_trend(
