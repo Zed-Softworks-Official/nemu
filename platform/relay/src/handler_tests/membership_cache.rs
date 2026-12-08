@@ -394,6 +394,33 @@ async fn home_timezone_location_and_matter_wifi_are_read_fresh_after_each_change
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_cache_keeps_the_matter_wifi_name_but_never_its_password() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let valkey = std::sync::Arc::new(test_support::MemoryCache::default());
+    let port = valkey.clone();
+    let home = Home::configured(|home| home.cache = test_support::cache_over(port)).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    ask_locally(
+        &home,
+        &mut owner,
+        json!({ "type": "saveMatterWifi", "wifiSsid": "attic", "wifiPassword": "hunter22" }),
+    )
+    .await;
+
+    let wifi = ask_locally(&home, &mut owner, json!({ "type": "getMatterWifi" })).await;
+
+    assert_eq!(wifi["networkName"], "attic", "{wifi}");
+    assert!(valkey.holds("attic"));
+    let stored = nemu_home::identity::read_setting(&home.state().home.db, "matter_wifi_password")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!valkey.holds(&stored));
+    assert!(!valkey.holds("hunter22"));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn home_settings_are_read_and_written_while_the_cache_is_down() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::configured(|home| home.cache = test_support::down_cache()).await;
