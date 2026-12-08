@@ -60,6 +60,7 @@ pub async fn set_for_client(
     require_owner(auth)?;
     let (timezone, changed) = apply(&home.db, auth.user_id(), timezone, Utc::now()).await?;
     if changed {
+        home.cache.forget(crate::cache::Namespace::History).await;
         home.emit(DeviceEvent::HomeTimezoneChanged);
     }
     Ok(timezone)

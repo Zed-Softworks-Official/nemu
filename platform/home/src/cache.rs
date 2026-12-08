@@ -27,18 +27,21 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
+    History,
 }
 
 impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
+            Self::History => "history",
         }
     }
 
     fn ttl(self) -> Duration {
         match self {
             Self::Rooms => DEFAULT_TTL,
+            Self::History => DEFAULT_TTL,
         }
     }
 
@@ -63,6 +66,10 @@ impl CacheKey {
 
     pub fn rooms() -> Self {
         Self::new(Namespace::Rooms, "all")
+    }
+
+    pub fn history(digest: &str) -> Self {
+        Self::new(Namespace::History, digest)
     }
 
     fn as_str(&self) -> &str {
