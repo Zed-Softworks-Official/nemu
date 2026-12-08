@@ -37,7 +37,7 @@ pub async fn register_adapter_manifest(
         .register_adapter_manifest(manifest, received_at)
         .await;
     if !matches!(registered, Ok(Reconciled { changed: false, .. })) {
-        home_meter::designation_changed(home).await;
+        manifest_changed(home).await;
     }
     registered.map(|registered| registered.value)
 }
@@ -53,9 +53,14 @@ pub async fn admit_adapter(
         .admit_adapter(manifest, report, received_at)
         .await;
     if !matches!(admission, Ok(Reconciled { changed: false, .. })) {
-        home_meter::designation_changed(home).await;
+        manifest_changed(home).await;
     }
     admission.map(|admission| admission.value)
+}
+
+async fn manifest_changed(home: &crate::Home) {
+    home_meter::designation_changed(home).await;
+    home.cache.forget(crate::cache::Namespace::History).await;
 }
 
 pub async fn tombstone_device(
