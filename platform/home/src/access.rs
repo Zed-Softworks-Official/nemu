@@ -66,7 +66,7 @@ fn require_active(
 }
 
 pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
-    let user_id = caller.user_id.clone();
+    let user_id = caller.user_id();
     let controller_id = state.identity.controller_id.clone();
     let conn = state
         .db
@@ -286,7 +286,7 @@ mod tests {
         AuthenticatedClient {
             access_client_id: row.id,
             label: row.label,
-            user_id: member.user_id,
+            member,
         }
     }
 

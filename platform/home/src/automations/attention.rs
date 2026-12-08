@@ -54,7 +54,7 @@ pub async fn attention_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<AutomationAttention> {
-    let member = require_active_member(home, auth).await?;
+    let member = require_active_member(auth)?;
     let (rows, latest) = interact(&home.db, |conn| {
         let rows = automations::table
             .select((

@@ -59,10 +59,10 @@ pub async fn revoke_household_access_client(
         .find(|client| client.id == id.to_string())
         .ok_or_else(not_found)?;
 
-    let is_self =
-        auth.access_client_id == id || (auth.user_id.is_some() && auth.user_id == target.user_id);
+    let is_self = auth.access_client_id == id
+        || (auth.member.user_id.is_some() && auth.member.user_id == target.user_id);
     if !is_self {
-        require_owner(state, auth).await?;
+        require_owner(auth)?;
     }
 
     let audit = Some(revocation_audit(auth, id, &target.label));
@@ -84,7 +84,7 @@ pub(crate) fn revocation_audit(
 ) -> AuditWrite {
     AuditWrite {
         kind: AuditKind::AccessClientRevoked,
-        actor_user_id: auth.user_id.clone(),
+        actor_user_id: auth.user_id(),
         summary: format!("revoked access client {label}"),
         detail: serde_json::json!({
             "action": "revoke",

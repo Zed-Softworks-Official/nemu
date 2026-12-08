@@ -43,7 +43,7 @@ pub struct HomeLocation {
 }
 
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
-    active_membership(&home.db, auth).await?;
+    active_membership(auth)?;
     Ok(HomeLocation {
         location: read(&home.db).await?,
     })
@@ -55,14 +55,14 @@ pub async fn set_for_client(
     latitude: f64,
     longitude: f64,
 ) -> Result<HomeLocation> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let coordinates = Coordinates::rounded(latitude, longitude).ok_or_else(|| {
         Error::bad_request(
             "invalid_location",
             "Latitude must be between -90 and 90 and longitude between -180 and 180",
         )
     })?;
-    let actor = auth.user_id.clone();
+    let actor = auth.user_id();
     let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let previous = load(conn)?;
@@ -100,8 +100,8 @@ pub async fn set_for_client(
 }
 
 pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
-    require_owner(home, auth).await?;
-    let actor = auth.user_id.clone();
+    require_owner(auth)?;
+    let actor = auth.user_id();
     let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let cleared = diesel::delete(location::table).execute(conn)? > 0;

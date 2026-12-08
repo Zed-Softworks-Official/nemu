@@ -485,7 +485,7 @@ pub fn spawn_sampler(home: Home) {
 }
 
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
-    active_membership(&home.db, auth).await?;
+    active_membership(auth)?;
     let monitor = &home.system;
     let gathering = monitor.start_gathering();
     let release = home.updater.status_check();

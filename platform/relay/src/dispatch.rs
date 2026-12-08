@@ -776,7 +776,7 @@ pub(crate) async fn dispatch(
             data,
             last,
         } => {
-            let owner = nemu_home::members::require_owner(&state.home, auth).await;
+            let owner = nemu_home::members::require_owner(auth);
             let progress = match owner {
                 Ok(_) => {
                     home_backups::upload_restore_piece(
@@ -1005,10 +1005,9 @@ pub(crate) async fn dispatch(
             .await,
             |seconds| json!({ "type": "permitJoin", "ok": true, "seconds": seconds }),
         ),
-        ControllerRequest::GetSession => body_outcome(
-            "session",
-            nemu_home::session::read_session(&state.home, auth).await,
-        ),
+        ControllerRequest::GetSession => {
+            body_outcome("session", nemu_home::session::read_session(auth))
+        }
         ControllerRequest::GetSystemStatus => body_outcome(
             "systemStatus",
             nemu_home::system::read_system_status(&state.home, auth).await,
