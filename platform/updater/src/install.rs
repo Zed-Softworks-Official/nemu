@@ -112,6 +112,7 @@ pub trait ContainerRuntime {
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
+    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
 
@@ -483,6 +484,12 @@ fn apply_release(
             .map_err(InstallError::Unavailable)?;
         installing.add(1);
     }
+    let listed: Vec<&str> = manifest
+        .services
+        .iter()
+        .map(|service| service.service.as_str())
+        .collect();
+    remove_unlisted(env.runtime, running, &listed).map_err(InstallError::Unavailable)?;
     if changed_stacks
         .iter()
         .any(|path| path == MATTER_TRUST_ROOT_SCRIPT)
@@ -503,6 +510,22 @@ fn apply_release(
         }
     }
     Ok(())
+}
+
+pub(crate) fn remove_unlisted(
+    runtime: &dyn ContainerRuntime,
+    running: &[RunningService],
+    listed: &[&str],
+) -> Result<(), String> {
+    let unlisted: Vec<&str> = running
+        .iter()
+        .map(|item| item.service.as_str())
+        .filter(|service| crate::RELEASE_SERVICES.contains(service) && !listed.contains(service))
+        .collect();
+    if unlisted.is_empty() {
+        return Ok(());
+    }
+    runtime.stop_and_remove(&unlisted)
 }
 
 fn service_changed(
@@ -2384,6 +2407,102 @@ volumes:
         );
         assert!(home.path().join(SNAPSHOT_DIR).is_dir());
         assert!(!home.path().join(MAINTENANCE_FILE).is_file());
+    }
+
+    fn without_valkey<T>(services: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
+        services
+            .into_iter()
+            .filter(|service| name(service) != "valkey")
+            .collect()
+    }
+
+    fn running_names(world: &World) -> Vec<String> {
+        world
+            .services
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|running| running.service.clone())
+            .collect()
+    }
+
+    fn removals(world: &World) -> Vec<String> {
+        world
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|line| line.strip_prefix("remove "))
+            .map(|rest| {
+                rest.split(" maintenance=")
+                    .next()
+                    .unwrap_or(rest)
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rollback_to_a_release_without_valkey_stops_and_removes_it() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        let before = without_valkey(running_like_release(3), |s| &s.service);
+        *world.services.lock().unwrap() = before.clone();
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+        run_install(home.path(), &world, &host).expect("install");
+        assert!(running_names(&world).contains(&"valkey".to_string()));
+
+        run_rollback(home.path(), &world, &host).expect("rollback");
+
+        assert_eq!(
+            running_names(&world),
+            before
+                .iter()
+                .map(|running| running.service.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(removals(&world), ["valkey"]);
+    }
+
+    #[test]
+    fn a_rollback_to_a_release_with_valkey_removes_nothing() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+        run_install(home.path(), &world, &host).expect("install");
+
+        run_rollback(home.path(), &world, &host).expect("rollback");
+
+        assert_eq!(running_names(&world).len(), crate::RELEASE_SERVICES.len());
+        assert!(removals(&world).is_empty(), "{:?}", removals(&world));
+    }
+
+    #[test]
+    fn an_install_of_a_release_without_valkey_stops_and_removes_it() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = release_manifest(without_valkey(pinned_services(9), |s| &s.service), false);
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert!(!running_names(&world).contains(&"valkey".to_string()));
+        assert_eq!(
+            running_names(&world).len(),
+            crate::RELEASE_SERVICES.len() - 1
+        );
+        assert_eq!(removals(&world), ["valkey"]);
     }
 
     #[test]
