@@ -356,3 +356,37 @@ async fn a_member_is_refused_cloud_backup_status_even_when_an_owner_warmed_the_c
 
     assert_eq!(reply["error"]["code"], "owner_required", "{reply}");
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_home_timezone_change_shows_in_cloud_backup_status_on_the_next_read() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let (home, _cloud) = cloud_home(test_support::cache_over(Arc::new(
+        test_support::MemoryCache::default(),
+    )))
+    .await;
+    test_support::clear_home_timezone_and_location(&home.state().home.db).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    set_cloud_backup(
+        &home,
+        &mut owner,
+        "on",
+        json!({ "type": "setCloudBackup", "on": true }),
+    )
+    .await;
+    let before = cloud_backup_status(&home, &mut owner, "before").await;
+    assert_eq!(before["timezone"], Value::Null, "{before}");
+
+    let set = ask(
+        &home,
+        &mut owner,
+        "timezone",
+        json!({ "type": "setHomeTimezone", "timezone": "Pacific/Auckland" }),
+    )
+    .await;
+    assert_eq!(set["timezone"], "Pacific/Auckland", "{set}");
+
+    let after = cloud_backup_status(&home, &mut owner, "after").await;
+    assert_eq!(after["timezone"], "Pacific/Auckland", "{after}");
+    assert_ne!(after["nextBackupAt"], before["nextBackupAt"], "{after}");
+}
