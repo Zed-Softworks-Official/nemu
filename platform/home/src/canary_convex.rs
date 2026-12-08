@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::task::JoinHandle;
 
-use crate::updater_control::{ReleaseStatus, UpdaterControl};
+use crate::updater_control::{self, ReleaseStatus, UpdaterControl};
 
 type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -68,11 +68,7 @@ impl CanaryConvex {
         tokio::spawn(async move {
             let mut retry = MIN_RETRY;
             loop {
-                let updater = Arc::clone(&updater);
-                let status = tokio::task::spawn_blocking(move || updater.status_check())
-                    .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|status| status);
+                let status = updater_control::check_status(&updater).await;
                 let answered = status.is_ok();
                 canary_convex
                     .follow(status.as_ref().map_err(Clone::clone))
