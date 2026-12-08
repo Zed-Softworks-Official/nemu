@@ -282,10 +282,11 @@ pub async fn read_health_trend(
     since: Option<DateTime<Utc>>,
 ) -> Result<HealthTrend> {
     active_membership(auth)?;
+    if since.is_some() {
+        return load_health_trend(home, since).await;
+    }
     home.cache
-        .get_or_load(&CacheKey::health_trend(since), || {
-            load_health_trend(home, since)
-        })
+        .get_or_load(&CacheKey::health_trend(), || load_health_trend(home, None))
         .await
 }
 
