@@ -361,14 +361,11 @@ impl DeviceRegistry {
             protocol: protocol.as_str().into(),
             external_id: external_id.into(),
         };
-        if let Err(error) = state
-            .capabilities
-            .tombstone_device(&capability_device, Utc::now())
-            .await
+        if let Err(error) =
+            crate::capabilities::tombstone_device(state, &capability_device, Utc::now()).await
         {
             warn!(%protocol, %external_id, %error, "failed to tombstone Device Capabilities");
         }
-        crate::capabilities::home_meter::designation_changed(state).await;
         let removed = self.forget_tombstoned(state, &device).await;
         if let Err(error) = diagnostics::record(
             pool,
