@@ -24,8 +24,7 @@
                 "require_extra_approval_for_unattributed_changes": true,
                 "allowed_merge_methods": ["merge", "squash", "rebase"]
             }
-        },
-        { "type": "required_linear_history" }
+        }
     ],
     "bypass_actors": [
         {
