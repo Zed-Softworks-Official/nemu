@@ -19,7 +19,6 @@ mod lan_status;
 mod link;
 mod manifest;
 mod publish;
-mod retired_lan_tls;
 mod rollback;
 mod supervise;
 #[cfg(test)]
@@ -53,7 +52,6 @@ pub use install::{
 };
 pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_status};
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
-pub use retired_lan_tls::delete as delete_retired_lan_tls;
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
 
@@ -717,24 +715,6 @@ mod tests {
             assert!(!report.newer_release_available, "{label}");
             assert_eq!(snapshot_home(home.path()), before, "{label}");
         }
-    }
-
-    #[test]
-    fn a_manifest_from_before_valkey_is_still_a_release() {
-        let home = TempHome::new();
-        write_stack_files(home.path());
-        write_installed(home.path(), "stable", "0.4.9");
-        let without_valkey: Vec<ServiceImage> = pinned_services()
-            .into_iter()
-            .filter(|service| service.service != "valkey")
-            .collect();
-        let host = FakeHost {
-            manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", without_valkey))],
-        };
-
-        let report = read_status(home.path(), &host, &release_signing_key()).expect("status");
-
-        assert!(report.newer_release_available);
     }
 
     #[test]

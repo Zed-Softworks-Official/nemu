@@ -40,7 +40,7 @@ odd="$(NEMU_INSTALL_SOURCED=1 sh -c '. "$1"; claim_link "a b/c"' sh "$root/scrip
 grep -q "params.has('controller')" "$root/apps/dashboard/src/app/setup/page.tsx" \
   || fail "the dashboard setup page no longer reads the controller parameter"
 
-if grep -nE 'https://[^ ]*:6368|lan\.nemu\.sh|NEMU_LAN_ZONE=|NEMU_TLS' "$root/scripts/install.sh" | grep -v "sed -i"; then
+if grep -nE 'https://[^ ]*:6368|lan\.nemu\.sh|NEMU_LAN_ZONE=|NEMU_TLS' "$root/scripts/install.sh"; then
   fail "install.sh still names LAN HTTPS, lan.nemu.sh, or the LAN TLS settings"
 fi
 

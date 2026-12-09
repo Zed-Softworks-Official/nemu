@@ -4,8 +4,8 @@
 # Installs the host Updater (nemu-updater.service), the host Log reader
 # (nemu-logs.service), and the Home's Release channel's signed Release, then
 # starts the stack. After that the Home updates through the Updater. Re-running
-# it on an existing Home installs the Updater and the Log reader, removes
-# Watchtower, and keeps .env, the Zigbee serial override, and Home data.
+# it on an existing Home installs the Updater and the Log reader, and keeps
+# .env, the Zigbee serial override, and Home data.
 #
 # Environment variables must be passed to `sh`, not `curl`. `sudo` resets the
 # environment, so prefix vars on the `sudo … sh` side (or pass flags after `--`).
@@ -394,17 +394,6 @@ detect_primary_interface() {
     | awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
 }
 
-ensure_z2m_availability() {
-  file="$1"
-  if [ ! -f "${file}" ]; then
-    return
-  fi
-  if grep -q '^availability:' "${file}" 2>/dev/null; then
-    return
-  fi
-  printf '\navailability:\n  enabled: true\n' >> "${file}"
-}
-
 write_env_overrides() {
   convex_site_url="$1"
   controller_name="$2"
@@ -418,9 +407,6 @@ write_env_overrides() {
   if [ -n "${ARG_CONTROLLER_NAME:-${NEMU_CONTROLLER_NAME:-}}" ]; then
     upsert_env "NEMU_CONTROLLER_NAME" "${controller_name}" "${ENV_FILE}"
   fi
-  # The shared registration secret is gone (NEM-134), and so is Core's LAN
-  # TLS (NEM-337); drop their stale lines.
-  sed -i '/^CONTROLLER_REGISTRATION_SECRET=/d; /^NEMU_TLS=/d; /^NEMU_TLS_SAN=/d; /^NEMU_LAN_ZONE=/d' "${ENV_FILE}"
   if [ -n "${zigbee_dev}" ]; then
     upsert_env "NEMU_ZIGBEE_DEVICE" "${zigbee_dev}" "${ENV_FILE}"
   fi
@@ -431,8 +417,6 @@ write_env_overrides() {
   if [ -n "${primary_iface}" ]; then
     upsert_env "PRIMARY_INTERFACE" "${primary_iface}" "${ENV_FILE}"
   fi
-  # Watchtower is gone; the Updater needs no token.
-  sed -i '/^WATCHTOWER_/d' "${ENV_FILE}"
 }
 
 write_files() {
@@ -445,7 +429,6 @@ write_files() {
   if [ ! -f "${z2m_config}" ]; then
     download_file "zigbee2mqtt/configuration.yaml" "${z2m_config}"
   fi
-  ensure_z2m_availability "${INSTALL_DIR}/zigbee2mqtt/configuration.yaml"
 
   zigbee_dev="$(detect_zigbee_device)"
   if [ -n "${zigbee_dev}" ]; then
@@ -607,135 +590,28 @@ fetch_release() {
   jq -jer ".updater.${arch}" "${work}/signed.json" | base64 -d >"${work}/updater" 2>/dev/null \
     || die "the ${channel} Release has no Updater for ${arch}"
   chmod 0755 "${work}/updater"
-  if ! "${work}/updater" version 2>/dev/null | grep -q '^nemu-updater'; then
-    die "The ${channel} Release (${RELEASE_VERSION}) predates the host Updater and cannot be installed by this script. Wait for a newer ${channel} Release."
-  fi
 
   # The Log reader and the Archiver ride as stack files that no Updater
-  # writes to disk. A Release published before one existed has none.
+  # writes to disk.
   extract_host_binary "${work}" "log-reader/${arch}.base64" log-reader "Log reader"
   extract_host_binary "${work}" "archiver/${arch}.base64" archiver Archiver
 }
 
 # Decodes the host daemon the Release carries at stack path $2 into
-# ${work}/$3. Leaves nothing when the Release has none.
+# ${work}/$3.
 extract_host_binary() {
   work="$1"
   path="$2"
-  if jq -e --arg path "${path}" \
-    'any(.stackFiles[]; .path == $path and (.contents | length > 0))' "${work}/signed.json" >/dev/null; then
-    jq -jer --arg path "${path}" \
-      'first(.stackFiles[] | select(.path == $path)) | .contents' "${work}/signed.json" \
-      | base64 -d >"${work}/$3" 2>/dev/null \
-      || die "the ${channel} Release has an unreadable $4 at ${path}"
-  fi
-}
-
-# Stops a Watchtower-era stack before its compose file is replaced. Named
-# volumes are kept.
-stop_legacy_stack() {
-  if [ ! -f "${COMPOSE_FILE}" ] || home_has_release; then
-    return
-  fi
-  log "Stopping the existing stack (Watchtower is being removed)"
-  (cd "${INSTALL_DIR}" && docker compose down --remove-orphans) \
-    || warn "could not stop the existing stack cleanly; continuing"
-}
-
-# Prints one progress line for a copy: label, bar, percent, and sizes.
-# On a terminal the line redraws in place; otherwise it is printed as is.
-progress_line() {
-  awk -v label="$1" -v done_k="$2" -v total_k="$3" -v cr="$4" '
-    function human(k) {
-      if (k >= 1048576) return sprintf("%.1f GB", k / 1048576)
-      if (k >= 1024) return sprintf("%.1f MB", k / 1024)
-      return sprintf("%d KB", k)
-    }
-    BEGIN {
-      width = 30
-      pct = total_k > 0 ? int(done_k * 100 / total_k) : 100
-      if (pct > 100) pct = 100
-      filled = int(pct * width / 100)
-      bar = ""
-      for (i = 0; i < filled; i++) bar = bar "#"
-      for (; i < width; i++) bar = bar "."
-      printf "%s    %-12s [%s] %3d%%  %s / %s%s", cr, label, bar, pct, human(done_k), human(total_k), (cr == "" ? "\n" : "")
-    }'
-}
-
-# Copies a directory tree while showing progress. du is polled every two
-# seconds; on a terminal the bar redraws, otherwise a line prints every 20s.
-copy_with_progress() {
-  # POSIX sh has no locals: these names must not collide with the caller's.
-  cwp_src="$1"
-  cwp_dest="$2"
-  cwp_label="$3"
-  cwp_total_k="$(du -sk "${cwp_src}" 2>/dev/null | awk '{ print $1 }')"
-  cwp_total_k="${cwp_total_k:-0}"
-  cp -a "${cwp_src}/." "${cwp_dest}/" &
-  cwp_copy_pid=$!
-  cwp_ticks=0
-  while kill -0 "${cwp_copy_pid}" 2>/dev/null; do
-    cwp_done_k="$(du -sk "${cwp_dest}" 2>/dev/null | awk '{ print $1 }')"
-    # du can briefly exceed the source while files are still being written.
-    if [ "${cwp_done_k:-0}" -ge "${cwp_total_k}" ] && [ "${cwp_total_k}" -gt 0 ]; then
-      cwp_done_k=$((cwp_total_k - 1))
-    fi
-    if [ -t 1 ]; then
-      progress_line "${cwp_label}" "${cwp_done_k:-0}" "${cwp_total_k}" "$(printf '\r')"
-    elif [ $((cwp_ticks % 10)) -eq 0 ]; then
-      progress_line "${cwp_label}" "${cwp_done_k:-0}" "${cwp_total_k}" ""
-    fi
-    cwp_ticks=$((cwp_ticks + 1))
-    sleep 2
-  done
-  if ! wait "${cwp_copy_pid}"; then
-    [ -t 1 ] && printf '\n'
-    return 1
-  fi
-  if [ -t 1 ]; then
-    progress_line "${cwp_label}" "${cwp_total_k}" "${cwp_total_k}" "$(printf '\r')"
-    printf '\n'
-  else
-    progress_line "${cwp_label}" "${cwp_total_k}" "${cwp_total_k}" ""
-  fi
-}
-
-# Home data moved from named volumes to bind mounts under ${INSTALL_DIR}, so
-# the Updater can snapshot it before an install. The copy runs with the stack
-# stopped, into "${dest}.partial", and is renamed into place only when it has
-# finished. An interrupted copy is therefore started over on the next run,
-# never mistaken for a finished one. The old volume is not deleted.
-migrate_volume() {
-  name="$1"
-  dest="$2"
-  label="$3"
-  project="${COMPOSE_PROJECT_NAME:-$(basename "${INSTALL_DIR}")}"
-  vol="${project}_${name}"
-  docker volume inspect "${vol}" >/dev/null 2>&1 || return 0
-  if [ -d "${dest}" ] && [ -n "$(ls -A "${dest}" 2>/dev/null)" ]; then
-    return 0
-  fi
-  src="$(docker volume inspect -f '{{ .Mountpoint }}' "${vol}")"
-  [ -d "${src}" ] || die "cannot read Docker volume ${vol} at ${src}"
-  partial="${dest}.partial"
-  rm -rf "${partial}"
-  mkdir -p "${partial}"
-  log "Copying ${label} data from Docker volume ${vol} (this can take several minutes on a Raspberry Pi)"
-  copy_with_progress "${src}" "${partial}" "${label}" \
-    || die "copying ${vol} failed. Your data is still in the volume; re-run the installer to try again."
-  # An empty destination may exist from an earlier run; the copy replaces it.
-  if [ -d "${dest}" ]; then
-    rmdir "${dest}"
-  fi
-  mv "${partial}" "${dest}"
-  log "Copied ${vol} to ${dest}. The volume is kept; remove it with 'docker volume rm ${vol}' once the Home is healthy."
+  jq -e --arg path "${path}" \
+    'any(.stackFiles[]; .path == $path and (.contents | length > 0))' "${work}/signed.json" >/dev/null \
+    || die "the ${channel} Release has no $4 at ${path}"
+  jq -jer --arg path "${path}" \
+    'first(.stackFiles[] | select(.path == $path)) | .contents' "${work}/signed.json" \
+    | base64 -d >"${work}/$3" 2>/dev/null \
+    || die "the ${channel} Release has an unreadable $4 at ${path}"
 }
 
 prepare_home_data() {
-  migrate_volume postgres-data "${INSTALL_DIR}/volumes/postgres" Postgres
-  migrate_volume mosquitto-data "${INSTALL_DIR}/mosquitto/data" Mosquitto
-  migrate_volume matter-controller-data "${INSTALL_DIR}/volumes/matter" Matter
   mkdir -p "${INSTALL_DIR}/volumes/postgres" "${INSTALL_DIR}/mosquitto/data" "${INSTALL_DIR}/volumes/matter"
   # nemu-matter runs as uid 1000.
   chown -R 1000:1000 "${INSTALL_DIR}/volumes/matter"
@@ -794,10 +670,6 @@ EOF
 # under run/ to nemu-core's uid (ADR-0042).
 install_log_reader() {
   work="$1"
-  if [ ! -s "${work}/log-reader" ]; then
-    warn "The ${CHANNEL} Release (${RELEASE_VERSION}) has no Log reader; the Updater installs it with a later Release."
-    return 0
-  fi
   log "Installing nemu-logs.service"
   mkdir -p "$(dirname "${LOG_READER_BIN}")"
   install -m 0755 "${work}/log-reader" "${LOG_READER_BIN}"
@@ -827,10 +699,6 @@ UNIT
 # Home stores, and hands its socket under run/ to nemu-core's uid (ADR-0049).
 install_archiver() {
   work="$1"
-  if [ ! -s "${work}/archiver" ]; then
-    warn "The ${CHANNEL} Release (${RELEASE_VERSION}) has no Archiver; the Updater installs it with a later Release."
-    return 0
-  fi
   log "Installing nemu-archiver.service"
   mkdir -p "$(dirname "${ARCHIVER_BIN}")"
   install -m 0755 "${work}/archiver" "${ARCHIVER_BIN}"
@@ -1112,7 +980,6 @@ main() {
   trap 'rm -rf "${work}"' EXIT
   fetch_release "${CHANNEL}" "${work}"
 
-  stop_legacy_stack
   write_files
   prepare_home_data
   install_updater "${work}" "${CHANNEL}"
@@ -1125,12 +992,8 @@ main() {
   wait_for_health || true
   advertise_mdns || true
   wait_for_socket updater.sock Updater nemu-updater || true
-  if [ -s "${work}/log-reader" ]; then
-    wait_for_socket logs.sock "Log reader" nemu-logs || true
-  fi
-  if [ -s "${work}/archiver" ]; then
-    wait_for_socket archiver.sock Archiver nemu-archiver || true
-  fi
+  wait_for_socket logs.sock "Log reader" nemu-logs || true
+  wait_for_socket archiver.sock Archiver nemu-archiver || true
   print_next_steps
   print_claim || true
 }

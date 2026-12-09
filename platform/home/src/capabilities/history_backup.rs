@@ -327,9 +327,7 @@ pub(crate) struct HistorySnapshot {
     pub(crate) timezone_periods: Vec<ArchivedTimezonePeriod>,
     pub(crate) designation_periods: Vec<ArchivedDesignation>,
     pub(crate) budget: Option<ArchivedBudget>,
-    #[serde(default)]
     pub(crate) home_location: Option<ArchivedHomeLocation>,
-    #[serde(default)]
     pub(crate) automations: Vec<AutomationRow>,
 }
 
@@ -2486,34 +2484,9 @@ mod tests {
     }
 
     #[test]
-    fn archives_from_before_the_home_location_still_open() {
-        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
-        document.as_object_mut().unwrap().remove("home_location");
-        let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
-        assert_eq!(snapshot.home_location, None);
-    }
-
-    #[test]
-    fn archives_from_before_automations_still_open() {
-        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
-        document.as_object_mut().unwrap().remove("automations");
-        let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
-        assert!(snapshot.automations.is_empty());
-    }
-
-    #[test]
     fn tombstones_ride_in_the_home_backup_not_the_history_backup() {
         let document = serde_json::to_value(HistorySnapshot::default()).unwrap();
         assert!(document.get("access_client_tombstones").is_none());
-
-        let mut older = document;
-        older["access_client_tombstones"] = serde_json::json!([{
-            "access_client_id": Uuid::from_u128(80),
-            "signing_key": vec![80u8; 32],
-            "encryption_key": vec![81u8; 32],
-            "revoked_at": at_backup(),
-        }]);
-        serde_json::from_value::<HistorySnapshot>(older).unwrap();
     }
 
     fn contains_text(haystack: &[u8], needle: &str) -> bool {

@@ -250,10 +250,6 @@ mod tests {
             Ok(())
         }
 
-        fn stop_and_remove(&self, _services: &[&str]) -> Result<(), String> {
-            Ok(())
-        }
-
         fn start(&self, _services: &[&str]) -> Result<(), String> {
             Ok(())
         }
