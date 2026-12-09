@@ -166,11 +166,9 @@ export {
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
 export type {
-    CommissionProgress,
     ControllerProviderProps,
     DevicePairingPhase,
     MatterPairingStep,
-    PairingInterview,
     PairingKind,
 } from './provider.tsx'
 export {
