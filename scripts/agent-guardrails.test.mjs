@@ -184,6 +184,24 @@ describe('pull requests', () => {
         assert.match(errors.join(), /no `Closes NEM-123`/)
     })
 
+    it('let a quick fix through with a No ticket line', () => {
+        const { errors } = checkPullRequest({
+            base: 'canary',
+            head: 'fix/typo',
+            body: 'Fixes a typo.\n\nNo ticket: one-line copy fix\n',
+        })
+        assert.deepEqual(errors, [])
+    })
+
+    it('reject a No ticket line without a reason', () => {
+        const { errors } = checkPullRequest({
+            base: 'canary',
+            head: 'fix/typo',
+            body: 'No ticket:\n',
+        })
+        assert.match(errors.join(), /No ticket: <reason>/)
+    })
+
     it('let a Hotfix sync PR through without a ticket', () => {
         const { errors } = checkPullRequest({
             base: 'canary',

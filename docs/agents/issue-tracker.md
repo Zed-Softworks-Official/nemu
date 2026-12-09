@@ -31,7 +31,7 @@ The Nemu team's Git automations match this table: a PR merged into `master` move
 
 Rules:
 
-- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish, such as a parent spec with open sub-issues. CI fails a PR with neither.
+- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish, such as a parent spec with open sub-issues. A quick fix with no ticket carries `No ticket: <reason>` instead. CI fails a PR with none of these.
 - Name branches with the Linear branch name from the ticket's `gitBranchName` (for example `kzoltany/nem-123-short-title`), so Linear links the branch and PR to the ticket. An integration branch for a spec uses the spec ticket's branch name. Per-ticket branches under an integration branch stay local (see "Branches" in `AGENTS.md`), so their tickets link to the integration PR through its `Closes` lines and their commits' `Refs` lines.
 - Put `Refs NEM-123` in the body of each commit for a ticket.
 - A `canary` → `master` promotion PR closes each carried ticket that is In Review. CI warns about every ticket its commits reference that it doesn't close.
