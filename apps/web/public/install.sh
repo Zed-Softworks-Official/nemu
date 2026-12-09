@@ -304,10 +304,12 @@ ensure_env_password() {
   if grep -q "^${key}=" "${file}"; then
     return 0
   fi
+  value="$(random_hex)"
+  [ -n "${value}" ] || die "could not generate ${key}"
   if [ -s "${file}" ] && [ -n "$(tail -c 1 "${file}")" ]; then
     printf '\n' >>"${file}"
   fi
-  printf '%s=%s\n' "${key}" "$(random_hex)" >>"${file}"
+  printf '%s=%s\n' "${key}" "${value}" >>"${file}"
 }
 
 # Core's cache (ADR-0051) and the MQTT users of Core and each Protocol adapter
