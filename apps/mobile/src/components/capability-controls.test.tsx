@@ -188,6 +188,30 @@ describe('accepted Commands', () => {
         expect(power().props.value).toBe(true)
     })
 
+    it.each([
+        ['a Local link', true],
+        ['Relay', false],
+    ])('confirms over %s once the Device reports, with no push', async (_label, lanReachable) => {
+        jest.useFakeTimers()
+        try {
+            const controller = await setup({ lanReachable })
+            await turnOn()
+            await screen.findByText(/Waiting for the Device to report on/)
+
+            controller.devices = [
+                { ...LAMP, state: { state: 'ON' } },
+                OFFLINE_LAMP,
+            ]
+            await act(async () => {
+                await jest.advanceTimersByTimeAsync(5_000)
+            })
+
+            await screen.findByText('Confirmed: on')
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
     it('is not confirmed by state that does not match', async () => {
         const controller = await setup()
         await turnOn()

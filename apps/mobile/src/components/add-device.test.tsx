@@ -330,6 +330,26 @@ describe('Adding a Device on the Home network', () => {
         )
     })
 
+    it('finds a joined Zigbee Device with no push from the Controller', async () => {
+        const controller = home(true)
+        await renderDevicesTab(controller)
+        await startAdding()
+        await press('Zigbee')
+        await press('Start searching')
+        await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(180))
+
+        controller.devices = [
+            ...controller.devices,
+            structuredClone(ZIGBEE_SENSOR),
+        ]
+
+        await screen.findByRole(
+            'button',
+            { name: 'Set up 0x00158d0001' },
+            { timeout: 5_000 }
+        )
+    }, 10_000)
+
     it('closes permit-join on the Controller when cancelled', async () => {
         const controller = home(true)
         await renderDevicesTab(controller)

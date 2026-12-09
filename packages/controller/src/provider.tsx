@@ -633,7 +633,7 @@ export function useControllerFeature(
     return session === null ? null : session.features.includes(feature)
 }
 
-const RELAY_DEVICES_REFRESH_MS = 5_000
+const DEVICES_REFRESH_MS = 5_000
 
 export function useDevices(): {
     devices: Device[] | undefined
@@ -656,17 +656,13 @@ export function useDevices(): {
     }, [getDevices])
 
     useEffect(() => {
-        if (status.mode === 'lan') {
-            void refresh()
-            return
-        }
-        if (status.mode !== 'relay') return
+        if (status.mode !== 'lan' && status.mode !== 'relay') return
         let stopped = false
         let timer: ReturnType<typeof setTimeout> | undefined
         const poll = async () => {
             await refresh()
             if (!stopped) {
-                timer = setTimeout(() => void poll(), RELAY_DEVICES_REFRESH_MS)
+                timer = setTimeout(() => void poll(), DEVICES_REFRESH_MS)
             }
         }
         void poll()
@@ -839,7 +835,7 @@ export type CommissionProgress = {
     message?: string
 }
 
-const RELAY_JOIN_POLL_MS = 2_000
+const JOIN_POLL_MS = 2_000
 const MATTER_CONNECT_MS = 240_000
 const MATTER_CONNECTED_WAIT_MS = 20_000
 
@@ -1094,7 +1090,7 @@ export function useDevicePairing(): {
         if (
             phase !== 'discovering' ||
             protocol !== 'zigbee' ||
-            status.mode !== 'relay'
+            (status.mode !== 'lan' && status.mode !== 'relay')
         ) {
             return
         }
@@ -1126,7 +1122,7 @@ export function useDevicePairing(): {
             } catch {}
         }
         void poll()
-        const timer = setInterval(() => void poll(), RELAY_JOIN_POLL_MS)
+        const timer = setInterval(() => void poll(), JOIN_POLL_MS)
         return () => {
             cancelled = true
             clearInterval(timer)
