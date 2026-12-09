@@ -16,7 +16,7 @@ That installs the newest **Stable** Release. To start a new Home on **Canary** i
 curl -fsSL https://get.nemu.sh | sudo NEMU_CHANNEL=canary sh
 ```
 
-The installer refuses with a clear message when the chosen channel has no published Release, or when that Release predates the host Updater. Nothing on the host changes in either case.
+The installer refuses with a clear message when the chosen channel has no published Release. Nothing on the host changes.
 
 Inspect the script before running:
 
@@ -60,7 +60,7 @@ Under `/opt/nemu`:
 
 - `docker-compose.yml` and `mosquitto/mosquitto.conf` — stack files from the signed Release. Every image is pinned by digest: mosquitto, zigbee2mqtt, `nemu-matter`, postgres, `nemu-core`, valkey. Each service's Docker log is capped (`json-file`, 10 MB per file, 3 files), so logs can't fill the disk
 - `.env` — Postgres, Valkey and MQTT passwords and Convex settings. The installer and the Updater add a Valkey password to a Home that has none
-- MQTT: Core, zigbee2mqtt and `nemu-matter` each log in to Mosquitto as their own user, and each adapter reaches only its own topics (ADR-0019). Anonymous connections are refused. The passwords are in `.env` (`MQTT_CORE_PASSWORD`, `MQTT_ZIGBEE2MQTT_PASSWORD`, `MQTT_MATTER_PASSWORD`) and never leave the Controller: backups leave them out, and restoring a Home gives every user a new password. The installer and the Updater add them to a Home that has none. A Home updated by the Updater of an earlier Release runs an anonymous broker until the new Updater starts, adds the passwords and recreates the MQTT services, within a minute of the Update. Each minute after that, the Updater recreates any MQTT service whose container was created before its current password
+- MQTT: Core, zigbee2mqtt and `nemu-matter` each log in to Mosquitto as their own user, and each adapter reaches only its own topics (ADR-0019). Anonymous connections are refused. The passwords are in `.env` (`MQTT_CORE_PASSWORD`, `MQTT_ZIGBEE2MQTT_PASSWORD`, `MQTT_MATTER_PASSWORD`) and never leave the Controller: backups leave them out, and restoring a Home gives every user a new password. The installer writes them when it installs a Home.
 - `zigbee2mqtt/configuration.yaml` — seeded on first install, then left alone
 - `docker-compose.override.yml` — USB serial mapping when an adapter is detected. A re-run keeps it when no adapter is attached at that moment
 - `volumes/postgres`, `volumes/matter`, `mosquitto/data` — Home data, as bind mounts so the Updater can snapshot them
@@ -136,7 +136,7 @@ journalctl -u nemu-updater -f
 
 ### Log reader
 
-The Log reader runs on the host as `nemu-logs.service` and lets Owners read each Controller service's log on the dashboard and on mobile (ADR-0042). It runs as root, because reading Docker's logs and journald takes root, and it reads only the logs of Core, PostgreSQL, Mosquitto, Zigbee, Matter, the Updater, the Archiver, and itself. It redacts every line before the line leaves it. It listens on the Unix socket `/opt/nemu/run/logs.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_LOG_READER_SOCKET` set in the compose file. There is no TCP port. Nemu stores no Service log of its own; Docker keeps the capped logs above, and journald keeps the Updater's, the Archiver's and the Log reader's. Docker applies a log cap when it creates a container, and only the stack files of a Home's Release carry the caps. Re-running the installer recreates every service whose definition changed, so it applies the caps when the Home's Release has them; a Home on an older Release gets them with its next Release. An Updater that does not yet compare compose definitions applies them only to the services whose image changed. The next Release, installed by the newer Updater, recreates the rest, because their compose definition no longer matches the one their container was created from.
+The Log reader runs on the host as `nemu-logs.service` and lets Owners read each Controller service's log on the dashboard and on mobile (ADR-0042). It runs as root, because reading Docker's logs and journald takes root, and it reads only the logs of Core, PostgreSQL, Mosquitto, Zigbee, Matter, the Updater, the Archiver, and itself. It redacts every line before the line leaves it. It listens on the Unix socket `/opt/nemu/run/logs.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_LOG_READER_SOCKET` set in the compose file. There is no TCP port. Nemu stores no Service log of its own; Docker keeps the capped logs above, and journald keeps the Updater's, the Archiver's and the Log reader's. Docker applies a log cap when it creates a container, and only the stack files of a Home's Release carry the caps. An install recreates every service whose compose definition changed, so a Release that changes a cap applies it.
 
 Each Release carries the Log reader binary for both architectures, beside the Updater binary. The installer installs it and enables `nemu-logs.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release. Before the health gate it writes and enables `nemu-logs.service` the same way the installer does, and restarts it when the binary changed or the Log reader wasn't answering, so a Home that never re-ran the installer gets the service too. The gate waits for the Log reader's socket to answer, so a Release whose Log reader doesn't start rolls back, and the Log reader returns to the previous binary with it. A Release from before the Log reader leaves it alone.
 
@@ -145,7 +145,7 @@ systemctl status nemu-logs
 journalctl -u nemu-logs -f
 ```
 
-Zigbee devices stay on the radio across an install; Core rebuilds live state from MQTT. The installer adds `availability: enabled: true` to the Zigbee configuration if it is missing, so mains-powered devices are pinged after Core restarts.
+Zigbee devices stay on the radio across an install; Core rebuilds live state from MQTT. The Zigbee configuration the installer seeds sets `availability: enabled: true`, so mains-powered devices are pinged after Core restarts.
 
 ### Archiver
 
@@ -158,25 +158,11 @@ systemctl status nemu-archiver
 journalctl -u nemu-archiver -f
 ```
 
-### Moving an existing Home off Watchtower
-
-Homes installed before the Updater run Watchtower, which only follows `nemu-core:latest`. Re-run the installer to move one onto the Updater:
-
-```bash
-curl -fsSL https://get.nemu.sh | sudo NEMU_FORCE=1 sh
-```
-
-That stops the old stack and installs the Updater and `nemu-updater.service`. It installs the channel's signed Release (Stable unless `NEMU_CHANNEL` is set), removes the Watchtower service and every `WATCHTOWER_*` setting, and starts the stack again. `.env` and the Zigbee serial override are kept. Postgres, Mosquitto, and Matter data move from Docker named volumes to the bind mounts above. The installer copies each volume once, into an empty directory, with the stack stopped. The old volumes are left in place; once the Home is healthy you can remove them:
-
-```bash
-sudo docker volume rm nemu_postgres-data nemu_mosquitto-data nemu_matter-controller-data
-```
-
 A re-run on a Home that is already on a Release refreshes the wrapper, `.env`, and the service. It does not change the Release or the channel. Switch channel in dashboard Settings.
 
 ## Publishing a Release (maintainers)
 
-This is how Homes receive updates. A Home runs the Updater binary from its own Release, so the first Release that carries a given Updater change has to be installed by the previous Updater, or by the installer. That includes the first Release with a Log reader: the Updater that installs it predates the Log reader, so a Home that doesn't re-run the installer gets its Log reader with the Release after that.
+This is how Homes receive updates. A Home runs the Updater binary from its own Release, so the first Release that carries a given Updater change has to be installed by the previous Updater, or by the installer.
 
 The manifest carries the Log reader binaries as the stack files `log-reader/amd64.base64` and `log-reader/arm64.base64`, and the Archiver binaries as `archiver/amd64.base64` and `archiver/arm64.base64`, not as new fields. Every Updater since 0.1.0 rejects a manifest field it doesn't know, but it skips a stack file path it doesn't know and never writes one to disk.
 
