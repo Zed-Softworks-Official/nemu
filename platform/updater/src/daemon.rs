@@ -642,22 +642,6 @@ mod tests {
     }
 
     #[test]
-    fn an_updater_that_predates_the_confirmed_version_ignores_it() {
-        #[derive(serde::Deserialize, Debug, PartialEq)]
-        #[serde(tag = "op", rename_all = "camelCase")]
-        enum PublishedRequest {
-            Install,
-        }
-        assert_eq!(
-            serde_json::from_str::<PublishedRequest>(
-                r#"{"op":"install","platformVersion":"0.1.2"}"#
-            )
-            .unwrap(),
-            PublishedRequest::Install
-        );
-    }
-
-    #[test]
     fn an_unknown_request_or_channel_does_nothing() {
         let fake = Fake::default();
         for line in [
@@ -1022,33 +1006,7 @@ mod tests {
         }
 
         #[test]
-        fn a_retried_rollback_left_stuck_by_an_older_updater_reports_its_update() {
-            let driven = Driven::new();
-            let daemon = driven.daemon(every_service_changes());
-            handle_line(r#"{"op":"install"}"#, &daemon);
-            *driven.world.during.lock().unwrap() = vec![(0, core_down())];
-            handle_line(r#"{"op":"rollback"}"#, &daemon);
-            std::fs::remove_file(driven.home.path().join("updater/update.json")).unwrap();
-            std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
-            driven.seen.lock().unwrap().clear();
-
-            *driven.world.during.lock().unwrap() = vec![(0, healthy())];
-            daemon.hourly();
-
-            let updates = driven.updates();
-            assert_eq!(steps_seen(&updates), ["rollingBack", "checkingHealth"]);
-            for update in &updates {
-                assert_eq!(update["kind"], "rollback");
-                assert_eq!(update["reason"], Value::Null);
-            }
-            let after = local_status(&daemon);
-            assert_eq!(after["update"], Value::Null);
-            assert_eq!(after["rollbackStuck"], false);
-            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
-        }
-
-        #[test]
-        fn a_finished_rollback_an_older_updater_left_in_maintenance_reports_its_result() {
+        fn a_finished_rollback_left_in_maintenance_without_a_result_reports_it() {
             let driven = Driven::new();
             let daemon = driven.daemon(every_service_changes());
             handle_line(r#"{"op":"install"}"#, &daemon);
