@@ -119,14 +119,6 @@ yarn-error.log*
 # ═══════════════════════════════════════════════════════════════════════════════
 /infra/matter/
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Mosquitto (local dev data)
-# ═══════════════════════════════════════════════════════════════════════════════
-/infra/mosquitto/*.db
-/infra/mosquitto/passwd
-!infra/mosquitto/mosquitto.conf
-!infra/mosquitto/acl.conf
-
 .claude/worktrees
 
 # Core dev data (platform/core/scripts/dev.sh)

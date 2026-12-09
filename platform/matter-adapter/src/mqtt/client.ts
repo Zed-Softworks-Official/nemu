@@ -15,6 +15,7 @@ export function connectMqtt(config: Config, log: Log): MqttConnection {
         host: config.mqttHost,
         port: config.mqttPort,
         clientId: config.mqttClientId,
+        ...config.mqttLogin,
         clean: false,
         keepalive: 30,
         reconnectPeriod: 2_000,

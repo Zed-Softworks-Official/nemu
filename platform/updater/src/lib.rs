@@ -10,6 +10,7 @@ mod clock_sync;
 mod daemon;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes;
+mod home_env;
 mod host;
 mod host_binary;
 mod host_lock;
@@ -39,6 +40,7 @@ pub use daemon::{
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
     serve as serve_control_socket,
 };
+pub use home_env::{MQTT_PASSWORDS, MQTT_SERVICES, renew_passwords};
 pub use host::{
     DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
     RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,

@@ -9,6 +9,8 @@ describe('adapter configuration', () => {
             MQTT_PORT: '1884',
             MQTT_BASE_TOPIC: 'matter-test',
             MQTT_CLIENT_ID: 'nemu-matter-test',
+            MQTT_USERNAME: 'nemu-matter',
+            MQTT_PASSWORD: 's3cret',
             MATTER_DATA_DIR: '/var/nemu/matter',
             MATTER_PAA_DIR: '/roots/paa',
             MATTER_CD_DIR: '/roots/cd',
@@ -18,6 +20,7 @@ describe('adapter configuration', () => {
             mqttPort: 1884,
             mqttBaseTopic: 'matter-test',
             mqttClientId: 'nemu-matter-test',
+            mqttLogin: { username: 'nemu-matter', password: 's3cret' },
             dataDir: '/var/nemu/matter',
             paaDir: '/roots/paa',
             cdDir: '/roots/cd',
@@ -31,6 +34,7 @@ describe('adapter configuration', () => {
             mqttPort: 1883,
             mqttBaseTopic: 'matter',
             mqttClientId: 'nemu-matter',
+            mqttLogin: undefined,
             dataDir: '/data',
             paaDir: '/data/paa-roots',
             cdDir: '/data/cd-roots',
@@ -53,6 +57,21 @@ describe('adapter configuration', () => {
                     .allowTestCertificates,
                 false,
                 value
+            )
+        }
+    })
+
+    it('logs in anonymously unless both MQTT_USERNAME and MQTT_PASSWORD are set', () => {
+        for (const env of [
+            { MQTT_USERNAME: 'nemu-matter' },
+            { MQTT_PASSWORD: 's3cret' },
+            { MQTT_USERNAME: '', MQTT_PASSWORD: 's3cret' },
+            { MQTT_USERNAME: 'nemu-matter', MQTT_PASSWORD: '' },
+        ]) {
+            assert.equal(
+                configFromEnv(env).mqttLogin,
+                undefined,
+                JSON.stringify(env)
             )
         }
     })

@@ -3,7 +3,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use updater::{HealthView, HostJob, HostLock, HostLockError};
+use updater::{HealthView, HostJob, HostLock, HostLockError, ImagePull};
 
 use crate::archive::{ArchiveError, ArchiveReader, read_header};
 use crate::backup::DATABASE_ENTRY;
@@ -161,8 +161,9 @@ fn replace<R: Read>(
         .finish()
         .map_err(|error| error.to_string())?;
     host.database.migrate()?;
+    updater::renew_passwords(dir, &updater::MQTT_PASSWORDS).map_err(|error| error.to_string())?;
 
-    host.runtime.start(RESTART_ORDER)?;
+    start_services(host)?;
     health_gate(host, before)?;
     write_journal(
         dir,
@@ -199,12 +200,17 @@ fn roll_back(host: &Host<'_>) -> Result<(), String> {
 }
 
 fn restart_previous(host: &Host<'_>) -> Result<(), String> {
-    host.runtime.start(RESTART_ORDER)?;
+    start_services(host)?;
     updater::set_maintenance_flag(host.controller_dir, false)?;
     remove_journal(host.controller_dir)
 }
 
-const RESTART_ORDER: &[&str] = &["mosquitto", "zigbee2mqtt", "nemu-matter", "nemu-core"];
+fn start_services(host: &Host<'_>) -> Result<(), String> {
+    for service in updater::MQTT_SERVICES {
+        host.runtime.recreate(service, "", ImagePull::Never)?;
+    }
+    Ok(())
+}
 const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 
