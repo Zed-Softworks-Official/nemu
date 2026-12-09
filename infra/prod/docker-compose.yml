@@ -13,8 +13,8 @@ services:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/data:/mosquitto/data
     # Core and each Protocol adapter log in as their own MQTT user and reach
-    # only their own topics (ADR-0019). The Updater, the installer and a
-    # restore write the passwords to .env; they never leave the Controller.
+    # only their own topics (ADR-0019). The installer and a restore write
+    # the passwords to .env; they never leave the Controller.
     # The users and ACLs are rebuilt at every start, in the container only.
     environment:
       MQTT_CORE_PASSWORD: ${MQTT_CORE_PASSWORD:-}
