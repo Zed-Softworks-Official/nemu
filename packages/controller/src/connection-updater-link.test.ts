@@ -85,7 +85,7 @@ async function home(answerPeer: LocalLinkPeer = 'updater') {
                 case 'getDevices':
                     return { type: 'devices', devices: [] }
                 case 'getSession':
-                    return { type: 'session', role: 'member' }
+                    return { type: 'session', role: 'member', features: [] }
                 case 'releaseStatus':
                     return { type: 'releaseStatus', ...releaseStatus }
                 case 'openUpdaterLink': {

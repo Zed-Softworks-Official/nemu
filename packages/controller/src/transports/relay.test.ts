@@ -1706,18 +1706,6 @@ describe('Controller features in the session over Relay (NEM-412)', () => {
             }
         )
     })
-
-    it('reads an older Controller that sends no features as none', async () => {
-        await withRelay(
-            { answer: answering({ type: 'session', role: 'member' }) },
-            async ({ relay }) => {
-                assert.deepEqual(await relay.getSession(), {
-                    role: 'member',
-                    features: [],
-                })
-            }
-        )
-    })
 })
 
 describe('Automation requests over Relay (NEM-412)', () => {

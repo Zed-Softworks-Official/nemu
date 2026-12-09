@@ -242,15 +242,13 @@ function Readings({
                     label="Hardware"
                     value={identity.hardware?.name ?? 'Unavailable'}
                 />
-                {clock ? (
-                    <Row
-                        label="Clock"
-                        stale={stale}
-                        tone={clock.level}
-                        value={clock.value}
-                    />
-                ) : null}
-                {clock?.note ? (
+                <Row
+                    label="Clock"
+                    stale={stale}
+                    tone={clock.level}
+                    value={clock.value}
+                />
+                {clock.note ? (
                     <Text className="text-sm text-warning">{clock.note}</Text>
                 ) : null}
             </Section>

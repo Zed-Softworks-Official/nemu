@@ -256,14 +256,12 @@ export type HistoryBackupResult = z.infer<typeof historyBackupResultSchema>
 export const historyBackupRestoredSchema = z.object({
     type: z.literal('historyBackupRestored'),
     requestId: z.string(),
-    automationsNotRestored: z
-        .array(
-            z.object({
-                automationId: z.string().uuid(),
-                name: z.string().min(1).max(100),
-            })
-        )
-        .default([]),
+    automationsNotRestored: z.array(
+        z.object({
+            automationId: z.string().uuid(),
+            name: z.string().min(1).max(100),
+        })
+    ),
 })
 export type HistoryBackupRestored = z.infer<typeof historyBackupRestoredSchema>
 

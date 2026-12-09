@@ -660,8 +660,6 @@ const PAIR_AGAIN_NOTICES: Record<
 > = {
     not_paired: (homeName) =>
         `This phone’s keys for ${homeName} are gone. Pair it again at home.`,
-    bearer_token_retired: (homeName) =>
-        `Nemu now pairs each phone with its own keys. Pair this phone again at home to keep using ${homeName}.`,
     unknown_access_client: (homeName) =>
         `This phone no longer has access to ${homeName}. It may have been removed. Pair it again at home.`,
     tombstoned_access_client: (homeName) =>

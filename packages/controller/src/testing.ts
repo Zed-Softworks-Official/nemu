@@ -1991,6 +1991,7 @@ export function healthySystemStatus(): SystemStatus {
             })
         ),
         trustworthyTime: true,
+        replaced: false,
     }
 }
 

@@ -1,6 +1,5 @@
 import {
     ApiError,
-    BEARER_TOKEN_RETIRED_ERROR_CODE,
     keysRefused,
     NOT_PAIRED_ERROR_CODE,
     PAIR_AGAIN_ERROR_CODES,
@@ -20,7 +19,6 @@ import {
 import { z } from 'zod'
 
 export {
-    BEARER_TOKEN_RETIRED_ERROR_CODE,
     keysRefused,
     NOT_PAIRED_ERROR_CODE,
     PAIR_AGAIN_ERROR_CODES,

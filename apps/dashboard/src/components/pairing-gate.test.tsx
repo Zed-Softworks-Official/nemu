@@ -152,9 +152,8 @@ describe('PairingGate', () => {
         expect(screen.queryByText('Home')).not.toBeInTheDocument()
     })
 
-    it('sends a browser that only holds an old bearer token to pair at home', async () => {
+    it('sends a browser that holds no keys for the Home to pair at home', async () => {
         const controller = lake()
-        localStorage.setItem('nemu.controller.clientToken', 'nemu_old')
 
         renderGate(controller)
 

@@ -123,10 +123,6 @@ describe('Trustworthy time', () => {
             note: 'Time-based Automations are paused until the Controller clock synchronizes.',
         })
     })
-
-    it('shows nothing for a Controller that predates it', () => {
-        assert.equal(trustworthyTimeFact(undefined), null)
-    })
 })
 
 describe('A replaced Controller', () => {
@@ -137,8 +133,7 @@ describe('A replaced Controller', () => {
         )
     })
 
-    it('says nothing otherwise, or for a Controller that predates it', () => {
+    it('says nothing otherwise', () => {
         assert.equal(replacedNotice(false), null)
-        assert.equal(replacedNotice(undefined), null)
     })
 })
