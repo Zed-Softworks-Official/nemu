@@ -137,7 +137,18 @@ impl World {
     pub(crate) fn defined(&self, service: &str) -> Option<String> {
         let compose = fs::read_to_string(self.home.join("docker-compose.yml")).ok()?;
         let block = crate::host::service_block(&compose, service);
-        (!block.is_empty()).then_some(block)
+        if block.is_empty() {
+            return None;
+        }
+        let env = fs::read_to_string(self.home.join(".env")).unwrap_or_default();
+        let interpolated = env
+            .lines()
+            .filter(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, _)| block.contains(&format!("${{{key}")))
+            })
+            .fold(block.clone(), |hash, line| format!("{hash}\n{line}"));
+        Some(interpolated)
     }
 
     pub(crate) fn created_from_stack_on_disk(&self) {

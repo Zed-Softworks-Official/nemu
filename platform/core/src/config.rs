@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use nemu_home::config::{HEALTH_TREND_JOURNAL_FILE, HISTORY_JOURNAL_FILE, HomeConfig};
 use nemu_home::devices::Protocol;
-use nemu_mqtt::{BridgeConfig, MqttConfig};
+use nemu_mqtt::{BridgeConfig, MqttConfig, MqttCredentials};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -13,6 +13,7 @@ pub struct Config {
     pub mqtt_host: String,
     pub mqtt_port: u16,
     pub mqtt_client_id: String,
+    pub mqtt_credentials: Option<MqttCredentials>,
     pub bridges: Vec<BridgeConfig>,
     pub convex_site_url: Option<String>,
     pub clerk_issuer: Option<String>,
@@ -44,6 +45,10 @@ impl Config {
                 .unwrap_or(1883),
             mqtt_client_id: env::var("MQTT_CLIENT_ID")
                 .unwrap_or_else(|_| format!("nemu-core-{}", uuid::Uuid::new_v4())),
+            mqtt_credentials: MqttCredentials::from_values(
+                env::var("MQTT_USERNAME").ok(),
+                env::var("MQTT_PASSWORD").ok(),
+            ),
             bridges: bridges_from_env(),
             convex_site_url: env::var("NEMU_CONVEX_SITE_URL")
                 .ok()
@@ -91,6 +96,7 @@ impl Config {
             host: self.mqtt_host.clone(),
             port: self.mqtt_port,
             client_id: self.mqtt_client_id.clone(),
+            credentials: self.mqtt_credentials.clone(),
             bridges: self.bridges.clone(),
         }
     }

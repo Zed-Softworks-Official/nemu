@@ -50,6 +50,7 @@ async function main(): Promise<number> {
         host: config.mqttHost,
         port: config.mqttPort,
         clientId: `nemu-matter-healthcheck-${randomUUID()}`,
+        ...config.mqttLogin,
         clean: true,
         reconnectPeriod: 0,
         connectTimeout: 3_000,

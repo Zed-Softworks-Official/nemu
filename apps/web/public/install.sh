@@ -296,17 +296,28 @@ random_hex() {
   fi
 }
 
-# Core's cache (ADR-0051) needs a password, made like the PostgreSQL one. A
-# Home that has one keeps it.
-ensure_valkey_password() {
-  file="$1"
-  if grep -q '^VALKEY_PASSWORD=' "${file}"; then
+# Adds KEY to the dotenv FILE with a password made like the PostgreSQL one. A
+# Home that has KEY keeps it.
+ensure_env_password() {
+  key="$1"
+  file="$2"
+  if grep -q "^${key}=" "${file}"; then
     return 0
   fi
+  value="$(random_hex)"
+  [ -n "${value}" ] || die "could not generate ${key}"
   if [ -s "${file}" ] && [ -n "$(tail -c 1 "${file}")" ]; then
     printf '\n' >>"${file}"
   fi
-  printf 'VALKEY_PASSWORD=%s\n' "$(random_hex)" >>"${file}"
+  printf '%s=%s\n' "${key}" "${value}" >>"${file}"
+}
+
+# Core's cache (ADR-0051) and the MQTT users of Core and each Protocol adapter
+# (ADR-0019) need passwords. They stay in .env, on the Controller.
+ensure_passwords() {
+  for key in VALKEY_PASSWORD MQTT_CORE_PASSWORD MQTT_ZIGBEE2MQTT_PASSWORD MQTT_MATTER_PASSWORD; do
+    ensure_env_password "${key}" "$1"
+  done
 }
 
 detect_zigbee_device() {
@@ -480,7 +491,7 @@ EOF
     log "Keeping existing ${ENV_FILE}"
     write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${clerk_issuer}"
   fi
-  ensure_valkey_password "${ENV_FILE}"
+  ensure_passwords "${ENV_FILE}"
 
   if [ -n "${convex_site_url}" ]; then
     log "Convex site URL: ${convex_site_url}"

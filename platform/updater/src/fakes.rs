@@ -75,7 +75,12 @@ impl ContainerRuntime for FakeRuntime {
     }
 
     fn recreate(&self, service: &str, _digest: &str, _pull: ImagePull) -> Result<(), String> {
-        self.call(format!("recreate {service}"))
+        self.call(format!("recreate {service}"))?;
+        self.stopped
+            .lock()
+            .expect("stopped")
+            .retain(|name| name != service);
+        Ok(())
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {

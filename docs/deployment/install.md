@@ -59,7 +59,8 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 Under `/opt/nemu`:
 
 - `docker-compose.yml` and `mosquitto/mosquitto.conf` — stack files from the signed Release. Every image is pinned by digest: mosquitto, zigbee2mqtt, `nemu-matter`, postgres, `nemu-core`, valkey. Each service's Docker log is capped (`json-file`, 10 MB per file, 3 files), so logs can't fill the disk
-- `.env` — Postgres and Valkey passwords and Convex settings. The installer and the Updater add a Valkey password to a Home that has none
+- `.env` — Postgres, Valkey and MQTT passwords and Convex settings. The installer and the Updater add a Valkey password to a Home that has none
+- MQTT: Core, zigbee2mqtt and `nemu-matter` each log in to Mosquitto as their own user, and each adapter reaches only its own topics (ADR-0019). Anonymous connections are refused. The passwords are in `.env` (`MQTT_CORE_PASSWORD`, `MQTT_ZIGBEE2MQTT_PASSWORD`, `MQTT_MATTER_PASSWORD`) and never leave the Controller: backups leave them out, and restoring a Home gives every user a new password. The installer and the Updater add them to a Home that has none. A Home updated by the Updater of an earlier Release runs an anonymous broker until the new Updater starts, adds the passwords and recreates the MQTT services, within a minute of the Update. Each minute after that, the Updater recreates any MQTT service whose container was created before its current password
 - `zigbee2mqtt/configuration.yaml` — seeded on first install, then left alone
 - `docker-compose.override.yml` — USB serial mapping when an adapter is detected. A re-run keeps it when no adapter is attached at that moment
 - `volumes/postgres`, `volumes/matter`, `mosquitto/data` — Home data, as bind mounts so the Updater can snapshot them

@@ -359,6 +359,9 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
     if maintenance_mode(controller_dir) {
         return Ok(false);
     }
+    if let Err(error) = crate::home_env::add_mqtt_passwords(controller_dir, env.runtime) {
+        eprintln!("updater: could not give the MQTT services their passwords: {error}");
+    }
     let stored = read_stored_release(controller_dir)
         .map_err(|error| InstallError::Unavailable(error.to_string()))?
         .unwrap_or_default();
@@ -499,7 +502,12 @@ fn apply_release(
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
-    keep_valkey_password(controller_dir)?;
+    let passwords = [crate::home_env::VALKEY_PASSWORD]
+        .into_iter()
+        .chain(crate::home_env::MQTT_PASSWORDS)
+        .collect::<Vec<_>>();
+    crate::home_env::add_missing_passwords(controller_dir, &passwords)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     migrate_zigbee(controller_dir, manifest)?;
     let defined = env
         .runtime
@@ -668,39 +676,6 @@ pub(crate) fn write_stack_files(
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     }
     Ok(())
-}
-
-const ENV_FILE: &str = ".env";
-const VALKEY_PASSWORD: &str = "VALKEY_PASSWORD=";
-
-pub(crate) fn keep_valkey_password(controller_dir: &Path) -> Result<(), InstallError> {
-    use std::io::{Read, Write};
-
-    let unavailable = |error: std::io::Error| InstallError::Unavailable(error.to_string());
-    let path = controller_dir.join(ENV_FILE);
-    let env = match std::fs::read_to_string(&path) {
-        Ok(env) => env,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(unavailable(error)),
-    };
-    if env.lines().any(|line| line.starts_with(VALKEY_PASSWORD)) {
-        return Ok(());
-    }
-    let mut random = [0u8; 24];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut random))
-        .map_err(unavailable)?;
-    let password: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let separator = if env.is_empty() || env.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .and_then(|mut file| writeln!(file, "{separator}{VALKEY_PASSWORD}{password}"))
-        .map_err(unavailable)
 }
 
 pub(crate) fn migrate_zigbee(
@@ -1226,7 +1201,7 @@ mod tests {
     }
 
     #[test]
-    fn an_install_gives_a_home_without_one_a_valkey_password() {
+    fn an_install_gives_a_home_without_them_its_valkey_and_mqtt_passwords() {
         let home = TempHome::new();
         seed_home(home.path());
 
@@ -1236,12 +1211,41 @@ mod tests {
             .split_once("VALKEY_PASSWORD=")
             .unwrap_or_else(|| panic!("{env}"));
         assert_eq!(kept, "POSTGRES_PASSWORD=secret-value\nTZ=UTC\n");
-        let password = added.strip_suffix('\n').unwrap_or_else(|| panic!("{env}"));
-        assert_eq!(password.len(), 48, "{env}");
-        assert!(
-            password.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        let keys: Vec<&str> = std::iter::once("VALKEY_PASSWORD")
+            .chain(
+                added
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(key, _)| key),
+            )
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "VALKEY_PASSWORD",
+                "MQTT_CORE_PASSWORD",
+                "MQTT_ZIGBEE2MQTT_PASSWORD",
+                "MQTT_MATTER_PASSWORD"
+            ],
             "{env}"
         );
+        let passwords: Vec<&str> = std::iter::once(added.lines().next().unwrap_or_default())
+            .chain(
+                added
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(_, value)| value),
+            )
+            .collect();
+        for password in &passwords {
+            assert_eq!(password.len(), 48, "{env}");
+            assert!(
+                password.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{env}"
+            );
+        }
         let other = TempHome::new();
         seed_home(other.path());
         let theirs = installed_env(other.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
@@ -1249,10 +1253,10 @@ mod tests {
     }
 
     #[test]
-    fn an_install_keeps_the_valkey_password_a_home_has() {
+    fn an_install_keeps_the_passwords_a_home_has() {
         let home = TempHome::new();
         seed_home(home.path());
-        let env = "POSTGRES_PASSWORD=secret-value\nVALKEY_PASSWORD=chosen\n";
+        let env = "POSTGRES_PASSWORD=secret-value\nVALKEY_PASSWORD=chosen\nMQTT_CORE_PASSWORD=core\nMQTT_ZIGBEE2MQTT_PASSWORD=zigbee\nMQTT_MATTER_PASSWORD=matter\n";
 
         assert_eq!(installed_env(home.path(), env), env);
     }
