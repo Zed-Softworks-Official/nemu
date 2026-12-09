@@ -211,7 +211,7 @@ export type ControllerFeature = (typeof CONTROLLER_FEATURES)[number]
 
 export const sessionResponseSchema = z.object({
     role: sessionRoleSchema,
-    features: z.array(z.string()).default([]),
+    features: z.array(z.string()),
 })
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 
@@ -309,27 +309,7 @@ export const lanUpdateStatusSchema = z.discriminatedUnion('updating', [
 ])
 export type LanUpdateStatus = z.infer<typeof lanUpdateStatusSchema>
 
-const legacyLanUpdateStatusSchema = z
-    .object({
-        currentVersion: z.string(),
-        updateAvailable: z.boolean(),
-        image: z.string().optional(),
-    })
-    .transform(
-        (legacy): z.infer<typeof releaseStatusSchema> => ({
-            platformVersion: legacy.currentVersion,
-            channel: 'stable',
-            newerReleaseAvailable: legacy.updateAvailable,
-            maintenanceMode: false,
-            rollbackSnapshotAvailable: false,
-            rollbackStuck: false,
-        })
-    )
-
-export const updateStatusResponseSchema = z.union([
-    releaseStatusSchema,
-    legacyLanUpdateStatusSchema,
-])
+export const updateStatusResponseSchema = releaseStatusSchema
 export type UpdateStatusResponse = z.infer<typeof releaseStatusSchema>
 
 export const applyUpdateRequestSchema = z.object({

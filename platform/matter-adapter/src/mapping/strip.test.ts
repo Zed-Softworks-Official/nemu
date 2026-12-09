@@ -4,18 +4,8 @@ import type { AttributeSnapshot } from '../attributes.ts'
 import { DEVICE_TYPE_AGGREGATOR, DEVICE_TYPE_ROOT_NODE } from './clusters.ts'
 import { commandsForSet, outletFromSet, targetEndpoints } from './commands.ts'
 import { deviceDescriptor } from './descriptor.ts'
-import {
-    BULB,
-    deviceTypes,
-    HARNESS_STRIP,
-    STRIP,
-} from './fixtures.test-support.ts'
-import {
-    collapsedLegacyIds,
-    deviceCoversEndpoint,
-    mapNode,
-    mapNodeWithFallback,
-} from './node.ts'
+import { deviceTypes, HARNESS_STRIP, STRIP } from './fixtures.test-support.ts'
+import { deviceCoversEndpoint, mapNode, mapNodeWithFallback } from './node.ts'
 import { listEndpoints } from './snapshot.ts'
 import { stateForDevice } from './state.ts'
 
@@ -101,16 +91,6 @@ describe('strips', () => {
         assert.equal(device?.kind, 'switch')
         assert.equal(device?.outlets, undefined)
         assert.deepEqual(mapNodeWithFallback('7', {}), [])
-    })
-
-    it('lists the legacy per-endpoint IDs a strip folded in', () => {
-        assert.deepEqual(collapsedLegacyIds('17', STRIP).sort(), [
-            '17:1',
-            '17:2',
-            '17:3',
-            '17:4',
-        ])
-        assert.deepEqual(collapsedLegacyIds('9', BULB), [])
     })
 
     it('nests each outlet state with its Component ID', () => {
@@ -213,9 +193,5 @@ describe('the harness strip', () => {
                 { id: '2', name: 'Outlet 2', state: 'ON' },
             ],
         })
-    })
-
-    it('announces its two per-endpoint IDs as legacy', () => {
-        assert.deepEqual(collapsedLegacyIds('4', HARNESS_STRIP), ['4:1', '4:2'])
     })
 })

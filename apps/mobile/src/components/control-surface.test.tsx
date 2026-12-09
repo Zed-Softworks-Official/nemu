@@ -149,17 +149,23 @@ describe('browsing Rooms and Devices', () => {
     })
 
     it('updates when the Device reports new state', async () => {
-        const controller = home()
-        await renderSurface(controller)
-        await screen.findByText('50%')
+        jest.useFakeTimers()
+        try {
+            const controller = home()
+            await renderSurface(controller)
+            await screen.findByText('50%')
 
-        await act(async () => {
             controller.setDevices([
                 { ...LAMP, state: { state: 'ON', brightness: 254 } },
                 PLUG,
             ])
-        })
-        await screen.findByText('100%')
+            await act(async () => {
+                await jest.advanceTimersByTimeAsync(5_000)
+            })
+            await screen.findByText('100%')
+        } finally {
+            jest.useRealTimers()
+        }
     })
 
     it('marks one unavailable Capability without hiding the others', async () => {

@@ -111,14 +111,6 @@ export function HomeControlProvider({
         if (live) void refreshRooms()
     }, [live, refreshRooms])
 
-    useEffect(
-        () =>
-            connection.subscribeEvents((event) => {
-                if (event.type === 'resync') void refreshRooms()
-            }),
-        [connection, refreshRooms]
-    )
-
     const refreshInventory = useCallback(async () => {
         await Promise.all([refreshDevices(), refreshRooms()])
     }, [refreshDevices, refreshRooms])

@@ -33,10 +33,7 @@ export type TrustworthyTimeFact = {
     note: string | null
 }
 
-export function trustworthyTimeFact(
-    trustworthy: boolean | undefined
-): TrustworthyTimeFact | null {
-    if (trustworthy === undefined) return null
+export function trustworthyTimeFact(trustworthy: boolean): TrustworthyTimeFact {
     return trustworthy
         ? { value: 'Synchronized', level: 'ok', note: null }
         : {
@@ -46,7 +43,7 @@ export function trustworthyTimeFact(
           }
 }
 
-export function replacedNotice(replaced: boolean | undefined): string | null {
+export function replacedNotice(replaced: boolean): string | null {
     return replaced
         ? 'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
         : null

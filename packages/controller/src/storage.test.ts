@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
-    discardLegacyClientTokens,
     getRememberedControllerId,
     setRememberedControllerId,
     webBackupKeySeenStore,
@@ -51,25 +50,7 @@ describe('the remembered Home', () => {
         assert.deepEqual(storage.keys(), ['nemu.controller.id'])
     })
 
-    it('forgets every bearer token an alpha build left, and keeps the Home', () => {
-        setRememberedControllerId(HOME_A)
-        storage.setItem('nemu.controller.clientToken', 'token-a')
-        storage.setItem(
-            'nemu.controller.credential.home-a',
-            JSON.stringify({ clientToken: 'token-a' })
-        )
-        storage.setItem(
-            'nemu.controller.credential.home-b',
-            JSON.stringify({ clientToken: 'token-b' })
-        )
-
-        discardLegacyClientTokens()
-
-        assert.deepEqual(storage.keys(), ['nemu.controller.id'])
-        assert.equal(getRememberedControllerId(), HOME_A)
-    })
-
-    it('forgets a Home remembered by an old random Controller ID', () => {
+    it('forgets a remembered value that is not a Controller ID', () => {
         storage.setItem('nemu.controller.id', 'nemu_0123456789abcdef')
 
         assert.equal(getRememberedControllerId(), null)
@@ -79,7 +60,6 @@ describe('the remembered Home', () => {
     it('does nothing without browser storage', () => {
         delete globals.window
         delete globals.localStorage
-        discardLegacyClientTokens()
         assert.equal(getRememberedControllerId(), null)
     })
 })

@@ -343,12 +343,4 @@ describe('History backup restore (NEM-436)', () => {
             false
         )
     })
-
-    it('reads an older Controller that reports none as none', () => {
-        const reply = historyBackupRestoredSchema.parse({
-            type: 'historyBackupRestored',
-            requestId: 'restore-1',
-        })
-        assert.deepEqual(reply.automationsNotRestored, [])
-    })
 })
