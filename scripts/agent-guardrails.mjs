@@ -226,6 +226,7 @@ export function runAll(root) {
 }
 
 const TICKET_LINE = /^(Closes|Refs) NEM-\d+\s*$/m
+const NO_TICKET_LINE = /^No ticket: \S.*$/m
 const PROMOTION_HEAD = /^(canary|promote\/.+)$/
 const NO_TICKET_HEAD = /^(sync\/|dependabot\/)/
 
@@ -242,9 +243,13 @@ export function checkPullRequest({ base, head, body, commits = [] }) {
             `${head} -> master: only canary or a promote/* branch merges into master. Retarget this PR to canary.`
         )
     }
-    if (!NO_TICKET_HEAD.test(head) && !TICKET_LINE.test(body ?? '')) {
+    if (
+        !NO_TICKET_HEAD.test(head) &&
+        !TICKET_LINE.test(body ?? '') &&
+        !NO_TICKET_LINE.test(body ?? '')
+    ) {
         errors.push(
-            'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches.'
+            'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches, or a `No ticket: <reason>` line for a quick fix with no ticket.'
         )
     }
     if (base === 'master') {
