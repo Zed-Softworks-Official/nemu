@@ -1,7 +1,12 @@
 'use client'
 
-import { useDevicePairing } from '@nemu/controller'
-import type { Device, Room } from '@nemu/protocol'
+import { COMMISSIONING_STEP_LABELS, useDevicePairing } from '@nemu/controller'
+import {
+    COMMISSIONING_STEPS,
+    type CommissioningProgress,
+    type Device,
+    type Room,
+} from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -43,15 +48,6 @@ import { DeviceIcon } from './device-icon'
 import { PageHeader } from './page-header'
 
 const zigbeeStepLabels = ['Prepare', 'Discover', 'Configure'] as const
-
-const MATTER_STAGES = [
-    { id: 'looking', label: 'Looking for your device' },
-    { id: 'connecting', label: 'Connecting securely' },
-    { id: 'wifi', label: 'Sending your Wi-Fi details' },
-    { id: 'joining', label: 'Joining your home' },
-    { id: 'setting_up', label: 'Setting up the device' },
-    { id: 'connected', label: 'Connected' },
-] as const
 
 export function DevicePairingWizard() {
     const pairing = useDevicePairing()
@@ -208,7 +204,7 @@ export function DevicePairingWizard() {
             {pairing.phase === 'discovering' &&
             pairing.pairingKind === 'matter' ? (
                 <MatterConnectingStep
-                    progress={pairing.commissionProgress}
+                    progress={pairing.commissioningStep}
                     sendingWifi={offeredWifi}
                 />
             ) : null}
@@ -628,17 +624,25 @@ function MatterConnectingStep({
     progress,
     sendingWifi,
 }: {
-    progress: { stage: string; message?: string } | null
+    progress: CommissioningProgress | null
     sendingWifi: boolean
 }) {
-    const current = progress?.stage ?? 'looking'
-    const stages = MATTER_STAGES.filter(
-        (stage) => stage.id !== 'wifi' || sendingWifi || current === 'wifi'
+    const current =
+        progress === null || progress.status === 'completed'
+            ? null
+            : progress.step
+    const steps = COMMISSIONING_STEPS.filter(
+        (step) =>
+            step !== 'configuring_network' ||
+            sendingWifi ||
+            current === 'configuring_network'
     )
-    const currentIndex = Math.max(
-        0,
-        stages.findIndex((stage) => stage.id === current)
-    )
+    const currentIndex =
+        progress?.status === 'completed'
+            ? steps.length
+            : current === null
+              ? 0
+              : steps.indexOf(current)
 
     return (
         <Card className="mx-auto w-full max-w-2xl">
@@ -651,17 +655,20 @@ function MatterConnectingStep({
             </CardHeader>
             <CardContent>
                 <ol className="space-y-4">
-                    {stages.map((stage, index) => {
+                    {steps.map((step, index) => {
                         const state =
-                            current === 'connected' || index < currentIndex
+                            index < currentIndex
                                 ? 'done'
                                 : index === currentIndex
                                   ? 'active'
                                   : 'pending'
                         return (
                             <li
+                                aria-current={
+                                    state === 'active' ? 'step' : undefined
+                                }
                                 className="flex items-center gap-3"
-                                key={stage.id}
+                                key={step}
                             >
                                 {state === 'done' ? (
                                     <CheckIcon className="size-5 text-primary" />
@@ -677,9 +684,7 @@ function MatterConnectingStep({
                                             : 'font-medium'
                                     }`}
                                 >
-                                    {state === 'active' && progress?.message
-                                        ? progress.message
-                                        : stage.label}
+                                    {COMMISSIONING_STEP_LABELS[step]}
                                 </span>
                             </li>
                         )

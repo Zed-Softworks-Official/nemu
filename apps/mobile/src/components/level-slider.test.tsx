@@ -87,10 +87,14 @@ describe.each([
     }
 
     async function report(controller: FakeController, device: Device) {
+        controller.setDevices([device])
         await act(async () => {
-            controller.setDevices([device])
+            await jest.advanceTimersByTimeAsync(5_000)
         })
     }
+
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => jest.useRealTimers())
 
     it('follows the finger and sends one Command on release', async () => {
         const controller = await setup()
