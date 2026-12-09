@@ -85,37 +85,54 @@ pub(crate) fn add_mqtt_passwords(
     controller_dir: &Path,
     runtime: &dyn ContainerRuntime,
 ) -> Result<bool, String> {
+    let stack = fs::read_to_string(controller_dir.join(STACK_FILE)).unwrap_or_default();
+    if !MQTT_PASSWORDS.iter().all(|key| stack.contains(key))
+        || crate::install::maintenance_mode(controller_dir)
+    {
+        return Ok(false);
+    }
+    if !missing_passwords(controller_dir) && drifted_mqtt_services(runtime)?.is_empty() {
+        return Ok(false);
+    }
     let Ok(_lock) = HostLock::try_acquire(controller_dir, HostJob::Update) else {
         return Ok(false);
     };
     if crate::install::maintenance_mode(controller_dir) {
         return Ok(false);
     }
-    let stack = fs::read_to_string(controller_dir.join(STACK_FILE)).unwrap_or_default();
-    if !MQTT_PASSWORDS.iter().all(|key| stack.contains(key)) {
-        return Ok(false);
-    }
     add_missing_passwords(controller_dir, &MQTT_PASSWORDS).map_err(|error| error.to_string())?;
+    let drifted = drifted_mqtt_services(runtime)?;
+    for service in &drifted {
+        runtime.recreate(service, "", ImagePull::Never)?;
+    }
+    Ok(!drifted.is_empty())
+}
+
+fn missing_passwords(controller_dir: &Path) -> bool {
+    fs::read_to_string(controller_dir.join(ENV_FILE)).is_ok_and(|env| {
+        MQTT_PASSWORDS
+            .iter()
+            .any(|key| value_line(&env, key).is_none())
+    })
+}
+
+fn drifted_mqtt_services(runtime: &dyn ContainerRuntime) -> Result<Vec<&'static str>, String> {
     let wanted = runtime.definition_hashes()?;
     let running = runtime.services()?;
-    let mut recreated = false;
-    for service in MQTT_SERVICES {
-        let Some(current) = running
-            .iter()
-            .find(|item| item.service == service)
-            .and_then(|item| item.definition_hash.as_deref())
-        else {
-            continue;
-        };
-        let Some((_, hash)) = wanted.iter().find(|(name, _)| name == service) else {
-            continue;
-        };
-        if current != hash {
-            runtime.recreate(service, "", ImagePull::Never)?;
-            recreated = true;
-        }
-    }
-    Ok(recreated)
+    Ok(MQTT_SERVICES
+        .into_iter()
+        .filter(|service| {
+            let current = running
+                .iter()
+                .find(|item| item.service == *service)
+                .and_then(|item| item.definition_hash.as_deref());
+            let hash = wanted
+                .iter()
+                .find(|(name, _)| name == service)
+                .map(|(_, hash)| hash.as_str());
+            matches!((current, hash), (Some(current), Some(hash)) if current != hash)
+        })
+        .collect())
 }
 
 fn value_line<'a>(env: &'a str, key: &str) -> Option<&'a str> {
