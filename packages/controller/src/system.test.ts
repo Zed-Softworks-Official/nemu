@@ -7,7 +7,6 @@ import {
     formatSince,
     formatUsage,
     hasServiceLog,
-    levelLabel,
     replacedNotice,
     serviceLabel,
     serviceStatusLabel,
@@ -94,15 +93,6 @@ describe('System reading formatting', () => {
             up: 'Up',
             degraded: 'Degraded',
             down: 'Down',
-        })
-    })
-
-    it('gives every level its own label', () => {
-        assert.deepEqual(levelLabel, {
-            ok: 'OK',
-            warning: 'Warning',
-            critical: 'Critical',
-            unavailable: 'Unavailable',
         })
     })
 

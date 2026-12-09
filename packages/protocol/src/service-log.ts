@@ -36,11 +36,6 @@ export const serviceLogErrorCode = {
     tailLimitReached: 'tail_limit_reached',
 } as const
 
-export const tailServiceLogMessageSchema = serviceLogRequestSchema.extend({
-    type: z.literal('tailServiceLog'),
-    requestId: z.string(),
-})
-
 export const endServiceLogTailMessageSchema = z.object({
     type: z.literal('endServiceLogTail'),
     requestId: z.string(),

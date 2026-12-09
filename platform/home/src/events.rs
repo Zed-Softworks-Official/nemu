@@ -184,6 +184,16 @@ pub struct RoomResource {
     pub(crate) sort_order: Option<i32>,
 }
 
+impl From<&crate::db::models::Room> for RoomResource {
+    fn from(room: &crate::db::models::Room) -> Self {
+        Self {
+            id: room.id.to_string(),
+            name: room.name.clone(),
+            sort_order: Some(room.sort_order),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use uuid::Uuid;
@@ -261,72 +271,4 @@ mod tests {
         assert_eq!(wire_type("occupancy"), "occupancy");
         assert_eq!(wire_type("strip"), "strip");
     }
-}
-
-impl From<&crate::db::models::Room> for RoomResource {
-    fn from(room: &crate::db::models::Room) -> Self {
-        Self {
-            id: room.id.to_string(),
-            name: room.name.clone(),
-            sort_order: Some(room.sort_order),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum ClientWsMessage {
-    #[serde(rename = "command")]
-    Command {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        #[serde(rename = "deviceId")]
-        device_id: String,
-        payload: JsonValue,
-    },
-    #[serde(rename = "requestCapabilitySnapshot")]
-    RequestCapabilitySnapshot,
-    #[serde(rename = "historyQuery")]
-    HistoryQuery {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        #[serde(flatten)]
-        query: crate::capabilities::history_query::HistoryQueryRequest,
-    },
-    #[serde(rename = "designateHomeMeter")]
-    DesignateHomeMeter {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        #[serde(flatten)]
-        selection: crate::capabilities::home_meter::DesignationSelection,
-    },
-    #[serde(rename = "getHomeMeterDesignation")]
-    GetHomeMeterDesignation {
-        #[serde(rename = "requestId")]
-        request_id: String,
-    },
-    #[serde(rename = "exportHistoryBackup")]
-    ExportHistoryBackup {
-        #[serde(rename = "requestId")]
-        request_id: String,
-    },
-    #[serde(rename = "importHistoryBackup")]
-    ImportHistoryBackup {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        archive: String,
-    },
-    #[serde(rename = "tailServiceLog")]
-    TailServiceLog {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        service: crate::system::Service,
-        #[serde(default)]
-        since: Option<chrono::DateTime<chrono::Utc>>,
-    },
-    #[serde(rename = "endServiceLogTail")]
-    EndServiceLogTail {
-        #[serde(rename = "requestId")]
-        request_id: String,
-    },
 }

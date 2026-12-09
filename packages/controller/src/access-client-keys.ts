@@ -86,7 +86,7 @@ export function pairAgainReason(error: unknown): PairAgainReason | null {
     return reason
 }
 
-export function randomSecret(): Uint8Array {
+function randomSecret(): Uint8Array {
     return crypto.getRandomValues(new Uint8Array(32))
 }
 
@@ -201,7 +201,7 @@ export function serializeEnrollment(
     return stored
 }
 
-export const b64urlKey32Schema = z.string().transform((text, ctx) => {
+const b64urlKey32Schema = z.string().transform((text, ctx) => {
     const bytes = b64urlDecode(text)
     if (bytes?.length === 32) return bytes
     ctx.addIssue({ code: 'custom', message: 'Expected 32 bytes' })

@@ -53,12 +53,8 @@ fn controller_dir() -> PathBuf {
 }
 
 fn daemon(dir: PathBuf) -> ExitCode {
-    let client_uid = std::env::var("NEMU_UPDATER_CLIENT_UID")
-        .ok()
-        .and_then(|uid| uid.parse().ok())
-        .unwrap_or(updater::DEFAULT_CLIENT_UID);
     let socket = dir.join(updater::SOCKET_PATH);
-    let listener = match bind_control_socket(&socket, client_uid) {
+    let listener = match bind_control_socket(&socket, updater::DEFAULT_CLIENT_UID) {
         Ok(listener) => listener,
         Err(error) => {
             eprintln!("updater: could not bind {}: {error}", socket.display());

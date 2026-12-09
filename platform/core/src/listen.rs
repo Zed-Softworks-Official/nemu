@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Request};
+use axum::extract::Request;
 use axum::http::Extensions;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -34,7 +34,6 @@ pub struct Peers {
 
 impl Peers {
     fn insert_into(self, extensions: &mut Extensions) {
-        extensions.insert(ConnectInfo(self.peer));
         extensions.insert(self);
     }
 }

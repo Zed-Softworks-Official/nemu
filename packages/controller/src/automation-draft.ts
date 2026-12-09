@@ -82,13 +82,13 @@ export function conditionKinds(
         : ['timeWindow', 'weekdays', 'state']
 }
 
-export function homeToday(timezone: string | null): string {
+function homeToday(timezone: string | null): string {
     return new Intl.DateTimeFormat('en-CA', {
         ...(timezone ? { timeZone: timezone } : {}),
     }).format(new Date())
 }
 
-export function homeTomorrow(timezone: string | null): string {
+function homeTomorrow(timezone: string | null): string {
     const today = new Date(`${homeToday(timezone)}T00:00:00Z`)
     today.setUTCDate(today.getUTCDate() + 1)
     return today.toISOString().slice(0, 10)

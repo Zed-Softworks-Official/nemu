@@ -132,16 +132,6 @@ impl DeviceRegistry {
         self.by_id.read().await.values().cloned().collect()
     }
 
-    pub async fn list_by_room(&self, room_id: Uuid) -> Vec<Device> {
-        self.by_id
-            .read()
-            .await
-            .values()
-            .filter(|d| d.room_id == Some(room_id))
-            .cloned()
-            .collect()
-    }
-
     async fn put(&self, device: Device) {
         let mut by_external = self.by_external.write().await;
         let mut by_name = self.by_name.write().await;

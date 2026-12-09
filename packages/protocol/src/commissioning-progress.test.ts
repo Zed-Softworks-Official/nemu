@@ -8,7 +8,7 @@ import {
     commissioningStepEventSchema,
 } from './commissioning-progress.ts'
 import {
-    controllerPushSchema,
+    capabilityWatchPushSchema,
     controllerReplySchema,
 } from './controller-request.ts'
 import { deviceEventSchema } from './events.ts'
@@ -40,7 +40,7 @@ describe('Commissioning progress', () => {
             assert.deepEqual(bridgeCommissioningSchema.parse(payload), payload)
             const event = { type: 'commissioningStep', ...payload }
             assert.deepEqual(deviceEventSchema.parse(event), event)
-            assert.deepEqual(controllerPushSchema.parse(event), event)
+            assert.deepEqual(capabilityWatchPushSchema.parse(event), event)
             assert.equal(controllerReplySchema.safeParse(event).success, false)
         })
     }
@@ -95,7 +95,7 @@ describe('Commissioning progress carries no secrets', () => {
                     false
                 )
                 assert.equal(
-                    controllerPushSchema.safeParse(event).success,
+                    capabilityWatchPushSchema.safeParse(event).success,
                     false
                 )
             })

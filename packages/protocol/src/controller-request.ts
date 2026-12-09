@@ -67,7 +67,6 @@ import { signedLocalLinkAnswerSchema } from './relay-crypto/local-link-answer.ts
 import {
     serviceLogRequestSchema,
     serviceLogSnapshotSchema,
-    serviceLogTailPushSchemas,
     serviceLogTailReplySchemas,
     serviceLogTailRequestSchemas,
 } from './service-log.ts'
@@ -282,9 +281,3 @@ export const capabilityWatchPushSchema = z.union([
     ...automationPushSchemas,
 ])
 export type CapabilityWatchPush = z.infer<typeof capabilityWatchPushSchema>
-
-export const controllerPushSchema = z.union([
-    ...capabilityWatchPushSchema.options,
-    ...serviceLogTailPushSchemas,
-])
-export type ControllerPush = z.infer<typeof controllerPushSchema>

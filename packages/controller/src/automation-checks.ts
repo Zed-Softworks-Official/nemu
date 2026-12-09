@@ -14,9 +14,9 @@ import {
 } from '@nemu/protocol'
 import { type DeviceNames, fieldLabel } from './automation-text.ts'
 
-export const SUN_OFFSET_LIMIT = 180
-export const HOLD_LIMIT = 1440
-export const NAME_LIMIT = 100
+const SUN_OFFSET_LIMIT = 180
+const HOLD_LIMIT = 1440
+const NAME_LIMIT = 100
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -52,7 +52,7 @@ export function isOutletField(name: string): boolean {
     return name.startsWith('outlet_')
 }
 
-export function usesClock(input: AutomationInput): boolean {
+function usesClock(input: AutomationInput): boolean {
     return (
         input.triggers.some((t) => t.kind !== 'state') ||
         input.conditions.some((c) => c.kind !== 'state')

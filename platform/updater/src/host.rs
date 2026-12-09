@@ -142,15 +142,6 @@ pub fn run_install(controller_dir: &Path, confirmed: Option<&str>) -> Result<(),
     })
 }
 
-pub fn run_switch_channel(
-    controller_dir: &Path,
-    channel: ReleaseChannel,
-) -> Result<crate::ChannelSwitch, crate::ChannelError> {
-    with_host_env(controller_dir, |env| {
-        crate::switch_channel(controller_dir, channel, env)
-    })
-}
-
 pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
     let manifests = RemoteManifestHost::from_env(controller_dir);
     let release_key = load_release_key(controller_dir);
@@ -227,10 +218,7 @@ pub struct HttpCoreHealth {
 
 impl HttpCoreHealth {
     pub fn from_env(controller_dir: &Path) -> Self {
-        let url = std::env::var("NEMU_HEALTH_URL")
-            .ok()
-            .filter(|url| !url.is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:6368/api/health".to_string());
+        let url = "http://127.0.0.1:6368/api/health".to_string();
         let log_reader_socket = std::env::var_os("NEMU_LOG_READER_SOCKET")
             .filter(|socket| !socket.is_empty())
             .map(PathBuf::from)

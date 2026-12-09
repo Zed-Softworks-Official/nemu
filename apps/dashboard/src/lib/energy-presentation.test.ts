@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import {
+    livePowerFlow,
+    presentEnergySummary,
+    todayHistoryWindow,
+} from '@nemu/controller/energy'
 import { describe, it } from 'vitest'
 import {
     canDesignateHomeMeter,
@@ -7,12 +12,9 @@ import {
     historyQueryWindow,
     historyRangeOptions,
     homeHistoryQuery,
-    livePowerFlow,
     presentContributorBreakdown,
-    presentEnergySummary,
     presentHistorySeries,
     selectableMeterScopes,
-    todayHistoryWindow,
 } from './energy-presentation.ts'
 
 const powerId = '2b7e1c4a-8f3d-4a6b-9c1e-5d8a7b6c4e32'

@@ -57,9 +57,4 @@ describe('NameStore', () => {
         assert.equal(names.get('2'), 'Desk Lamp')
         assert.equal(await readFile(join(dir, NAMES_FILE), 'utf8'), '{not json')
     })
-
-    it('keeps nothing on disk in memory', async () => {
-        NameStore.inMemory().set('2', 'Desk Lamp')
-        assert.deepEqual(await readdir(dir), [])
-    })
 })

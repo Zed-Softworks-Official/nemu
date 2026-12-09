@@ -103,18 +103,6 @@ fn load_or_create_identity_sync(
     })
 }
 
-#[allow(dead_code)]
-pub(crate) async fn update_controller_name(pool: &DbPool, name: &str) -> Result<(), String> {
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    let name = name.to_string();
-    conn.interact(move |conn| set_string(conn, KEY_CONTROLLER_NAME, &name))
-        .await
-        .map_err(|e| format!("db interact error: {e}"))?
-}
-
 pub fn get_string(conn: &mut PgConnection, key: &str) -> Result<Option<String>, String> {
     let row: Option<Setting> = settings::table
         .find(key)

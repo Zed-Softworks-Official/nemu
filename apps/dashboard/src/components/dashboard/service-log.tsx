@@ -322,7 +322,6 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                         onPause={() =>
                                             dispatch({ type: 'pause' })
                                         }
-                                        onReadAgain={readAgain}
                                         onResume={() =>
                                             dispatch({ type: 'resume' })
                                         }
@@ -376,12 +375,10 @@ function lineCount(
 function FeedControls({
     feed,
     onPause,
-    onReadAgain,
     onResume,
 }: {
     feed: Feed
     onPause: () => void
-    onReadAgain: () => void
     onResume: () => void
 }) {
     switch (feed.kind) {

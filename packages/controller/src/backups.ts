@@ -112,7 +112,7 @@ export type BackupActions = {
     localLinkOnly: string | null
 }
 
-export const LOCAL_LINK_ONLY_BACKUP_ACTIONS =
+const LOCAL_LINK_ONLY_BACKUP_ACTIONS =
     'Saving a backup, restoring and replacing the Recovery Key need the Home network. Open Nemu on a device at home to use them.'
 
 export function backupActionsOver(mode: ConnectionMode): BackupActions {

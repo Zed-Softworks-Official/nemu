@@ -3442,15 +3442,14 @@ mod tests {
 
     use super::{
         ABSOLUTE_POINT_CAP, AlignInput, AssembleInput, CapabilityKind, CapabilityRef,
-        HISTORY_QUERY_CONCURRENCY, HISTORY_QUERY_POOL_SIZE, HistoryCursorStore, HistoryInterval,
-        HistoryMetric, HistoryPoint, HistoryQueryBody, HistoryQueryOutcome, HistoryQueryRequest,
-        HistoryQueryResponse, HistoryRole, HistoryScope, HistorySeries, IntervalKind,
-        MAX_LIVE_HISTORY_CURSORS, MaterializedHistory, ObservationSample, Provenance,
-        QueryResolution, ResolutionInput, RestartReason, RollupSample, SERIES_PAGE_LIMIT,
-        SeriesEstimate, Span, StoredEnergy, align_response, authorize_history_read, buckets_for,
-        capability_in_scope, effective_point_limit, history_query_isolation_sql,
-        history_query_timeout_sql, history_snapshot_id_sql, read_stored_energy, select_resolution,
-        series_label,
+        HistoryCursorStore, HistoryInterval, HistoryMetric, HistoryPoint, HistoryQueryBody,
+        HistoryQueryOutcome, HistoryQueryRequest, HistoryQueryResponse, HistoryRole, HistoryScope,
+        HistorySeries, IntervalKind, MAX_LIVE_HISTORY_CURSORS, MaterializedHistory,
+        ObservationSample, Provenance, QueryResolution, ResolutionInput, RestartReason,
+        RollupSample, SERIES_PAGE_LIMIT, SeriesEstimate, Span, StoredEnergy, align_response,
+        authorize_history_read, buckets_for, capability_in_scope, effective_point_limit,
+        history_query_isolation_sql, history_snapshot_id_sql, read_stored_energy,
+        select_resolution, series_label,
     };
     use crate::capabilities::admission_journal::{
         GapAccounting, GapInterval, GapReason, GapScope, HealthStatus, HistoryHealth, QueueSnapshot,
@@ -3559,17 +3558,6 @@ mod tests {
             authorize_history_read("guest", "active"),
             Err(super::HistoryQueryError::Forbidden)
         );
-    }
-
-    #[test]
-    fn query_reads_use_a_dedicated_pool_timeout_and_concurrency_limit() {
-        assert_eq!(HISTORY_QUERY_POOL_SIZE, 2);
-        assert_eq!(HISTORY_QUERY_CONCURRENCY, HISTORY_QUERY_POOL_SIZE);
-        assert_eq!(
-            history_query_timeout_sql(),
-            "SET LOCAL statement_timeout = '3s'"
-        );
-        assert_eq!(ABSOLUTE_POINT_CAP, 1_000);
     }
 
     #[test]

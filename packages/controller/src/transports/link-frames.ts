@@ -19,7 +19,7 @@ export function splitFrames(message: Uint8Array): Uint8Array<ArrayBuffer>[] {
     return frames
 }
 
-export class FrameError extends Error {
+class FrameError extends Error {
     constructor(message: string) {
         super(message)
         this.name = 'FrameError'

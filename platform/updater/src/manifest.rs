@@ -103,11 +103,6 @@ pub enum ManifestHostError {
 
 pub trait ManifestHost: Send + Sync {
     fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError>;
-
-    fn image_tag(&self, reference: &str) -> Option<String> {
-        let _ = reference;
-        None
-    }
 }
 
 pub struct MissingManifestHost;

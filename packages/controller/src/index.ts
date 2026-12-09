@@ -66,7 +66,6 @@ export {
     deleteCloudBackup,
     downloadCloudBackup,
     isLastCloudBackup,
-    LOCAL_LINK_ONLY_BACKUP_ACTIONS,
     lastBackupSummary,
     loadBackups,
     OLD_FILES_KEEP_OLD_KEY,
