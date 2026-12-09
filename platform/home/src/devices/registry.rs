@@ -15,7 +15,7 @@ use crate::db::schema::devices;
 use crate::devices::setup_store;
 use crate::devices::{DeviceDescriptor, DeviceLimits, DeviceType, Protocol};
 use crate::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
-use crate::events::{DeviceEvent, DeviceResource};
+use crate::events::DeviceResource;
 use crate::state::{DbPool, Home};
 
 type BridgeKey = (String, String);
@@ -389,9 +389,6 @@ impl DeviceRegistry {
         {
             warn!(?error, %id, "failed to mark Automations that name a removed Device");
         }
-        state.emit(DeviceEvent::DeviceLeft {
-            device_id: id.to_string(),
-        });
         removed
     }
 

@@ -8,43 +8,6 @@ use crate::devices::limits::DeviceLimits;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum DeviceEvent {
-    #[serde(rename = "deviceState")]
-    DeviceState {
-        #[serde(rename = "deviceId")]
-        device_id: String,
-        state: JsonValue,
-    },
-    #[serde(rename = "deviceJoined")]
-    DeviceJoined {
-        device: DeviceResource,
-    },
-    #[serde(rename = "deviceLeft")]
-    DeviceLeft {
-        #[serde(rename = "deviceId")]
-        device_id: String,
-    },
-    Interview {
-        #[serde(rename = "externalId")]
-        external_id: String,
-        status: InterviewStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        message: Option<String>,
-    },
-    #[serde(rename = "commissionProgress")]
-    CommissionProgress {
-        stage: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        message: Option<String>,
-    },
-    Resync,
-    Health {
-        mqtt: bool,
-        zigbee: bool,
-        matter: bool,
-        db: bool,
-    },
     #[serde(rename = "commandResult")]
     CommandResult {
         #[serde(rename = "requestId")]
