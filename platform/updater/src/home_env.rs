@@ -95,13 +95,27 @@ pub(crate) fn add_mqtt_passwords(
     if !MQTT_PASSWORDS.iter().all(|key| stack.contains(key)) {
         return Ok(false);
     }
-    if !add_missing_passwords(controller_dir, &MQTT_PASSWORDS).map_err(|error| error.to_string())? {
-        return Ok(false);
-    }
+    add_missing_passwords(controller_dir, &MQTT_PASSWORDS).map_err(|error| error.to_string())?;
+    let wanted = runtime.definition_hashes()?;
+    let running = runtime.services()?;
+    let mut recreated = false;
     for service in MQTT_SERVICES {
-        runtime.recreate(service, "", ImagePull::Never)?;
+        let Some(current) = running
+            .iter()
+            .find(|item| item.service == service)
+            .and_then(|item| item.definition_hash.as_deref())
+        else {
+            continue;
+        };
+        let Some((_, hash)) = wanted.iter().find(|(name, _)| name == service) else {
+            continue;
+        };
+        if current != hash {
+            runtime.recreate(service, "", ImagePull::Never)?;
+            recreated = true;
+        }
     }
-    Ok(true)
+    Ok(recreated)
 }
 
 fn value_line<'a>(env: &'a str, key: &str) -> Option<&'a str> {
@@ -123,7 +137,12 @@ mod tests {
     use super::*;
     use crate::test_support::{TempHome, World, seed_home};
 
-    const STACK_WITH_MQTT_USERS: &str = "services:\n  mosquitto:\n    environment:\n      MQTT_CORE_PASSWORD: ${MQTT_CORE_PASSWORD:-}\n      MQTT_ZIGBEE2MQTT_PASSWORD: ${MQTT_ZIGBEE2MQTT_PASSWORD:-}\n      MQTT_MATTER_PASSWORD: ${MQTT_MATTER_PASSWORD:-}\n";
+    const STACK_WITH_MQTT_USERS: &str = "services:\n  mosquitto:\n    environment:\n      MQTT_CORE_PASSWORD: ${MQTT_CORE_PASSWORD:-}\n      MQTT_ZIGBEE2MQTT_PASSWORD: ${MQTT_ZIGBEE2MQTT_PASSWORD:-}\n      MQTT_MATTER_PASSWORD: ${MQTT_MATTER_PASSWORD:-}\n  zigbee2mqtt:\n    environment:\n      ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD: ${MQTT_ZIGBEE2MQTT_PASSWORD:-}\n  nemu-matter:\n    environment:\n      MQTT_PASSWORD: ${MQTT_MATTER_PASSWORD:-}\n  nemu-core:\n    environment:\n      MQTT_PASSWORD: ${MQTT_CORE_PASSWORD:-}\n";
+
+    fn running_stack_without_passwords(world: &World) {
+        *world.services.lock().unwrap() = crate::test_support::running_like_release(1);
+        world.created_from_stack_on_disk();
+    }
 
     fn env(home: &Path) -> String {
         fs::read_to_string(home.join(".env")).unwrap()
@@ -219,6 +238,7 @@ mod tests {
         )
         .unwrap();
         let world = World::new(home.path());
+        running_stack_without_passwords(&world);
 
         assert!(add_mqtt_passwords(home.path(), &world).unwrap());
 
@@ -243,6 +263,7 @@ mod tests {
         )
         .unwrap();
         let daemon = crate::test_support::FakeDaemon::reader(home.path());
+        running_stack_without_passwords(&daemon.world);
 
         daemon.hourly();
 
@@ -285,6 +306,58 @@ mod tests {
         crate::install::set_maintenance(home.path(), true).unwrap();
         assert!(!add_mqtt_passwords(home.path(), &world).unwrap());
         assert_eq!(env(home.path()), before);
+        assert!(world.recreated_services().is_empty());
+    }
+
+    #[test]
+    fn a_failed_recreate_is_retried_on_the_next_tick() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            STACK_WITH_MQTT_USERS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        running_stack_without_passwords(&world);
+        world
+            .recreate_failures
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+
+        assert!(add_mqtt_passwords(home.path(), &world).is_err());
+        let added = env(home.path());
+        for key in MQTT_PASSWORDS {
+            assert_password(&added, key);
+        }
+        assert!(world.recreated_services().is_empty());
+
+        assert!(add_mqtt_passwords(home.path(), &world).unwrap());
+        assert_eq!(env(home.path()), added);
+        assert_eq!(world.recreated_services(), MQTT_SERVICES);
+        for service in MQTT_SERVICES {
+            assert_eq!(
+                world.running_definition(service),
+                world.defined(service),
+                "{service}"
+            );
+        }
+    }
+
+    #[test]
+    fn mqtt_services_already_running_with_their_passwords_are_left_running() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            STACK_WITH_MQTT_USERS,
+        )
+        .unwrap();
+        assert!(add_missing_passwords(home.path(), &MQTT_PASSWORDS).unwrap());
+        let world = World::new(home.path());
+        running_stack_without_passwords(&world);
+
+        assert!(!add_mqtt_passwords(home.path(), &world).unwrap());
+
         assert!(world.recreated_services().is_empty());
     }
 }

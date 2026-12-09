@@ -480,6 +480,12 @@ fn a_backup_leaves_the_zigbee_mqtt_login_out() {
         b"mqtt:\n  base_topic: zigbee2mqtt\n  user: zigbee2mqtt\n  password: not-a-real-password\nserial:\n  port: /dev/ttyACM0\n",
         0o644,
     );
+    write(
+        &source.dir,
+        "zigbee2mqtt/configuration_backup_v1.yaml",
+        b"mqtt:\n  password: not-a-real-password\n",
+        0o644,
+    );
     let key = owner_key();
     let (archive, _) = source.back_up(&key, &mut FakeCore::default());
     let target = TestHome::empty("z2m_login_target");
@@ -489,6 +495,10 @@ fn a_backup_leaves_the_zigbee_mqtt_login_out() {
     assert_eq!(
         fs::read_to_string(target.dir.join("zigbee2mqtt/configuration.yaml")).unwrap(),
         "mqtt:\n  base_topic: zigbee2mqtt\nserial:\n  port: /dev/ttyACM0\n"
+    );
+    assert_eq!(
+        fs::read_to_string(target.dir.join("zigbee2mqtt/configuration_backup_v1.yaml")).unwrap(),
+        "mqtt:\n"
     );
     assert_eq!(
         fs::read_to_string(source.dir.join("zigbee2mqtt/configuration.yaml")).unwrap(),

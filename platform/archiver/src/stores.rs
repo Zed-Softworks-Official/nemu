@@ -80,7 +80,7 @@ fn copy_entry<W: Write>(writer: &mut PayloadWriter<W>, path: &Path, name: &str) 
         let target = fs::read_link(path)?;
         return writer.link(name, &target.to_string_lossy());
     }
-    if meta.is_file() && name == ZIGBEE_CONFIGURATION {
+    if meta.is_file() && is_zigbee_configuration(name) {
         let configuration = without_mqtt_login(&fs::read_to_string(path)?);
         return writer.file(name, owner, &mut configuration.as_bytes());
     }
@@ -264,7 +264,10 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
+fn is_zigbee_configuration(name: &str) -> bool {
+    name.strip_prefix("zigbee2mqtt/")
+        .is_some_and(|file| !file.contains('/') && file.ends_with(".yaml"))
+}
 const MQTT_LOGIN_KEYS: [&str; 2] = ["user:", "password:"];
 
 pub(crate) fn without_mqtt_login(configuration: &str) -> String {
