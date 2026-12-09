@@ -748,7 +748,7 @@ describe('Access Client approvals', () => {
         )
         await connection.start()
 
-        home.emit({ type: 'deviceLeft', deviceId: 'lamp' })
+        home.commissioningStep({ status: 'completed' })
         home.requestApproval(request)
         await connection.decideAccessClientApproval('apr_1', 'approve')
 

@@ -212,13 +212,17 @@ describe('Adding a Device on the Home network', () => {
             })
         )
         await act(async () =>
-            controller.commissionProgress('joining', 'Joining your Home')
+            controller.commissioningStep({
+                status: 'active',
+                step: 'joining_network',
+            })
         )
         await screen.findByText('Joining your Home')
 
-        await act(async () =>
+        await act(async () => {
             controller.joinDevice(structuredClone(MATTER_BULB))
-        )
+            controller.commissioningStep({ status: 'completed' })
+        })
         const name = await screen.findByLabelText('Device name')
         await fireEvent.changeText(name, 'Hall Light')
         await press('Bedroom')
@@ -313,8 +317,11 @@ describe('Adding a Device on the Home network', () => {
         await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(180))
         await screen.findByText(/Searching/)
 
-        await act(async () =>
-            controller.joinDevice(structuredClone(ZIGBEE_SENSOR))
+        controller.joinDevice(structuredClone(ZIGBEE_SENSOR))
+        await screen.findByRole(
+            'button',
+            { name: 'Set up 0x00158d0001' },
+            { timeout: 5_000 }
         )
         await press('Set up 0x00158d0001')
         await fireEvent.changeText(
@@ -329,26 +336,6 @@ describe('Adding a Device on the Home network', () => {
             { name: 'Hall Sensor', roomId: 'living' }
         )
     })
-
-    it('finds a joined Zigbee Device with no push from the Controller', async () => {
-        const controller = home(true)
-        await renderDevicesTab(controller)
-        await startAdding()
-        await press('Zigbee')
-        await press('Start searching')
-        await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(180))
-
-        controller.devices = [
-            ...controller.devices,
-            structuredClone(ZIGBEE_SENSOR),
-        ]
-
-        await screen.findByRole(
-            'button',
-            { name: 'Set up 0x00158d0001' },
-            { timeout: 5_000 }
-        )
-    }, 10_000)
 
     it('closes permit-join on the Controller when cancelled', async () => {
         const controller = home(true)
@@ -478,21 +465,13 @@ describe('Adding a Device while the connection changes', () => {
             await screen.findByText('Connected over relay')
         }
 
-        await act(async () => {
+        await act(async () =>
             controller.commissioningStep({
                 status: 'failed',
                 step: 'configuring_network',
                 reason: 'network_rejected',
             })
-            if (lanReachable) {
-                controller.emit({
-                    type: 'interview',
-                    externalId: 'commissioning',
-                    status: 'failed',
-                    error: 'Put the device back in pairing mode and try again.',
-                })
-            }
-        })
+        )
 
         await screen.findByText('The Device wasn’t added')
         expect(

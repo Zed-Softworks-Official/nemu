@@ -52,14 +52,6 @@ export function DevicesTab() {
     )
 }
 
-const MATTER_STAGES: Record<string, string> = {
-    looking: 'Looking for your Device',
-    wifi: 'Sending your Wi‑Fi details',
-    joining: 'Joining your Home',
-    setting_up: 'Setting up the Device',
-    connected: 'Connected',
-}
-
 export function AddDeviceSheet({
     Scanner,
     onClose,
@@ -154,7 +146,6 @@ function AddDeviceSteps({
             )
         }
         if (phase === 'discovering' && pairingKind === 'matter') {
-            const progress = pairing.commissionProgress
             const step = pairing.commissioningStep
             return (
                 <Working
@@ -165,11 +156,7 @@ function AddDeviceSteps({
                             ? COMMISSIONING_STEP_LABELS[step.step]
                             : step?.status === 'completed'
                               ? 'Connected'
-                              : (progress?.message ??
-                                (progress
-                                    ? (MATTER_STAGES[progress.stage] ??
-                                      progress.stage)
-                                    : 'Starting…'))
+                              : 'Starting…'
                     }
                 >
                     {step ? <CommissioningSteps progress={step} /> : null}

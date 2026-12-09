@@ -18,7 +18,6 @@ import {
     type DeviceCommand,
     type DeviceEvent,
     type DeviceProtocol,
-    deviceEventRefreshesInventory,
     type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
@@ -641,7 +640,7 @@ export function useDevices(): {
     refresh: () => Promise<void>
     status: ConnectionStatus
 } {
-    const { connection, status, getDevices } = useController()
+    const { status, getDevices } = useController()
     const [devices, setDevices] = useState<Device[] | undefined>(undefined)
     const [error, setError] = useState<Error | null>(null)
 
@@ -671,14 +670,6 @@ export function useDevices(): {
             clearTimeout(timer)
         }
     }, [status.mode, refresh])
-
-    useEffect(() => {
-        return connection.subscribeEvents((event: DeviceEvent) => {
-            if (deviceEventRefreshesInventory(event)) {
-                void refresh()
-            }
-        })
-    }, [connection, refresh])
 
     return { devices, error, refresh, status }
 }
@@ -823,18 +814,6 @@ export type PairingKind = 'unset' | 'zigbee' | 'matter'
 
 export type MatterPairingStep = 'ready' | 'scan' | 'wifi' | 'connecting'
 
-export type PairingInterview = {
-    externalId: string
-    status: 'started' | 'successful' | 'failed'
-    error?: string
-    message?: string
-}
-
-export type CommissionProgress = {
-    stage: string
-    message?: string
-}
-
 const JOIN_POLL_MS = 2_000
 const MATTER_CONNECT_MS = 240_000
 const MATTER_CONNECTED_WAIT_MS = 20_000
@@ -845,7 +824,6 @@ export function useDevicePairing(): {
     protocol: DeviceProtocol
     pairingKind: PairingKind
     matterStep: MatterPairingStep | null
-    interviews: PairingInterview[]
     discoveredDevices: Device[]
     selectedDevice: Device | null
     rooms: Room[]
@@ -853,7 +831,6 @@ export function useDevicePairing(): {
     roomsError: Error | null
     error: Error | null
     secondsRemaining: number
-    commissionProgress: CommissionProgress | null
     commissioningStep: CommissioningProgress | null
     matterNeedsHomeNetwork: boolean
     savedWifi: MatterWifiResponse | null
@@ -881,7 +858,6 @@ export function useDevicePairing(): {
     const [pairingKind, setPairingKind] = useState<PairingKind>('unset')
     const [matterStep, setMatterStep] = useState<MatterPairingStep | null>(null)
     const [phase, setPhase] = useState<DevicePairingPhase>('idle')
-    const [interviews, setInterviews] = useState<PairingInterview[]>([])
     const [discoveredDevices, setDiscoveredDevices] = useState<Device[]>([])
     const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
     const [rooms, setRooms] = useState<Room[]>([])
@@ -890,8 +866,6 @@ export function useDevicePairing(): {
     const [error, setError] = useState<Error | null>(null)
     const [expiresAt, setExpiresAt] = useState<number | null>(null)
     const [secondsRemaining, setSecondsRemaining] = useState(0)
-    const [commissionProgress, setCommissionProgress] =
-        useState<CommissionProgress | null>(null)
     const [commissioningStep, setCommissioningStep] =
         useState<CommissioningProgress | null>(null)
     const [savedWifi, setSavedWifi] = useState<MatterWifiResponse | null>(null)
@@ -901,12 +875,9 @@ export function useDevicePairing(): {
     phaseRef.current = phase
     const discoveredDevicesRef = useRef(discoveredDevices)
     discoveredDevicesRef.current = discoveredDevices
-    const commissionProgressRef = useRef(commissionProgress)
-    commissionProgressRef.current = commissionProgress
     const commissioningStepRef = useRef(commissioningStep)
     commissioningStepRef.current = commissioningStep
     const commissionConnected = () =>
-        commissionProgressRef.current?.stage === 'connected' ||
         commissioningStepRef.current?.status === 'completed'
     const pairingAttemptRef = useRef(0)
 
@@ -982,19 +953,6 @@ export function useDevicePairing(): {
         const attempt = pairingAttemptRef.current
         return connection.subscribeEvents((event: DeviceEvent) => {
             if (!isCurrentPairingAttempt(attempt)) return
-            if (event.type === 'commissionProgress') {
-                const progress = {
-                    stage: event.stage,
-                    message: event.message,
-                }
-                commissionProgressRef.current = progress
-                setCommissionProgress(progress)
-                if (protocol === 'matter' && event.stage === 'connected') {
-                    setExpiresAt(Date.now() + MATTER_CONNECTED_WAIT_MS)
-                    void absorbMatterJoins()
-                }
-            }
-
             if (event.type === 'commissioningStep') {
                 const { type: _type, ...progress } = event
                 commissioningStepRef.current = progress
@@ -1016,72 +974,6 @@ export function useDevicePairing(): {
                     setPhase('error')
                     setExpiresAt(null)
                 }
-            }
-
-            if (event.type === 'interview') {
-                setInterviews((current) => {
-                    const next = current.filter(
-                        (item) => item.externalId !== event.externalId
-                    )
-                    return [
-                        ...next,
-                        {
-                            externalId: event.externalId,
-                            status: event.status,
-                            error: event.error,
-                            message: event.message,
-                        },
-                    ]
-                })
-                if (event.status === 'failed') {
-                    const alreadyJoined =
-                        discoveredDevicesRef.current.length > 0 ||
-                        commissionConnected()
-                    if (event.externalId === 'commissioning' && alreadyJoined) {
-                        return
-                    }
-                    if (
-                        event.externalId === 'commissioning' &&
-                        commissioningStepRef.current?.status === 'failed'
-                    ) {
-                        return
-                    }
-                    setError(
-                        new Error(
-                            event.error ??
-                                'Put the device back in pairing mode and try again.'
-                        )
-                    )
-                    void stopPairingRadiosRef.current()
-                    setPhase('error')
-                    setExpiresAt(null)
-                }
-            }
-
-            if (event.type === 'deviceJoined') {
-                const joinedProtocol = event.device.protocol
-                if (
-                    protocol === 'matter' &&
-                    joinedProtocol !== undefined &&
-                    joinedProtocol !== 'matter'
-                ) {
-                    return
-                }
-                setDiscoveredDevices((current) => {
-                    const next = current.filter(
-                        (device) => device.id !== event.device.id
-                    )
-                    const updated = [...next, event.device]
-                    discoveredDevicesRef.current = updated
-                    return updated
-                })
-                if (protocol === 'matter') {
-                    void absorbMatterJoins()
-                }
-            }
-
-            if (event.type === 'resync' && protocol === 'matter') {
-                void absorbMatterJoins()
             }
         })
     }, [absorbMatterJoins, connection, phase, protocol])
@@ -1200,7 +1092,6 @@ export function useDevicePairing(): {
         setPairingKind('unset')
         setMatterStep(null)
         setPhase('idle')
-        setInterviews([])
         setDiscoveredDevices([])
         setSelectedDevice(null)
         setRooms([])
@@ -1209,7 +1100,6 @@ export function useDevicePairing(): {
         setError(null)
         setExpiresAt(null)
         setSecondsRemaining(0)
-        setCommissionProgress(null)
         setCommissioningStep(null)
         lastMatterRequest.current = null
         knownDeviceIds.current = new Set()
@@ -1246,7 +1136,6 @@ export function useDevicePairing(): {
         setProtocol('zigbee')
         setPairingKind('zigbee')
         setError(null)
-        setInterviews([])
         setDiscoveredDevices([])
         setSelectedDevice(null)
         setPhase('discovering')
@@ -1291,14 +1180,9 @@ export function useDevicePairing(): {
             lastMatterRequest.current = request
             setMatterStep('connecting')
             setError(null)
-            setInterviews([])
             setDiscoveredDevices([])
             setSelectedDevice(null)
             setPhase('discovering')
-            setCommissionProgress({
-                stage: 'looking',
-                message: 'Looking for your device',
-            })
             setCommissioningStep(null)
             setExpiresAt(Date.now() + MATTER_CONNECT_MS)
             setSecondsRemaining(MATTER_CONNECT_MS / 1000)
@@ -1383,7 +1267,6 @@ export function useDevicePairing(): {
         protocol,
         pairingKind,
         matterStep,
-        interviews,
         discoveredDevices,
         selectedDevice,
         rooms,
@@ -1391,7 +1274,6 @@ export function useDevicePairing(): {
         roomsError,
         error,
         secondsRemaining,
-        commissionProgress,
         commissioningStep,
         matterNeedsHomeNetwork: status.mode === 'relay',
         savedWifi,

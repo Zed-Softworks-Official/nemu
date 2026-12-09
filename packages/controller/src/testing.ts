@@ -500,10 +500,6 @@ export class FakeController {
         }
     }
 
-    commissionProgress(stage: string, message?: string): void {
-        this.emit({ type: 'commissionProgress', stage, message })
-    }
-
     commissioningStep(progress: CommissioningProgress): void {
         this.emit({ type: 'commissioningStep', ...progress })
     }
@@ -511,7 +507,6 @@ export class FakeController {
     joinDevice(device: Device): void {
         this.devices = [...this.devices, structuredClone(device)]
         this.matterCommissioning = null
-        this.emit({ type: 'deviceJoined', device: structuredClone(device) })
     }
 
     commission<T>(
@@ -912,7 +907,6 @@ export class FakeController {
 
     setDevices(devices: Device[]): void {
         this.devices = devices
-        this.emit({ type: 'resync' })
     }
 
     setup<T>(type: string, via: TransportMode, apply: () => T): T {

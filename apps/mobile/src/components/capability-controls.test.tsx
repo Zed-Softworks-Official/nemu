@@ -120,10 +120,14 @@ const power = () => screen.getByLabelText('Lamp Power')
 const turnOn = () => fireEvent(power(), 'valueChange', true)
 
 async function report(controller: FakeController, device: Device) {
+    controller.setDevices([device, OFFLINE_LAMP])
     await act(async () => {
-        controller.setDevices([device, OFFLINE_LAMP])
+        await jest.advanceTimersByTimeAsync(5_000)
     })
 }
+
+beforeEach(() => jest.useFakeTimers())
+afterEach(() => jest.useRealTimers())
 
 describe('issuing a Command', () => {
     it('sends an absolute desired value for the chosen control', async () => {
@@ -192,24 +196,13 @@ describe('accepted Commands', () => {
         ['a Local link', true],
         ['Relay', false],
     ])('confirms over %s once the Device reports, with no push', async (_label, lanReachable) => {
-        jest.useFakeTimers()
-        try {
-            const controller = await setup({ lanReachable })
-            await turnOn()
-            await screen.findByText(/Waiting for the Device to report on/)
+        const controller = await setup({ lanReachable })
+        await turnOn()
+        await screen.findByText(/Waiting for the Device to report on/)
 
-            controller.devices = [
-                { ...LAMP, state: { state: 'ON' } },
-                OFFLINE_LAMP,
-            ]
-            await act(async () => {
-                await jest.advanceTimersByTimeAsync(5_000)
-            })
+        await report(controller, { ...LAMP, state: { state: 'ON' } })
 
-            await screen.findByText('Confirmed: on')
-        } finally {
-            jest.useRealTimers()
-        }
+        await screen.findByText('Confirmed: on')
     })
 
     it('is not confirmed by state that does not match', async () => {
