@@ -165,6 +165,12 @@ A Controller clock state accurate enough to validate observation times and run s
 **Command**:
 A request to set one or more Device Capability values. Canonical Commands express absolute desired values.
 
+**Identify**:
+A one-off request that makes a Device signal its physical location, such as by blinking. It changes no Capability value and is not a Command.
+
+**Device setting**:
+A configuration value that a Protocol adapter reads and writes on a Device, such as power-on behaviour or fade duration. It is not a Capability: it has no History and is not an Automation target.
+
 **Control surface**:
 The product experience for frequent, live observation and direct control of Devices and Rooms. Both the mobile app and dashboard provide a Control surface; mobile is the primary one.
 
@@ -188,10 +194,26 @@ A bounded record of Command IDs and outcomes used to prevent duplicate dispatch 
 A description of the Capability identities, constraints, contract versions, and operations shared by Core and a Protocol adapter.
 
 **Protocol adapter**:
-An isolated Controller process that integrates one IoT protocol or device API and translates it to and from Nemu's canonical model. Matter, Zigbee, and individual Wi-Fi integrations use Protocol adapters; Wi-Fi alone is not a device protocol.
+An isolated Controller process that integrates one IoT protocol, or a family of local device APIs, and translates it to and from Nemu's canonical model. Matter, Zigbee, and Wi-Fi each have one Protocol adapter. Wi-Fi alone is not a device protocol: the Wi-Fi Protocol adapter hosts every Wi-Fi integration.
 
 **Wi-Fi integration**:
-A first-party driver for a specific local device API or device family within the Wi-Fi Protocol adapter. The initial compatibility list contains Elgato Key Light and Key Light Air. Nemu does not support third-party or user-installed adapter plugins.
+A first-party driver for a specific local device API or device family within the Wi-Fi Protocol adapter. The initial compatibility list contains Elgato Key Light and Key Light Air (first generation). Commissioning a Wi-Fi device does not make it exclusive to the Home: other apps and Homes on the network can still control it. Nemu does not support third-party or user-installed adapter plugins.
+
+**Wi-Fi setup**:
+Giving a new Wi-Fi device the network name and password it needs to join the Home network, before Commissioning. Nemu stores neither.
+_Avoid_: Onboarding, provisioning
+
+**Nearby device**:
+A device that a Protocol adapter can see on the network but that is not a Device in this Home. A Nearby device on the compatibility list can be commissioned; others are shown as unsupported.
+_Avoid_: Discovered device
+
+**Commissioning**:
+Adding a device to a Home as a Device through its Protocol adapter, started explicitly by an Owner or Member. Matter pairing, Zigbee permit-join, and adding a Wi-Fi device are all Commissioning.
+_Avoid_: Pairing (reserved for Access Clients), adopting
+
+**Matter Wi-Fi credentials**:
+The Wi-Fi network name and password the Controller stores for Matter Commissioning of Wi-Fi Matter devices. They are unrelated to Wi-Fi integrations.
+_Avoid_: Wi-Fi credentials, Wi-Fi settings
 
 **Automation**:
 A Controller-local rule with triggers, conditions, and actions over canonical Capabilities. Core persists and evaluates Automations and executes their actions through the same Command path used for direct control. Each action is a Command to one Device.
@@ -278,7 +300,7 @@ A bounded Controller-local record of raw protocol payloads used for troubleshoot
 The short-lived cloud path used when an Access Client cannot reach a Controller over a Local link. Relay envelopes are encrypted end to end and contain no durable home model or history.
 
 **Presence check**:
-An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Every other authorized operation works the same over the Relay, except that Matter pairing codes and Wi-Fi credentials stay on Local links until NEM-98 lifts that limit.
+An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Every other authorized operation works the same over the Relay, except that Matter pairing codes and Matter Wi-Fi credentials stay on Local links until NEM-98 lifts that limit.
 
 **Release channel**:
 The stream of Releases assigned to a Home. Stable is the default; an Owner can move a Home to Canary, and the Home installs that channel's Release only when it is newer than the installed Release.
