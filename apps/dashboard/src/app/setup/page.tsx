@@ -10,7 +10,6 @@ import {
     controllersOnYourNetwork,
     convexLocalLinkSetup,
     createAccessClientPairing,
-    discardLegacyClientTokens,
     getRememberedControllerId,
     openWebRtcLink,
     type PairAgainReason,
@@ -85,8 +84,6 @@ async function waitForHome(
 const PAIR_AGAIN_MESSAGES: Record<PairAgainReason, string> = {
     not_paired:
         'This browser’s keys for your Home are gone. Pair it again at home.',
-    bearer_token_retired:
-        'Nemu now pairs each browser with its own keys. Pair this browser again at home.',
     unknown_access_client:
         'This browser no longer has access to your Home. It may have been removed. Pair it again at home.',
     tombstoned_access_client:
@@ -445,7 +442,6 @@ export default function SetupPage() {
                 setPairing(state)
                 if (state.phase !== 'paired') return
                 setRememberedControllerId(state.controllerId)
-                discardLegacyClientTokens()
                 if (state.recoveryKey) {
                     setRecoveryKey({
                         controllerId: state.controllerId,

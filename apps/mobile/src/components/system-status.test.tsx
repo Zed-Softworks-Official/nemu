@@ -127,15 +127,6 @@ describe('System screen readings', () => {
         ).toBeTruthy()
     })
 
-    it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
-        const controller = lake('member', { lanReachable: true })
-        delete controller.systemStatus.trustworthyTime
-        await renderSystem(controller)
-
-        expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
-        expect(screen.queryByText('Clock')).toBeNull()
-    })
-
     it('colours each reading by the level the Controller sets', async () => {
         const controller = lake('member', { lanReachable: true })
         controller.systemStatus.host.cpuTemperature = {

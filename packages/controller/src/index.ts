@@ -17,7 +17,6 @@ export type {
 } from './access-client-keys.ts'
 export {
     accessClientKeysFromSecrets,
-    BEARER_TOKEN_RETIRED_ERROR_CODE,
     createMemoryAccessClientKeyStore,
     createSecretAccessClientKeyStore,
     PAIR_AGAIN_ERROR_CODES,
@@ -192,7 +191,6 @@ export {
 } from './relay-counter.ts'
 export {
     clearRememberedControllerId,
-    discardLegacyClientTokens,
     getRememberedControllerId,
     setRememberedControllerId,
     webAttentionDismissalStore,

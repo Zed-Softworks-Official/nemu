@@ -34,6 +34,7 @@ describe('Role in the session (NEM-86)', () => {
         const parsed = controllerReplySchema.parse({
             type: 'session',
             role: 'member',
+            features: [],
         })
         assert.deepEqual(parsed, {
             type: 'session',
@@ -60,13 +61,6 @@ describe('Controller features in the session (NEM-412)', () => {
             }),
             { role: 'owner', features: ['automations'] }
         )
-    })
-
-    it('reads an older Controller that sends no features as none', () => {
-        assert.deepEqual(sessionResponseSchema.parse({ role: 'owner' }), {
-            role: 'owner',
-            features: [],
-        })
     })
 
     it('keeps a feature it does not know, so a newer Controller still parses', () => {

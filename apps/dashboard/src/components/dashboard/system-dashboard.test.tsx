@@ -170,17 +170,6 @@ describe('System page', () => {
         ).toBeInTheDocument()
     })
 
-    it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
-        const controller = home()
-        delete controller.systemStatus.trustworthyTime
-        renderWithController(<SystemDashboard />, controller)
-
-        await screen.findByText('12.5%')
-        expect(
-            screen.queryByText('Clock', { selector: 'dt' })
-        ).not.toBeInTheDocument()
-    })
-
     it('shows a missing sensor as unavailable, never as 0', async () => {
         const controller = home()
         controller.systemStatus.host.cpuTemperature = {

@@ -56,16 +56,6 @@ describe('System status', () => {
         assert.deepEqual(systemStatusSchema.parse(status), status)
     })
 
-    it('reads a status from a Controller that predates Trustworthy time', () => {
-        const { trustworthyTime: _, ...older } = status
-        assert.equal(systemStatusSchema.parse(older).trustworthyTime, undefined)
-    })
-
-    it('reads a status from a Controller that predates saying it was replaced', () => {
-        const { replaced: _, ...older } = status
-        assert.equal(systemStatusSchema.parse(older).replaced, undefined)
-    })
-
     it('refuses a reading that is unavailable yet carries a value', () => {
         const withZero = {
             ...status,
