@@ -10,20 +10,13 @@ import {
 import type { PresentedDevice } from './device-presentation'
 
 export {
-    coverageLabel,
-    type EnergyDirection,
-    type EnergyPlan,
     type EnergySummary,
     energyDirectionPlan,
     formatEnergy,
     formatPower,
     type HomeMeterQuantities,
     homeHistoryQuery,
-    type LivePowerFlow,
-    livePowerFlow,
     livePowerFlowLabel,
-    presentEnergySummary,
-    todayHistoryWindow,
 } from '@nemu/controller/energy'
 
 type MeterValues =
@@ -37,23 +30,6 @@ export type MeterReading = MeterValues & {
     name: string
     online: boolean
 }
-
-export type LivePowerReading = MeterReading & {
-    online: true
-    power: number
-}
-
-export type PowerSample = {
-    timestamp: number
-    watts: number
-}
-
-export type PowerSession = {
-    sourceId: string
-    samples: PowerSample[]
-}
-
-const MAX_POWER_SAMPLES = 120
 
 export function buildMeterReadings(devices: PresentedDevice[]): MeterReading[] {
     const readings: MeterReading[] = []
@@ -93,44 +69,6 @@ export function buildMeterReadings(devices: PresentedDevice[]): MeterReading[] {
             left.id.localeCompare(right.id)
         )
     })
-}
-
-export function isLivePowerReading(
-    reading: MeterReading
-): reading is LivePowerReading {
-    return reading.online && reading.power !== undefined
-}
-
-export function appendPowerSample({
-    session,
-    sourceId,
-    watts,
-    timestamp,
-}: {
-    session: PowerSession | undefined
-    sourceId: string
-    watts: number
-    timestamp: number
-}): PowerSession {
-    if (session?.sourceId !== sourceId) {
-        return { sourceId, samples: [{ timestamp, watts }] }
-    }
-
-    const latest = session.samples.at(-1)
-    if (
-        latest !== undefined &&
-        latest.watts === watts &&
-        timestamp - latest.timestamp < 1_000
-    ) {
-        return session
-    }
-
-    return {
-        sourceId,
-        samples: [...session.samples, { timestamp, watts }].slice(
-            -MAX_POWER_SAMPLES
-        ),
-    }
 }
 
 export function formatVoltage(volts: number): string {

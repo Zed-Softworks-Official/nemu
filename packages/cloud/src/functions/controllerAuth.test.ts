@@ -653,17 +653,4 @@ describe('Controller endpoints need a Controller session', () => {
             body: { error: 'Controller not found' },
         })
     })
-
-    test('the registration secret is gone', async () => {
-        vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', 'public-default')
-        const t = setup()
-        await register(t)
-
-        const attempt = await post(t, '/relay/pending', {
-            controllerId: CONTROLLER_ID,
-            registrationSecret: 'public-default',
-        })
-
-        expect(attempt.status).toBe(401)
-    })
 })

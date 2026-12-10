@@ -31,7 +31,6 @@ import {
     createSecureLastHostStore,
     createSecureTypedAddressStore,
     createSecureUpdateMemoryStore,
-    forgetOldControllerIds,
 } from '~/lib/secure-credential-store'
 
 const convex = new ConvexReactClient(
@@ -77,10 +76,10 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     const getTokenRef = useRef(getToken)
     getTokenRef.current = getToken
 
-    const homeListStore = useMemo(() => {
-        void forgetOldControllerIds(accountId).catch(() => {})
-        return createSecureHomeListStore(accountId)
-    }, [accountId])
+    const homeListStore = useMemo(
+        () => createSecureHomeListStore(accountId),
+        [accountId]
+    )
     const mine = useQuery(
         api.controllers.listMine,
         isAuthenticated ? {} : 'skip'

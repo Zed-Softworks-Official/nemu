@@ -367,12 +367,6 @@ describe('pairAgainNotice', () => {
         expect(new Set(notices).size).toBe(PAIR_AGAIN_ERROR_CODES.length)
         for (const notice of notices) expect(notice).toMatch(/Lake House/)
     })
-
-    it('tells a phone that held a retired bearer token to pair again at home', () => {
-        expect(pairAgainNotice('bearer_token_retired', 'Lake House')).toBe(
-            'Nemu now pairs each phone with its own keys. Pair this phone again at home to keep using Lake House.'
-        )
-    })
 })
 
 describe('Home-network reach while the Controller is unreachable', () => {

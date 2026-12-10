@@ -14,8 +14,6 @@ pub const RELEASE_SERVICES: [&str; 6] = [
     "valkey",
 ];
 
-const SERVICES_OLDER_RELEASES_LACK: [&str; 1] = ["valkey"];
-
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 
 pub const CANARY_CONVEX_STACK_PATH: &str = "channel/canary-convex-site-url";
@@ -103,11 +101,6 @@ pub enum ManifestHostError {
 
 pub trait ManifestHost: Send + Sync {
     fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError>;
-
-    fn image_tag(&self, reference: &str) -> Option<String> {
-        let _ = reference;
-        None
-    }
 }
 
 pub struct MissingManifestHost;
@@ -173,12 +166,12 @@ fn pins_every_service(manifest: &ReleaseManifest) -> bool {
             && image_is_repository(&service.image)
     });
     let required_once = RELEASE_SERVICES.iter().all(|required| {
-        let listed = manifest
+        manifest
             .services
             .iter()
             .filter(|service| service.service == *required)
-            .count();
-        listed == 1 || (listed == 0 && SERVICES_OLDER_RELEASES_LACK.contains(required))
+            .count()
+            == 1
     });
     listed_are_pinned && required_once
 }

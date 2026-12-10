@@ -91,7 +91,7 @@ export async function commissionDevice(
                 const found = classifyCommissionError(raw)
                 if (found?.kind === 'attestation')
                     throw new CommissionFailure(
-                        found.message,
+                        NOT_VERIFIED,
                         failedStep(found, beforeCall, true)
                     )
                 if (found) bleFailure = failedStep(found, beforeCall, true)
@@ -115,7 +115,7 @@ export async function commissionDevice(
         const found = classifyCommissionError(raw)
         if (found?.kind === 'attestation')
             throw new CommissionFailure(
-                found.message,
+                NOT_VERIFIED,
                 failedStep(found, beforeCall, false)
             )
         if (found) networkFailure = failedStep(found, beforeCall, false)
@@ -140,13 +140,10 @@ export interface CommissionErrorClass {
         | 'not_discovered'
     step: CommissioningStep | undefined
     reason: CommissioningFailureReason
-    message: string
 }
 
-const NOT_JOINED =
-    'The device was found but did not finish joining. Put it back in pairing mode and keep it near the controller.'
-
-const GENERIC = 'Put the device back in pairing mode and try again.'
+const NOT_VERIFIED =
+    'This device could not be verified. Check that Nemu has Matter trust roots installed.'
 
 const ERROR_RULES: readonly (CommissionErrorClass & {
     match: readonly string[]
@@ -156,44 +153,36 @@ const ERROR_RULES: readonly (CommissionErrorClass & {
         match: ['attest', 'paa', 'dac'],
         step: 'verifying',
         reason: 'not_verified',
-        message:
-            'This device could not be verified. Check that Nemu has Matter trust roots installed.',
     },
     {
         kind: 'network_rejected',
         match: ['wifi', 'wi-fi', 'ssid', 'associat', 'network commissioning'],
         step: 'configuring_network',
         reason: 'network_rejected',
-        message: 'Use the 2.4 GHz network, not 5 GHz, and try again.',
     },
     {
         kind: 'operational_session',
         match: ['case session', 'operational', 'sigma'],
         step: 'joining_network',
         reason: 'unreachable',
-        message: NOT_JOINED,
     },
     {
         kind: 'pase_session',
         match: ['pase', 'btp handshake', 'session establishment'],
         step: 'connecting',
         reason: 'unreachable',
-        message: NOT_JOINED,
     },
     {
         kind: 'timeout',
         match: ['timeout', 'timed out'],
         step: undefined,
         reason: 'timed_out',
-        message:
-            'Pairing timed out. Put the device back in pairing mode and keep it near the controller.',
     },
     {
         kind: 'not_discovered',
         match: ['not discovered', 'no device', 'not found', 'discovery'],
         step: 'discovering',
         reason: 'unreachable',
-        message: GENERIC,
     },
 ]
 
@@ -217,21 +206,6 @@ function failedStep(
     if (found.step === 'configuring_network' && !sendsWifi)
         return { step: beforeCall, reason: 'unreachable' }
     return { step: found.step ?? beforeCall, reason: found.reason }
-}
-
-export function classifyFailure(
-    raw: string,
-    beforeCall: CommissioningStep,
-    sendsWifi = true
-): FailedStep {
-    const found = classifyCommissionError(raw)
-    return found
-        ? failedStep(found, beforeCall, sendsWifi)
-        : { step: beforeCall, reason: 'unreachable' }
-}
-
-export function humanCommissionError(raw: string): string {
-    return classifyCommissionError(raw)?.message ?? GENERIC
 }
 
 export function redact(

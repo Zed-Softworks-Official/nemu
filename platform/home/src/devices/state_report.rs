@@ -5,7 +5,6 @@ use tracing::warn;
 use crate::commands;
 use crate::devices::Device;
 use crate::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
-use crate::events::DeviceEvent;
 use crate::state::Home;
 
 pub async fn record_state(home: &Home, device: &Device, state: JsonValue, retained: bool) {
@@ -33,11 +32,6 @@ pub async fn record_state(home: &Home, device: &Device, state: JsonValue, retain
         warn!(%error, "failed to record adapter diagnostic");
     }
     commands::resume_pending(home, device).await;
-
-    home.emit(DeviceEvent::DeviceState {
-        device_id: device.id.to_string(),
-        state,
-    });
 }
 
 #[cfg(test)]

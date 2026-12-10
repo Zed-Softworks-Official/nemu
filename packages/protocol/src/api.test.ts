@@ -41,31 +41,6 @@ describe('update status response', () => {
             assert.deepEqual(updateStatusResponseSchema.parse(status), status)
         }
     })
-
-    it('maps a legacy LAN payload onto the current release status', () => {
-        const parsed = updateStatusResponseSchema.parse({
-            currentVersion: '0.2.2',
-            updateAvailable: true,
-            image: 'ghcr.io/zed-softworks-official/nemu-core',
-        })
-        assert.equal(parsed.platformVersion, '0.2.2')
-        assert.equal(parsed.channel, 'stable')
-        assert.equal(parsed.newerReleaseAvailable, true)
-        assert.equal(parsed.maintenanceMode, false)
-        assert.equal(parsed.rollbackSnapshotAvailable, false)
-        assert.equal(parsed.rollbackStuck, false)
-    })
-
-    it('preserves a legacy updateAvailable of false', () => {
-        const parsed = updateStatusResponseSchema.parse({
-            currentVersion: '0.2.2',
-            updateAvailable: false,
-        })
-        assert.equal(parsed.newerReleaseAvailable, false)
-        assert.equal(parsed.maintenanceMode, false)
-        assert.equal(parsed.rollbackSnapshotAvailable, false)
-        assert.equal(parsed.rollbackStuck, false)
-    })
 })
 
 describe('the Update in Release status', () => {

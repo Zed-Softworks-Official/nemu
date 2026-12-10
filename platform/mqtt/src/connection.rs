@@ -376,22 +376,11 @@ impl BridgeOnlineFlags {
     }
 }
 
-fn health_event(state: &MqttState) -> DeviceEvent {
-    DeviceEvent::Health {
-        mqtt: state.health.mqtt(),
-        zigbee: state.health.zigbee(),
-        matter: state.health.matter(),
-        db: true,
-    }
-}
-
 async fn confirm_matter_bridge(state: &MqttState) {
     match state.mqtt.ensure_matter_running().await {
         Ok(()) => {
             if !state.health.matter() {
                 state.health.set_bridge(Protocol::Matter, true);
-                state.emit(health_event(state));
-                state.emit(DeviceEvent::Resync);
             }
         }
         Err(error) => {
@@ -403,7 +392,6 @@ async fn confirm_matter_bridge(state: &MqttState) {
                     UnavailableReason::AdapterDisconnected,
                     Utc::now(),
                 );
-                state.emit(health_event(state));
             }
         }
     }
@@ -440,8 +428,6 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
                     } else if let Err(e) = state.mqtt.request_bridge_health().await {
                         warn!(error = %e, "failed to ping zigbee2mqtt health");
                     }
-
-                    state.emit(health_event(&state));
                 }
                 Ok(Event::Incoming(Incoming::Publish(publish))) => {
                     let topic = publish.topic.clone();
@@ -467,7 +453,6 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
                     state
                         .capabilities
                         .mark_all_unavailable(UnavailableReason::AdapterDisconnected, Utc::now());
-                    state.emit(health_event(&state));
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -478,7 +463,6 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
                     state
                         .capabilities
                         .mark_all_unavailable(UnavailableReason::AdapterDisconnected, Utc::now());
-                    state.emit(health_event(&state));
                     tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                     backoff_ms = (backoff_ms.saturating_mul(2)).min(30_000);
                 }
@@ -545,14 +529,11 @@ async fn handle_publish(
                 );
             }
 
-            state.emit(health_event(state));
-
             if online && !previously {
                 info!(%protocol, "bridge came online; waiting for retained bridge/devices");
                 if protocol == Protocol::Zigbee {
                     let _ = state.mqtt.request_bridge_health().await;
                 }
-                state.emit(DeviceEvent::Resync);
             }
             Ok(())
         }
@@ -582,7 +563,6 @@ async fn handle_publish(
                 })
                 .collect();
             state.mqtt.spawn_state_refresh(stale);
-            state.emit(DeviceEvent::Resync);
             Ok(())
         }
         IncomingTopic::BridgeEvent => handle_bridge_event(state, protocol, payload).await,
@@ -664,78 +644,43 @@ async fn handle_bridge_event(
 ) -> Result<(), String> {
     let event = parse_bridge_event(payload).map_err(|e| e.to_string())?;
 
-    if let Some((external_id, status)) = z2m::interview_status(&event.event_type, &event.data) {
-        let error = event
-            .data
-            .get("error")
-            .and_then(|value| value.as_str())
-            .map(str::to_string);
-        let message = event
-            .data
-            .get("message")
-            .and_then(|value| value.as_str())
-            .map(str::to_string);
-        state.emit(DeviceEvent::Interview {
-            external_id: external_id.clone(),
-            status: status.clone(),
-            error,
-            message,
-        });
+    if let Some((external_id, status)) = z2m::interview_status(&event.event_type, &event.data)
+        && external_id != "commissioning"
+        && matches!(
+            status,
+            InterviewStatus::Successful | InterviewStatus::Started
+        )
+    {
+        let joined = crate::bridge_devices::joined_device(&event.data, &external_id);
 
-        if external_id != "commissioning"
-            && matches!(
-                status,
-                InterviewStatus::Successful | InterviewStatus::Started
+        match state
+            .registry
+            .upsert_from_join(
+                state,
+                protocol,
+                &external_id,
+                joined.friendly_name,
+                joined.device_type,
+                joined.model,
             )
+            .await
         {
-            let joined = crate::bridge_devices::joined_device(&event.data, &external_id);
-
-            match state
-                .registry
-                .upsert_from_join(
-                    state,
-                    protocol,
-                    &external_id,
-                    joined.friendly_name,
-                    joined.device_type,
-                    joined.model,
-                )
-                .await
-            {
-                Ok(device) => {
-                    info!(
-                        %protocol,
-                        external_id = %external_id,
-                        "device joined"
-                    );
-                    let resource = state.registry.to_resource(state, &device).await;
-                    state.emit(DeviceEvent::DeviceJoined { device: resource });
-                }
-                Err(error) => {
-                    warn!(
-                        %protocol,
-                        external_id = %external_id,
-                        error = %error,
-                        "failed to upsert joined device"
-                    );
-                }
+            Ok(_) => {
+                info!(
+                    %protocol,
+                    external_id = %external_id,
+                    "device joined"
+                );
+            }
+            Err(error) => {
+                warn!(
+                    %protocol,
+                    external_id = %external_id,
+                    error = %error,
+                    "failed to upsert joined device"
+                );
             }
         }
-    }
-
-    if event.event_type == "commission_progress" {
-        let stage = event
-            .data
-            .get("stage")
-            .and_then(|value| value.as_str())
-            .unwrap_or("")
-            .to_string();
-        let message = event
-            .data
-            .get("message")
-            .and_then(|value| value.as_str())
-            .map(str::to_string);
-        state.emit(DeviceEvent::CommissionProgress { stage, message });
     }
 
     if event.event_type == "command_failed"

@@ -7,7 +7,6 @@ import {
     formatSince,
     formatUsage,
     hasServiceLog,
-    levelLabel,
     replacedNotice,
     serviceLabel,
     serviceStatusLabel,
@@ -97,15 +96,6 @@ describe('System reading formatting', () => {
         })
     })
 
-    it('gives every level its own label', () => {
-        assert.deepEqual(levelLabel, {
-            ok: 'OK',
-            warning: 'Warning',
-            critical: 'Critical',
-            unavailable: 'Unavailable',
-        })
-    })
-
     it('says how old the last readings are', () => {
         const now = Date.parse('2026-11-30T12:00:00.000Z')
         assert.equal(
@@ -133,10 +123,6 @@ describe('Trustworthy time', () => {
             note: 'Time-based Automations are paused until the Controller clock synchronizes.',
         })
     })
-
-    it('shows nothing for a Controller that predates it', () => {
-        assert.equal(trustworthyTimeFact(undefined), null)
-    })
 })
 
 describe('A replaced Controller', () => {
@@ -147,8 +133,7 @@ describe('A replaced Controller', () => {
         )
     })
 
-    it('says nothing otherwise, or for a Controller that predates it', () => {
+    it('says nothing otherwise', () => {
         assert.equal(replacedNotice(false), null)
-        assert.equal(replacedNotice(undefined), null)
     })
 })

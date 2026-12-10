@@ -17,7 +17,6 @@ export type {
 } from './access-client-keys.ts'
 export {
     accessClientKeysFromSecrets,
-    BEARER_TOKEN_RETIRED_ERROR_CODE,
     createMemoryAccessClientKeyStore,
     createSecretAccessClientKeyStore,
     PAIR_AGAIN_ERROR_CODES,
@@ -66,7 +65,6 @@ export {
     deleteCloudBackup,
     downloadCloudBackup,
     isLastCloudBackup,
-    LOCAL_LINK_ONLY_BACKUP_ACTIONS,
     lastBackupSummary,
     loadBackups,
     OLD_FILES_KEEP_OLD_KEY,
@@ -167,11 +165,9 @@ export {
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
 export type {
-    CommissionProgress,
     ControllerProviderProps,
     DevicePairingPhase,
     MatterPairingStep,
-    PairingInterview,
     PairingKind,
 } from './provider.tsx'
 export {
@@ -193,7 +189,6 @@ export {
 } from './relay-counter.ts'
 export {
     clearRememberedControllerId,
-    discardLegacyClientTokens,
     getRememberedControllerId,
     setRememberedControllerId,
     webAttentionDismissalStore,

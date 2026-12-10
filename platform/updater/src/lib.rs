@@ -19,7 +19,6 @@ mod lan_status;
 mod link;
 mod manifest;
 mod publish;
-mod retired_lan_tls;
 mod rollback;
 mod supervise;
 #[cfg(test)]
@@ -43,8 +42,7 @@ pub use daemon::{
 pub use home_env::{MQTT_PASSWORDS, MQTT_SERVICES, renew_passwords};
 pub use host::{
     DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
-    RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,
-    run_switch_channel, with_host_env,
+    RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback, with_host_env,
 };
 pub use host_binary::HostBinary;
 pub use host_lock::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
@@ -54,7 +52,6 @@ pub use install::{
 };
 pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_status};
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
-pub use retired_lan_tls::delete as delete_retired_lan_tls;
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
 
@@ -342,7 +339,6 @@ mod tests {
 
     struct FakeHost {
         manifests: Vec<(ReleaseChannel, Vec<u8>)>,
-        tags: Vec<(String, String)>,
     }
 
     impl ManifestHost for FakeHost {
@@ -352,13 +348,6 @@ mod tests {
                 .iter()
                 .find(|(stored, _)| *stored == channel)
                 .map(|(_, bytes)| bytes.clone()))
-        }
-
-        fn image_tag(&self, reference: &str) -> Option<String> {
-            self.tags
-                .iter()
-                .find(|(name, _)| name == reference)
-                .map(|(_, digest)| digest.clone())
         }
     }
 
@@ -478,27 +467,6 @@ mod tests {
         }
     }
 
-    fn moved_tags() -> Vec<(String, String)> {
-        vec![
-            (
-                "ghcr.io/zed-softworks-official/nemu-core:canary".to_string(),
-                digest(0xab),
-            ),
-            (
-                "ghcr.io/zed-softworks-official/nemu-core:latest".to_string(),
-                digest(0xcd),
-            ),
-            (
-                "ghcr.io/zed-softworks-official/nemu-matter:canary".to_string(),
-                digest(0xab),
-            ),
-            (
-                "ghcr.io/zed-softworks-official/nemu-matter:latest".to_string(),
-                digest(0xcd),
-            ),
-        ]
-    }
-
     fn read_status(
         home: &Path,
         host: &FakeHost,
@@ -515,7 +483,6 @@ mod tests {
         write_platform_version(home.path(), "0.4.2");
         let host = FakeHost {
             manifests: Vec::new(),
-            tags: Vec::new(),
         };
 
         let report = status(home.path(), &host, None, UpdaterArch::Amd64).expect("status");
@@ -551,7 +518,6 @@ mod tests {
         let key = release_signing_key();
         let host = FakeHost {
             manifests: vec![(ReleaseChannel::Stable, signed("0.1.0", pinned_services()))],
-            tags: Vec::new(),
         };
 
         let error = status(
@@ -582,7 +548,6 @@ mod tests {
         let before = snapshot_home(home.path());
         let host = FakeHost {
             manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", pinned_services()))],
-            tags: Vec::new(),
         };
 
         let report = read_status(home.path(), &host, &release_signing_key()).expect("status");
@@ -633,7 +598,6 @@ mod tests {
                 ReleaseChannel::Stable,
                 sign_manifest(&manifest, &release_signing_key()),
             )],
-            tags: Vec::new(),
         };
 
         let report = read_status(home.path(), &host, &release_signing_key()).expect("status");
@@ -658,7 +622,6 @@ mod tests {
                 (ReleaseChannel::Stable, signed("0.4.9", pinned_services())),
                 (ReleaseChannel::Canary, signed("0.4.10", pinned_services())),
             ],
-            tags: Vec::new(),
         };
 
         let stable = read_status(stable_home.path(), &host, &key).expect("stable status");
@@ -676,7 +639,6 @@ mod tests {
                 (ReleaseChannel::Stable, signed("0.4.9", pinned_services())),
                 (ReleaseChannel::Canary, signed("0.4.10", pinned_services())),
             ],
-            tags: Vec::new(),
         };
 
         let canary = read_status(canary_home.path(), &canary_host, &key).expect("canary status");
@@ -701,7 +663,6 @@ mod tests {
         );
         let host = FakeHost {
             manifests: vec![(ReleaseChannel::Stable, signed_bytes)],
-            tags: Vec::new(),
         };
 
         let report = read_status(home.path(), &host, &release_signing_key()).expect("status");
@@ -748,63 +709,12 @@ mod tests {
         ] {
             let host = FakeHost {
                 manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", services))],
-                tags: Vec::new(),
             };
             let report = read_status(home.path(), &host, &key).expect(label);
             assert_eq!(report.platform_version, "0.4.9", "{label}");
             assert!(!report.newer_release_available, "{label}");
             assert_eq!(snapshot_home(home.path()), before, "{label}");
         }
-    }
-
-    #[test]
-    fn a_manifest_from_before_valkey_is_still_a_release() {
-        let home = TempHome::new();
-        write_stack_files(home.path());
-        write_installed(home.path(), "stable", "0.4.9");
-        let without_valkey: Vec<ServiceImage> = pinned_services()
-            .into_iter()
-            .filter(|service| service.service != "valkey")
-            .collect();
-        let host = FakeHost {
-            manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", without_valkey))],
-            tags: Vec::new(),
-        };
-
-        let report = read_status(home.path(), &host, &release_signing_key()).expect("status");
-
-        assert!(report.newer_release_available);
-    }
-
-    #[test]
-    fn a_moved_canary_or_latest_tag_is_not_a_release() {
-        let key = release_signing_key();
-
-        let with_old_manifest = TempHome::new();
-        write_stack_files(with_old_manifest.path());
-        write_installed(with_old_manifest.path(), "stable", "0.4.10");
-        let before_old = snapshot_home(with_old_manifest.path());
-        let old_manifest = FakeHost {
-            manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", pinned_services()))],
-            tags: moved_tags(),
-        };
-        let report = read_status(with_old_manifest.path(), &old_manifest, &key).expect("status");
-        assert!(!report.newer_release_available);
-        assert_eq!(report.platform_version, "0.4.10");
-        assert_eq!(snapshot_home(with_old_manifest.path()), before_old);
-
-        let without_manifest = TempHome::new();
-        write_stack_files(without_manifest.path());
-        write_installed(without_manifest.path(), "canary", "0.4.10");
-        let before_missing = snapshot_home(without_manifest.path());
-        let tags_only = FakeHost {
-            manifests: Vec::new(),
-            tags: moved_tags(),
-        };
-        let report = read_status(without_manifest.path(), &tags_only, &key).expect("status");
-        assert_eq!(report.channel, ReleaseChannel::Canary);
-        assert!(!report.newer_release_available);
-        assert_eq!(snapshot_home(without_manifest.path()), before_missing);
     }
 
     #[test]
@@ -817,7 +727,6 @@ mod tests {
         let before_equal = snapshot_home(equal.path());
         let equal_host = FakeHost {
             manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", pinned_services()))],
-            tags: Vec::new(),
         };
         let report = read_status(equal.path(), &equal_host, &key).expect("equal");
         assert!(!report.newer_release_available);
@@ -829,7 +738,6 @@ mod tests {
         let before_older = snapshot_home(older.path());
         let older_host = FakeHost {
             manifests: vec![(ReleaseChannel::Stable, signed("0.4.9", pinned_services()))],
-            tags: Vec::new(),
         };
         let report = read_status(older.path(), &older_host, &key).expect("older");
         assert_eq!(report.platform_version, "0.4.10");
@@ -867,7 +775,6 @@ mod tests {
         let before = snapshot_home(home.path());
         let host = FakeHost {
             manifests: vec![(ReleaseChannel::Stable, signed("0.4.10", pinned_services()))],
-            tags: Vec::new(),
         };
 
         let report = status(home.path(), &host, None, UpdaterArch::Amd64).expect("status");
@@ -884,7 +791,6 @@ mod tests {
         let key = release_signing_key();
         let host = FakeHost {
             manifests: vec![(ReleaseChannel::Canary, sign_manifest(published, &key))],
-            tags: Vec::new(),
         };
         read_status(home.path(), &host, &key)
             .expect("status")

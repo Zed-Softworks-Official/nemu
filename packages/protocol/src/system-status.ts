@@ -63,7 +63,7 @@ export const systemStatusSchema = z.object({
         freeSpaceFloor: readingSchema,
     }),
     services: z.array(serviceReportSchema),
-    trustworthyTime: z.boolean().optional(),
-    replaced: z.boolean().optional(),
+    trustworthyTime: z.boolean(),
+    replaced: z.boolean(),
 })
 export type SystemStatus = z.infer<typeof systemStatusSchema>

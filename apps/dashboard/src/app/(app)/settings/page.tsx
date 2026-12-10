@@ -5,7 +5,6 @@ import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
     backupKeyChangedSinceSeen,
     clearRememberedControllerId,
-    discardLegacyClientTokens,
     formatRequestedAt,
     getRememberedControllerId,
     OLD_FILES_KEEP_OLD_KEY,
@@ -386,7 +385,6 @@ export default function SettingsPage() {
         if (controllerId) {
             await dashboardKeyStore.clear(controllerId).catch(() => {})
         }
-        discardLegacyClientTokens()
         clearRememberedControllerId()
     }
 

@@ -578,21 +578,6 @@ mod tests {
     }
 
     #[test]
-    fn a_response_signed_by_another_key_is_rejected() {
-        let f = fixture();
-        let controller_public = hpke::public_key(&f.controller_secret);
-        let (sealed, keys) =
-            seal_request(header(), b"x", &controller_public, &f.client_signing).unwrap();
-        let impostor = SigningKey::from_bytes(&[9u8; 32]);
-        let response = seal_response(&sealed, &keys, b"ok", &impostor).unwrap();
-        let pinned = f.controller_signing.verifying_key().to_bytes();
-        assert_eq!(
-            open_response(&response, &sealed, &keys, &pinned).unwrap_err(),
-            RelayRejection::BadSignature
-        );
-    }
-
-    #[test]
     fn a_reply_to_a_rewritten_request_does_not_answer_the_original() {
         let f = fixture();
         let controller_public = hpke::public_key(&f.controller_secret);

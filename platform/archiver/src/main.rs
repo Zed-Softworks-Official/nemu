@@ -55,12 +55,8 @@ fn main() -> ExitCode {
     if let Err(error) = recover_interrupted_restore(&controller.host()) {
         eprintln!("archiver: could not finish an interrupted restore: {error}");
     }
-    let client_uid = std::env::var("NEMU_ARCHIVER_CLIENT_UID")
-        .ok()
-        .and_then(|uid| uid.parse().ok())
-        .unwrap_or(updater::DEFAULT_CLIENT_UID);
     let socket = dir.join(SOCKET_PATH);
-    let listener = match updater::bind_control_socket(&socket, client_uid) {
+    let listener = match updater::bind_control_socket(&socket, updater::DEFAULT_CLIENT_UID) {
         Ok(listener) => listener,
         Err(error) => {
             eprintln!("archiver: could not bind {}: {error}", socket.display());

@@ -55,7 +55,7 @@ export function useStateFieldsIfAny():
 
 export type EditConflict = 'changed' | 'deleted' | null
 
-export function useEditConflict(automation: Automation | undefined): {
+function useEditConflict(automation: Automation | undefined): {
     conflict: EditConflict
     ownSave: { current: boolean }
     loadTheirs: () => Promise<Automation>

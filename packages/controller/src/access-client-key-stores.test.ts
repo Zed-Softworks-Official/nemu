@@ -14,7 +14,6 @@ import {
     type AccessClientSecretStorage,
     createMemoryAccessClientKeyStore,
     createSecretAccessClientKeyStore,
-    serializeEnrollment,
     stageAccessClientKeys,
 } from './access-client-keys.ts'
 import { FakePairingController } from './fake-pairing-controller.ts'
@@ -31,7 +30,6 @@ import {
 const LAKE = `nemu_${'a'.repeat(32)}`
 const CITY = `nemu_${'c'.repeat(32)}`
 const BARN = `nemu_${'b'.repeat(32)}`
-const OLD_FORMAT_ID = 'nemu_0123456789abcdef'
 
 function enrollment(
     controllerId: string,
@@ -91,7 +89,6 @@ function memoryDatabase(): AccessClientKeyDatabase & {
         delete: async (id) => {
             values.delete(id)
         },
-        keys: async () => [...values.keys()],
     }
 }
 
@@ -329,39 +326,6 @@ describe('Web Access Client key store (dashboard)', () => {
                 err.code === UNSUPPORTED_BROWSER_ERROR_CODE
         )
         assert.equal(database.values.has(LAKE), false)
-    })
-
-    it('loads a record with key bytes from the old fallback as not paired, and clears it', async () => {
-        const database = memoryDatabase()
-        database.values.set(LAKE, {
-            version: 1,
-            protection: 'stored-bytes',
-            signingPrivateKey: new Uint8Array(32).fill(1),
-            encryptionPrivateKey: new Uint8Array(32).fill(2),
-            signingKey: new Uint8Array(32).fill(3),
-            encryptionKey: new Uint8Array(32).fill(4),
-            enrollment: serializeEnrollment(enrollment(LAKE)),
-        })
-        const store = createWebAccessClientKeyStore({ database, storage: null })
-
-        assert.equal(await store.load(LAKE), null)
-        assert.equal(database.values.has(LAKE), false)
-    })
-
-    it('drops keys an older build kept for an old random Controller ID on first use', async () => {
-        const database = memoryDatabase()
-        const older = createWebAccessClientKeyStore({ database, storage: null })
-        await older.save({
-            keys: await older.generate(),
-            enrollment: enrollment(LAKE),
-        })
-        database.values.set(OLD_FORMAT_ID, database.values.get(LAKE))
-
-        const store = createWebAccessClientKeyStore({ database, storage: null })
-        assert.notEqual(await store.load(LAKE), null)
-
-        assert.equal(database.values.has(OLD_FORMAT_ID), false)
-        assert.equal(await store.load(OLD_FORMAT_ID), null)
     })
 
     it('keeps Channel handoff keys across a navigation until their grant is saved', async () => {

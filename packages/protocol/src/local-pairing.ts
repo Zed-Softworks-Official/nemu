@@ -33,25 +33,6 @@ export const APPROVAL_EXPIRED_ERROR_CODE = 'approval_expired'
 export const TOO_MANY_PENDING_APPROVALS_ERROR_CODE =
     'too_many_pending_approvals'
 
-export const LOCAL_PAIRING_ERROR_CODES = [
-    CONTROLLER_UNREGISTERED_ERROR_CODE,
-    CONTROLLER_ID_MISMATCH_ERROR_CODE,
-    CLAIM_WINDOW_CLOSED_ERROR_CODE,
-    NOT_A_MEMBER_ERROR_CODE,
-    APPROVAL_DENIED_ERROR_CODE,
-    APPROVAL_EXPIRED_ERROR_CODE,
-    TOO_MANY_PENDING_APPROVALS_ERROR_CODE,
-] as const
-
-export const localPairingErrorCodeSchema = z.enum(LOCAL_PAIRING_ERROR_CODES)
-export type LocalPairingErrorCode = z.infer<typeof localPairingErrorCodeSchema>
-
-export function isLocalPairingErrorCode(
-    value: unknown
-): value is LocalPairingErrorCode {
-    return localPairingErrorCodeSchema.safeParse(value).success
-}
-
 export const pairingGrantSchema = pairingConfirmResponseSchema
 export type PairingGrant = z.infer<typeof pairingGrantSchema>
 
@@ -109,13 +90,6 @@ export type AccessClientApprovalsResponse = z.infer<
 export const accessClientApprovalDecisionSchema = z.enum(['approve', 'deny'])
 export type AccessClientApprovalDecision = z.infer<
     typeof accessClientApprovalDecisionSchema
->
-
-export const decideAccessClientApprovalRequestSchema = z.object({
-    decision: accessClientApprovalDecisionSchema,
-})
-export type DecideAccessClientApprovalRequest = z.infer<
-    typeof decideAccessClientApprovalRequestSchema
 >
 
 export const decideAccessClientApprovalResponseSchema = z.object({

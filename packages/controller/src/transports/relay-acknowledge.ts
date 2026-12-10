@@ -1,7 +1,7 @@
 import type { ConvexReactClient } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 
-export type RelayAcknowledgeArgs = { messageIds: string[] }
+type RelayAcknowledgeArgs = { messageIds: string[] }
 
 export type RelayAcknowledgeRef = FunctionReference<
     'mutation',

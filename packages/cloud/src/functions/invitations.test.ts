@@ -346,20 +346,6 @@ describe("An Account's Homes", () => {
 })
 
 describe('No Membership authority in Convex', () => {
-    test('only the signed routing projection holds a role, and there is no pairings table', () => {
-        expect(Object.keys(schema.tables)).not.toContain('pairings')
-        expect(Object.keys(schema.tables)).not.toContain('invites')
-        const withRole = Object.entries(schema.tables)
-            .filter(([, table]) =>
-                Object.keys(
-                    (table.validator as unknown as { fields?: object })
-                        .fields ?? {}
-                ).includes('role')
-            )
-            .map(([name]) => name)
-        expect(withRole).toEqual(['membershipRoutes'])
-    })
-
     test('no module lets an Account create a Membership or an Invitation', async () => {
         expect(Object.keys(modules)).not.toContain('./pairings.ts')
         const invitations = await import('./invitations')

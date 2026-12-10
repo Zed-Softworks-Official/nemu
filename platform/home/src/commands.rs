@@ -10,8 +10,6 @@ use crate::ledger::{self, AdmitDecision, CommandOutcome, CommandRow};
 use crate::state::Home;
 use crate::updater_control;
 
-pub const COMMAND_ID_HEADER: &str = "x-command-id";
-
 #[derive(Debug, Error)]
 pub enum CommandError {
     #[error("device not found")]
@@ -370,9 +368,6 @@ mod tests {
             error_code: None,
             dispatch_expires_at: now,
             retain_until: now,
-            claimed_at: None,
-            created_at: now,
-            updated_at: now,
             chain_depth: 0,
         }
     }

@@ -113,7 +113,6 @@ pub trait ContainerRuntime {
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
-    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
 
@@ -359,9 +358,6 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
     if maintenance_mode(controller_dir) {
         return Ok(false);
     }
-    if let Err(error) = crate::home_env::add_mqtt_passwords(controller_dir, env.runtime) {
-        eprintln!("updater: could not give the MQTT services their passwords: {error}");
-    }
     let stored = read_stored_release(controller_dir)
         .map_err(|error| InstallError::Unavailable(error.to_string()))?
         .unwrap_or_default();
@@ -502,12 +498,6 @@ fn apply_release(
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
-    let passwords = [crate::home_env::VALKEY_PASSWORD]
-        .into_iter()
-        .chain(crate::home_env::MQTT_PASSWORDS)
-        .collect::<Vec<_>>();
-    crate::home_env::add_missing_passwords(controller_dir, &passwords)
-        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     migrate_zigbee(controller_dir, manifest)?;
     let defined = env
         .runtime
@@ -526,12 +516,6 @@ fn apply_release(
             .map_err(InstallError::Unavailable)?;
         installing.add(1);
     }
-    let listed: Vec<&str> = manifest
-        .services
-        .iter()
-        .map(|service| service.service.as_str())
-        .collect();
-    remove_unlisted(env.runtime, running, &listed).map_err(InstallError::Unavailable)?;
     if changed_stacks
         .iter()
         .any(|path| path == MATTER_TRUST_ROOT_SCRIPT)
@@ -552,22 +536,6 @@ fn apply_release(
         }
     }
     Ok(())
-}
-
-pub(crate) fn remove_unlisted(
-    runtime: &dyn ContainerRuntime,
-    running: &[RunningService],
-    listed: &[&str],
-) -> Result<(), String> {
-    let unlisted: Vec<&str> = running
-        .iter()
-        .map(|item| item.service.as_str())
-        .filter(|service| crate::RELEASE_SERVICES.contains(service) && !listed.contains(service))
-        .collect();
-    if unlisted.is_empty() {
-        return Ok(());
-    }
-    runtime.stop_and_remove(&unlisted)
 }
 
 fn service_changed(
@@ -1133,10 +1101,6 @@ mod tests {
             fs::read(snapshot.join("identity/keypair")).unwrap(),
             b"private-key"
         );
-        assert!(
-            !snapshot.join("tls").exists(),
-            "the retired LAN TLS key is not snapshotted"
-        );
         assert_eq!(
             fs::read(snapshot.join("adapters/zigbee2mqtt/database.db")).unwrap(),
             b"zigbee-db"
@@ -1198,58 +1162,6 @@ mod tests {
         let host = host_for(signed_with(&manifest, &release_signing_key()));
         run_install(home, &world, &host).expect("install");
         fs::read_to_string(home.join(".env")).unwrap()
-    }
-
-    #[test]
-    fn an_install_gives_a_home_without_them_its_valkey_and_mqtt_passwords() {
-        let home = TempHome::new();
-        seed_home(home.path());
-
-        let env = installed_env(home.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
-
-        let (kept, added) = env
-            .split_once("VALKEY_PASSWORD=")
-            .unwrap_or_else(|| panic!("{env}"));
-        assert_eq!(kept, "POSTGRES_PASSWORD=secret-value\nTZ=UTC\n");
-        let keys: Vec<&str> = std::iter::once("VALKEY_PASSWORD")
-            .chain(
-                added
-                    .lines()
-                    .skip(1)
-                    .filter_map(|line| line.split_once('='))
-                    .map(|(key, _)| key),
-            )
-            .collect();
-        assert_eq!(
-            keys,
-            [
-                "VALKEY_PASSWORD",
-                "MQTT_CORE_PASSWORD",
-                "MQTT_ZIGBEE2MQTT_PASSWORD",
-                "MQTT_MATTER_PASSWORD"
-            ],
-            "{env}"
-        );
-        let passwords: Vec<&str> = std::iter::once(added.lines().next().unwrap_or_default())
-            .chain(
-                added
-                    .lines()
-                    .skip(1)
-                    .filter_map(|line| line.split_once('='))
-                    .map(|(_, value)| value),
-            )
-            .collect();
-        for password in &passwords {
-            assert_eq!(password.len(), 48, "{env}");
-            assert!(
-                password.bytes().all(|byte| byte.is_ascii_hexdigit()),
-                "{env}"
-            );
-        }
-        let other = TempHome::new();
-        seed_home(other.path());
-        let theirs = installed_env(other.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
-        assert_ne!(env, theirs, "each Home gets its own");
     }
 
     #[test]
@@ -2160,7 +2072,7 @@ volumes:
     }
 
     #[test]
-    fn a_service_still_running_a_definition_an_older_updater_replaced_is_recreated() {
+    fn a_service_still_running_a_definition_the_stack_files_replaced_is_recreated() {
         let home = TempHome::new();
         seed_home(home.path());
         fs::write(
@@ -2503,124 +2415,6 @@ volumes:
         );
         assert!(home.path().join(SNAPSHOT_DIR).is_dir());
         assert!(!home.path().join(MAINTENANCE_FILE).is_file());
-    }
-
-    fn without_valkey<T>(services: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
-        services
-            .into_iter()
-            .filter(|service| name(service) != "valkey")
-            .collect()
-    }
-
-    fn running_names(world: &World) -> Vec<String> {
-        world
-            .services
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|running| running.service.clone())
-            .collect()
-    }
-
-    fn removals(world: &World) -> Vec<String> {
-        world
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|line| line.strip_prefix("remove "))
-            .map(|rest| {
-                rest.split(" maintenance=")
-                    .next()
-                    .unwrap_or(rest)
-                    .to_string()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_rollback_to_a_release_without_valkey_stops_and_removes_it() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        let before = without_valkey(running_like_release(3), |s| &s.service);
-        *world.services.lock().unwrap() = before.clone();
-        let host = host_for(signed_with(
-            &release_manifest(pinned_services(9), false),
-            &release_signing_key(),
-        ));
-        run_install(home.path(), &world, &host).expect("install");
-        assert!(running_names(&world).contains(&"valkey".to_string()));
-
-        run_rollback(home.path(), &world, &host).expect("rollback");
-
-        assert_eq!(
-            running_names(&world),
-            before
-                .iter()
-                .map(|running| running.service.clone())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(removals(&world), ["valkey"]);
-    }
-
-    #[test]
-    fn a_rollback_to_a_release_with_valkey_removes_nothing() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let host = host_for(signed_with(
-            &release_manifest(pinned_services(9), false),
-            &release_signing_key(),
-        ));
-        run_install(home.path(), &world, &host).expect("install");
-
-        run_rollback(home.path(), &world, &host).expect("rollback");
-
-        assert_eq!(running_names(&world).len(), crate::RELEASE_SERVICES.len());
-        assert!(removals(&world).is_empty(), "{:?}", removals(&world));
-    }
-
-    #[test]
-    fn an_install_of_a_release_without_valkey_stops_and_removes_it() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = release_manifest(without_valkey(pinned_services(9), |s| &s.service), false);
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert!(!running_names(&world).contains(&"valkey".to_string()));
-        assert_eq!(
-            running_names(&world).len(),
-            crate::RELEASE_SERVICES.len() - 1
-        );
-        assert_eq!(removals(&world), ["valkey"]);
-    }
-
-    #[test]
-    fn a_rollback_from_a_snapshot_with_a_tls_folder_does_not_restore_it() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let host = host_for(signed_with(
-            &release_manifest(pinned_services(9), false),
-            &release_signing_key(),
-        ));
-        run_install(home.path(), &world, &host).expect("install");
-        let old_tls = home.path().join(SNAPSHOT_DIR).join("tls");
-        fs::create_dir_all(&old_tls).unwrap();
-        fs::write(old_tls.join("key.pem"), b"key").unwrap();
-        fs::remove_dir_all(home.path().join("tls")).unwrap();
-
-        run_rollback(home.path(), &world, &host).expect("rollback");
-
-        assert_eq!(generation(home.path()), "1");
-        assert!(!home.path().join("tls").exists());
     }
 
     #[test]
@@ -3124,54 +2918,5 @@ volumes:
 
         assert_skipped(home.path(), &world, &published(&versioned("0.4.10", 9)));
         assert!(offered(home.path(), &published(&versioned("0.4.11", 9))));
-    }
-
-    #[test]
-    fn a_release_installed_by_an_older_updater_is_declined_by_its_served_build() {
-        for served in [true, false] {
-            let (home, world) = seeded_home();
-            let installed = versioned("0.4.10", 9);
-            run_install(home.path(), &world, &published(&installed)).expect("install");
-            let path = installed_release_path(home.path());
-            let mut json: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            json.as_object_mut()
-                .unwrap()
-                .remove("buildIdentity")
-                .expect("recorded");
-            fs::write(&path, json.to_string()).unwrap();
-
-            let newer = published(&versioned("0.4.11", 9));
-            let host = if served {
-                FakeHost {
-                    manifests: vec![(
-                        ReleaseChannel::Canary,
-                        signed_with(&installed, &release_signing_key()),
-                    )],
-                }
-            } else {
-                published(&versioned("0.4.11", 10))
-            };
-            run_rollback(home.path(), &world, &host).expect("rollback");
-
-            assert_eq!(offered(home.path(), &newer), !served);
-            assert_skipped(home.path(), &world, &published(&installed));
-        }
-    }
-
-    #[test]
-    fn a_declined_build_survives_an_older_updater_rewriting_the_stored_release() {
-        let (home, world) = declined_home(&versioned("0.4.10-canary.1", 9));
-        fs::write(
-            installed_release_path(home.path()),
-            r#"{"channel":"stable","platformVersion":"0.4.9","declinedPlatformVersion":"0.4.10-canary.1"}"#,
-        )
-        .unwrap();
-
-        assert_skipped(home.path(), &world, &published(&versioned("0.4.10", 9)));
-        assert_eq!(
-            fs::read_to_string(home.path().join("updater/declined-platform-version")).unwrap(),
-            "0.4.10-canary.1\n"
-        );
     }
 }

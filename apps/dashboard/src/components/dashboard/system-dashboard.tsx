@@ -264,17 +264,15 @@ function SystemReadings({
                                 mono
                                 value={identity.controllerId}
                             />
-                            {clock ? (
-                                <Fact
-                                    badge={<ToneBadge tone={clock.level} />}
-                                    label="Clock"
-                                    level={clock.level}
-                                    tone={clock.level}
-                                    value={clock.value}
-                                />
-                            ) : null}
+                            <Fact
+                                badge={<ToneBadge tone={clock.level} />}
+                                label="Clock"
+                                level={clock.level}
+                                tone={clock.level}
+                                value={clock.value}
+                            />
                         </dl>
-                        {clock?.note ? (
+                        {clock.note ? (
                             <p className="mt-4 text-sm text-warning">
                                 {clock.note}
                             </p>

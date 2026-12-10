@@ -13,12 +13,9 @@ services:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/data:/mosquitto/data
     # Core and each Protocol adapter log in as their own MQTT user and reach
-    # only their own topics (ADR-0019). The Updater, the installer and a
-    # restore write the passwords to .env; they never leave the Controller.
+    # only their own topics (ADR-0019). The installer and a restore write
+    # the passwords to .env; they never leave the Controller.
     # The users and ACLs are rebuilt at every start, in the container only.
-    # A Home whose .env has no MQTT password yet, because the Updater of an
-    # earlier Release installed this one, keeps an anonymous broker until the
-    # new Updater adds them and recreates the MQTT services.
     environment:
       MQTT_CORE_PASSWORD: ${MQTT_CORE_PASSWORD:-}
       MQTT_ZIGBEE2MQTT_PASSWORD: ${MQTT_ZIGBEE2MQTT_PASSWORD:-}
@@ -161,8 +158,6 @@ services:
 
   # Core's memory-only cache of Home reads (ADR-0051). It saves nothing to
   # disk and has no volume, so backups and rollback snapshots leave it out.
-  # Homes installed before it have no VALKEY_PASSWORD until the Updater adds
-  # one, so it falls back to the PostgreSQL password.
   valkey:
     image: valkey/valkey:9-alpine
     restart: unless-stopped
@@ -174,7 +169,7 @@ services:
     # The password reaches valkey-server on stdin, so no process lists it.
     user: valkey
     environment:
-      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-${POSTGRES_PASSWORD}}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
     command:
       - sh
       - -c
@@ -208,7 +203,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@127.0.0.1:6370/${POSTGRES_DB:-nemu}
       # Core starts without waiting for Valkey, and reads PostgreSQL while it's
       # down.
-      NEMU_VALKEY_URL: redis://:${VALKEY_PASSWORD:-${POSTGRES_PASSWORD}}@127.0.0.1:6371
+      NEMU_VALKEY_URL: redis://:${VALKEY_PASSWORD}@127.0.0.1:6371
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: zigbee2mqtt

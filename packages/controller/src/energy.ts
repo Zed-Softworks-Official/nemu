@@ -234,7 +234,7 @@ export async function collectHistory(
     throw new Error('The History response was incomplete.')
 }
 
-export function summarizeDirection(
+function summarizeDirection(
     direction: EnergyDirection,
     plan: EnergyPlan,
     series: HistoryQueryResult['series']

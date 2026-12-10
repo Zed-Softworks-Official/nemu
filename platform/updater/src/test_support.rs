@@ -313,15 +313,6 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
-    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String> {
-        self.note(&format!("remove {}", services.join(" ")));
-        self.services
-            .lock()
-            .expect("services")
-            .retain(|running| !services.contains(&running.service.as_str()));
-        Ok(())
-    }
-
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("start {}", services.join(" ")));
         Ok(())
@@ -569,9 +560,6 @@ pub(crate) fn seed_home(home: &Path) {
     fs::create_dir_all(home.join("identity")).unwrap();
     fs::write(home.join("identity/controller-id"), b"controller-1").unwrap();
     fs::write(home.join("identity/keypair"), b"private-key").unwrap();
-    fs::create_dir_all(home.join("tls")).unwrap();
-    fs::write(home.join("tls/cert.pem"), b"cert").unwrap();
-    fs::write(home.join("tls/key.pem"), b"key").unwrap();
     fs::create_dir_all(home.join("volumes/postgres")).unwrap();
     fs::write(home.join("volumes/postgres/PG_VERSION"), b"16\n").unwrap();
     fs::create_dir_all(home.join("volumes/matter")).unwrap();

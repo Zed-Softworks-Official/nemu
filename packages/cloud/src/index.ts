@@ -2,7 +2,6 @@ export {
     ConvexReactClient,
     useConvex,
     useConvexAuth,
-    useMutation,
     useQuery,
 } from 'convex/react'
 export { ConvexProviderWithClerk } from 'convex/react-clerk'

@@ -12,8 +12,6 @@ export const recoveryKeyReplySchema = z.object({
     recoveryKey: z.string(),
 })
 
-export const RECOVERY_KEY_NOT_RESENT_ERROR_CODE = 'recovery_key_not_resent'
-
 export const membershipRoleSchema = z.enum(['owner', 'member'])
 export type MembershipRole = z.infer<typeof membershipRoleSchema>
 

@@ -15,7 +15,6 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
-import { Logo } from '@nemu/ui/components/logo'
 import {
     Blocks,
     Home,

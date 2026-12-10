@@ -20,7 +20,6 @@ const buttonVariants = cva(
                 default: 'h-9',
                 sm: 'h-8',
                 lg: 'h-10',
-                xl: 'h-11',
             },
         },
         defaultVariants: {
@@ -59,7 +58,6 @@ type ButtonProps = PressableProps &
     VariantProps<typeof buttonVariants> & {
         title: string
         className?: string
-        textClassName?: string
     }
 
 export function Button({
@@ -67,7 +65,6 @@ export function Button({
     variant = 'default',
     size = 'default',
     className,
-    textClassName,
     disabled,
     ...props
 }: ButtonProps) {
@@ -85,7 +82,7 @@ export function Button({
             {...props}
         >
             <Text
-                className={cn(buttonTextVariants({ variant }), textClassName)}
+                className={buttonTextVariants({ variant })}
                 style={{ color: buttonTextFallback[resolvedVariant] }}
             >
                 {title}

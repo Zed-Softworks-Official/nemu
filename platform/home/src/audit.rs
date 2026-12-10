@@ -15,7 +15,6 @@ pub enum AuditKind {
     AccessClientPaired,
     AccessClientRevoked,
     Update,
-    #[allow(dead_code)]
     Restore,
     DeviceRemoval,
     AutomationChange,

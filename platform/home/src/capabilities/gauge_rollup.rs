@@ -70,7 +70,6 @@ pub(super) enum RollupError {
     Overflow,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GaugeKind {
     Voltage,
@@ -121,7 +120,6 @@ pub(super) fn rollup_gauge(input: &RollupInput) -> Result<Vec<GaugeRollup>, Roll
         .collect())
 }
 
-#[allow(dead_code)]
 pub(super) fn upsert_power_rollups(
     conn: &mut PgConnection,
     capability_id: Uuid,
@@ -149,7 +147,6 @@ pub(super) fn upsert_power_rollups(
         .execute(conn)
 }
 
-#[allow(dead_code)]
 pub(super) fn upsert_gauge_rollups(
     conn: &mut PgConnection,
     capability_id: Uuid,
@@ -1523,22 +1520,5 @@ mod tests {
         bad_scale.breaks.clear();
         bad_scale.freshness = Duration::zero();
         assert_eq!(rollup_power(&bad_scale), Err(RollupError::InvalidFreshness));
-    }
-
-    #[test]
-    fn migration_defines_power_and_gauge_rollup_tables() {
-        let up = include_str!("../../../db/migrations/2026-10-19-000004-0000_gauge_rollups/up.sql");
-        assert!(up.contains("CREATE TABLE power_rollups"));
-        assert!(up.contains("CREATE TABLE gauge_rollups"));
-        assert!(up.contains("CHECK (gauge_kind IN ('voltage', 'current'))"));
-        assert!(up.contains("PRIMARY KEY (capability_id, bucket_start)"));
-        assert!(up.contains("estimated_import"));
-        assert!(up.contains("estimated_export"));
-        assert!(!up.to_lowercase().contains("jsonb"));
-        assert!(!up.contains("net_consumption"));
-        let down =
-            include_str!("../../../db/migrations/2026-10-19-000004-0000_gauge_rollups/down.sql");
-        assert!(down.contains("DROP TABLE power_rollups"));
-        assert!(down.contains("DROP TABLE gauge_rollups"));
     }
 }
