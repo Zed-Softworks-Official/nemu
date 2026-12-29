@@ -239,6 +239,7 @@ describe('System page', () => {
             'updater',
             'logReader',
             'archiver',
+            'restarter',
             'relayLink',
             'convexLink',
             'wifi',
@@ -278,6 +279,7 @@ describe('System page', () => {
                 'Open Updater log': '/system/services/updater/log',
                 'Open Log reader log': '/system/services/logReader/log',
                 'Open Archiver log': '/system/services/archiver/log',
+                'Open Restarter log': '/system/services/restarter/log',
             })
         })
 

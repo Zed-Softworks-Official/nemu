@@ -23,6 +23,7 @@ pub enum LoggedService {
     Updater,
     LogReader,
     Archiver,
+    Restarter,
 }
 
 impl LoggedService {
@@ -37,6 +38,7 @@ impl LoggedService {
             Service::Updater => Some(Self::Updater),
             Service::LogReader => Some(Self::LogReader),
             Service::Archiver => Some(Self::Archiver),
+            Service::Restarter => Some(Self::Restarter),
             Service::Wifi | Service::RelayLink | Service::ConvexLink => None,
         }
     }
@@ -166,11 +168,12 @@ mod logged_service_names {
         use LoggedService::*;
         let every = vec![
             Core, Postgresql, MqttBroker, Valkey, Zigbee, Matter, Updater, LogReader, Archiver,
+            Restarter,
         ];
         for service in &every {
             match service {
                 Core | Postgresql | MqttBroker | Valkey | Zigbee | Matter | Updater | LogReader
-                | Archiver => {}
+                | Archiver | Restarter => {}
             }
         }
         every

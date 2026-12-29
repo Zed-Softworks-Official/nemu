@@ -209,6 +209,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("updater", "down", "critical"),
             ("logReader", "down", "critical"),
             ("archiver", "down", "critical"),
+            ("restarter", "down", "critical"),
         ]
     );
 }
@@ -457,6 +458,32 @@ async fn the_archiver_is_up_while_it_answers() {
     household.home = with_archiver(household.home).0;
     let status = household.status().await;
     let report = service(&status, "archiver");
+    assert_eq!(report["status"], "up");
+    assert_eq!(report["level"], "ok");
+}
+
+struct AnsweringRestarter;
+
+impl nemu_home::restarter_control::RestarterControl for AnsweringRestarter {
+    fn answers(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_restarter_is_up_while_it_answers() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    assert_eq!(
+        service(&household.status().await, "restarter")["status"],
+        "down"
+    );
+
+    household.home.state.restarter = std::sync::Arc::new(AnsweringRestarter);
+    household.home = household.home.rebuilt();
+    let status = household.status().await;
+    let report = service(&status, "restarter");
     assert_eq!(report["status"], "up");
     assert_eq!(report["level"], "ok");
 }
