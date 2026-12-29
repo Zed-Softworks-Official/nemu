@@ -68,6 +68,7 @@ Under `/opt/nemu`:
 - `log-reader/nemu-logs` — the Log reader binary from the Release
 - `archiver/nemu-archiver` — the Archiver binary from the Release
 - `restarter/nemu-restarter` — the Restarter binary from the Release
+- `restarter/state.json` — the latest restart of each service
 - `run/updater.sock` — the Updater control socket
 - `run/logs.sock` — the Log reader socket
 - `run/archiver.sock` — the Archiver socket
@@ -162,7 +163,15 @@ journalctl -u nemu-archiver -f
 
 ### Restarter
 
-The Restarter runs on the host as `nemu-restarter.service` (ADR-0053). It runs as root, because restarting containers and systemd units takes root. For now it answers Core and restarts nothing. It listens on the Unix socket `/opt/nemu/run/restarter.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_RESTARTER_SOCKET` set in the compose file. There is no TCP port, and no fallback wrapper: a broken Restarter shows as down on the System page, where Owners can also read its Service log, and the next Release replaces it.
+The Restarter runs on the host as `nemu-restarter.service` (ADR-0053). It runs as root, because restarting containers and systemd units takes root. It listens on the Unix socket `/opt/nemu/run/restarter.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_RESTARTER_SOCKET` set in the compose file. There is no TCP port, and no fallback wrapper: a broken Restarter shows as down on the System page, where Owners can also read its Service log, and the next Release replaces it.
+
+An Owner restarts a down service from the System page. Core checks the Account and that the service is down, writes an Audit record, and asks the Restarter. The Restarter runs `docker compose restart` or `systemctl restart` for the service, which also starts a stopped one, and then waits up to 2 minutes for the service to answer. It acts only on its fixed list: the MQTT broker, Valkey, Zigbee, Matter, the Updater, the Log reader and the Archiver. Core and PostgreSQL are never restarted from Nemu. It runs one restart at a time under the host lock it shares with the Updater and the Archiver, so it refuses while an Update, a Home backup or a Home restore runs, and in Maintenance mode. It keeps the latest restart of each service in `/opt/nemu/restarter/state.json`, and every Membership sees it on the System page.
+
+If the Restarter itself is down, restart it on the Controller:
+
+```bash
+sudo systemctl restart nemu-restarter
+```
 
 Each Release carries the Restarter binary for both architectures, and the installer and the Updater install it the way they install the Archiver. The health gate doesn't wait for it. A Release that rolls back brings back the previous Restarter binary. A Release from before the Restarter leaves it alone.
 
