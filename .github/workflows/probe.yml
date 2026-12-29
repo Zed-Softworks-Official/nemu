@@ -1,0 +1,117 @@
+name: Probe release build
+on:
+  push:
+    branches: [ci/probe-2vcpu-release-build]
+permissions:
+  contents: read
+env:
+  CORE_IMAGE: ghcr.io/zed-softworks-official/nemu-core
+  MATTER_IMAGE: ghcr.io/zed-softworks-official/nemu-matter
+  # What was asked for. Both jobs give these to scripts/release-facts.sh.
+  SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'canary' }}
+  BRANCH: ${{ github.ref_type == 'branch' && github.ref_name || '' }}
+  COMMIT: ${{ github.sha }}
+  PUSH: ${{ github.event_name == 'push' }}
+  # A re-run may find its own cut finished.
+  RESUMING: ${{ github.run_attempt > 1 }}
+  MINOR_BUMP: ${{ inputs.minor_bump || false }}
+  ADVANCE_VERSION: ${{ inputs.advance_version || false }}
+  CANDIDATE: ${{ inputs.candidate || '' }}
+  HOTFIX: ${{ inputs.hotfix || false }}
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: blacksmith-2vcpu-ubuntu-2204, platform: linux/amd64, arch: amd64, cpu: 2}
+          - {runner: blacksmith-2vcpu-ubuntu-2204-arm, platform: linux/arm64, arch: arm64, cpu: 2}
+          - {runner: blacksmith-8vcpu-ubuntu-2204, platform: linux/amd64, arch: amd64, cpu: 8}
+          - {runner: blacksmith-8vcpu-ubuntu-2204-arm, platform: linux/arm64, arch: arm64, cpu: 8}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Docker Builder
+        uses: useblacksmith/setup-docker-builder@v2
+        with:
+          cache-key: probe-${{ matrix.cpu }}-${{ matrix.arch }}
+
+      - name: Build nemu-core
+        uses: useblacksmith/build-push-action@v2
+        with:
+          context: .
+          file: platform/core/Dockerfile
+          push: false
+          platforms: ${{ matrix.platform }}
+          tags: ${{ env.CORE_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+
+      - name: Build nemu-matter
+        uses: useblacksmith/build-push-action@v2
+        with:
+          # The repo root: the adapter uses the workspace package @nemu/protocol.
+          context: .
+          file: platform/matter-adapter/Dockerfile
+          push: false
+          platforms: ${{ matrix.platform }}
+          tags: ${{ env.MATTER_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Build the Updater binary
+        # From the repo root, so platform/rust-toolchain.toml does not make
+        # rustup download its clippy and rustfmt components.
+        run: cargo build --release --locked --bin updater --manifest-path platform/updater/Cargo.toml
+
+      - name: Upload the Updater binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-${{ matrix.arch }}-${{ matrix.cpu }}
+          path: platform/target/release/updater
+          if-no-files-found: error
+
+      - name: Build the Log reader binary
+        run: cargo build --release --locked --bin log-reader --manifest-path platform/log-reader/Cargo.toml
+
+      - name: Upload the Log reader binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-reader-${{ matrix.arch }}-${{ matrix.cpu }}
+          path: platform/target/release/log-reader
+          if-no-files-found: error
+
+      - name: Build the Archiver binary
+        run: cargo build --release --locked --bin archiver --manifest-path platform/archiver/Cargo.toml
+
+      - name: Check the host binaries need only the C runtime
+        # They run straight on the host, which has no libpq or other extras:
+        # a missing library makes the service exit 127 on every start.
+        run: |
+          set -euo pipefail
+          status=0
+          for bin in updater log-reader archiver; do
+            extra="$(readelf -d "platform/target/release/$bin" \
+              | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' \
+              | grep -vE '^(libc|libm|libgcc_s|ld-linux-[a-z0-9_-]+)\.so\.[0-9]+$' || true)"
+            if [ -n "$extra" ]; then
+              echo "::error::$bin needs shared libraries the host lacks: $extra"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Upload the Archiver binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: archiver-${{ matrix.arch }}-${{ matrix.cpu }}
+          path: platform/target/release/archiver
+          if-no-files-found: error
