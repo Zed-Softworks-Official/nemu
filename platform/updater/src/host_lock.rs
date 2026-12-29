@@ -10,6 +10,7 @@ pub enum HostJob {
     Update,
     Backup,
     Restore,
+    Restart,
 }
 
 impl HostJob {
@@ -18,6 +19,7 @@ impl HostJob {
             Self::Update => "update",
             Self::Backup => "backup",
             Self::Restore => "restore",
+            Self::Restart => "restart",
         }
     }
 
@@ -26,6 +28,7 @@ impl HostJob {
             "update" => Some(Self::Update),
             "backup" => Some(Self::Backup),
             "restore" => Some(Self::Restore),
+            "restart" => Some(Self::Restart),
             _ => None,
         }
     }

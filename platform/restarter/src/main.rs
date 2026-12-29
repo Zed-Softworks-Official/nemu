@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use restarter::daemon::{SOCKET_PATH, serve};
+use restarter::{ControllerHost, Restarter};
 
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("version") {
@@ -12,6 +14,7 @@ fn main() -> ExitCode {
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/nemu"));
+    let restarter = Arc::new(Restarter::open(&dir, Box::new(ControllerHost::new(&dir))));
     let socket = dir.join(SOCKET_PATH);
     let listener = match updater::bind_control_socket(&socket, updater::DEFAULT_CLIENT_UID) {
         Ok(listener) => listener,
@@ -21,6 +24,6 @@ fn main() -> ExitCode {
         }
     };
     eprintln!("restarter: listening on {}", socket.display());
-    serve(listener);
+    serve(listener, restarter);
     ExitCode::SUCCESS
 }

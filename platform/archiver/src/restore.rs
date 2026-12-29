@@ -25,7 +25,7 @@ pub struct RestoreSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RestoreError {
-    #[error("an Update, backup or restore is running")]
+    #[error("an Update, backup, restore or Service restart is running")]
     Busy,
     #[error("the backup is from Release {platform_version}, newer than this Home's")]
     NewerRelease { platform_version: String },

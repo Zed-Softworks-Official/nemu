@@ -73,7 +73,7 @@ pub struct RestoreSummary {
 pub enum ArchiverError {
     #[error("skipped: Update running")]
     UpdateRunning,
-    #[error("another backup or restore is running")]
+    #[error("another backup, restore or Service restart is running")]
     Busy,
     #[error("the Home is in Maintenance mode")]
     InMaintenance,
