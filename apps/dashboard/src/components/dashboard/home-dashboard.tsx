@@ -2,7 +2,6 @@
 
 import { useCapabilityState, useController, useDevices } from '@nemu/controller'
 import type { Room } from '@nemu/protocol'
-import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
     Empty,
@@ -15,10 +14,7 @@ import {
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     ArrowRightIcon,
-    CircleGaugeIcon,
-    HousePlugIcon,
     PlusIcon,
-    RadioTowerIcon,
     RefreshCwIcon,
     ServerOffIcon,
     TriangleAlertIcon,
@@ -116,7 +112,7 @@ export function HomeDashboard() {
         return sections.filter((section) => section.devices.length > 0)
     }, [presentedDevices, rooms])
 
-    const greeting = getGreeting()
+    const today = formatToday()
     const connectionLabel =
         status.mode === 'lan'
             ? 'Home'
@@ -131,7 +127,7 @@ export function HomeDashboard() {
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
                 <PageHeader
                     description="Nemu could not load devices from your controller."
-                    title={greeting}
+                    title={today}
                 />
                 <Empty className="rounded-sm border">
                     <EmptyHeader>
@@ -161,7 +157,7 @@ export function HomeDashboard() {
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
                 <PageHeader
                     description="Connect to your Nemu controller to control devices."
-                    title={greeting}
+                    title={today}
                 />
                 <Empty className="rounded-sm border">
                     <EmptyHeader>
@@ -223,26 +219,22 @@ export function HomeDashboard() {
                           ? 'Controlling your home over the remote relay.'
                           : 'Waiting for a controller connection.'
                 }
-                eyebrow={formatToday()}
-                title={greeting}
+                title={today}
             />
 
             <div className="grid gap-3 sm:grid-cols-3">
                 <StatCard
                     detail={`${presentedDevices.length - onlineDevices.length} needs attention`}
-                    icon={HousePlugIcon}
                     label="Devices online"
                     value={`${onlineDevices.length} / ${presentedDevices.length}`}
                 />
                 <StatCard
                     detail={`Across ${rooms.length || 'no'} room${rooms.length === 1 ? '' : 's'}`}
-                    icon={CircleGaugeIcon}
                     label="Currently active"
                     value={String(activeDevices.length)}
                 />
                 <StatCard
                     detail={status.label}
-                    icon={RadioTowerIcon}
                     label="Connection"
                     value={connectionLabel}
                 />
@@ -299,13 +291,13 @@ export function HomeDashboard() {
                     <div className="space-y-8">
                         {roomSections.map((room) => (
                             <div className="space-y-3" key={room.id}>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-baseline gap-2">
                                     <h3 className="font-heading font-medium">
                                         {room.name}
                                     </h3>
-                                    <Badge variant="outline">
+                                    <span className="font-mono text-muted-foreground text-xs tabular-nums">
                                         {room.devices.length}
-                                    </Badge>
+                                    </span>
                                 </div>
                                 {room.devices.length === 0 ? (
                                     <p className="text-muted-foreground text-sm">
@@ -328,13 +320,6 @@ export function HomeDashboard() {
             </section>
         </div>
     )
-}
-
-function getGreeting(): string {
-    const hour = new Date().getHours()
-    if (hour >= 4 && hour < 12) return 'Good morning'
-    if (hour >= 12 && hour < 18) return 'Good afternoon'
-    return 'Good evening'
 }
 
 function formatToday(): string {

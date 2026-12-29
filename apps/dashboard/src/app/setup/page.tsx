@@ -520,7 +520,7 @@ export default function SetupPage() {
                 <p className="font-semibold text-primary text-sm tracking-wide">
                     Nemu
                 </p>
-                <h1 className="font-bold text-3xl tracking-tight">
+                <h1 className="font-semibold text-3xl tracking-tight">
                     Connect your home
                 </h1>
                 <p className="text-muted-foreground text-sm">

@@ -60,7 +60,7 @@ export function ChooseCanaryHome(props: { homes: ListedHome[]; path: string }) {
         <main className="flex min-h-svh items-center justify-center bg-background p-6">
             <div className="w-full max-w-md space-y-6">
                 <div className="space-y-2 text-center">
-                    <h1 className="font-bold text-2xl tracking-tight">
+                    <h1 className="font-semibold text-2xl tracking-tight">
                         Choose a Home
                     </h1>
                     <p className="text-muted-foreground text-sm">
@@ -80,7 +80,7 @@ export function HomeNotOnCanary(props: { path: string }) {
     return (
         <div className="space-y-6 text-center">
             <div className="space-y-2">
-                <h1 className="font-bold text-2xl tracking-tight">
+                <h1 className="font-semibold text-2xl tracking-tight">
                     This Home isn’t on Canary
                 </h1>
                 <p className="text-muted-foreground text-sm">
