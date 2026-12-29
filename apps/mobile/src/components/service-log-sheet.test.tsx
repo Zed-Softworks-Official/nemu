@@ -3,6 +3,7 @@ import {
     FakeController,
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
+    fakeServiceReport,
 } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
 import { Slot } from 'expo-router'
@@ -134,30 +135,26 @@ describe('Service log sheet from the System screen', () => {
     it('opens for every service that runs as a process, and only those', async () => {
         const controller = lake('owner')
         controller.systemStatus.services.push(
-            {
+            fakeServiceReport({
                 service: 'updater',
                 status: 'up',
-                level: 'ok',
                 since: '2026-11-30T12:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'archiver',
                 status: 'up',
-                level: 'ok',
                 since: '2026-11-30T12:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'restarter',
                 status: 'up',
-                level: 'ok',
                 since: '2026-11-30T12:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'wifi',
                 status: 'up',
-                level: 'ok',
                 since: '2026-11-30T12:00:00Z',
-            }
+            })
         )
         await openSystem(controller)
 

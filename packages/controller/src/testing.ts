@@ -54,6 +54,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestartServiceResponse,
     type RestoreCloudBackupRequest,
     type RestoreOutcome,
     type RestorePiece,
@@ -65,12 +66,16 @@ import {
     type ServiceLogSnapshot,
     type ServiceLogTailEndReason,
     type ServiceReport,
+    type ServiceRestart,
+    type ServiceRestartErrorCode,
+    type ServiceStatus,
     type SessionResponse,
     type SessionRole,
     type StepProgress,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     serviceLogErrorCode,
+    serviceRestartErrorCode,
     type UpdateKind,
     type UpdateStatusResponse,
     type UpdateStep,
@@ -265,6 +270,8 @@ export class FakeController {
         via: TransportMode
         since: string | undefined
     }[] = []
+    serviceRestartRefusal: ServiceRestartErrorCode | null = null
+    readonly serviceRestarts: { via: TransportMode; service: string }[] = []
     serviceLog: ServiceLogSnapshot = { lines: [], truncated: false }
     logReaderAvailable = true
     serviceLogTailBurst: {
@@ -903,6 +910,83 @@ export class FakeController {
                 503
             )
         }
+    }
+
+    takeServiceDown(service: string): void {
+        this.changeService(service, {
+            status: 'down',
+            level: LEVEL_OF_STATUS.down,
+            since: new Date().toISOString(),
+            restartable: !NOT_RESTARTED_BY_HAND.has(service),
+        })
+    }
+
+    finishServiceRestart(
+        service: string,
+        outcome: Exclude<ServiceRestart['outcome'], 'running'>
+    ): void {
+        const { latestRestart } = this.serviceReport(service)
+        if (latestRestart === null) {
+            throw new Error(`Nothing restarted ${service}`)
+        }
+        const finishedAt = new Date().toISOString()
+        this.changeService(service, {
+            latestRestart: { ...latestRestart, outcome, finishedAt },
+            ...(outcome === 'worked' && {
+                status: 'up',
+                level: LEVEL_OF_STATUS.up,
+                since: finishedAt,
+                restartable: false,
+            }),
+        })
+    }
+
+    startServiceRestart(
+        via: TransportMode,
+        service: string
+    ): RestartServiceResponse {
+        this.requireOwner()
+        const refuse = (code: ServiceRestartErrorCode) =>
+            via === 'relay'
+                ? new SignedRefusal(code, 'the Controller refused')
+                : new ApiError(code, 'the Controller refused')
+        if (NOT_RESTARTED_BY_HAND.has(service)) {
+            throw refuse(serviceRestartErrorCode.serviceNotRestartable)
+        }
+        const { status, latestRestart } = this.serviceReport(service)
+        if (status !== 'down') {
+            throw refuse(serviceRestartErrorCode.serviceNotDown)
+        }
+        if (this.serviceRestartRefusal !== null) {
+            throw refuse(this.serviceRestartRefusal)
+        }
+        this.serviceRestarts.push({ via, service })
+        if (latestRestart?.outcome !== 'running') {
+            this.changeService(service, {
+                latestRestart: {
+                    trigger: 'owner',
+                    startedAt: new Date().toISOString(),
+                    outcome: 'running',
+                },
+                gaveUp: false,
+            })
+        }
+        return { started: true }
+    }
+
+    private serviceReport(service: string): ServiceReport {
+        const report = this.systemStatus.services.find(
+            (candidate) => candidate.service === service
+        )
+        if (!report) throw new Error(`No service named ${service}`)
+        return report
+    }
+
+    private changeService(
+        service: string,
+        changes: Partial<ServiceReport>
+    ): void {
+        Object.assign(this.serviceReport(service), changes)
     }
 
     setDevices(devices: Device[]): void {
@@ -1862,6 +1946,11 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.readLocalRelease()
     }
 
+    async restartService(service: string): Promise<RestartServiceResponse> {
+        this.authorize()
+        return this.controller.startServiceRestart(this.mode, service)
+    }
+
     async installRelease(
         platformVersion?: string
     ): Promise<ApplyUpdateResponse> {
@@ -1943,6 +2032,27 @@ function requireName(raw: string): string {
     return name
 }
 
+const LEVEL_OF_STATUS: Record<ServiceStatus, ServiceReport['level']> = {
+    up: 'ok',
+    degraded: 'warning',
+    down: 'critical',
+}
+
+export function fakeServiceReport({
+    status = 'up',
+    ...report
+}: Pick<ServiceReport, 'service'> & Partial<ServiceReport>): ServiceReport {
+    return {
+        status,
+        level: LEVEL_OF_STATUS[status],
+        since: '2026-11-30T12:00:00Z',
+        restartable: false,
+        latestRestart: null,
+        gaveUp: false,
+        ...report,
+    }
+}
+
 export function healthySystemStatus(): SystemStatus {
     const gib = 1024 ** 3
     const since = '2026-11-30T12:00:00Z'
@@ -1982,18 +2092,20 @@ export function healthySystemStatus(): SystemStatus {
             'zigbee',
             'matter',
             'relayLink',
-        ].map(
-            (service): ServiceReport => ({
-                service,
-                status: 'up',
-                level: 'ok',
-                since,
-            })
-        ),
+        ].map((service) => fakeServiceReport({ service, since })),
         trustworthyTime: true,
         replaced: false,
     }
 }
+
+const NOT_RESTARTED_BY_HAND: ReadonlySet<string> = new Set([
+    'core',
+    'postgresql',
+    'wifi',
+    'restarter',
+    'relayLink',
+    'convexLink',
+])
 
 const CANARY_REGISTRATION_FAILED =
     'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'

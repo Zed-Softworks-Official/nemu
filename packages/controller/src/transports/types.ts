@@ -44,6 +44,7 @@ import type {
     ReleaseChannel,
     RenameDeviceRequest,
     RenameRoomRequest,
+    RestartServiceResponse,
     RestoreCloudBackupRequest,
     RestoreOutcome,
     RestorePiece,
@@ -150,6 +151,7 @@ export interface ControllerTransport {
         request: ServiceLogRequest,
         listener: ServiceLogTailListener
     ): Promise<ServiceLogTail>
+    restartService?(service: string): Promise<RestartServiceResponse>
     listAutomations?(): Promise<AutomationSummary[]>
     listDeviceStateFields?(): Promise<DeviceStateFields[]>
     getAutomation?(automationId: string): Promise<Automation>

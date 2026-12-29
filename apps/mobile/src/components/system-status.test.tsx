@@ -1,5 +1,5 @@
 import { useController } from '@nemu/controller'
-import { FakeController } from '@nemu/controller/testing'
+import { FakeController, fakeServiceReport } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
 import {
     fireEvent,
@@ -139,12 +139,11 @@ describe('System screen readings', () => {
             unit: 'bytes',
             level: 'warning',
         }
-        controller.systemStatus.services[1] = {
+        controller.systemStatus.services[1] = fakeServiceReport({
             service: 'postgresql',
             status: 'down',
-            level: 'critical',
             since: '2026-11-30T12:03:00Z',
-        }
+        })
         await renderSystem(controller)
 
         expect(
@@ -180,18 +179,20 @@ describe('System screen readings', () => {
 
     it('shows a service it does not know under its own name', async () => {
         const controller = lake('member', { lanReachable: true })
-        controller.systemStatus.services.push({
-            service: 'convexLink',
-            status: 'degraded',
-            level: 'warning',
-            since: '2026-11-30T11:05:00Z',
-        })
-        controller.systemStatus.services.push({
-            service: 'threadBorderRouter',
-            status: 'up',
-            level: 'ok',
-            since: '2026-11-30T12:05:00Z',
-        })
+        controller.systemStatus.services.push(
+            fakeServiceReport({
+                service: 'convexLink',
+                status: 'degraded',
+                since: '2026-11-30T11:05:00Z',
+            })
+        )
+        controller.systemStatus.services.push(
+            fakeServiceReport({
+                service: 'threadBorderRouter',
+                status: 'up',
+                since: '2026-11-30T12:05:00Z',
+            })
+        )
         await renderSystem(controller)
 
         expect(

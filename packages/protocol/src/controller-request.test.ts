@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import {
     controllerReplySchema,
     controllerRequestSchema,
+    LOCAL_LINK_ONLY_REQUESTS,
 } from './controller-request.ts'
 
 describe('Leaving a Home and Access Client revocation over Relay', () => {
@@ -119,6 +120,24 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
             },
             lastUpdateResult: { outcome: 'rollbackStuck' },
         }
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
+    })
+})
+
+describe('Restarting a Controller service', () => {
+    it('names the service on a Local link or over Relay', () => {
+        const request = { type: 'restartService', service: 'zigbee' } as const
+        assert.deepEqual(controllerRequestSchema.parse(request), request)
+        assert.equal(LOCAL_LINK_ONLY_REQUESTS.has(request.type), false)
+        assert.equal(
+            controllerRequestSchema.safeParse({ type: 'restartService' })
+                .success,
+            false
+        )
+    })
+
+    it('answers once the restart started', () => {
+        const reply = { type: 'restartService', started: true }
         assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
 })

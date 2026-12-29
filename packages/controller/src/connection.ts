@@ -50,6 +50,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestartServiceResponse,
     type RestoreCloudBackupRequest,
     type RestoreOutcome,
     type RestorePiece,
@@ -780,6 +781,16 @@ export class ControllerConnection {
             }
             throw err
         }
+    }
+
+    async restartService(service: string): Promise<RestartServiceResponse> {
+        const transport = this.requireConnectedTransport('Restart service')
+        if (!transport.restartService) {
+            throw new Error(
+                'Service restarts are not supported by this controller'
+            )
+        }
+        return await transport.restartService(service)
     }
 
     async installRelease(

@@ -1,5 +1,5 @@
 import { useController } from '@nemu/controller'
-import { FakeController } from '@nemu/controller/testing'
+import { FakeController, fakeServiceReport } from '@nemu/controller/testing'
 import type { HealthTrendSample, SystemStatus } from '@nemu/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
@@ -191,24 +191,21 @@ describe('System page', () => {
         vi.setSystemTime(new Date('2026-11-30T14:05:00Z'))
         const controller = home()
         controller.systemStatus.services = [
-            {
+            fakeServiceReport({
                 service: 'zigbee',
                 status: 'down',
-                level: 'critical',
                 since: '2026-11-30T14:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'convexLink',
                 status: 'degraded',
-                level: 'warning',
                 since: '2026-11-30T12:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'solarInverter',
                 status: 'up',
-                level: 'ok',
                 since: '2026-11-28T11:00:00Z',
-            },
+            }),
         ]
         renderWithController(<SystemDashboard />, controller)
 
@@ -243,12 +240,13 @@ describe('System page', () => {
             'relayLink',
             'convexLink',
             'wifi',
-        ].map((service) => ({
-            service,
-            status: 'up',
-            level: 'ok',
-            since: '2026-11-30T14:00:00Z',
-        }))
+        ].map((service) =>
+            fakeServiceReport({
+                service,
+                status: 'up',
+                since: '2026-11-30T14:00:00Z',
+            })
+        )
 
         function logLinks(): Record<string, string | null> {
             return Object.fromEntries(
