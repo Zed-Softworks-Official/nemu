@@ -1904,6 +1904,7 @@ dependencies = [
  "rand 0.10.2",
  "redis",
  "reqwest",
+ "restarter",
  "ring",
  "rustls",
  "serde",
@@ -1914,6 +1915,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "updater",
  "uuid",
  "webrtc",
 ]

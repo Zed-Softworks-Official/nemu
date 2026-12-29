@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::fake_convex::FakeConvex;
 use super::fixture::{CONTROLLER_ID, Client, Home, body_of, identity_body, pair};
 use super::home_backup_tests::with_archiver;
+use super::service_restart_tests::FakeRestarter;
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
 
@@ -92,7 +93,7 @@ impl Household {
     }
 }
 
-async fn status_with(home: &Home, client: &Client) -> Value {
+pub(super) async fn status_with(home: &Home, client: &Client) -> Value {
     body_of(
         home.ask(client, json!({ "type": "getSystemStatus" })).await,
         "systemStatus",
@@ -462,14 +463,6 @@ async fn the_archiver_is_up_while_it_answers() {
     assert_eq!(report["level"], "ok");
 }
 
-struct AnsweringRestarter;
-
-impl nemu_home::restarter_control::RestarterControl for AnsweringRestarter {
-    fn answers(&self) -> bool {
-        true
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_restarter_is_up_while_it_answers() {
@@ -480,7 +473,7 @@ async fn the_restarter_is_up_while_it_answers() {
         "down"
     );
 
-    household.home.state.restarter = std::sync::Arc::new(AnsweringRestarter);
+    household.home.state.restarter = Arc::new(FakeRestarter::default());
     household.home = household.home.rebuilt();
     let status = household.status().await;
     let report = service(&status, "restarter");

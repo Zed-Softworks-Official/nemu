@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,6 +16,7 @@ use crate::error::Result;
 use crate::health::check_db;
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
+use crate::restarter_control::{self, LatestRestart, Recovery, RestartOutcome};
 use crate::state::Home;
 use crate::updater_control::{self, ReleaseStatus};
 
@@ -28,6 +30,7 @@ const CPU_BUSY_PERCENT: f64 = 90.0;
 const CPU_BUSY_SUSTAINED: Duration = Duration::minutes(5);
 const CONVEX_DEGRADED_AFTER: Duration = Duration::minutes(5);
 const CONVEX_DOWN_AFTER: Duration = Duration::minutes(15);
+const RESTART_WINDOW: Duration = Duration::minutes(2);
 const SAMPLER_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +158,42 @@ pub enum Service {
     ConvexLink,
 }
 
+impl Service {
+    const ALL: [Self; 13] = [
+        Self::Core,
+        Self::Postgresql,
+        Self::MqttBroker,
+        Self::Valkey,
+        Self::Zigbee,
+        Self::Matter,
+        Self::Wifi,
+        Self::Updater,
+        Self::LogReader,
+        Self::Archiver,
+        Self::Restarter,
+        Self::RelayLink,
+        Self::ConvexLink,
+    ];
+
+    pub fn restarts_by_hand(self) -> bool {
+        match self {
+            Self::MqttBroker
+            | Self::Valkey
+            | Self::Zigbee
+            | Self::Matter
+            | Self::Updater
+            | Self::LogReader
+            | Self::Archiver => true,
+            Self::Core
+            | Self::Postgresql
+            | Self::Wifi
+            | Self::Restarter
+            | Self::RelayLink
+            | Self::ConvexLink => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ServiceStatus {
@@ -184,6 +223,45 @@ pub struct ServiceReport {
     pub status: ServiceStatus,
     pub level: Severity,
     pub since: DateTime<Utc>,
+    pub restartable: bool,
+    pub latest_restart: Option<LatestRestart>,
+    pub gave_up: bool,
+}
+
+impl ServiceReport {
+    pub(crate) fn new(service: Service, status: ServiceStatus, since: DateTime<Utc>) -> Self {
+        Self {
+            service,
+            status,
+            level: status.level(),
+            since,
+            restartable: status == ServiceStatus::Down && service.restarts_by_hand(),
+            latest_restart: None,
+            gave_up: false,
+        }
+    }
+
+    fn with_recovery(self, recovery: Option<Recovery>, now: DateTime<Utc>) -> Self {
+        let Some(Recovery { latest, gave_up }) = recovery else {
+            return self;
+        };
+        let settling = latest.outcome == RestartOutcome::Worked
+            && self.status == ServiceStatus::Down
+            && now < latest.started_at + RESTART_WINDOW;
+        Self {
+            latest_restart: Some(if settling {
+                LatestRestart {
+                    outcome: RestartOutcome::Running,
+                    finished_at: None,
+                    ..latest
+                }
+            } else {
+                latest
+            }),
+            gave_up,
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +312,17 @@ pub struct SystemStatus {
     pub services: Vec<ServiceReport>,
     pub trustworthy_time: bool,
     pub replaced: bool,
+}
+
+impl SystemStatus {
+    fn restarting(&self) -> bool {
+        self.services.iter().any(|report| {
+            report
+                .latest_restart
+                .as_ref()
+                .is_some_and(|latest| latest.outcome == RestartOutcome::Running)
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -419,58 +508,52 @@ impl SystemMonitor {
                     }
                 }
                 let KnownService { status, since, .. } = *entry;
-                ServiceReport {
-                    service,
-                    status,
-                    level: status.level(),
-                    since,
-                }
+                ServiceReport::new(service, status, since)
             })
             .collect()
     }
+}
+
+async fn service_status(
+    home: &Home,
+    service: Service,
+    updater_answers: impl Future<Output = bool>,
+) -> Option<ServiceStatus> {
+    let health = &home.health;
+    let up = match service {
+        Service::Core => true,
+        Service::Postgresql => check_db(home).await,
+        Service::MqttBroker => health.mqtt(),
+        Service::Valkey => home.cache.answers_if_configured().await?,
+        Service::Zigbee => health.zigbee(),
+        Service::Matter => health.matter(),
+        Service::Wifi => health.wifi()?,
+        Service::Updater => updater_answers.await,
+        Service::LogReader => home.service_log.answers().await,
+        Service::Archiver => crate::archiver_control::answers(&home.archiver).await,
+        Service::Restarter => restarter_control::answers(&home.restarter).await,
+        Service::RelayLink => health.relay_link()?,
+        Service::ConvexLink => return home.system.convex_link(health.relay_link()),
+    };
+    Some(ServiceStatus::from_flag(up))
+}
+
+pub(crate) async fn is_down(home: &Home, service: Service) -> bool {
+    let updater_answers = async { updater_control::check_status(&home.updater).await.is_ok() };
+    service_status(home, service, updater_answers).await == Some(ServiceStatus::Down)
 }
 
 async fn service_statuses(
     home: &Home,
     release: &std::result::Result<ReleaseStatus, String>,
 ) -> Vec<(Service, ServiceStatus)> {
-    let flag = ServiceStatus::from_flag;
-    let health = &home.health;
-    [
-        (Service::Core, Some(ServiceStatus::Up)),
-        (Service::Postgresql, Some(flag(check_db(home).await))),
-        (Service::MqttBroker, Some(flag(health.mqtt()))),
-        (
-            Service::Valkey,
-            home.cache.answers_if_configured().await.map(flag),
-        ),
-        (Service::Zigbee, Some(flag(health.zigbee()))),
-        (Service::Matter, Some(flag(health.matter()))),
-        (Service::Wifi, health.wifi().map(flag)),
-        (Service::Updater, Some(flag(release.is_ok()))),
-        (
-            Service::LogReader,
-            Some(flag(home.service_log.answers().await)),
-        ),
-        (
-            Service::Archiver,
-            Some(flag(crate::archiver_control::answers(&home.archiver).await)),
-        ),
-        (
-            Service::Restarter,
-            Some(flag(
-                crate::restarter_control::answers(&home.restarter).await,
-            )),
-        ),
-        (Service::RelayLink, health.relay_link().map(flag)),
-        (
-            Service::ConvexLink,
-            home.system.convex_link(health.relay_link()),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(service, status)| Some((service, status?)))
-    .collect()
+    let mut statuses = Vec::with_capacity(Service::ALL.len());
+    for service in Service::ALL {
+        if let Some(status) = service_status(home, service, async { release.is_ok() }).await {
+            statuses.push((service, status));
+        }
+    }
+    statuses
 }
 
 pub async fn tick(home: &Home) {
@@ -527,9 +610,14 @@ pub fn spawn_sampler(home: Home) {
 
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
     active_membership(auth)?;
-    home.cache
+    let status = home
+        .cache
         .get_or_load(&CacheKey::system_status(), || gather_system_status(home))
-        .await
+        .await?;
+    if status.restarting() {
+        home.cache.forget(CacheKey::system_status()).await;
+    }
+    Ok(status)
 }
 
 async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
@@ -540,8 +628,20 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
         home.canary_convex.follow(Ok(status)).await;
     }
     let statuses = service_statuses(home, &release).await;
+    let mut recoveries = if statuses.contains(&(Service::Restarter, ServiceStatus::Up)) {
+        restarter_control::recoveries(&home.restarter).await
+    } else {
+        HashMap::new()
+    };
     let now = monitor.now();
-    let services = monitor.observe_services(statuses, gathering);
+    let services = monitor
+        .observe_services(statuses, gathering)
+        .into_iter()
+        .map(|report| {
+            let recovery = recoveries.remove(&report.service);
+            report.with_recovery(recovery, now)
+        })
+        .collect();
     let cpu = locked(&monitor.cpu).reading(now);
     let release = monitor.remember_release(&release);
     let readings = monitor.host.readings();

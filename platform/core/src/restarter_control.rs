@@ -1,13 +1,21 @@
+use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use nemu_home::restarter_control::RestarterControl;
+use chrono::{DateTime, Utc};
+use nemu_home::restarter_control::{
+    LatestRestart, Recovery, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
+    RestarterControl,
+};
+use nemu_home::system::Service;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const DEFAULT_RESTARTER_SOCKET: &str = "/run/nemu-updater/restarter.sock";
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct SocketRestarter {
     socket: PathBuf,
@@ -31,22 +39,116 @@ impl SocketRestarter {
     }
 }
 
+fn epoch_seconds(seconds: i64) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp(seconds, 0)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    latest: Latest,
+    #[serde(default)]
+    gave_up: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Latest {
+    trigger: RestartTrigger,
+    started_at: i64,
+    outcome: RestartOutcome,
+    #[serde(default)]
+    finished_at: Option<i64>,
+}
+
+fn recovery_of(record: &Value) -> Option<Recovery> {
+    let Record { latest, gave_up } = Record::deserialize(record).ok()?;
+    Some(Recovery {
+        latest: LatestRestart {
+            trigger: latest.trigger,
+            started_at: epoch_seconds(latest.started_at)?,
+            outcome: latest.outcome,
+            finished_at: latest.finished_at.and_then(epoch_seconds),
+        },
+        gave_up,
+    })
+}
+
+fn refusal_of(answer: &Value) -> RestartRefusal {
+    let error = &answer["error"];
+    match error["code"].as_str().unwrap_or_default() {
+        "updateRunning" => RestartRefusal::UpdateRunning,
+        "backupRunning" => RestartRefusal::BackupRunning,
+        "restoreRunning" => RestartRefusal::RestoreRunning,
+        "inMaintenance" => RestartRefusal::InMaintenance,
+        "restartRunning" => RestartRefusal::RestartRunning,
+        _ => RestartRefusal::Failed(
+            error["message"]
+                .as_str()
+                .unwrap_or("it gave no reason")
+                .to_string(),
+        ),
+    }
+}
+
 impl RestarterControl for SocketRestarter {
     fn answers(&self) -> bool {
         self.ask(&json!({ "op": "ping" }), PING_TIMEOUT)
             .is_ok_and(|answer| answer["ok"] == true)
     }
+
+    fn restart(&self, service: Service) -> Result<RestartAccepted, RestartRefusal> {
+        let answer = self
+            .ask(
+                &json!({ "op": "restart", "service": service }),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|_| RestartRefusal::Unavailable)?;
+        if answer["ok"] != true {
+            return Err(refusal_of(&answer));
+        }
+        Ok(if answer["joined"] == true {
+            RestartAccepted::Joined
+        } else {
+            RestartAccepted::Started
+        })
+    }
+
+    fn recoveries(&self) -> HashMap<Service, Recovery> {
+        let Ok(answer) = self.ask(&json!({ "op": "latest" }), PING_TIMEOUT) else {
+            return HashMap::new();
+        };
+        answer["services"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, record)| {
+                let service = serde_json::from_value(Value::String(name.clone())).ok()?;
+                Some((service, recovery_of(record)?))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, HashMap};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
 
-    use nemu_home::restarter_control::RestarterControl;
+    use chrono::DateTime;
+    use nemu_home::restarter_control::{
+        LatestRestart, Recovery, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
+        RestarterControl,
+    };
+    use nemu_home::system::Service;
     use serde_json::{Value, json};
+    use updater::{HostJob, HostLock};
 
     use super::SocketRestarter;
 
@@ -94,5 +196,201 @@ mod tests {
     #[test]
     fn a_missing_restarter_does_not_answer() {
         assert!(!SocketRestarter::new("/nonexistent/restarter.sock").answers());
+    }
+
+    fn answered_with(answer: &'static str) -> (SocketRestarter, JoinHandle<Value>) {
+        let (socket, asked) = fake_restarter(answer);
+        (SocketRestarter::new(socket), asked)
+    }
+
+    #[test]
+    fn a_restart_asks_for_the_service_and_says_whether_it_joined_one() {
+        for (answer, accepted) in [
+            ("{\"ok\":true,\"joined\":false}\n", RestartAccepted::Started),
+            ("{\"ok\":true,\"joined\":true}\n", RestartAccepted::Joined),
+        ] {
+            let (restarter, asked) = answered_with(answer);
+
+            assert_eq!(restarter.restart(Service::MqttBroker), Ok(accepted));
+            assert_eq!(
+                asked.join().unwrap(),
+                json!({ "op": "restart", "service": "mqttBroker" })
+            );
+        }
+    }
+
+    #[test]
+    fn a_restart_nobody_answers_is_unavailable() {
+        assert_eq!(
+            SocketRestarter::new("/nonexistent/restarter.sock").restart(Service::Zigbee),
+            Err(RestartRefusal::Unavailable)
+        );
+        assert_eq!(
+            answered_with("").0.restart(Service::Zigbee),
+            Err(RestartRefusal::Unavailable)
+        );
+    }
+
+    #[test]
+    fn a_restarter_that_keeps_no_restarts_has_none() {
+        for answer in [
+            "{\"ok\":false,\"error\":{\"code\":\"badRequest\",\"message\":\"unknown op\"}}\n",
+            "{\"ok\":true,\"services\":{\"wifi6\":{},\"zigbee\":{\"latest\":\"soon\"}}}\n",
+            "",
+        ] {
+            assert!(answered_with(answer).0.recoveries().is_empty(), "{answer}");
+        }
+    }
+
+    struct Stack {
+        answers: AtomicBool,
+    }
+
+    struct StackHost(Arc<Stack>);
+
+    impl restarter::Host for StackHost {
+        fn read(
+            &self,
+            services: &[restarter::Service],
+        ) -> BTreeMap<restarter::Service, restarter::Reading> {
+            let answers = if self.0.answers.load(Ordering::SeqCst) {
+                restarter::Answer::Yes
+            } else {
+                restarter::Answer::No
+            };
+            services
+                .iter()
+                .map(|service| {
+                    (
+                        *service,
+                        restarter::Reading {
+                            instance: None,
+                            answers,
+                        },
+                    )
+                })
+                .collect()
+        }
+
+        fn restart(&self, _: restarter::Service, _: Duration) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn unix_time(&self) -> u64 {
+            1_798_000_000
+        }
+
+        fn uptime(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn sleep(&self, _: Duration) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    struct RealRestarter {
+        dir: PathBuf,
+        stack: Arc<Stack>,
+    }
+
+    impl RealRestarter {
+        fn start(name: &str) -> (Self, SocketRestarter) {
+            let dir = PathBuf::from(format!("/tmp/nemu-core-real-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let stack = Arc::new(Stack {
+                answers: AtomicBool::new(false),
+            });
+            let socket = dir.join(restarter::daemon::SOCKET_PATH);
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = UnixListener::bind(&socket).unwrap();
+            let restarter = Arc::new(restarter::Restarter::open(
+                &dir,
+                Box::new(StackHost(Arc::clone(&stack))),
+            ));
+            std::thread::spawn(move || restarter::daemon::serve(listener, restarter));
+            (Self { dir, stack }, SocketRestarter::new(socket))
+        }
+    }
+
+    impl Drop for RealRestarter {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn the_real_restarter_restarts_what_core_lets_an_owner_restart_and_says_how_it_went() {
+        let (real, core) = RealRestarter::start("restarts");
+        assert!(core.answers());
+        assert!(core.recoveries().is_empty());
+
+        assert_eq!(core.restart(Service::Zigbee), Ok(RestartAccepted::Started));
+        assert_eq!(core.restart(Service::Zigbee), Ok(RestartAccepted::Joined));
+        assert_eq!(
+            core.restart(Service::Matter),
+            Err(RestartRefusal::RestartRunning)
+        );
+        let started_at = DateTime::from_timestamp(1_798_000_000, 0).unwrap();
+        let running = LatestRestart {
+            trigger: RestartTrigger::Owner,
+            started_at,
+            outcome: RestartOutcome::Running,
+            finished_at: None,
+        };
+        assert_eq!(
+            core.recoveries(),
+            HashMap::from([(
+                Service::Zigbee,
+                Recovery {
+                    latest: running,
+                    gave_up: false,
+                }
+            )])
+        );
+
+        real.stack.answers.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while core.recoveries()[&Service::Zigbee].latest == running {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            core.recoveries()[&Service::Zigbee].latest,
+            LatestRestart {
+                outcome: RestartOutcome::Worked,
+                finished_at: Some(started_at),
+                ..running
+            }
+        );
+    }
+
+    #[test]
+    fn core_offers_exactly_the_services_the_real_restarter_restarts_by_hand() {
+        for service in restarter::Service::ALL {
+            let same: Service =
+                serde_json::from_value(serde_json::to_value(service).unwrap()).unwrap();
+            assert_eq!(same.restarts_by_hand(), service.row().manual, "{service:?}");
+        }
+    }
+
+    #[test]
+    fn the_real_restarter_says_which_job_holds_the_host() {
+        let (real, core) = RealRestarter::start("refuses");
+        for (job, refusal) in [
+            (HostJob::Update, RestartRefusal::UpdateRunning),
+            (HostJob::Backup, RestartRefusal::BackupRunning),
+            (HostJob::Restore, RestartRefusal::RestoreRunning),
+        ] {
+            let held = HostLock::try_acquire(&real.dir, job).unwrap();
+            assert_eq!(core.restart(Service::Valkey), Err(refusal), "{job:?}");
+            drop(held);
+        }
+        std::fs::write(real.dir.join("updater/maintenance"), "1").unwrap();
+        assert_eq!(
+            core.restart(Service::Valkey),
+            Err(RestartRefusal::InMaintenance)
+        );
     }
 }
