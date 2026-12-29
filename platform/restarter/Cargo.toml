@@ -1,0 +1,13 @@
+[package]
+name = "restarter"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+updater = { path = "../updater" }
+
+serde.workspace = true
+serde_json.workspace = true
+
+[lints.rust]
+unreachable_pub = "warn"

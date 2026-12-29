@@ -834,6 +834,8 @@ importers:
         specifier: 'catalog:'
         version: 5.9.2
 
+  platform/restarter: {}
+
   platform/updater: {}
 
   tooling/biome-config: {}

@@ -12,6 +12,7 @@
 #   system   -> (none)
 #   updater  -> local-link
 #   archiver -> db, updater, backup-format
+#   restarter -> updater
 #   backup-format -> (none)
 #   local-link -> (none)
 #
@@ -40,6 +41,7 @@ declare -A allowed=(
   [nemu-system]=""
   [updater]="nemu-local-link"
   [archiver]="nemu-db updater nemu-backup-format"
+  [restarter]="updater"
   [nemu-backup-format]=""
   [log-reader]=""
   [nemu-local-link]=""
