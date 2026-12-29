@@ -205,6 +205,30 @@ export function checkMobileLayout(tracked) {
     return errors
 }
 
+const DASHBOARD_LAYOUT = 'apps/dashboard/src/app/(app)/layout.tsx'
+
+export function checkDashboardWidths(root, tracked) {
+    const errors = []
+    for (const file of tracked) {
+        if (
+            !/^apps\/dashboard\/src\/.*(?<!\.test)\.tsx$/.test(file) ||
+            file === DASHBOARD_LAYOUT ||
+            !existsSync(join(root, file))
+        ) {
+            continue
+        }
+        const width = readFileSync(join(root, file), 'utf8').match(
+            /\bmax-w-[3-7]xl\b/
+        )
+        if (width) {
+            errors.push(
+                `${file} uses ${width[0]}: ${DASHBOARD_LAYOUT} owns page width; use Page from components/dashboard/page.tsx and cap the control inside instead`
+            )
+        }
+    }
+    return errors
+}
+
 export function runAll(root) {
     const tracked = execFileSync(
         'git',
@@ -222,6 +246,7 @@ export function runAll(root) {
         ...checkInstructionFiles(root, tracked),
         ...checkDocLinks(root, tracked),
         ...checkMobileLayout(tracked),
+        ...checkDashboardWidths(root, tracked),
     ]
 }
 

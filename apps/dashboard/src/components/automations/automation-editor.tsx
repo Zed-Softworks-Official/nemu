@@ -183,6 +183,7 @@ function EditorForm({
                         Name
                     </label>
                     <Input
+                        className="max-w-md"
                         id={nameId}
                         maxLength={100}
                         onChange={(event) =>

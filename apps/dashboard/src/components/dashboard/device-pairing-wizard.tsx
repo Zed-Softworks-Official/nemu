@@ -45,6 +45,7 @@ import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { presentDevice } from '~/lib/device-presentation'
 import { DeviceIcon } from './device-icon'
+import { Page, PageColumns } from './page'
 import { PageHeader } from './page-header'
 
 const zigbeeStepLabels = ['Prepare', 'Discover', 'Configure'] as const
@@ -119,7 +120,7 @@ export function DevicePairingWizard() {
               : getZigbeeTitle(pairing.phase)
 
     return (
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-8">
+        <Page>
             <PageHeader
                 actions={
                     <Button onClick={leaveWizard} size="sm" variant="ghost">
@@ -253,7 +254,7 @@ export function DevicePairingWizard() {
                     }}
                 />
             ) : null}
-        </div>
+        </Page>
     )
 }
 
@@ -310,7 +311,7 @@ function ZigbeePrepareStep({
     onBack: () => void
 }) {
     return (
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(15rem,0.8fr)]">
+        <PageColumns>
             <Card className="min-h-80 justify-between">
                 <CardHeader className="text-center">
                     <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
@@ -362,13 +363,13 @@ function ZigbeePrepareStep({
                 </CardFooter>
             </Card>
             <ZigbeeTips />
-        </div>
+        </PageColumns>
     )
 }
 
 function MatterNeedsHomeNetwork({ onBack }: { onBack: () => void }) {
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader className="text-center">
                 <CardTitle className="text-2xl">
                     Connect to your Home network
@@ -396,7 +397,7 @@ function MatterReadyStep({
     onBack: () => void
 }) {
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader className="text-center">
                 <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                     <LightbulbIcon className="size-6" />
@@ -435,7 +436,7 @@ function MatterScanStep({
     const valid = isValidMatterCode(code)
 
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader className="text-center">
                 <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                     <ScanLineIcon className="size-6" />
@@ -446,7 +447,7 @@ function MatterScanStep({
                     packaging.
                 </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="mx-auto w-full max-w-md space-y-4">
                 <div className="flex justify-center">
                     <MatterQrScanButton onCode={onCodeChange} />
                 </div>
@@ -529,7 +530,7 @@ function MatterWifiStep({
     const canStart = useSaved || wifiName.trim().length > 0
 
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader className="text-center">
                 <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                     <WifiIcon className="size-6" />
@@ -540,7 +541,7 @@ function MatterWifiStep({
                     device is already on your home network.
                 </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="mx-auto w-full max-w-md space-y-4">
                 {hasSavedWifi ? (
                     <button
                         className={`w-full rounded-sm border p-4 text-left ${
@@ -645,7 +646,7 @@ function MatterConnectingStep({
               : steps.indexOf(current)
 
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader className="text-center">
                 <CardTitle className="text-2xl">Connecting</CardTitle>
                 <CardDescription className="text-base">
@@ -653,7 +654,7 @@ function MatterConnectingStep({
                     powered.
                 </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="mx-auto w-full max-w-md">
                 <ol className="space-y-4">
                     {steps.map((step, index) => {
                         const state =
@@ -915,7 +916,7 @@ function ZigbeeDiscoverStep({
     onSelect: (device: Device) => void
 }) {
     return (
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(15rem,0.8fr)]">
+        <PageColumns>
             <Card className="min-h-96">
                 <CardHeader>
                     <CardTitle className="text-lg">Searching nearby</CardTitle>
@@ -942,7 +943,7 @@ function ZigbeeDiscoverStep({
                 </CardContent>
             </Card>
             <ZigbeeTips />
-        </div>
+        </PageColumns>
     )
 }
 
@@ -979,14 +980,14 @@ function ConfigureStep({
             : (selectedDevice?.model ?? selectedDevice?.type)
 
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader>
                 <CardTitle>Name and room</CardTitle>
                 <CardDescription>
                     Give the device a clear name and choose where it belongs.
                 </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-5">
+            <CardContent className="w-full max-w-md space-y-5">
                 {selectedDevice && presented ? (
                     <div className="flex items-center gap-3 rounded-sm bg-muted/40 p-3">
                         <div className="flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground">
@@ -1107,7 +1108,7 @@ function ErrorStep({
     onReset: () => void
 }) {
     return (
-        <Card className="mx-auto w-full max-w-2xl">
+        <Card>
             <CardHeader className="items-center text-center">
                 <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
                     <CircleAlertIcon className="size-5" />
@@ -1159,7 +1160,7 @@ function DiscoveredDevice({
 
 function ZigbeeTips() {
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <Card>
                 <CardHeader>
                     <CardTitle>Before you begin</CardTitle>

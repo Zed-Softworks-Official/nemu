@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
 
 export function Notice(props: { tone: 'info' | 'error'; children: ReactNode }) {
@@ -16,15 +17,15 @@ export function Notice(props: { tone: 'info' | 'error'; children: ReactNode }) {
     )
 }
 
-export function Page(props: { children: ReactNode }) {
+export function BackupsPageFrame(props: { children: ReactNode }) {
     return (
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-4 sm:p-6">
+        <Page>
             <PageHeader
                 description="Back up the whole Home, keep Cloud backups, and restore one."
                 eyebrow="Home"
                 title="Backups"
             />
             {props.children}
-        </div>
+        </Page>
     )
 }

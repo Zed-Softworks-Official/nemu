@@ -5,8 +5,13 @@ export default async function AccountPage() {
     await auth.protect()
 
     return (
-        <div className="flex flex-1 items-start justify-center overflow-y-auto">
-            <UserProfile />
-        </div>
+        <UserProfile
+            appearance={{
+                elements: {
+                    rootBox: { width: '100%' },
+                    cardBox: { width: '100%', maxWidth: 'none' },
+                },
+            }}
+        />
     )
 }

@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 import { EditAutomation } from '~/components/automations/automation-editor'
 import { AutomationsGate } from '~/components/automations/automations-gate'
+import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
 
 export default async function EditAutomationPage({
@@ -12,7 +13,7 @@ export default async function EditAutomationPage({
     const { id } = await params
 
     return (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+        <Page>
             <PageHeader
                 description="Saving replaces the whole Automation for everyone in the Home."
                 title="Edit Automation"
@@ -20,6 +21,6 @@ export default async function EditAutomationPage({
             <AutomationsGate>
                 <EditAutomation automationId={id} />
             </AutomationsGate>
-        </div>
+        </Page>
     )
 }

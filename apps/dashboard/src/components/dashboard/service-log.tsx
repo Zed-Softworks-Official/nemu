@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { Page } from './page'
 import { PageHeader } from './page-header'
 
 const MINUTE_MS = 60_000
@@ -219,7 +220,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
     }, [following, shown])
 
     return (
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+        <Page>
             <PageHeader
                 actions={
                     <>
@@ -354,7 +355,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                     </CardContent>
                 </Card>
             )}
-        </div>
+        </Page>
     )
 }
 

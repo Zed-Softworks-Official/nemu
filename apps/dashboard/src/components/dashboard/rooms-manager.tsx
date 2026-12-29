@@ -226,7 +226,7 @@ export function RoomsManager() {
 
     if (!rooms) {
         return (
-            <div className="space-y-3">
+            <div className="space-y-6">
                 <Skeleton className="h-24" />
                 <Skeleton className="h-40" />
             </div>
@@ -234,7 +234,7 @@ export function RoomsManager() {
     }
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-6">
             <Card>
                 <CardHeader>
                     <CardTitle>Add room</CardTitle>
@@ -244,7 +244,7 @@ export function RoomsManager() {
                 </CardHeader>
                 <CardContent>
                     <form
-                        className="flex flex-col gap-3 sm:flex-row"
+                        className="flex flex-col gap-3 sm:max-w-md sm:flex-row"
                         onSubmit={(event) => void handleCreate(event)}
                     >
                         <Input
@@ -338,6 +338,7 @@ export function RoomsManager() {
                                         <Input
                                             aria-label={`Rename ${room.name}`}
                                             autoFocus
+                                            className="sm:max-w-md"
                                             disabled={isSaving}
                                             onChange={(event) =>
                                                 setEditName(event.target.value)

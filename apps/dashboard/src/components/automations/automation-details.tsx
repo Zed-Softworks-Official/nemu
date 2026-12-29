@@ -56,6 +56,7 @@ import {
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useState } from 'react'
+import { PageColumns } from '~/components/dashboard/page'
 import {
     failureText,
     useAutomationEvents,
@@ -170,12 +171,14 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                     {error}
                 </p>
             ) : null}
-            <AutomationParts automation={automation} />
-            <RunHistory
-                onOlder={loadOlder}
-                runs={runs}
-                triggers={automation.triggers}
-            />
+            <PageColumns>
+                <AutomationParts automation={automation} />
+                <RunHistory
+                    onOlder={loadOlder}
+                    runs={runs}
+                    triggers={automation.triggers}
+                />
+            </PageColumns>
         </div>
     )
 }
@@ -228,7 +231,7 @@ function AutomationHeader({
         <div className="space-y-3">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="space-y-1.5">
-                    <h1 className="font-heading font-semibold text-2xl tracking-tight">
+                    <h1 className="font-heading font-semibold text-2xl tracking-tight sm:text-3xl">
                         {automation.name}
                     </h1>
                     <p className="text-muted-foreground text-xs">

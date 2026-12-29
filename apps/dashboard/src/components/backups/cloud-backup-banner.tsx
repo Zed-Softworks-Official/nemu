@@ -49,7 +49,7 @@ export function CloudBackupBanner() {
     return (
         <div
             aria-label="Cloud backup"
-            className="mx-auto mb-5 flex w-full max-w-7xl items-start gap-3 rounded-sm border border-destructive/40 bg-destructive/10 p-4 text-sm"
+            className="flex items-start gap-3 rounded-sm border border-destructive/40 bg-destructive/10 p-4 text-sm"
             role="alert"
         >
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
