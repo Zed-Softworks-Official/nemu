@@ -347,6 +347,54 @@ fn commit(
     record_installed(controller_dir, manifest, arch)
 }
 
+pub(crate) fn install_missing_host_binaries(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<(), InstallError> {
+    let missing = || {
+        HostBinary::ALL
+            .into_iter()
+            .filter(|binary| !controller_dir.join(binary.path()).is_file())
+    };
+    if missing().next().is_none() {
+        return Ok(());
+    }
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+    if maintenance_mode(controller_dir) {
+        return Ok(());
+    }
+    let stored = read_stored_release(controller_dir)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?
+        .unwrap_or_default();
+    let channel = stored.channel.unwrap_or(ReleaseChannel::Stable);
+    let manifest = match channel_manifest(controller_dir, env, channel) {
+        Ok(manifest) => manifest,
+        Err(InstallError::NotEligible) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if stored.platform_version.as_deref() != Some(manifest.platform_version.as_str()) {
+        return Ok(());
+    }
+    for binary in missing() {
+        let Some(bytes) = binary
+            .decode(&manifest, env.arch)
+            .map_err(|_| InstallError::Rejected)?
+        else {
+            continue;
+        };
+        let started = binary
+            .place(controller_dir, &bytes)
+            .map_err(|error| error.to_string())
+            .and_then(|_| env.runtime.restart_host_binary(binary));
+        if let Err(error) = started {
+            let _ = std::fs::remove_file(controller_dir.join(binary.path()));
+            return Err(InstallError::Unavailable(error));
+        }
+    }
+    Ok(())
+}
+
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
     if crate::rollback::rollback_stuck(controller_dir) {
         let _ = crate::rollback::rollback(controller_dir, env);
@@ -379,6 +427,7 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
         }
         Err(InstallError::NotEligible) => {
             mark_hourly_check(controller_dir, now)?;
+            install_missing_host_binaries(controller_dir, env)?;
             Ok(false)
         }
         Err(error @ (InstallError::InsufficientSpace | InstallError::PullFailed(_))) => {
@@ -412,6 +461,19 @@ fn verified_newer_manifest(
     {
         return Err(InstallError::PlatformVersionMissing);
     }
+    let manifest = channel_manifest(controller_dir, env, channel)?;
+    remember_canary_convex(controller_dir, &stored, channel, &manifest)?;
+    if !release_is_eligible(controller_dir, &stored, &manifest, env.arch) {
+        return Err(InstallError::NotEligible);
+    }
+    Ok(manifest)
+}
+
+fn channel_manifest(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+    channel: ReleaseChannel,
+) -> Result<ReleaseManifest, InstallError> {
     let release_key = crate::wrapper::load_pin(controller_dir).or(env.release_key.copied());
     let Some(release_key) = release_key else {
         return Err(InstallError::NotEligible);
@@ -423,13 +485,7 @@ fn verified_newer_manifest(
     else {
         return Err(InstallError::NotEligible);
     };
-    let manifest = crate::manifest::verify_manifest(&bytes, &release_key)
-        .map_err(|_| InstallError::Rejected)?;
-    remember_canary_convex(controller_dir, &stored, channel, &manifest)?;
-    if !release_is_eligible(controller_dir, &stored, &manifest, env.arch) {
-        return Err(InstallError::NotEligible);
-    }
-    Ok(manifest)
+    crate::manifest::verify_manifest(&bytes, &release_key).map_err(|_| InstallError::Rejected)
 }
 
 fn remember_canary_convex(
@@ -1853,6 +1909,158 @@ mod tests {
             assert_eq!(error, InstallError::Rejected);
             assert!(!home.path().join(SNAPSHOT_DIR).exists());
         }
+    }
+
+    fn updated_by_an_older_updater(home: &Path) {
+        seed_home(home);
+        let mut stored = read_stored(home);
+        stored.platform_version = Some("0.4.10".to_string());
+        stored.last_hourly_check = Some(0);
+        fs::write(
+            installed_release_path(home),
+            serde_json::to_vec_pretty(&stored).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn due_world(home: &Path) -> World {
+        let world = World::new(home);
+        world.now.store(7200, Ordering::SeqCst);
+        world
+    }
+
+    fn host_with_restarter() -> FakeHost {
+        let manifest = carrying(
+            release_manifest(pinned_services(9), false),
+            HostBinary::Restarter,
+        );
+        host_for(signed_with(&manifest, &release_signing_key()))
+    }
+
+    #[test]
+    fn the_hourly_check_installs_a_daemon_an_older_updater_left_out() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let host = host_with_restarter();
+
+        assert!(!run_hourly(home.path(), &world, &host).unwrap());
+
+        assert_eq!(
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            AMD64_HOST_BINARY
+        );
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+
+        world.now.store(14_400, Ordering::SeqCst);
+        assert!(!run_hourly(home.path(), &world, &host).unwrap());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+    }
+
+    #[test]
+    fn the_hourly_check_leaves_a_daemon_in_place_alone() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        seed_binary(home.path(), HostBinary::Restarter, PREVIOUS_HOST_BINARY);
+        let world = due_world(home.path());
+
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert_eq!(
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            PREVIOUS_HOST_BINARY
+        );
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_is_not_taken_from_another_release() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let mut stored = read_stored(home.path());
+        stored.platform_version = Some("0.4.11".to_string());
+        fs::write(
+            installed_release_path(home.path()),
+            serde_json::to_vec_pretty(&stored).unwrap(),
+        )
+        .unwrap();
+        let world = due_world(home.path());
+
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_is_not_installed_from_a_manifest_that_does_not_verify() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let manifest = carrying(
+            release_manifest(pinned_services(9), false),
+            HostBinary::Restarter,
+        );
+        let host = host_for(signed_with(&manifest, &other_signing_key()));
+
+        assert_eq!(
+            install_missing(home.path(), &world, &host),
+            Err(InstallError::Rejected)
+        );
+
+        assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_is_not_installed_in_maintenance() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        fs::write(home.path().join(MAINTENANCE_FILE), b"1\n").unwrap();
+        let world = due_world(home.path());
+
+        install_missing(home.path(), &world, &host_with_restarter()).unwrap();
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_waits_for_the_job_that_holds_the_host_lock() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let backup = crate::HostLock::acquire(home.path(), crate::HostJob::Backup).unwrap();
+
+        std::thread::scope(|scope| {
+            let install =
+                scope.spawn(|| install_missing(home.path(), &world, &host_with_restarter()));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+            drop(backup);
+            install.join().unwrap().unwrap();
+        });
+
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+    }
+
+    #[test]
+    fn a_missing_daemon_that_did_not_start_is_tried_again() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        world.binary_restart_failures.store(1, Ordering::SeqCst);
+        let host = host_with_restarter();
+
+        install_missing(home.path(), &world, &host).expect_err("it did not start");
+        install_missing(home.path(), &world, &host).expect("tried again");
+
+        assert_eq!(restarts(&world, HostBinary::Restarter), 2);
+        assert_eq!(
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            AMD64_HOST_BINARY
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ use ed25519_dalek::SigningKey;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
+    install_missing_host_binaries,
 };
 use crate::manifest::{
     ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration, StackFile,
@@ -83,6 +84,7 @@ pub(crate) struct World {
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
+    pub(crate) binary_restart_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) images: Mutex<Vec<(String, String, u64)>>,
     pub(crate) reran_trust_roots: AtomicBool,
@@ -107,6 +109,7 @@ impl World {
             resume_failures: AtomicU64::new(0),
             recreate_failures: AtomicU64::new(0),
             pull_failures: AtomicU64::new(0),
+            binary_restart_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
             images: Mutex::new(Vec::new()),
             reran_trust_roots: AtomicBool::new(false),
@@ -324,6 +327,10 @@ impl crate::install::ContainerRuntime for World {
             crate::HostBinary::Archiver => "restart-archiver",
             crate::HostBinary::Restarter => "restart-restarter",
         });
+        if self.binary_restart_failures.load(Ordering::SeqCst) > 0 {
+            self.binary_restart_failures.fetch_sub(1, Ordering::SeqCst);
+            return Err("restart failed".to_string());
+        }
         Ok(())
     }
 }
@@ -629,6 +636,27 @@ pub(crate) fn run_hourly(
     let key = release_signing_key();
     let public = key.verifying_key();
     hourly_check(
+        home,
+        &InstallEnv {
+            manifests: host,
+            release_key: Some(&public),
+            runtime: world,
+            health: world,
+            space: world,
+            clock: world,
+            arch: UpdaterArch::Amd64,
+        },
+    )
+}
+
+pub(crate) fn install_missing(
+    home: &Path,
+    world: &World,
+    host: &FakeHost,
+) -> Result<(), InstallError> {
+    let key = release_signing_key();
+    let public = key.verifying_key();
+    install_missing_host_binaries(
         home,
         &InstallEnv {
             manifests: host,
