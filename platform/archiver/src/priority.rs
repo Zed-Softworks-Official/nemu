@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 pub(crate) fn lower_this_thread() {
     // SAFETY: `gettid` takes no arguments and cannot fail.
     let tid = unsafe { libc::gettid() };
@@ -19,3 +20,6 @@ pub(crate) fn lower_this_thread() {
         )
     };
 }
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn lower_this_thread() {}
