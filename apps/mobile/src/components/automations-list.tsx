@@ -108,7 +108,7 @@ function AutomationList() {
                         onPress={() =>
                             router.push(newAutomationSheetHref(segments))
                         }
-                        title="New Automation"
+                        title="New automation"
                         variant="outline"
                     />
                 </View>

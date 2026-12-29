@@ -163,7 +163,7 @@ function Pillars() {
                             width={160}
                         />
                         <h3
-                            className="mt-2 font-bold font-heading text-2xl text-foreground tracking-tight"
+                            className="mt-2 font-heading font-semibold text-2xl text-foreground tracking-tight"
                             id={pillar.id}
                         >
                             {pillar.title}
@@ -207,7 +207,7 @@ function HowItWorks() {
         <LandingSection id="how-it-works">
             <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
                 <Reveal>
-                    <p className="font-medium text-muted-foreground text-xs uppercase tracking-widest">
+                    <p className="font-medium text-muted-foreground text-sm">
                         How it works
                     </p>
                     <h2 className="mt-4 max-w-md font-semibold text-4xl text-foreground leading-tight tracking-tight sm:text-5xl">
@@ -292,7 +292,7 @@ function Features() {
     return (
         <LandingSection id="features">
             <Reveal>
-                <p className="font-medium text-muted-foreground text-xs uppercase tracking-widest">
+                <p className="font-medium text-muted-foreground text-sm">
                     Everyday control
                 </p>
                 <h2 className="mt-4 max-w-2xl font-semibold text-4xl text-foreground leading-tight tracking-tight sm:text-5xl">
@@ -348,7 +348,7 @@ function Comparison() {
                         <CardHeader>
                             <div className="flex items-start justify-between gap-4">
                                 <div>
-                                    <p className="font-medium text-muted-foreground text-xs uppercase tracking-widest">
+                                    <p className="font-medium text-muted-foreground text-sm">
                                         Typical cloud hub
                                     </p>
                                     <CardTitle className="pt-2 font-semibold text-3xl text-foreground tracking-tight">
@@ -382,7 +382,7 @@ function Comparison() {
                         <CardHeader>
                             <div className="flex items-start justify-between gap-4">
                                 <div>
-                                    <p className="font-medium text-primary text-xs uppercase tracking-widest">
+                                    <p className="font-medium text-primary text-sm">
                                         With Nemu
                                     </p>
                                     <CardTitle className="pt-2 font-semibold text-3xl text-foreground tracking-tight sm:text-4xl">
@@ -426,7 +426,7 @@ function OpenSource() {
         <LandingSection id="open-source">
             <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
                 <Reveal>
-                    <p className="font-medium text-muted-foreground text-xs uppercase tracking-widest">
+                    <p className="font-medium text-muted-foreground text-sm">
                         Open by design
                     </p>
                     <h2 className="mt-4 max-w-md font-semibold text-4xl text-foreground leading-tight tracking-tight sm:text-5xl">
@@ -480,7 +480,7 @@ function OpenSource() {
                                         className="grid grid-cols-[7rem_1fr] items-baseline gap-4"
                                         key={fact.label}
                                     >
-                                        <dt className="font-medium text-muted-foreground text-xs uppercase tracking-widest">
+                                        <dt className="font-medium text-muted-foreground text-sm">
                                             {fact.label}
                                         </dt>
                                         <dd className="text-foreground text-sm">

@@ -271,7 +271,7 @@ function ChooseProtocolStep({
                 onClick={onChooseMatter}
                 type="button"
             >
-                <div className="mb-6 flex size-14 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                <div className="mb-6 flex size-14 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                     <QrCodeIcon className="size-7" />
                 </div>
                 <h2 className="font-semibold text-2xl">Works with Matter</h2>
@@ -285,7 +285,7 @@ function ChooseProtocolStep({
                 onClick={onChooseZigbee}
                 type="button"
             >
-                <div className="mb-6 flex size-14 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                <div className="mb-6 flex size-14 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                     <RadioTowerIcon className="size-7" />
                 </div>
                 <h2 className="font-semibold text-2xl">Zigbee</h2>
@@ -313,7 +313,7 @@ function ZigbeePrepareStep({
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(15rem,0.8fr)]">
             <Card className="min-h-80 justify-between">
                 <CardHeader className="text-center">
-                    <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-primary">
+                    <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                         <RadioTowerIcon className="size-6" />
                     </div>
                     <CardTitle className="text-lg">Ready your device</CardTitle>
@@ -398,7 +398,7 @@ function MatterReadyStep({
     return (
         <Card className="mx-auto w-full max-w-2xl">
             <CardHeader className="text-center">
-                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-primary">
+                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                     <LightbulbIcon className="size-6" />
                 </div>
                 <CardTitle className="text-2xl">Get the device ready</CardTitle>
@@ -437,7 +437,7 @@ function MatterScanStep({
     return (
         <Card className="mx-auto w-full max-w-2xl">
             <CardHeader className="text-center">
-                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-primary">
+                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                     <ScanLineIcon className="size-6" />
                 </div>
                 <CardTitle className="text-2xl">Scan the code</CardTitle>
@@ -531,7 +531,7 @@ function MatterWifiStep({
     return (
         <Card className="mx-auto w-full max-w-2xl">
             <CardHeader className="text-center">
-                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-primary">
+                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
                     <WifiIcon className="size-6" />
                 </div>
                 <CardTitle className="text-2xl">Home Wi-Fi</CardTitle>
@@ -989,7 +989,7 @@ function ConfigureStep({
             <CardContent className="space-y-5">
                 {selectedDevice && presented ? (
                     <div className="flex items-center gap-3 rounded-sm bg-muted/40 p-3">
-                        <div className="flex size-9 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                        <div className="flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                             <DeviceIcon category={presented.category} />
                         </div>
                         <div>
@@ -1141,7 +1141,7 @@ function DiscoveredDevice({
 
     return (
         <div className="flex items-center gap-3 rounded-sm border p-3">
-            <div className="flex size-9 items-center justify-center rounded-sm bg-primary/10 text-primary">
+            <div className="flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                 <DeviceIcon category={presented.category} />
             </div>
             <div className="min-w-0 flex-1">

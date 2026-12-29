@@ -145,7 +145,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                                 accessibilityState={{ selected: active }}
                                 className={cn(
                                     'flex-row items-center gap-3 rounded-sm px-3 py-3 active:bg-muted',
-                                    active && 'bg-primary/10'
+                                    active && 'bg-secondary'
                                 )}
                                 key={link.name}
                                 onPress={() => {
@@ -156,7 +156,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                                 <View
                                     className={cn(
                                         'size-10 items-center justify-center rounded-sm bg-secondary',
-                                        active && 'bg-primary/15'
+                                        active && 'bg-accent'
                                     )}
                                 >
                                     <Icon
@@ -170,14 +170,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                                     />
                                 </View>
                                 <View className="min-w-0 flex-1 gap-0.5">
-                                    <Text
-                                        className={cn(
-                                            'font-sans-medium text-base',
-                                            active
-                                                ? 'text-primary'
-                                                : 'text-foreground'
-                                        )}
-                                    >
+                                    <Text className="font-sans-medium text-base text-foreground">
                                         {link.label}
                                     </Text>
                                     <Text className="text-muted-foreground text-xs">

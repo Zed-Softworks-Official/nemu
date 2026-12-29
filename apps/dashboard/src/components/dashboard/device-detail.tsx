@@ -410,7 +410,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                 <div className="space-y-5">
                     <Card>
                         <CardHeader>
-                            <div className="mb-4 flex size-11 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                            <div className="mb-4 flex size-11 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                                 <DeviceIcon
                                     category={presented.category}
                                     className="size-6"

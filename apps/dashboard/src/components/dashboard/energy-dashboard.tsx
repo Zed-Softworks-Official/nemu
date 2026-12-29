@@ -824,7 +824,7 @@ function NoHomeMeter({
         <>
             <Card className="border-dashed bg-muted/20 shadow-none">
                 <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                         <GaugeIcon className="size-5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1135,7 +1135,7 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                         key={reading.id}
                     >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary">
+                            <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground group-hover:bg-accent group-hover:text-foreground">
                                 <DeviceIcon
                                     category={reading.device.category}
                                 />

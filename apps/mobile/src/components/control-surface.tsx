@@ -197,7 +197,7 @@ export function RoomsView() {
             <View className="flex-row">
                 <Button
                     onPress={() => router.push(createRoomSheetHref(segments))}
-                    title="New Room"
+                    title="New room"
                     variant="outline"
                 />
             </View>

@@ -84,7 +84,7 @@ export function AutomationEditor({
     return (
         <ControllerSheet
             onClose={onCancel}
-            title={automation ? `Edit ${automation.name}` : 'New Automation'}
+            title={automation ? `Edit ${automation.name}` : 'New automation'}
         >
             <EditorLoader automation={automation} onSaved={onSaved} />
         </ControllerSheet>

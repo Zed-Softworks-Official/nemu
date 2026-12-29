@@ -404,9 +404,7 @@ function Part({
 }) {
     return (
         <div className="space-y-1.5">
-            <p className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                {title}
-            </p>
+            <p className="font-medium text-muted-foreground text-xs">{title}</p>
             <ul className="space-y-1">{children}</ul>
         </div>
     )
