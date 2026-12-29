@@ -142,10 +142,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: blacksmith-8vcpu-ubuntu-2204
+          - runner: blacksmith-2vcpu-ubuntu-2204
             platform: linux/amd64
             arch: amd64
-          - runner: blacksmith-8vcpu-ubuntu-2204-arm
+          - runner: blacksmith-2vcpu-ubuntu-2204-arm
             platform: linux/arm64
             arch: arm64
     runs-on: ${{ matrix.runner }}
