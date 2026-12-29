@@ -566,7 +566,7 @@ export default function SettingsPage() {
                             </CardHeader>
                             <CardContent className="space-y-4">
                                 <div className="flex items-start gap-3">
-                                    <div className="mt-0.5 flex size-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                                    <div className="mt-0.5 flex size-8 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                                         <UsersIcon className="size-4" />
                                     </div>
                                     <p className="text-muted-foreground text-sm">
@@ -643,7 +643,7 @@ export default function SettingsPage() {
                         </CardHeader>
                         <CardContent className="space-y-4">
                             <div className="flex items-start gap-3">
-                                <div className="mt-0.5 flex size-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                                <div className="mt-0.5 flex size-8 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                                     <RadioTowerIcon className="size-4" />
                                 </div>
                                 <div>
