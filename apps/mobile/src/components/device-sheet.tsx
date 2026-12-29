@@ -253,7 +253,7 @@ function DeviceRemoval({
                     <Button
                         disabled={!reachable || busy}
                         onPress={() => setConfirming(true)}
-                        title="Remove Device"
+                        title="Remove device"
                         variant="destructive"
                     />
                 </View>

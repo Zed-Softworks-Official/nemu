@@ -192,7 +192,7 @@ function RoomDeletion({
                         setChosen(NO_ROOM_VALUE)
                         setConfirming(true)
                     }}
-                    title="Delete Room"
+                    title="Delete room"
                     variant="destructive"
                 />
             </View>
@@ -230,7 +230,7 @@ function RoomDeletion({
             {count > 0 ? (
                 <NativePicker
                     disabled={!enabled}
-                    label="Move Devices to"
+                    label="Move devices to"
                     onChange={setChosen}
                     options={options}
                     selected={destinationId ?? NO_ROOM_VALUE}
@@ -272,7 +272,7 @@ export function CreateRoomSheet({ onClose }: { onClose: () => void }) {
     }, [setSetupState])
 
     return (
-        <ControllerSheet onClose={onClose} title="New Room">
+        <ControllerSheet onClose={onClose} title="New room">
             <NewRoom onCreated={onClose} />
         </ControllerSheet>
     )
@@ -300,16 +300,16 @@ function NewRoom({ onCreated }: { onCreated: () => void }) {
         <View className="gap-2">
             <SetupTextInput
                 editable={enabled}
-                label="New Room name"
+                label="New room name"
                 onChangeText={setName}
-                placeholder="New Room"
+                placeholder="New room"
                 value={name}
             />
             <View className="flex-row">
                 <Button
                     disabled={!enabled || trimmed === ''}
                     onPress={create}
-                    title="Create Room"
+                    title="Create room"
                 />
             </View>
             <SetupStatus onDismiss={dismiss} state={state} />

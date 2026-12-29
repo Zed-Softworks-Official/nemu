@@ -353,7 +353,7 @@ function MatterCodeStep({
                         <Button
                             disabled={!reachable || !typed.ok}
                             onPress={() => typed.ok && onCode(typed.code)}
-                            title="Add Device"
+                            title="Add device"
                         />
                         {Scanner ? (
                             <Button

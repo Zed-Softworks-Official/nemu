@@ -128,7 +128,7 @@ export function RestoreHomeScreen(props: {
             <StyledSafeAreaView className="flex-1 justify-between gap-6 p-8">
                 <ScrollView contentContainerClassName="gap-6">
                     <View className="gap-1.5">
-                        <Text className="font-medium text-primary text-sm uppercase tracking-[0.18em]">
+                        <Text className="text-muted-foreground text-sm">
                             {controllerName}
                         </Text>
                         <Text
