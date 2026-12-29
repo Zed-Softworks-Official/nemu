@@ -96,7 +96,6 @@ export function SystemDashboard() {
                     </Badge>
                 }
                 description="Your Controller’s own health. Readings refresh every 5 seconds while this page is open."
-                eyebrow="Controller health"
                 title="System"
             />
             {unreachable ? (

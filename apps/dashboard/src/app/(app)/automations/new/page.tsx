@@ -10,6 +10,7 @@ export default async function NewAutomationPage() {
     return (
         <Page>
             <PageHeader
+                back={{ href: '/automations', label: 'All Automations' }}
                 description="Choose what starts it, when it may run, and what it does."
                 title="New Automation"
             />

@@ -379,14 +379,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     return (
         <Page>
             <PageHeader
-                actions={
-                    <Button asChild size="sm" variant="ghost">
-                        <Link href="/devices">
-                            <ArrowLeftIcon data-icon="inline-start" />
-                            All devices
-                        </Link>
-                    </Button>
-                }
+                back={{ href: '/devices', label: 'All devices' }}
                 description={`${presented.type} · ${presented.model ?? 'Unknown model'}`}
                 title={presented.name}
             />

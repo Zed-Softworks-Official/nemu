@@ -1104,7 +1104,6 @@ function EnergyPageFrame({ children }: { children: React.ReactNode }) {
                     </Badge>
                 }
                 description="Home energy stays on your controller. A designated meter supplies only the quantities it supports."
-                eyebrow="Energy management"
                 title="Energy"
             />
             {children}

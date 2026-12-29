@@ -132,7 +132,7 @@ export function AutomationList() {
                     {error}
                 </p>
             ) : null}
-            <ul className="divide-y rounded-sm border">
+            <ul className="divide-y rounded-sm bg-card shadow-xs ring-1 ring-foreground/10">
                 {automations.map((automation) => (
                     <AutomationRow
                         automation={automation}
@@ -155,7 +155,7 @@ function AutomationRow({
     const { timezone } = useHomeClock()
     const { lastRun, needsAttention } = automation
     return (
-        <li className="space-y-1 px-4 py-3" data-automation-row>
+        <li className="space-y-1 px-6 py-4" data-automation-row>
             <div className="flex items-center justify-between gap-3">
                 <Link
                     className="font-medium hover:underline"

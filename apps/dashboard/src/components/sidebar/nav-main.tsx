@@ -29,6 +29,7 @@ export function NavMain() {
                         <SidebarMenuItem key={item.href}>
                             <SidebarMenuButton
                                 asChild
+                                className="h-9 gap-2.5 px-2 text-muted-foreground data-[active=true]:text-sidebar-accent-foreground data-[active=true]:[&_svg]:text-primary"
                                 isActive={isInSection(pathname, item.href)}
                             >
                                 <Link href={item.href}>

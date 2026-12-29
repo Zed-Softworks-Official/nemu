@@ -22,7 +22,6 @@ export function BackupsPageFrame(props: { children: ReactNode }) {
         <Page>
             <PageHeader
                 description="Back up the whole Home, keep Cloud backups, and restore one."
-                eyebrow="Home"
                 title="Backups"
             />
             {props.children}

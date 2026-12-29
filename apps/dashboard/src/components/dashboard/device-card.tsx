@@ -1,17 +1,10 @@
 'use client'
 
 import { useController } from '@nemu/controller'
-import { Button } from '@nemu/ui/components/button'
-import {
-    Card,
-    CardAction,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@nemu/ui/components/card'
+import { Card, CardContent } from '@nemu/ui/components/card'
 import { Switch } from '@nemu/ui/components/switch'
-import { ArrowUpRightIcon, BatteryMediumIcon } from 'lucide-react'
+import { cn } from '@nemu/ui/lib/utils'
+import { BatteryMediumIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { powerPayload } from '~/lib/device-commands'
@@ -61,59 +54,59 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
         }
     }
 
+    const lit = device.online && device.supportsPower && checked
+
     return (
-        <Card className="transition-colors hover:ring-foreground/20" size="sm">
-            <CardHeader>
-                <div className="mb-3 flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground group-hover/card:text-foreground">
+        <Card
+            className="relative gap-3 transition-colors hover:ring-foreground/20 data-[lit=true]:bg-primary/10 data-[lit=true]:ring-primary/25 data-[lit=true]:hover:ring-primary/45"
+            data-lit={lit}
+            size="sm"
+        >
+            <CardContent className="flex items-center justify-between gap-3">
+                <div
+                    className={cn(
+                        'flex size-10 items-center justify-center rounded-sm transition-colors',
+                        lit
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted text-muted-foreground'
+                    )}
+                >
                     <DeviceIcon category={device.category} />
                 </div>
-                <CardTitle>{device.name}</CardTitle>
-                <CardDescription>{device.summary}</CardDescription>
                 {device.supportsPower ? (
-                    <CardAction>
-                        <Switch
-                            aria-label={`Toggle ${device.name}`}
-                            checked={checked}
-                            disabled={!canToggle}
-                            onCheckedChange={(next) => void handleToggle(next)}
-                            onClick={(event) => event.stopPropagation()}
-                        />
-                    </CardAction>
+                    <Switch
+                        aria-label={`Toggle ${device.name}`}
+                        checked={checked}
+                        className="z-10"
+                        disabled={!canToggle}
+                        onCheckedChange={(next) => void handleToggle(next)}
+                    />
                 ) : null}
-            </CardHeader>
-            <CardContent className="flex items-center justify-between gap-3">
-                <div className="flex min-w-0 flex-col gap-1">
-                    <div className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
-                        <span
-                            className={`size-1.5 shrink-0 rounded-full ${
-                                device.online
-                                    ? 'bg-primary'
-                                    : 'bg-muted-foreground/50'
-                            }`}
-                        />
-                        <span>{device.online ? 'Online' : 'Offline'}</span>
-                        {device.battery ? (
-                            <>
-                                <span aria-hidden="true">·</span>
-                                <BatteryMediumIcon className="size-3.5" />
-                                <span>{device.battery}%</span>
-                            </>
-                        ) : null}
-                    </div>
-                    {error ? (
-                        <p className="text-destructive text-xs" role="alert">
-                            {error.message}
-                        </p>
+            </CardContent>
+            <CardContent>
+                <Link
+                    aria-label={`Open ${device.name}`}
+                    className="block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+                    href={`/devices/${device.id}`}
+                >
+                    {device.name}
+                </Link>
+                <div className="mt-0.5 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+                    <span className="truncate">
+                        {device.online ? device.summary : 'Offline'}
+                    </span>
+                    {device.battery ? (
+                        <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
+                            <BatteryMediumIcon className="size-3.5" />
+                            {device.battery}%
+                        </span>
                     ) : null}
                 </div>
-                <Button asChild size="icon-xs" variant="ghost">
-                    <Link
-                        aria-label={`Open ${device.name}`}
-                        href={`/devices/${device.id}`}
-                    >
-                        <ArrowUpRightIcon />
-                    </Link>
-                </Button>
+                {error ? (
+                    <p className="mt-1 text-destructive text-xs" role="alert">
+                        {error.message}
+                    </p>
+                ) : null}
             </CardContent>
         </Card>
     )

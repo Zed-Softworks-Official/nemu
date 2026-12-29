@@ -23,16 +23,16 @@ export default async function AppLayout({
                             style={
                                 {
                                     '--sidebar-width':
-                                        'calc(var(--spacing) * 72)',
+                                        'calc(var(--spacing) * 64)',
                                     '--header-height':
-                                        'calc(var(--spacing) * 12)',
+                                        'calc(var(--spacing) * 14)',
                                 } as React.CSSProperties
                             }
                         >
                             <AppSidebar variant="inset" />
-                            <SidebarInset className="md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-3 md:peer-data-[variant=inset]:m-3 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-sm md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-lg">
+                            <SidebarInset className="md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-3 md:peer-data-[variant=inset]:m-3 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-sm md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-none">
                                 <Header />
-                                <div className="flex flex-1 flex-col p-5">
+                                <div className="flex flex-1 flex-col p-4 lg:p-6">
                                     <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6">
                                         <CloudBackupBanner />
                                         <AutomationBanners />

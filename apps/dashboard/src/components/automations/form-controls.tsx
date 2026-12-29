@@ -117,15 +117,16 @@ export function WeekdayPicker({
                 return (
                     <label
                         className={cn(
-                            'flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-sm',
-                            checked && 'border-primary bg-primary/10'
+                            'flex h-9 min-w-12 cursor-pointer items-center justify-center rounded-sm border px-3 text-muted-foreground text-sm transition-colors hover:text-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50',
+                            checked &&
+                                'border-primary/40 bg-primary/15 text-foreground'
                         )}
                         htmlFor={`${id}-${day}`}
                         key={day}
                     >
                         <input
                             checked={checked}
-                            className="accent-primary"
+                            className="sr-only"
                             id={`${id}-${day}`}
                             onChange={() =>
                                 onChange(
@@ -160,18 +161,20 @@ export function PartFieldset({
     children: ReactNode
 }) {
     return (
-        <fieldset className="relative space-y-3 rounded-sm border p-3 pt-1">
-            <legend className="px-1 font-medium text-sm">{legend}</legend>
+        <fieldset className="relative rounded-sm bg-muted/40 p-4">
+            <legend className="float-left mb-3 w-full font-medium text-sm">
+                {legend}
+            </legend>
             {onRemove ? (
                 <button
-                    className="absolute top-1 right-3 text-muted-foreground text-xs hover:text-destructive"
+                    className="absolute top-4 right-4 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50"
                     onClick={onRemove}
                     type="button"
                 >
                     {removeLabel}
                 </button>
             ) : null}
-            {children}
+            <div className="clear-both space-y-3">{children}</div>
         </fieldset>
     )
 }

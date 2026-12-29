@@ -179,7 +179,10 @@ function EditorForm({
         >
             <Card>
                 <CardContent className="space-y-2">
-                    <label className="font-medium text-sm" htmlFor={nameId}>
+                    <label
+                        className="block font-medium text-sm"
+                        htmlFor={nameId}
+                    >
                         Name
                     </label>
                     <Input

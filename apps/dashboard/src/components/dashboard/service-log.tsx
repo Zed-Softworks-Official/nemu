@@ -17,7 +17,6 @@ import { Card, CardContent } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
-    ArrowLeftIcon,
     CircleStopIcon,
     DownloadIcon,
     LockIcon,
@@ -30,7 +29,6 @@ import {
     TriangleAlertIcon,
     WifiOffIcon,
 } from 'lucide-react'
-import Link from 'next/link'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Page } from './page'
 import { PageHeader } from './page-header'
@@ -223,26 +221,18 @@ export function ServiceLog({ service }: { service: LoggedService }) {
         <Page>
             <PageHeader
                 actions={
-                    <>
-                        <Button asChild size="sm" variant="ghost">
-                            <Link href="/system">
-                                <ArrowLeftIcon data-icon="inline-start" />
-                                System
-                            </Link>
-                        </Button>
-                        <Button
-                            disabled={loaded === null}
-                            onClick={() => downloadLines(service, shown)}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <DownloadIcon data-icon="inline-start" />
-                            Download
-                        </Button>
-                    </>
+                    <Button
+                        disabled={loaded === null}
+                        onClick={() => downloadLines(service, shown)}
+                        size="sm"
+                        variant="outline"
+                    >
+                        <DownloadIcon data-icon="inline-start" />
+                        Download
+                    </Button>
                 }
+                back={{ href: '/system', label: 'System' }}
                 description="Redacted output from this service, read from your Controller. It updates live on your Home network."
-                eyebrow="Service log"
                 title={serviceLabel(service)}
             />
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

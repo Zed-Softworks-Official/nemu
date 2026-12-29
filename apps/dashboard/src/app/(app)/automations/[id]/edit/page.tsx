@@ -15,6 +15,7 @@ export default async function EditAutomationPage({
     return (
         <Page>
             <PageHeader
+                back={{ href: `/automations/${id}`, label: 'Automation' }}
                 description="Saving replaces the whole Automation for everyone in the Home."
                 title="Edit Automation"
             />

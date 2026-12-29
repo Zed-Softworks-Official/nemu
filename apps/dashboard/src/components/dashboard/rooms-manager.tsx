@@ -288,7 +288,7 @@ export function RoomsManager() {
                         devices to another room or to no room.
                     </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="divide-y">
                     {actionError ? (
                         <div
                             className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
@@ -330,7 +330,7 @@ export function RoomsManager() {
 
                             return (
                                 <div
-                                    className="flex flex-col gap-3 rounded-sm border p-4 sm:flex-row sm:items-center sm:justify-between"
+                                    className="flex flex-col gap-3 py-4 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
                                     data-room-row
                                     key={room.id}
                                 >
@@ -351,7 +351,9 @@ export function RoomsManager() {
                                                 {room.name}
                                             </p>
                                             <p className="text-muted-foreground text-xs">
-                                                {room.id}
+                                                {deviceCount === 1
+                                                    ? '1 device'
+                                                    : `${deviceCount} devices`}
                                             </p>
                                         </div>
                                     )}
@@ -417,9 +419,10 @@ export function RoomsManager() {
                                         >
                                             <AlertDialogTrigger asChild>
                                                 <Button
+                                                    className="text-muted-foreground hover:text-destructive"
                                                     disabled={isEditing}
                                                     size="sm"
-                                                    variant="destructive"
+                                                    variant="ghost"
                                                 >
                                                     <Trash2Icon data-icon="inline-start" />
                                                     Delete

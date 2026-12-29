@@ -46,7 +46,6 @@ import {
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
 import {
-    ArrowLeftIcon,
     LoaderCircleIcon,
     PencilIcon,
     PlayIcon,
@@ -57,6 +56,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useState } from 'react'
 import { PageColumns } from '~/components/dashboard/page'
+import { BackLink, PageHeader } from '~/components/dashboard/page-header'
 import {
     failureText,
     useAutomationEvents,
@@ -64,6 +64,8 @@ import {
 } from './automations-gate'
 
 type Runs = { runs: AutomationRun[]; nextCursor: string | null }
+
+const ALL_AUTOMATIONS = { href: '/automations', label: 'All Automations' }
 
 export function AutomationDetails({ automationId }: { automationId: string }) {
     const { getAutomation, listAutomationRuns } = useController()
@@ -121,7 +123,7 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     if (gone) {
         return (
             <div className="space-y-4">
-                <BackLink />
+                <BackLink {...ALL_AUTOMATIONS} />
                 <p className="text-muted-foreground text-sm">
                     This Automation was deleted.
                 </p>
@@ -155,7 +157,6 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
 
     return (
         <div className="space-y-6">
-            <BackLink />
             <AutomationHeader
                 automation={automation}
                 onChange={setAutomation}
@@ -180,18 +181,6 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                 />
             </PageColumns>
         </div>
-    )
-}
-
-function BackLink() {
-    return (
-        <Link
-            className="inline-flex items-center gap-1.5 text-muted-foreground text-sm hover:text-foreground"
-            href="/automations"
-        >
-            <ArrowLeftIcon className="size-4" />
-            All Automations
-        </Link>
     )
 }
 
@@ -229,121 +218,124 @@ function AutomationHeader({
 
     return (
         <div className="space-y-3">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="font-heading font-semibold text-2xl tracking-tight sm:text-3xl">
-                        {automation.name}
-                    </h1>
-                    <p className="text-muted-foreground text-xs">
-                        Created by {accountText(automation.createdBy)}
-                    </p>
-                    {automation.lastEditedBy ? (
-                        <p className="text-muted-foreground text-xs">
-                            Last edited by{' '}
-                            {accountText(automation.lastEditedBy)}
-                        </p>
-                    ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="mr-2 flex items-center gap-2">
-                        <Switch
-                            checked={automation.enabled}
-                            disabled={busy !== null}
-                            id={switchId}
-                            onCheckedChange={(enabled) =>
-                                void act('enable', async () =>
-                                    onChange(
-                                        await setAutomationEnabled(
-                                            automation.id,
-                                            enabled
+            <PageHeader
+                actions={
+                    <>
+                        <div className="mr-2 flex items-center gap-2">
+                            <Switch
+                                checked={automation.enabled}
+                                disabled={busy !== null}
+                                id={switchId}
+                                onCheckedChange={(enabled) =>
+                                    void act('enable', async () =>
+                                        onChange(
+                                            await setAutomationEnabled(
+                                                automation.id,
+                                                enabled
+                                            )
                                         )
                                     )
+                                }
+                            />
+                            <label className="text-sm" htmlFor={switchId}>
+                                Enabled
+                            </label>
+                        </div>
+                        <Button
+                            disabled={busy !== null}
+                            onClick={() =>
+                                void act('run', async () =>
+                                    onRun(await runAutomationNow(automation.id))
                                 )
                             }
-                        />
-                        <label className="text-sm" htmlFor={switchId}>
-                            Enabled
-                        </label>
-                    </div>
-                    <Button
-                        disabled={busy !== null}
-                        onClick={() =>
-                            void act('run', async () =>
-                                onRun(await runAutomationNow(automation.id))
-                            )
-                        }
-                        size="sm"
-                        variant="outline"
-                    >
-                        {busy === 'run' ? (
-                            <LoaderCircleIcon
-                                className="animate-spin"
-                                data-icon="inline-start"
-                            />
-                        ) : (
-                            <PlayIcon data-icon="inline-start" />
-                        )}
-                        Run now
-                    </Button>
-                    <Button asChild size="sm" variant="outline">
-                        <Link href={`/automations/${automation.id}/edit`}>
-                            <PencilIcon data-icon="inline-start" />
-                            Edit
-                        </Link>
-                    </Button>
-                    <AlertDialog
-                        onOpenChange={(open) => {
-                            if (busy !== 'delete') setConfirming(open)
-                        }}
-                        open={confirming}
-                    >
-                        <AlertDialogTrigger asChild>
-                            <Button
-                                disabled={busy !== null}
-                                size="sm"
-                                variant="destructive"
-                            >
-                                <Trash2Icon data-icon="inline-start" />
-                                Delete
-                            </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                            <AlertDialogHeader>
-                                <AlertDialogMedia>
-                                    <Trash2Icon />
-                                </AlertDialogMedia>
-                                <AlertDialogTitle>
-                                    Delete {automation.name}?
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                    It stops running and its run history is
-                                    deleted too, for everyone in the Home.
-                                </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                                <AlertDialogCancel disabled={busy === 'delete'}>
-                                    Cancel
-                                </AlertDialogCancel>
+                            size="sm"
+                            variant="outline"
+                        >
+                            {busy === 'run' ? (
+                                <LoaderCircleIcon
+                                    className="animate-spin"
+                                    data-icon="inline-start"
+                                />
+                            ) : (
+                                <PlayIcon data-icon="inline-start" />
+                            )}
+                            Run now
+                        </Button>
+                        <Button asChild size="sm" variant="outline">
+                            <Link href={`/automations/${automation.id}/edit`}>
+                                <PencilIcon data-icon="inline-start" />
+                                Edit
+                            </Link>
+                        </Button>
+                        <AlertDialog
+                            onOpenChange={(open) => {
+                                if (busy !== 'delete') setConfirming(open)
+                            }}
+                            open={confirming}
+                        >
+                            <AlertDialogTrigger asChild>
                                 <Button
-                                    disabled={busy === 'delete'}
-                                    onClick={() =>
-                                        void act('delete', async () => {
-                                            await deleteAutomation(
-                                                automation.id
-                                            )
-                                            setConfirming(false)
-                                            router.push('/automations')
-                                        })
-                                    }
+                                    disabled={busy !== null}
+                                    size="sm"
                                     variant="destructive"
                                 >
+                                    <Trash2Icon data-icon="inline-start" />
                                     Delete
                                 </Button>
-                            </AlertDialogFooter>
-                        </AlertDialogContent>
-                    </AlertDialog>
-                </div>
-            </div>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                                <AlertDialogHeader>
+                                    <AlertDialogMedia>
+                                        <Trash2Icon />
+                                    </AlertDialogMedia>
+                                    <AlertDialogTitle>
+                                        Delete {automation.name}?
+                                    </AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                        It stops running and its run history is
+                                        deleted too, for everyone in the Home.
+                                    </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                    <AlertDialogCancel
+                                        disabled={busy === 'delete'}
+                                    >
+                                        Cancel
+                                    </AlertDialogCancel>
+                                    <Button
+                                        disabled={busy === 'delete'}
+                                        onClick={() =>
+                                            void act('delete', async () => {
+                                                await deleteAutomation(
+                                                    automation.id
+                                                )
+                                                setConfirming(false)
+                                                router.push('/automations')
+                                            })
+                                        }
+                                        variant="destructive"
+                                    >
+                                        Delete
+                                    </Button>
+                                </AlertDialogFooter>
+                            </AlertDialogContent>
+                        </AlertDialog>
+                    </>
+                }
+                back={ALL_AUTOMATIONS}
+                description={
+                    <>
+                        <p>Created by {accountText(automation.createdBy)}</p>
+                        {automation.lastEditedBy ? (
+                            <p>
+                                Last edited by{' '}
+                                {accountText(automation.lastEditedBy)}
+                            </p>
+                        ) : null}
+                    </>
+                }
+                title={automation.name}
+            />
             {automation.needsAttention ? (
                 <p className="flex items-center gap-1.5 text-sm text-warning">
                     <TriangleAlertIcon className="size-4 shrink-0" />
