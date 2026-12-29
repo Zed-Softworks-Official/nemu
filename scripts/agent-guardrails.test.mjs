@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
+    checkDashboardWidths,
     checkDocLinks,
     checkInstructionFiles,
     checkMobileLayout,
@@ -144,6 +145,40 @@ describe('mobile layout', () => {
             'apps/mobile/src/app/(app)/_layout.tsx',
         ])
         assert.equal(errors.length, 4)
+    })
+})
+
+describe('dashboard widths', () => {
+    const layout = 'apps/dashboard/src/app/(app)/layout.tsx'
+
+    it('report a page that caps its own width', () => {
+        const page = 'apps/dashboard/src/app/(app)/rooms/page.tsx'
+        const card = 'apps/dashboard/src/components/card.tsx'
+        const root = repo({
+            [page]: '<div className="mx-auto max-w-3xl" />',
+            [card]: '<div className="sm:max-w-7xl" />',
+        })
+        const errors = checkDashboardWidths(root, [page, card])
+        assert.equal(errors.length, 2)
+        assert.match(errors[0], /rooms\/page\.tsx uses max-w-3xl/)
+        assert.match(errors[1], /card\.tsx uses max-w-7xl/)
+    })
+
+    it('accept the app layout, capped controls, tests, other apps and deleted files', () => {
+        const files = {
+            [layout]: '<div className="max-w-7xl" />',
+            'apps/dashboard/src/components/form.tsx':
+                '<input className="max-w-md" /><p className="max-w-2xl" />',
+            'apps/dashboard/src/components/form.test.tsx': 'max-w-5xl',
+            'apps/web/src/app/page.tsx': '<div className="max-w-5xl" />',
+        }
+        assert.deepEqual(
+            checkDashboardWidths(repo(files), [
+                ...Object.keys(files),
+                'apps/dashboard/src/components/deleted.tsx',
+            ]),
+            []
+        )
     })
 })
 

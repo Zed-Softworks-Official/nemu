@@ -60,6 +60,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
+import { Page, PageColumns } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
@@ -425,14 +426,14 @@ export default function SettingsPage() {
     }
 
     return (
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
+        <Page>
             <PageHeader
                 description="Manage your controller, household access, and dashboard preferences."
                 title="Settings"
             />
 
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.55fr)]">
-                <div className="space-y-5">
+            <PageColumns>
+                <div className="space-y-4">
                     <Card>
                         <CardHeader>
                             <CardTitle>Controller</CardTitle>
@@ -674,7 +675,7 @@ export default function SettingsPage() {
                     <HomeTimeAndPlace />
                 </div>
 
-                <div className="space-y-5">
+                <div className="space-y-4">
                     <Card>
                         <CardHeader>
                             <CardTitle>People</CardTitle>
@@ -800,8 +801,8 @@ export default function SettingsPage() {
                         </CardContent>
                     </Card>
                 </div>
-            </div>
-        </div>
+            </PageColumns>
+        </Page>
     )
 }
 

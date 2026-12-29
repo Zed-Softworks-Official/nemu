@@ -44,6 +44,7 @@ import {
 import Link from 'next/link'
 import { type ReactNode, useEffect, useState } from 'react'
 import { lastUpdatedLabel } from '~/lib/system-presentation'
+import { Page } from './page'
 import { PageHeader } from './page-header'
 import { SystemHealthTrend } from './system-health-trend'
 
@@ -86,7 +87,7 @@ export function SystemDashboard() {
     const stale = !connected || unreachable !== null || readFailed
 
     return (
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+        <Page>
             <PageHeader
                 actions={
                     <Badge variant="outline">
@@ -95,7 +96,6 @@ export function SystemDashboard() {
                     </Badge>
                 }
                 description="Your Controller’s own health. Readings refresh every 5 seconds while this page is open."
-                eyebrow="Controller health"
                 title="System"
             />
             {unreachable ? (
@@ -136,7 +136,7 @@ export function SystemDashboard() {
                     stale={stale}
                 />
             ) : null}
-        </div>
+        </Page>
     )
 }
 

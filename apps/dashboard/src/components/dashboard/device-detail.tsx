@@ -95,6 +95,7 @@ import {
 } from '~/lib/device-presentation'
 import { DeviceControlSlider } from './device-control-slider'
 import { DeviceIcon } from './device-icon'
+import { Page, PageColumns } from './page'
 import { PageHeader } from './page-header'
 import { useCommandConfirmation } from './use-command-confirmation'
 
@@ -376,16 +377,9 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     }
 
     return (
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
+        <Page>
             <PageHeader
-                actions={
-                    <Button asChild size="sm" variant="ghost">
-                        <Link href="/devices">
-                            <ArrowLeftIcon data-icon="inline-start" />
-                            All devices
-                        </Link>
-                    </Button>
-                }
+                back={{ href: '/devices', label: 'All devices' }}
                 description={`${presented.type} · ${presented.model ?? 'Unknown model'}`}
                 title={presented.name}
             />
@@ -406,8 +400,8 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                 />
             ) : null}
 
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(16rem,0.65fr)]">
-                <div className="space-y-5">
+            <PageColumns>
+                <div className="space-y-4">
                     <Card>
                         <CardHeader>
                             <div className="mb-4 flex size-11 items-center justify-center rounded-sm bg-muted text-muted-foreground">
@@ -746,7 +740,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                     </Card>
                 </div>
 
-                <div className="space-y-5">
+                <div className="space-y-4">
                     <Card>
                         <CardHeader>
                             <CardTitle>Status</CardTitle>
@@ -1070,23 +1064,23 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                         </CardContent>
                     </Card>
                 </div>
-            </div>
-        </div>
+            </PageColumns>
+        </Page>
     )
 }
 
 function DeviceDetailSkeleton() {
     return (
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
+        <Page>
             <div className="space-y-3">
                 <Skeleton className="h-8 w-56" />
                 <Skeleton className="h-4 w-72 max-w-full" />
             </div>
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(16rem,0.65fr)]">
+            <PageColumns>
                 <Skeleton className="h-80" />
                 <Skeleton className="h-64" />
-            </div>
-        </div>
+            </PageColumns>
+        </Page>
     )
 }
 
@@ -1120,7 +1114,7 @@ function DetailState({
     )
 
     return (
-        <Card className="mx-auto w-full max-w-3xl">
+        <Card>
             <Empty>
                 <EmptyHeader>
                     <EmptyMedia variant="icon">

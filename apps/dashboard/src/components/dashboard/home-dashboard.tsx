@@ -23,8 +23,9 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { presentDevice } from '~/lib/device-presentation'
 import { DeviceCard } from './device-card'
+import { Page } from './page'
 import { PageHeader } from './page-header'
-import { StatCard } from './stat-card'
+import { StatStrip } from './stat-strip'
 
 export function HomeDashboard() {
     const { devices, error, refresh, status } = useDevices()
@@ -73,6 +74,7 @@ export function HomeDashboard() {
     )
 
     const onlineDevices = presentedDevices.filter((device) => device.online)
+    const offlineCount = presentedDevices.length - onlineDevices.length
     const activeDevices = presentedDevices.filter(
         (device) => device.online && device.enabled
     )
@@ -124,7 +126,7 @@ export function HomeDashboard() {
 
     if (!devices && error) {
         return (
-            <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+            <Page>
                 <PageHeader
                     description="Nemu could not load devices from your controller."
                     title={today}
@@ -148,13 +150,13 @@ export function HomeDashboard() {
                         </Button>
                     </EmptyContent>
                 </Empty>
-            </div>
+            </Page>
         )
     }
 
     if (!devices && status.mode === 'offline') {
         return (
-            <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+            <Page>
                 <PageHeader
                     description="Connect to your Nemu controller to control devices."
                     title={today}
@@ -180,29 +182,25 @@ export function HomeDashboard() {
                         </Button>
                     </EmptyContent>
                 </Empty>
-            </div>
+            </Page>
         )
     }
 
     if (!devices) {
         return (
-            <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+            <Page>
                 <div className="space-y-3">
                     <Skeleton className="h-8 w-48" />
                     <Skeleton className="h-4 w-72 max-w-full" />
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                    <Skeleton className="h-28" />
-                    <Skeleton className="h-28" />
-                    <Skeleton className="h-28" />
-                </div>
+                <Skeleton className="h-28" />
                 <Skeleton className="h-64" />
-            </div>
+            </Page>
         )
     }
 
     return (
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+        <Page>
             <PageHeader
                 actions={
                     <Button asChild>
@@ -222,23 +220,28 @@ export function HomeDashboard() {
                 title={today}
             />
 
-            <div className="grid gap-3 sm:grid-cols-3">
-                <StatCard
-                    detail={`${presentedDevices.length - onlineDevices.length} needs attention`}
-                    label="Devices online"
-                    value={`${onlineDevices.length} / ${presentedDevices.length}`}
-                />
-                <StatCard
-                    detail={`Across ${rooms.length || 'no'} room${rooms.length === 1 ? '' : 's'}`}
-                    label="Currently active"
-                    value={String(activeDevices.length)}
-                />
-                <StatCard
-                    detail={status.label}
-                    label="Connection"
-                    value={connectionLabel}
-                />
-            </div>
+            <StatStrip
+                stats={[
+                    {
+                        label: 'Devices online',
+                        value: `${onlineDevices.length} / ${presentedDevices.length}`,
+                        detail:
+                            offlineCount === 0
+                                ? 'None offline'
+                                : `${offlineCount} offline`,
+                    },
+                    {
+                        label: 'Currently active',
+                        value: String(activeDevices.length),
+                        detail: `Across ${rooms.length || 'no'} room${rooms.length === 1 ? '' : 's'}`,
+                    },
+                    {
+                        label: 'Connection',
+                        value: connectionLabel,
+                        detail: status.label,
+                    },
+                ]}
+            />
 
             {roomsError ? (
                 <p className="text-muted-foreground text-sm">
@@ -249,7 +252,7 @@ export function HomeDashboard() {
             <section className="space-y-5">
                 <div className="flex items-center justify-between gap-4">
                     <div>
-                        <h2 className="font-heading font-semibold text-lg">
+                        <h2 className="font-heading font-medium text-lg">
                             Your rooms
                         </h2>
                         <p className="text-muted-foreground text-sm">
@@ -288,7 +291,7 @@ export function HomeDashboard() {
                         </EmptyContent>
                     </Empty>
                 ) : (
-                    <div className="space-y-8">
+                    <div className="grid gap-x-4 gap-y-8 xl:grid-cols-2">
                         {roomSections.map((room) => (
                             <div className="space-y-3" key={room.id}>
                                 <div className="flex items-baseline gap-2">
@@ -304,7 +307,7 @@ export function HomeDashboard() {
                                         No devices in this room yet.
                                     </p>
                                 ) : (
-                                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                                    <div className="grid gap-4 sm:grid-cols-2">
                                         {room.devices.map((device) => (
                                             <DeviceCard
                                                 device={device}
@@ -318,7 +321,7 @@ export function HomeDashboard() {
                     </div>
                 )}
             </section>
-        </div>
+        </Page>
     )
 }
 
