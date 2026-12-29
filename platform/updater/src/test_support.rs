@@ -24,8 +24,8 @@ pub(crate) const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
 pub(crate) const AMD64_UPDATER: &[u8] = b"amd64-generation-2";
 pub(crate) const ARM64_UPDATER: &[u8] = b"arm64-generation-2";
 pub(crate) const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
-pub(crate) const PREVIOUS_ARCHIVER: &[u8] = b"previous-archiver";
-pub(crate) const AMD64_ARCHIVER: &[u8] = b"amd64-archiver-2";
+pub(crate) const PREVIOUS_HOST_BINARY: &[u8] = b"previous-host-binary";
+pub(crate) const AMD64_HOST_BINARY: &[u8] = b"amd64-host-binary-2";
 pub(crate) const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -322,6 +322,7 @@ impl crate::install::ContainerRuntime for World {
         self.note(match binary {
             crate::HostBinary::LogReader => "restart-log-reader",
             crate::HostBinary::Archiver => "restart-archiver",
+            crate::HostBinary::Restarter => "restart-restarter",
         });
         Ok(())
     }

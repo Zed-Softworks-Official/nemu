@@ -206,5 +206,6 @@ fn restart_name(binary: crate::HostBinary) -> &'static str {
     match binary {
         crate::HostBinary::LogReader => "log-reader",
         crate::HostBinary::Archiver => "archiver",
+        crate::HostBinary::Restarter => "restarter",
     }
 }

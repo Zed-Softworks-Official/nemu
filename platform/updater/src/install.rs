@@ -953,7 +953,7 @@ mod tests {
     };
     use crate::manifest::{ReleaseManifest, StackFile};
     use crate::test_support::*;
-    use crate::{ReleaseChannel, installed_release_path, load_release_key, status};
+    use crate::{HostBinary, ReleaseChannel, installed_release_path, load_release_key, status};
 
     #[test]
     fn an_install_keeps_home_data_and_commits_the_binary_only_after_the_gate() {
@@ -1654,164 +1654,205 @@ mod tests {
         );
     }
 
-    const ARCHIVER_BINARY: &str = crate::HostBinary::Archiver.path();
+    const UNGATED: [HostBinary; 2] = [HostBinary::Archiver, HostBinary::Restarter];
 
-    fn with_archiver(mut manifest: ReleaseManifest) -> ReleaseManifest {
+    fn carrying(mut manifest: ReleaseManifest, binary: HostBinary) -> ReleaseManifest {
         for (arch, bytes) in [
-            (UpdaterArch::Amd64, AMD64_ARCHIVER),
-            (UpdaterArch::Arm64, b"arm64-archiver-2".as_slice()),
+            (UpdaterArch::Amd64, AMD64_HOST_BINARY),
+            (UpdaterArch::Arm64, b"arm64-host-binary-2".as_slice()),
         ] {
             manifest.stack_files.push(StackFile {
-                path: crate::HostBinary::Archiver.stack_path(arch).to_string(),
+                path: binary.stack_path(arch).to_string(),
                 contents: BASE64.encode(bytes),
             });
         }
         manifest
     }
 
-    fn seed_archiver(home: &Path) {
-        fs::create_dir_all(home.join(ARCHIVER_BINARY).parent().unwrap()).unwrap();
-        fs::write(home.join(ARCHIVER_BINARY), PREVIOUS_ARCHIVER).unwrap();
+    fn seed_binary(home: &Path, binary: HostBinary, bytes: &[u8]) {
+        let path = home.join(binary.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
     }
 
-    fn archiver_restarts(world: &World) -> usize {
+    fn restarts(world: &World, binary: HostBinary) -> usize {
+        let restart = format!("restart-{}", binary.display_name().to_lowercase());
         world
             .log
             .lock()
             .unwrap()
             .iter()
-            .filter(|line| line.starts_with("restart-archiver"))
+            .filter(|line| line.starts_with(&restart))
             .count()
     }
 
     #[test]
-    fn a_release_installs_the_archiver_and_restarts_it_before_the_gate() {
+    fn a_release_installs_the_archiver_and_the_restarter_and_restarts_them_before_the_gate() {
+        for (binary, restart) in [
+            (HostBinary::Archiver, "restart-archiver"),
+            (HostBinary::Restarter, "restart-restarter"),
+        ] {
+            let home = TempHome::new();
+            seed_home(home.path());
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                AMD64_HOST_BINARY
+            );
+            let log = world.log.lock().unwrap().clone();
+            let restart = log
+                .iter()
+                .position(|line| line.starts_with(restart))
+                .expect("restarted");
+            let health = log
+                .iter()
+                .position(|line| line.starts_with("health"))
+                .unwrap();
+            assert!(restart < health);
+            assert!(
+                !home
+                    .path()
+                    .join(binary.stack_path(UpdaterArch::Amd64))
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn an_unchanged_archiver_or_restarter_is_not_restarted() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, AMD64_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(restarts(&world, binary), 0);
+        }
+    }
+
+    #[test]
+    fn a_release_without_an_archiver_or_restarter_leaves_it_alone() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = release_manifest(pinned_services(9), false);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                PREVIOUS_HOST_BINARY
+            );
+            assert_eq!(restarts(&world, binary), 0);
+        }
+    }
+
+    #[test]
+    fn a_failed_gate_brings_back_the_previous_archiver_and_restarter() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            world
+                .horizon
+                .store(HEALTH_GATE_LIMIT_SECS * 3, Ordering::SeqCst);
+            *world.services.lock().unwrap() = running_like_release(3);
+            let mut down = healthy();
+            down.postgres_ok = false;
+            *world.during.lock().unwrap() = vec![(0, down)];
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            let error = run_install(home.path(), &world, &host).expect_err("gate");
+
+            assert_eq!(error, InstallError::HealthGate);
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                PREVIOUS_HOST_BINARY
+            );
+            assert_eq!(restarts(&world, binary), 2);
+        }
+    }
+
+    #[test]
+    fn an_owner_rollback_brings_back_the_previous_archiver_and_restarter() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+            run_install(home.path(), &world, &host).expect("install");
+
+            run_rollback(home.path(), &world, &host).expect("rollback");
+
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                PREVIOUS_HOST_BINARY
+            );
+            assert_eq!(restarts(&world, binary), 2);
+        }
+    }
+
+    #[test]
+    fn an_owner_rollback_to_a_release_from_before_the_restarter_leaves_it_alone() {
         let home = TempHome::new();
         seed_home(home.path());
         let world = World::new(home.path());
         *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            AMD64_ARCHIVER
+        let manifest = carrying(
+            release_manifest(pinned_services(9), false),
+            HostBinary::Restarter,
         );
-        let log = world.log.lock().unwrap().clone();
-        let restart = log
-            .iter()
-            .position(|line| line.starts_with("restart-archiver"))
-            .expect("restarted");
-        let health = log
-            .iter()
-            .position(|line| line.starts_with("health"))
-            .unwrap();
-        assert!(restart < health);
-        assert!(!home.path().join("archiver/amd64.base64").exists());
-    }
-
-    #[test]
-    fn an_unchanged_archiver_is_not_restarted() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        fs::create_dir_all(home.path().join("archiver")).unwrap();
-        fs::write(home.path().join(ARCHIVER_BINARY), AMD64_ARCHIVER).unwrap();
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert_eq!(archiver_restarts(&world), 0);
-    }
-
-    #[test]
-    fn a_release_without_an_archiver_leaves_it_alone() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = release_manifest(pinned_services(9), false);
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            PREVIOUS_ARCHIVER
-        );
-        assert_eq!(archiver_restarts(&world), 0);
-    }
-
-    #[test]
-    fn a_failed_gate_brings_back_the_previous_archiver() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        world
-            .horizon
-            .store(HEALTH_GATE_LIMIT_SECS * 3, Ordering::SeqCst);
-        *world.services.lock().unwrap() = running_like_release(3);
-        let mut down = healthy();
-        down.postgres_ok = false;
-        *world.during.lock().unwrap() = vec![(0, down)];
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        let error = run_install(home.path(), &world, &host).expect_err("gate");
-
-        assert_eq!(error, InstallError::HealthGate);
-        assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            PREVIOUS_ARCHIVER
-        );
-        assert_eq!(archiver_restarts(&world), 2);
-    }
-
-    #[test]
-    fn an_owner_rollback_brings_back_the_previous_archiver() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
         let host = host_for(signed_with(&manifest, &release_signing_key()));
         run_install(home.path(), &world, &host).expect("install");
 
         run_rollback(home.path(), &world, &host).expect("rollback");
 
         assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            PREVIOUS_ARCHIVER
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            AMD64_HOST_BINARY
         );
-        assert_eq!(archiver_restarts(&world), 2);
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
     }
 
     #[test]
-    fn an_archiver_that_is_not_base64_is_rejected_before_anything_changes() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        let mut manifest = release_manifest(pinned_services(9), false);
-        manifest.stack_files.push(StackFile {
-            path: crate::HostBinary::Archiver
-                .stack_path(UpdaterArch::Amd64)
-                .to_string(),
-            contents: "not base64!".to_string(),
-        });
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
+    fn an_archiver_or_restarter_that_is_not_base64_is_rejected_before_anything_changes() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            let mut manifest = release_manifest(pinned_services(9), false);
+            manifest.stack_files.push(StackFile {
+                path: binary.stack_path(UpdaterArch::Amd64).to_string(),
+                contents: "not base64!".to_string(),
+            });
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
 
-        let error = run_install(home.path(), &world, &host).expect_err("rejected");
+            let error = run_install(home.path(), &world, &host).expect_err("rejected");
 
-        assert_eq!(error, InstallError::Rejected);
-        assert!(!home.path().join(SNAPSHOT_DIR).exists());
+            assert_eq!(error, InstallError::Rejected);
+            assert!(!home.path().join(SNAPSHOT_DIR).exists());
+        }
     }
 
     #[test]

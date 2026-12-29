@@ -97,6 +97,7 @@ pub struct BuildInputs {
     pub updater: UpdaterBinaries,
     pub log_reader: HostBinaries,
     pub archiver: HostBinaries,
+    pub restarter: HostBinaries,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_pin: Option<String>,
 }
@@ -654,6 +655,8 @@ fn new_manifest(
         &build.log_reader.arm64,
         &build.archiver.amd64,
         &build.archiver.arm64,
+        &build.restarter.amd64,
+        &build.restarter.arm64,
     ];
     if binaries.iter().any(|binary| binary.is_empty()) {
         return Err(PublishError::Incomplete);
@@ -661,6 +664,7 @@ fn new_manifest(
     for (host_binary, binaries) in [
         (HostBinary::LogReader, &build.log_reader),
         (HostBinary::Archiver, &build.archiver),
+        (HostBinary::Restarter, &build.restarter),
     ] {
         for (arch, binary) in [
             (UpdaterArch::Amd64, &binaries.amd64),
@@ -999,6 +1003,10 @@ mod tests {
                 amd64: BASE64.encode(b"archiver-amd64"),
                 arm64: BASE64.encode(b"archiver-arm64"),
             },
+            restarter: HostBinaries {
+                amd64: BASE64.encode(b"restarter-amd64"),
+                arm64: BASE64.encode(b"restarter-arm64"),
+            },
             next_pin: None,
         }
     }
@@ -1149,6 +1157,37 @@ mod tests {
         for blank in [
             |build: &mut BuildInputs| build.archiver.amd64.clear(),
             |build: &mut BuildInputs| build.archiver.arm64.clear(),
+        ] {
+            let mut request = publish(canary("c1", &OLD_SCHEME));
+            blank(request.build.as_mut().expect("build"));
+            assert_eq!(
+                plan_publish(&request, &key()).expect_err("refused"),
+                PublishError::Incomplete
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_carries_the_restarter_for_each_architecture() {
+        let (_, manifest) = planned(&publish(canary("c1", &OLD_SCHEME)));
+        for (arch, expected) in [
+            (UpdaterArch::Amd64, b"restarter-amd64".as_slice()),
+            (UpdaterArch::Arm64, b"restarter-arm64".as_slice()),
+        ] {
+            let carried = manifest
+                .stack_files
+                .iter()
+                .find(|file| file.path == HostBinary::Restarter.stack_path(arch))
+                .expect("restarter");
+            assert_eq!(BASE64.decode(&carried.contents).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_build_without_a_restarter_is_refused() {
+        for blank in [
+            |build: &mut BuildInputs| build.restarter.amd64.clear(),
+            |build: &mut BuildInputs| build.restarter.arm64.clear(),
         ] {
             let mut request = publish(canary("c1", &OLD_SCHEME));
             blank(request.build.as_mut().expect("build"));

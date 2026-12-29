@@ -702,6 +702,7 @@ mod tests {
         let (unit_file, bin) = match binary {
             HostBinary::LogReader => ("${LOG_READER_UNIT_FILE}", "${LOG_READER_BIN}"),
             HostBinary::Archiver => ("${ARCHIVER_UNIT_FILE}", "${ARCHIVER_BIN}"),
+            HostBinary::Restarter => ("${RESTARTER_UNIT_FILE}", "${RESTARTER_BIN}"),
         };
         let script = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
