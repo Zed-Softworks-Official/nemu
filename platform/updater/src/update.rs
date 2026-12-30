@@ -89,7 +89,7 @@ pub(crate) fn current_in_maintenance(controller_dir: &Path) -> Option<Update> {
     record(controller_dir)
 }
 
-fn record(controller_dir: &Path) -> Option<Update> {
+pub(crate) fn record(controller_dir: &Path) -> Option<Update> {
     read(&controller_dir.join(UPDATE_FILE))
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn begin_rollback(
     )
 }
 
-pub(crate) fn switch_to_rollback(controller_dir: &Path, reason: RollbackReason) {
+pub(crate) fn switch_to_rollback(controller_dir: &Path, reason: Option<RollbackReason>) {
     let _ = modify(controller_dir, |update| {
         if update.kind == UpdateKind::Install {
             std::mem::swap(
@@ -144,16 +144,24 @@ pub(crate) fn switch_to_rollback(controller_dir: &Path, reason: RollbackReason) 
         update.steps = UpdateKind::Rollback.steps();
         update.step = UpdateStep::RollingBack;
         update.step_progress = StepProgress { done: 0, total: 0 };
-        update.reason = Some(reason);
+        update.reason = reason;
     });
 }
 
-pub(crate) fn enter(controller_dir: &Path, step: UpdateStep, total: u64) -> Meter<'_> {
-    let _ = modify(controller_dir, |update| {
+pub(crate) fn start_installing(controller_dir: &Path) -> Result<(), String> {
+    set_step(controller_dir, UpdateStep::Installing, 0)
+}
+
+fn set_step(controller_dir: &Path, step: UpdateStep, total: u64) -> Result<(), String> {
+    modify(controller_dir, |update| {
         update.stuck = false;
         update.step = step;
         update.step_progress = StepProgress { done: 0, total };
-    });
+    })
+}
+
+pub(crate) fn enter(controller_dir: &Path, step: UpdateStep, total: u64) -> Meter<'_> {
+    let _ = set_step(controller_dir, step, total);
     Meter {
         controller_dir,
         done: 0,

@@ -77,3 +77,10 @@ fn keep_owner(path: &Path, source: &Metadata) -> std::io::Result<()> {
     }
     chown(path, Some(source.uid()), Some(source.gid()))
 }
+
+pub(crate) fn sync() {
+    if FLUSH {
+        // SAFETY: `sync` takes no arguments and cannot fail.
+        unsafe { libc::sync() }
+    }
+}

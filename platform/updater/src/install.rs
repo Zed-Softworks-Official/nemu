@@ -272,6 +272,11 @@ pub fn install(
             InstallError::Unavailable(error),
         );
     }
+    files::sync();
+    if let Err(error) = update::start_installing(controller_dir) {
+        let _ = clear_snapshot(controller_dir);
+        return abandon(InstallError::Unavailable(error));
+    }
     if let Err(error) = apply_release(
         controller_dir,
         &manifest,
@@ -296,6 +301,7 @@ pub fn install(
     if let Err(error) = commit(controller_dir, &manifest, &binary, next_pin, env.arch) {
         return restore(RollbackReason::CommitFailed, error);
     }
+    files::sync();
     update::installed(controller_dir, &manifest.platform_version);
     update::close(controller_dir).map_err(InstallError::Unavailable)
 }
@@ -414,12 +420,12 @@ pub(crate) fn install_missing_host_binaries(
 }
 
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
-    if crate::rollback::rollback_stuck(controller_dir) {
-        let _ = crate::rollback::rollback(controller_dir, env);
+    let recovered = crate::rollback::recover(controller_dir, env)
+        .map_err(|error| InstallError::Unavailable(format!("rollback failed: {error}")))?;
+    if recovered {
+        eprintln!("updater: finished an Update that was cut off");
+        mark_hourly_check(controller_dir, env.clock.now())?;
         return Ok(false);
-    }
-    if maintenance_mode(controller_dir) && crate::rollback::snapshot_consumed(controller_dir) {
-        let _ = crate::rollback::rollback(controller_dir, env);
     }
     if maintenance_mode(controller_dir) {
         return Ok(false);

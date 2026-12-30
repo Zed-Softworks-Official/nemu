@@ -9,7 +9,7 @@ use crate::install::{
     self, BINARY_DIR, DATA_SERVICES, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv,
     MATTER_TRUST_ROOT_SCRIPT, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES, STACK_FILES,
 };
-use crate::update::{self, Meter, RollbackReason, UpdateStep};
+use crate::update::{self, Meter, RollbackReason, UpdateKind, UpdateResult, UpdateStep};
 use crate::{
     HostBinary, HostJob, HostLock, StoredRelease, installed_release_path, read_stored_release,
     write_stored_release,
@@ -57,18 +57,61 @@ pub fn rollback_stuck(controller_dir: &Path) -> bool {
     controller_dir.join(STUCK_FILE).is_file()
 }
 
-pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
-    let _host = HostLock::acquire(controller_dir, HostJob::Update)
-        .map_err(|error| RollbackError::Unavailable(error.to_string()))?;
-    if install::maintenance_mode(controller_dir)
-        && snapshot_consumed(controller_dir)
-        && !rollback_stuck(controller_dir)
-    {
-        update::rolled_back(controller_dir);
-        return update::close(controller_dir).map_err(RollbackError::Unavailable);
+pub(crate) fn recover(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, RollbackError> {
+    if !rollback_stuck(controller_dir) && update::record(controller_dir).is_none() {
+        return Ok(false);
     }
+    let _host = lock(controller_dir)?;
+    finish_cut_off_update(controller_dir, env)
+}
+
+fn lock(controller_dir: &Path) -> Result<HostLock, RollbackError> {
+    HostLock::acquire(controller_dir, HostJob::Update)
+        .map_err(|error| RollbackError::Unavailable(error.to_string()))
+}
+
+fn finish_cut_off_update(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<bool, RollbackError> {
     if rollback_stuck(controller_dir) {
-        return finish_restore(controller_dir, env);
+        return finish_restore(controller_dir, env).map(|()| true);
+    }
+    let Some(left) = update::record(controller_dir) else {
+        return Ok(false);
+    };
+    if !install::maintenance_mode(controller_dir) {
+        update::close(controller_dir).map_err(RollbackError::Unavailable)?;
+        return Ok(false);
+    }
+    let installing = left.kind == UpdateKind::Install;
+    let committed = left
+        .target_platform_version
+        .filter(|target| installing && installed_version(controller_dir).as_ref() == Some(target));
+    match update::last_result(controller_dir) {
+        Some(UpdateResult::Installed { .. } | UpdateResult::RolledBack { .. }) => {}
+        _ if let Some(version) = &committed => update::installed(controller_dir, version),
+        _ if installing && left.step == UpdateStep::Preparing => {
+            env.runtime.resume().map_err(RollbackError::Unavailable)?;
+            install::clear_snapshot(controller_dir).map_err(RollbackError::Unavailable)?;
+            update::abandoned(controller_dir, None);
+        }
+        _ if snapshot_consumed(controller_dir) => update::rolled_back(controller_dir),
+        _ => {
+            if installing {
+                update::switch_to_rollback(controller_dir, None);
+            }
+            return finish_restore(controller_dir, env).map(|()| true);
+        }
+    }
+    update::close(controller_dir).map_err(RollbackError::Unavailable)?;
+    Ok(true)
+}
+
+pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
+    let _host = lock(controller_dir)?;
+    if finish_cut_off_update(controller_dir, env)? {
+        return Ok(());
     }
     if install::maintenance_mode(controller_dir) {
         return Err(RollbackError::InMaintenance);
@@ -120,7 +163,7 @@ pub(crate) fn restore_after_failed_install(
     env: &InstallEnv<'_>,
     reason: RollbackReason,
 ) -> Result<(), RollbackError> {
-    update::switch_to_rollback(controller_dir, reason);
+    update::switch_to_rollback(controller_dir, Some(reason));
     if snapshot_consumed(controller_dir) {
         enter_stuck(controller_dir);
         return Err(RollbackError::AlreadyRolledBack);
@@ -201,6 +244,7 @@ fn restore_previous(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), R
         log_reader: false,
     };
     install::wait_for_health(controller_dir, env, gate).map_err(|_| RollbackError::Unhealthy)?;
+    files::sync();
     files::write(&root.join(CONSUMED_FILE), b"1\n").map_err(RollbackError::RestoreFailed)
 }
 
@@ -322,7 +366,7 @@ fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<
     Ok(())
 }
 
-pub(crate) fn snapshot_consumed(controller_dir: &Path) -> bool {
+fn snapshot_consumed(controller_dir: &Path) -> bool {
     controller_dir
         .join(SNAPSHOT_DIR)
         .join(CONSUMED_FILE)
