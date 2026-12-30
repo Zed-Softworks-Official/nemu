@@ -72,6 +72,7 @@ claim code, so read it before you share it.
 ### When a run fails
 
 - `WRONG SLOT`: the Controller answers, but from the slot it should not be in.
+- `NOT BY THE GUARD`: the `hang` bundle fell back, but the trial guard didn't do it.
 - `CUT TOO LATE`: the write or confirm was over before the cut. It doesn't count;
   run it again.
 - `NO ANSWER`: nothing answered within `--timeout`. Look at the screen, write down

@@ -59,7 +59,7 @@ remote() {
   # The proof makes a new host key per flash, so this keeps its own list.
   ssh -p "$port" ${identity[@]+"${identity[@]}"} \
     -o UserKnownHostsFile=results/known_hosts -o StrictHostKeyChecking=accept-new \
-    -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=6 \
+    -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=5 -o ServerAliveCountMax=6 \
     -o LogLevel=ERROR "$host" "$@"
 }
 
@@ -127,11 +127,12 @@ uncut_confirms() { remote 'grep -c "repeated the confirm" /run/rugix/state/nemu-
 # run KIND BUNDLE [POINT]
 run() {
   local kind=$1 bundle=$2 point=${3:-} start=$SECONDS
-  local boot slot version trial after_slot after_version result expected late='' uncut
+  local boot slot version trial after_slot after_version result expected late='' uncut seen events
   [ -s "$bundle" ] && [ -s "$bundle-hash" ] || die "$bundle or $bundle-hash is missing"
   read -r boot slot version trial < <(state) || die "$host does not answer"
   [ "$trial" = confirmed ] || die "the Controller is in a $trial start; wait until it is confirmed"
   echo "before: slot $slot, version $version"
+  seen=$(remote 'wc -l </run/rugix/state/nemu-proof/events.log' </dev/null)
 
   case "$kind" in
     install)
@@ -178,6 +179,12 @@ run() {
   if read -r boot after_slot after_version < <(settled "$boot"); then
     if [ "$after_slot" = "$slot" ]; then result=same; else result=other; fi
     if [ $expected = any ] || [ $expected = $result ]; then result="ok"; else result="WRONG SLOT"; fi
+    events=$(remote "tail -n +$((seen + 1)) /run/rugix/state/nemu-proof/events.log" </dev/null || true)
+    echo "$events"
+    # With the other restarts out of the way, only the guard may end this one.
+    case "$kind:$bundle" in
+      install:*-hang.rugixb) grep -q 'guard restarts' <<<"$events" || result="NOT BY THE GUARD" ;;
+    esac
     if [ "$kind" = confirm ] && [ "$(uncut_confirms)" != "$uncut" ]; then late=1; fi
     if [ -n "$late" ]; then result="CUT TOO LATE"; fi
   else
