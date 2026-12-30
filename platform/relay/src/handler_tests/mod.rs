@@ -1326,7 +1326,7 @@ use nemu_home::commissioning_progress::{
     CommissioningFailureReason, CommissioningProgress, CommissioningStep,
     parse_commissioning_progress,
 };
-use nemu_home::events::{DeviceEvent, InterviewStatus};
+use nemu_home::events::DeviceEvent;
 use nemu_home::pairing::outbox::ConvexDeployment;
 
 use crate::watches::RelayPush;
@@ -1581,16 +1581,6 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let mut member_watch = member.watch(&home, "member-w", None).await;
     let mut sealed = push_loop(&home);
 
-    home.state().home.emit(DeviceEvent::CommissionProgress {
-        stage: "wifi".into(),
-        message: Some("Sending your Wi-Fi details".into()),
-    });
-    home.state().home.emit(DeviceEvent::Interview {
-        external_id: "commissioning".into(),
-        status: InterviewStatus::Failed,
-        error: Some("Use the 2.4 GHz network".into()),
-        message: None,
-    });
     adapter_step(&home, json!({ "status": "active", "step": "discovering" }));
     adapter_step(
         &home,

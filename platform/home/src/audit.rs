@@ -15,7 +15,6 @@ pub enum AuditKind {
     AccessClientPaired,
     AccessClientRevoked,
     Update,
-    #[allow(dead_code)]
     Restore,
     DeviceRemoval,
     AutomationChange,
@@ -28,6 +27,7 @@ pub enum AuditKind {
     HomeTimezoneChange,
     HomeLocationChange,
     RecoveryKeyReplacement,
+    ServiceRestart,
 }
 
 impl AuditKind {
@@ -49,6 +49,7 @@ impl AuditKind {
             Self::HomeTimezoneChange => "home_timezone_change",
             Self::HomeLocationChange => "home_location_change",
             Self::RecoveryKeyReplacement => "recovery_key_replacement",
+            Self::ServiceRestart => "service_restart",
         }
     }
 }
@@ -180,6 +181,7 @@ mod tests {
             AuditKind::AccessClientApproval,
             AuditKind::ClaimWindow,
             AuditKind::RecoveryKeyReplacement,
+            AuditKind::ServiceRestart,
         ];
         for kind in kinds {
             record(

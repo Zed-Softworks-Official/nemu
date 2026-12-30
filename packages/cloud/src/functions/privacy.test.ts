@@ -149,22 +149,6 @@ describe('Convex tables', () => {
         expect(writers).toEqual([])
     })
 
-    test('the certificate routes for Controllers are gone', async () => {
-        const t = convexTest(schema, modules)
-        const controller = t.withIdentity({
-            subject: CONTROLLER_ID,
-            issuer: CONTROLLER_JWT_ISSUER,
-        })
-
-        for (const path of ['/controllers/tls', '/controllers/tls/csr']) {
-            const response = await controller.fetch(path, {
-                method: 'POST',
-                body: JSON.stringify({ csrPem: 'csr' }),
-            })
-            expect(response.status, path).toBe(404)
-        }
-    })
-
     test('have no field named like a credential', () => {
         for (const name of Object.keys(schema.tables)) {
             for (const field of tableFields(name)) {
@@ -184,13 +168,6 @@ describe('Convex tables', () => {
                 expect(KEY_NAME.test(field), `${name}.${field}`).toBe(false)
             }
         }
-    })
-
-    test('have no session mint functions or table', () => {
-        expect(
-            Object.keys(modules).some((path) => /sessionMint/.test(path))
-        ).toBe(false)
-        expect(Object.keys(schema.tables)).not.toContain('sessionMints')
     })
 })
 

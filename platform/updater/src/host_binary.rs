@@ -10,10 +10,11 @@ use crate::manifest::ReleaseManifest;
 pub enum HostBinary {
     LogReader,
     Archiver,
+    Restarter,
 }
 
 impl HostBinary {
-    pub const ALL: [Self; 2] = [Self::LogReader, Self::Archiver];
+    pub const ALL: [Self; 3] = [Self::LogReader, Self::Archiver, Self::Restarter];
 
     pub fn stack_path(self, arch: UpdaterArch) -> &'static str {
         match (self, arch) {
@@ -21,6 +22,8 @@ impl HostBinary {
             (Self::LogReader, UpdaterArch::Arm64) => "log-reader/arm64.base64",
             (Self::Archiver, UpdaterArch::Amd64) => "archiver/amd64.base64",
             (Self::Archiver, UpdaterArch::Arm64) => "archiver/arm64.base64",
+            (Self::Restarter, UpdaterArch::Amd64) => "restarter/amd64.base64",
+            (Self::Restarter, UpdaterArch::Arm64) => "restarter/arm64.base64",
         }
     }
 
@@ -28,6 +31,7 @@ impl HostBinary {
         match self {
             Self::LogReader => "log-reader/nemu-logs",
             Self::Archiver => "archiver/nemu-archiver",
+            Self::Restarter => "restarter/nemu-restarter",
         }
     }
 
@@ -35,6 +39,7 @@ impl HostBinary {
         match self {
             Self::LogReader => "previous-log-reader",
             Self::Archiver => "previous-archiver",
+            Self::Restarter => "previous-restarter",
         }
     }
 
@@ -42,6 +47,7 @@ impl HostBinary {
         match self {
             Self::LogReader => "nemu-logs.service",
             Self::Archiver => "nemu-archiver.service",
+            Self::Restarter => "nemu-restarter.service",
         }
     }
 
@@ -49,6 +55,7 @@ impl HostBinary {
         match self {
             Self::LogReader => "Nemu Log reader",
             Self::Archiver => "Nemu Archiver",
+            Self::Restarter => "Nemu Restarter",
         }
     }
 
@@ -56,6 +63,7 @@ impl HostBinary {
         match self {
             Self::LogReader => "Log reader",
             Self::Archiver => "Archiver",
+            Self::Restarter => "Restarter",
         }
     }
 

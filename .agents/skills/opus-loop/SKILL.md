@@ -9,19 +9,30 @@ Repo-owned fork of tstack `sol-loop` at
 `t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`.
 
 This is a workflow for making your code changes more correct before (or
-sometimes after) filing a pull request: an Opus reviewer checks your change in
-a loop.
+sometimes after) filing a pull request: a reviewer from another model family,
+where one is available, checks your change in a loop.
 
 Make the most minimal possible changes to appease the reviewer. Be careful
 of scope creep and don't be scared to push back.
 
 ## Reviewer
 
-- Default: the latest Opus at high effort.
-- "fable loop": the latest Fable at high effort.
-- A version the user names wins over both.
+Pick one reviewer before round 1, at high effort:
 
-Resolve "latest" at runtime from the models the harness lists.
+1. A model the user names wins. "fable loop" names the latest Fable.
+2. Otherwise walk the **chain**, first available wins: the latest Neon, then
+   the latest Sol, then the latest Opus.
+
+A model is available when `orchestrator_capabilities` with `search: "<name>"`
+lists it under a provider with `canRunChildTask: true`, and its first
+`delegate_task` starts. If that start fails on the provider or model, move
+to the next link once and log why. Resolve "latest" from the listed ids;
+never hardcode one. Set high on whatever effort option the model exposes
+(`effort`, `reasoningEffort`, `thought_level`).
+
+Keep that reviewer for every round. If it becomes unavailable mid-loop, move
+down the chain, note the switch in the ledger, and send the next round the
+full round 1 brief.
 
 ## Budget
 
@@ -58,17 +69,18 @@ the brief.
 
 ## 2. Start the reviewer
 
-In T3, call `orchestrator_capabilities` and pick the model per "Reviewer".
-Record provider, model, and effort only if exposed. Use a fresh
-`delegate_task` every round (`role: "review"`, `mode: "async"`, effort
-`high` in `target.options`). Save `taskId`. New `clientRequestId` per round.
+In T3, pick the model per "Reviewer". Record provider, model, and effort
+only if exposed. Use a fresh `delegate_task` every round (`role: "review"`,
+`mode: "async"`, the model's provider in `target`, high effort in
+`target.options`). Save `taskId`. New `clientRequestId` per round.
 `childThreadId` is storage, not the next target. Do not use
 `t3_thread_send`, `create_threads`, or `t3_thread_launch` for review.
 
-If T3 tools are not listed, try one direct capability call. Outside T3, use
-a fresh native subagent each round on the same model (Claude Code: `Agent`
-with `model` and `effort: "high"`). If no route runs the chosen model,
-report the blocker. Do not substitute a model.
+If T3 tools are not listed, try one direct capability call. Outside T3, walk
+the same chain over the native subagents your harness can run (Claude Code:
+`Agent` with `model` and `effort: "high"`, so Opus unless a custom subagent
+runs Neon or Sol), a fresh one each round. If a model the user named has no
+route, report the blocker rather than substitute it.
 
 Do not edit scoped files while review runs. Wait for the notice. Do not
 poll or start a second reviewer. Timeout, error, or no reply is not
@@ -87,7 +99,7 @@ example readable Home data reaching Convex, a private key leaving the
 Controller, or Device identifiers or state in cloud logs.
 Skip style unless it hides a bug. Hold to the smallest change. Flag code,
 tests, or guards the intent does not need. Other paths, rare cases, small
-perf, extra compat: nits.
+perf, extra compat, and code this diff does not touch: nits.
 blocker = intended case wrong, or Privacy breach. should = real bug callers will hit, in intent. nit = rest.
 Reply:
 VERDICT: APPROVE or CHANGES
@@ -104,7 +116,7 @@ blocker.
   helper, or option. Fix the case that happened. Add one focused test
   that fails without the fix, if intent needs it.
 - Disagree: say why, with evidence (file:line, test, output).
-- Out of scope or nit: decline in one line. List as follow-up.
+- Out of scope or nit: decline in one line.
 
 Update the ledger. Re-run checks and `git diff --shortstat <base>`. If
 review grew the diff, cut first. Do not agree just to end the loop.
@@ -133,10 +145,12 @@ blurb:
 
 Add `on <effort>` only if verified.
 
-Declined findings are follow-ups. Under a calling orchestrator (full-send
-or full-stop), hand them back to it. Otherwise file each once
-under `{identifier} follow-ups` per `docs/agents/issue-tracker.md`.
+Declined findings become follow-ups only if they meet the bar in "Follow-up
+tickets" of `docs/agents/issue-tracker.md`; list the rest as declined in the
+report. Under a calling orchestrator (full-send or full-stop), hand both back
+to it. Otherwise file each follow-up once under `{identifier} follow-ups`.
 
-Report: rounds, model, what the reviewer changed, diff size before/after,
+Report: rounds, model (and any chain fallback with its reason), what the
+reviewer changed, diff size before/after,
 fixed and declined findings with reasons, usage if exposed (else say not),
 pushed or not.

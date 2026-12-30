@@ -7,8 +7,6 @@ export const Manrope = {
     bold: 'Manrope_700Bold',
 } as const
 
-export type ManropeWeight = keyof typeof Manrope
-
 export function manropeFamilyFromClassName(className?: string): string {
     if (!className) return Manrope.regular
     if (

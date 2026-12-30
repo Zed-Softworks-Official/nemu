@@ -1,0 +1,236 @@
+[
+    {
+        "Id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+        "Created": "2026-12-20T18:02:09.51Z",
+        "Path": "docker-entrypoint.sh",
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 2211,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-28T09:14:03.51820733Z",
+            "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Name": "/nemu-zigbee2mqtt-1",
+        "RestartCount": 0,
+        "HostConfig": {
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            }
+        },
+        "Config": {
+            "Hostname": "1a1a1a1a1a1a",
+            "Labels": {
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "nemu",
+                "com.docker.compose.project.working_dir": "/opt/nemu",
+                "com.docker.compose.service": "zigbee2mqtt",
+                "com.docker.compose.version": "2.40.3"
+            }
+        }
+    },
+    {
+        "Id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+        "Created": "2026-12-20T18:02:09.51Z",
+        "Path": "docker-entrypoint.sh",
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 2211,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-20T18:02:11.904417305Z",
+            "FinishedAt": "0001-01-01T00:00:00Z",
+            "Health": {
+                "Status": "healthy",
+                "FailingStreak": 0,
+                "Log": [
+                    {
+                        "Start": "2026-12-28T10:00:01.114Z",
+                        "End": "2026-12-28T10:00:01.198Z",
+                        "ExitCode": 0,
+                        "Output": "/var/run/postgresql:5432 - accepting connections\n"
+                    }
+                ]
+            }
+        },
+        "Name": "/nemu-postgres-1",
+        "RestartCount": 0,
+        "HostConfig": {
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            }
+        },
+        "Config": {
+            "Hostname": "2b2b2b2b2b2b",
+            "Labels": {
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "nemu",
+                "com.docker.compose.project.working_dir": "/opt/nemu",
+                "com.docker.compose.service": "postgres",
+                "com.docker.compose.version": "2.40.3"
+            }
+        }
+    },
+    {
+        "Id": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+        "Created": "2026-12-20T18:02:09.51Z",
+        "Path": "docker-entrypoint.sh",
+        "State": {
+            "Status": "exited",
+            "Running": false,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 0,
+            "ExitCode": 137,
+            "Error": "",
+            "StartedAt": "2026-12-20T18:02:12.1Z",
+            "FinishedAt": "2026-12-28T08:00:00.4Z"
+        },
+        "Name": "/nemu-valkey-1",
+        "RestartCount": 0,
+        "HostConfig": {
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            }
+        },
+        "Config": {
+            "Hostname": "3c3c3c3c3c3c",
+            "Labels": {
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "nemu",
+                "com.docker.compose.project.working_dir": "/opt/nemu",
+                "com.docker.compose.service": "valkey",
+                "com.docker.compose.version": "2.40.3"
+            }
+        }
+    },
+    {
+        "Id": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d",
+        "Created": "2026-12-20T18:02:09.51Z",
+        "Path": "docker-entrypoint.sh",
+        "State": {
+            "Status": "paused",
+            "Running": true,
+            "Paused": true,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 2211,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-20T18:02:13.2Z",
+            "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Name": "/nemu-nemu-matter-1",
+        "RestartCount": 0,
+        "HostConfig": {
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            }
+        },
+        "Config": {
+            "Hostname": "4d4d4d4d4d4d",
+            "Labels": {
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "nemu",
+                "com.docker.compose.project.working_dir": "/opt/nemu",
+                "com.docker.compose.service": "nemu-matter",
+                "com.docker.compose.version": "2.40.3"
+            }
+        }
+    },
+    {
+        "Id": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        "Created": "2026-12-20T18:02:09.51Z",
+        "Path": "docker-entrypoint.sh",
+        "State": {
+            "Status": "restarting",
+            "Running": true,
+            "Paused": false,
+            "Restarting": true,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 0,
+            "ExitCode": 1,
+            "Error": "",
+            "StartedAt": "2026-12-28T09:59:58.7Z",
+            "FinishedAt": "2026-12-28T09:59:59.1Z"
+        },
+        "Name": "/nemu-mosquitto-1",
+        "RestartCount": 0,
+        "HostConfig": {
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            }
+        },
+        "Config": {
+            "Hostname": "5e5e5e5e5e5e",
+            "Labels": {
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "nemu",
+                "com.docker.compose.project.working_dir": "/opt/nemu",
+                "com.docker.compose.service": "mosquitto",
+                "com.docker.compose.version": "2.40.3"
+            }
+        }
+    },
+    {
+        "Id": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
+        "Created": "2026-12-20T18:02:09.51Z",
+        "Path": "docker-entrypoint.sh",
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 2211,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-28T09:59:00.7Z",
+            "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Name": "/nemu-nemu-core-run-9c1d",
+        "RestartCount": 0,
+        "HostConfig": {
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            }
+        },
+        "Config": {
+            "Hostname": "6f6f6f6f6f6f",
+            "Labels": {
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.oneoff": "True",
+                "com.docker.compose.project": "nemu",
+                "com.docker.compose.project.working_dir": "/opt/nemu",
+                "com.docker.compose.service": "nemu-core",
+                "com.docker.compose.version": "2.40.3"
+            }
+        }
+    }
+]

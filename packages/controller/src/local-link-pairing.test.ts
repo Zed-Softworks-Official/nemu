@@ -16,10 +16,7 @@ import {
     FakePairingController,
     type FakePairingControllerOptions,
 } from './fake-pairing-controller.ts'
-import {
-    pairOverLocalLink,
-    recoverOverLocalLink,
-} from './local-link-pairing.ts'
+import { pairOverLocalLink } from './local-link-pairing.ts'
 import {
     FakeLinkController,
     FakeLinkSetup,
@@ -32,7 +29,6 @@ import {
     openWebRtcLink,
 } from './transports/local-link-open.ts'
 
-const RECOVERY_KEY = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
 const TOKEN = 'user_owner'
 const SITE = 'https://example.convex.site'
 
@@ -240,125 +236,6 @@ describe('A First-Owner claim over a Local link', () => {
         assert.equal(
             state.phase === 'failed' ? state.reason : null,
             'controller_unregistered'
-        )
-    })
-})
-
-describe('Pairing over a Local link', () => {
-    it('accepts an Invitation, or pairs an Owner, with a signed start', async () => {
-        const { pairing: controller, open } = home()
-        const run = claim(controller.controllerId, open)
-
-        await run.pairing.start()
-
-        assert.deepEqual(
-            [...new Set(run.states.map((state) => state.phase))],
-            ['idle', 'discovering', 'verifyingController', 'pairing', 'paired']
-        )
-        assert.deepEqual(run.tokens, ['nemu-pairing'])
-    })
-
-    it('waits for approval and keeps the grant once approved', async () => {
-        const { pairing: controller, open } = home({
-            pairOutcome: 'awaitingApproval',
-        })
-        const run = claim(controller.controllerId, open, (approvalId) =>
-            setTimeout(() => controller.decide(approvalId, 'approved'), 5)
-        )
-
-        await run.pairing.start()
-
-        assert.equal(run.pairing.getState().phase, 'paired')
-        assert.ok(
-            run.states.some((state) => state.phase === 'awaitingApproval')
-        )
-        assert.ok(
-            controller.handshakes.some(
-                (message) => message.type === 'getApprovalStatus'
-            )
-        )
-        assert.ok(await run.keyStore.load(controller.controllerId))
-    })
-
-    it('ends when the approval is denied', async () => {
-        const { pairing: controller, open } = home({
-            pairOutcome: 'awaitingApproval',
-        })
-        const run = claim(controller.controllerId, open, (approvalId) =>
-            controller.decide(approvalId, 'denied')
-        )
-
-        await run.pairing.start()
-
-        const state = run.pairing.getState()
-        assert.equal(
-            state.phase === 'failed' ? state.reason : null,
-            'approval_denied'
-        )
-        assert.equal(await run.keyStore.load(controller.controllerId), null)
-    })
-
-    it('passes on the Controller refusing the Account', async () => {
-        const { pairing: controller, open } = home({
-            pairOutcome: { refuse: 'not_a_member' },
-        })
-        const run = claim(controller.controllerId, open)
-
-        await run.pairing.start()
-
-        const state = run.pairing.getState()
-        assert.equal(
-            state.phase === 'failed' ? state.reason : null,
-            'not_a_member'
-        )
-    })
-
-    it('recovers an Owner with the Recovery Key', async () => {
-        const { pairing: controller, open } = home({
-            recoveryKey: RECOVERY_KEY,
-        })
-        const keyStore = createMemoryAccessClientKeyStore()
-        const link = await open(
-            controller.controllerId,
-            AbortSignal.timeout(5_000)
-        )
-
-        const enrollment = await recoverOverLocalLink(link, {
-            controllerId: controller.controllerId,
-            recoveryKey: RECOVERY_KEY,
-            clientLabel: 'Kitchen browser',
-            getToken: async () => TOKEN,
-            keyStore,
-        })
-
-        assert.deepEqual(
-            (await keyStore.load(controller.controllerId))?.enrollment,
-            enrollment
-        )
-        assert.deepEqual(
-            controller.handshakes.map((message) => message.type),
-            ['startPairing', 'exchangePairingKeys', 'confirmPairing']
-        )
-    })
-
-    it('refuses a wrong Recovery Key', async () => {
-        const { pairing: controller, open } = home({
-            recoveryKey: RECOVERY_KEY,
-        })
-        const link = await open(
-            controller.controllerId,
-            AbortSignal.timeout(5_000)
-        )
-
-        await assert.rejects(
-            recoverOverLocalLink(link, {
-                controllerId: controller.controllerId,
-                recoveryKey: '0000-0000-0000-0000-0000-0000-0000-0000',
-                clientLabel: 'Kitchen browser',
-                getToken: async () => TOKEN,
-                keyStore: createMemoryAccessClientKeyStore(),
-            }),
-            { code: 'invalid_recovery_key' }
         )
     })
 })

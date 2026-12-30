@@ -142,10 +142,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: blacksmith-8vcpu-ubuntu-2204
+          - runner: blacksmith-2vcpu-ubuntu-2204
             platform: linux/amd64
             arch: amd64
-          - runner: blacksmith-8vcpu-ubuntu-2204-arm
+          - runner: blacksmith-2vcpu-ubuntu-2204-arm
             platform: linux/arm64
             arch: arm64
     runs-on: ${{ matrix.runner }}
@@ -216,13 +216,16 @@ jobs:
       - name: Build the Archiver binary
         run: cargo build --release --locked --bin archiver --manifest-path platform/archiver/Cargo.toml
 
+      - name: Build the Restarter binary
+        run: cargo build --release --locked --bin restarter --manifest-path platform/restarter/Cargo.toml
+
       - name: Check the host binaries need only the C runtime
         # They run straight on the host, which has no libpq or other extras:
         # a missing library makes the service exit 127 on every start.
         run: |
           set -euo pipefail
           status=0
-          for bin in updater log-reader archiver; do
+          for bin in updater log-reader archiver restarter; do
             extra="$(readelf -d "platform/target/release/$bin" \
               | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' \
               | grep -vE '^(libc|libm|libgcc_s|ld-linux-[a-z0-9_-]+)\.so\.[0-9]+$' || true)"
@@ -238,6 +241,13 @@ jobs:
         with:
           name: archiver-${{ matrix.arch }}
           path: platform/target/release/archiver
+          if-no-files-found: error
+
+      - name: Upload the Restarter binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: restarter-${{ matrix.arch }}
+          path: platform/target/release/restarter
           if-no-files-found: error
 
   merge-images:
@@ -338,6 +348,13 @@ jobs:
           pattern: archiver-*
           path: archiver-bins
 
+      - name: Download Restarter binaries
+        if: needs.prepare.outputs.action == 'build'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: restarter-*
+          path: restarter-bins
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
@@ -427,6 +444,8 @@ jobs:
             base64 -w0 log-reader-bins/log-reader-arm64/log-reader > "$work/log-reader-arm64.b64"
             base64 -w0 archiver-bins/archiver-amd64/archiver > "$work/archiver-amd64.b64"
             base64 -w0 archiver-bins/archiver-arm64/archiver > "$work/archiver-arm64.b64"
+            base64 -w0 restarter-bins/restarter-amd64/restarter > "$work/restarter-amd64.b64"
+            base64 -w0 restarter-bins/restarter-arm64/restarter > "$work/restarter-arm64.b64"
             jq -n \
               --arg mosquitto "$mosquitto" \
               --arg zigbee "$zigbee" \
@@ -442,6 +461,8 @@ jobs:
               --rawfile logReaderArm64 "$work/log-reader-arm64.b64" \
               --rawfile archiverAmd64 "$work/archiver-amd64.b64" \
               --rawfile archiverArm64 "$work/archiver-arm64.b64" \
+              --rawfile restarterAmd64 "$work/restarter-amd64.b64" \
+              --rawfile restarterArm64 "$work/restarter-arm64.b64" \
               '{
                 resolved: [
                   {service: "mosquitto", image: "eclipse-mosquitto:2", digest: $mosquitto},
@@ -458,7 +479,8 @@ jobs:
                 migrations: [],
                 updater: {amd64: $amd64, arm64: $arm64},
                 logReader: {amd64: $logReaderAmd64, arm64: $logReaderArm64},
-                archiver: {amd64: $archiverAmd64, arm64: $archiverArm64}
+                archiver: {amd64: $archiverAmd64, arm64: $archiverArm64},
+                restarter: {amd64: $restarterAmd64, arm64: $restarterArm64}
               }' > "$work/build.json"
           fi
 

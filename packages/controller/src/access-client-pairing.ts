@@ -66,7 +66,7 @@ export type AccessClientPairingOptions = {
     keyStore: AccessClientKeyStore
 } & LocalLinkPairingOptions
 
-export type LocalLinkPairingOptions = {
+type LocalLinkPairingOptions = {
     openLocalLink: (signal: AbortSignal) => Promise<LocalLink>
     linkTimeoutMs?: number
     pairOnLocalLink: (

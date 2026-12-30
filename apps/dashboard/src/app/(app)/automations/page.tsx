@@ -4,13 +4,14 @@ import {
     HomeTimezoneSetup,
 } from '~/components/automations/automation-list'
 import { AutomationsGate } from '~/components/automations/automations-gate'
+import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
 
 export default async function AutomationsPage() {
     await auth.protect()
 
     return (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+        <Page>
             <PageHeader
                 description="Rules the Controller runs on its own: at set times, at sunrise or sunset, or when a Device changes."
                 title="Automations"
@@ -21,6 +22,6 @@ export default async function AutomationsPage() {
                     <AutomationList />
                 </div>
             </AutomationsGate>
-        </div>
+        </Page>
     )
 }

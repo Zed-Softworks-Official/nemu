@@ -10,7 +10,6 @@ import {
 } from './commissioning.ts'
 import type { Log } from './log.ts'
 import {
-    collapsedLegacyIds,
     commandsForSet,
     deviceDescriptor,
     type EndpointDevice,
@@ -52,7 +51,6 @@ export class Service {
     #removed = new Set<NodeId>()
     #commissioning: AbortController | undefined
     #reached: CommissioningStep = 'discovering'
-    #leaves = new Set<string>()
 
     constructor(
         private readonly session: MatterSession,
@@ -70,10 +68,8 @@ export class Service {
         )
     }
 
-    async start(goneDeviceIds: readonly string[] = []): Promise<void> {
+    async start(): Promise<void> {
         for (const nodeId of this.session.nodeIds()) this.#index(nodeId)
-        for (const id of goneDeviceIds)
-            if (!this.#devices.has(id)) await this.#announceGone(id)
         await this.publishInventory()
     }
 
@@ -447,14 +443,6 @@ export class Service {
                 if (name) outlet.name = name
             }
             this.#devices.set(device.id, device)
-        }
-        for (const id of collapsedLegacyIds(nodeId, snapshot)) {
-            if (this.#leaves.has(id)) continue
-            this.#leaves.add(id)
-            void this.bus.event({
-                type: 'device_leave',
-                data: { ieee_address: id },
-            })
         }
     }
 }

@@ -120,6 +120,8 @@ docker compose -f docker-compose.dev.yml up -d postgres mosquitto
 cd platform/core && cargo run
 ```
 
+The development broker refuses anonymous connections, like a Controller's. Core logs in with `MQTT_USERNAME` and `MQTT_PASSWORD` from [`.env.example`](.env.example).
+
 `nemu-core` applies database migrations when it starts. If no client is paired, it prints a pairing code in its log.
 
 Registration and Relay need `NEMU_CONVEX_SITE_URL` (see [`.env.example`](.env.example)) and the [Controller session setup](packages/cloud/README.md). The Controller authenticates to Convex by signing a challenge with its own identity key, so there is no shared secret to configure.
@@ -136,7 +138,7 @@ To run the Matter adapter too, use `pnpm infra:full`. It needs Linux for host ne
 | `pnpm fmt:rust` | Formats the Rust code |
 | `pnpm format` | Formats the TypeScript code |
 
-`pnpm test` does not run the Rust tests. Run `cargo test --workspace` in `platform/`, which covers Core's crates and the Updater. The database tests are ignored by default; `platform/core/scripts/verify-capability-migration.sh` runs them against a throwaway PostgreSQL: a local server when `initdb` is on the PATH, otherwise a `postgres:18-alpine` container that it removes on exit. It also starts a throwaway `valkey/valkey` container for Core's Valkey cache tests (`CACHE_TEST_VALKEY_URL`), so it needs Docker. The Matter adapter's MQTT parity suite is `pnpm --filter @nemu/matter-harness harness` (see [`platform/matter-harness`](platform/matter-harness)).
+`pnpm test` does not run the Rust tests. Run `cargo test --workspace` in `platform/`, which covers Core's crates and the Updater. The database tests are ignored by default; `platform/core/scripts/verify-capability-migration.sh` runs them against a throwaway PostgreSQL: a local server when `initdb` is on the PATH, otherwise a `postgres:18-alpine` container that it removes on exit. It also starts a throwaway `valkey/valkey` container for Core's Valkey cache tests (`CACHE_TEST_VALKEY_URL`), so it needs Docker. The Matter adapter's MQTT parity suite is `pnpm --filter @nemu/matter-harness harness` (see [`platform/matter-harness`](platform/matter-harness)). `scripts/mqtt-broker.test.sh` runs the broker of both compose files in Docker and checks that each MQTT user reaches only its own topics.
 
 ## Find your way around
 

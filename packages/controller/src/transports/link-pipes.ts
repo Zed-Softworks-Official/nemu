@@ -6,7 +6,7 @@ import {
 } from './link-frames.ts'
 import type { AttachLinkPipe } from './local-link.ts'
 
-export const MAX_LINK_MESSAGE_BYTES = 32 * 1024 * 1024
+const MAX_LINK_MESSAGE_BYTES = 32 * 1024 * 1024
 
 export type LinkDataChannel = {
     send(data: Uint8Array<ArrayBuffer>): void

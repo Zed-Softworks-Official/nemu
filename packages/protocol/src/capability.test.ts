@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-    capabilityManifestSchema,
-    negotiateObservationEnvelopeVersion,
-    numericCapabilitySchema,
-    parseNumericCapabilityValue,
-} from './capability.ts'
-import { deviceStateSchema } from './device.ts'
+import { capabilityConstraintRevisionSchema } from './capability.ts'
 
 const baseRevision = {
     revisionId: 'limits-2026-09-11',
@@ -25,86 +19,7 @@ const baseRevision = {
     },
 }
 
-function capability(
-    kind: string,
-    unit: string,
-    directionality = 'nonnegative'
-): Record<string, unknown> {
-    return {
-        id: `capability-${kind}`,
-        kind,
-        physicalScope: { kind: 'device' },
-        unit,
-        directionality,
-        readable: true,
-        writable: false,
-        constraintRevisions: [baseRevision],
-    }
-}
-
-describe('numeric Capability contract', () => {
-    it('accepts every stable kind with its canonical unit', () => {
-        const cases = [
-            ['power', 'W'],
-            ['importedEnergy', 'Wh'],
-            ['exportedEnergy', 'Wh'],
-            ['voltage', 'V'],
-            ['current', 'A'],
-        ] as const
-
-        for (const [kind, unit] of cases) {
-            assert.equal(
-                numericCapabilitySchema.parse(capability(kind, unit)).kind,
-                kind
-            )
-        }
-    })
-
-    it('rejects unknown kinds and mismatched canonical units', () => {
-        assert.equal(
-            numericCapabilitySchema.safeParse(capability('unknown', 'W'))
-                .success,
-            false
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse(capability('power', 'Wh'))
-                .success,
-            false
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse(capability('voltage', 'A'))
-                .success,
-            false
-        )
-    })
-
-    it('keeps physical scope explicit', () => {
-        const home = numericCapabilitySchema.parse({
-            ...capability('power', 'W'),
-            physicalScope: { kind: 'home' },
-        })
-        const component = numericCapabilitySchema.parse({
-            ...capability('current', 'A'),
-            physicalScope: {
-                kind: 'component',
-                componentId: 'outlet-1',
-            },
-        })
-
-        assert.equal(home.physicalScope.kind, 'home')
-        assert.deepEqual(component.physicalScope, {
-            kind: 'component',
-            componentId: 'outlet-1',
-        })
-        assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('current', 'A'),
-                physicalScope: { kind: 'component' },
-            }).success,
-            false
-        )
-    })
-
+describe('Capability constraint revision contract', () => {
     it('rejects invalid scales, bounds, resolution, and freshness', () => {
         const invalidRevisions = [
             { ...baseRevision, scale: -1 },
@@ -127,52 +42,10 @@ describe('numeric Capability contract', () => {
 
         for (const revision of invalidRevisions) {
             assert.equal(
-                numericCapabilitySchema.safeParse({
-                    ...capability('power', 'W'),
-                    constraintRevisions: [revision],
-                }).success,
+                capabilityConstraintRevisionSchema.safeParse(revision).success,
                 false
             )
         }
-    })
-
-    it('enforces directionality against every constraint revision', () => {
-        assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('power', 'W'),
-                constraintRevisions: [
-                    {
-                        ...baseRevision,
-                        bounds: { minimum: -1, maximum: 100 },
-                    },
-                ],
-            }).success,
-            false
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse(
-                capability('power', 'W', 'bidirectional')
-            ).success,
-            false
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('power', 'W', 'bidirectional'),
-                constraintRevisions: [
-                    {
-                        ...baseRevision,
-                        bounds: { minimum: -1_000_000, maximum: 1_000_000 },
-                    },
-                ],
-            }).success,
-            true
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse(
-                capability('importedEnergy', 'Wh', 'bidirectional')
-            ).success,
-            false
-        )
     })
 
     it('models absolute, relative, and combined accuracy', () => {
@@ -188,9 +61,9 @@ describe('numeric Capability contract', () => {
 
         for (const accuracy of accuracies) {
             assert.equal(
-                numericCapabilitySchema.safeParse({
-                    ...capability('voltage', 'V'),
-                    constraintRevisions: [{ ...baseRevision, accuracy }],
+                capabilityConstraintRevisionSchema.safeParse({
+                    ...baseRevision,
+                    accuracy,
                 }).success,
                 true
             )
@@ -203,197 +76,23 @@ describe('numeric Capability contract', () => {
         ]
         for (const accuracy of invalidAccuracies) {
             assert.equal(
-                numericCapabilitySchema.safeParse({
-                    ...capability('voltage', 'V'),
-                    constraintRevisions: [{ ...baseRevision, accuracy }],
+                capabilityConstraintRevisionSchema.safeParse({
+                    ...baseRevision,
+                    accuracy,
                 }).success,
                 false
             )
         }
     })
 
-    it('gives revisions stable identities and prospective effective times', () => {
-        const nextRevision = {
-            ...baseRevision,
-            revisionId: 'limits-2026-10-01',
-            declaredAt: '2026-09-15T00:00:00.000Z',
-            effectiveAt: '2026-10-01T00:00:00.000Z',
-            freshnessMs: 30_000,
-        }
+    it('refuses a revision that takes effect before it was declared', () => {
         assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('power', 'W'),
-                constraintRevisions: [baseRevision, nextRevision],
-            }).success,
-            true
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('power', 'W'),
-                constraintRevisions: [
-                    baseRevision,
-                    { ...nextRevision, revisionId: baseRevision.revisionId },
-                ],
+            capabilityConstraintRevisionSchema.safeParse({
+                ...baseRevision,
+                declaredAt: '2026-10-02T00:00:00.000Z',
+                effectiveAt: '2026-10-01T00:00:00.000Z',
             }).success,
             false
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('power', 'W'),
-                constraintRevisions: [nextRevision, baseRevision],
-            }).success,
-            false
-        )
-        assert.equal(
-            numericCapabilitySchema.safeParse({
-                ...capability('power', 'W'),
-                constraintRevisions: [
-                    baseRevision,
-                    {
-                        ...nextRevision,
-                        declaredAt: '2026-10-02T00:00:00.000Z',
-                    },
-                ],
-            }).success,
-            false
-        )
-    })
-
-    it('validates fixed-point values against the named revision', () => {
-        const parsedCapability = numericCapabilitySchema.parse(
-            capability('power', 'W')
-        )
-
-        assert.deepEqual(
-            parseNumericCapabilityValue({
-                capability: parsedCapability,
-                value: {
-                    value: 12_345,
-                    scale: 3,
-                    constraintRevisionId: baseRevision.revisionId,
-                },
-            }),
-            {
-                value: 12_345,
-                scale: 3,
-                constraintRevisionId: baseRevision.revisionId,
-            }
-        )
-
-        const invalidValues = [
-            {
-                value: -1,
-                scale: 3,
-                constraintRevisionId: baseRevision.revisionId,
-            },
-            {
-                value: 12_345,
-                scale: 2,
-                constraintRevisionId: baseRevision.revisionId,
-            },
-            {
-                value: 12_345.5,
-                scale: 3,
-                constraintRevisionId: baseRevision.revisionId,
-            },
-            {
-                value: 12_345,
-                scale: 3,
-                constraintRevisionId: 'unknown-revision',
-            },
-        ]
-
-        for (const value of invalidValues) {
-            assert.throws(() =>
-                parseNumericCapabilityValue({
-                    capability: parsedCapability,
-                    value,
-                })
-            )
-        }
-
-        const steppedCapability = numericCapabilitySchema.parse({
-            ...capability('power', 'W'),
-            constraintRevisions: [{ ...baseRevision, resolution: 5 }],
-        })
-        assert.throws(() =>
-            parseNumericCapabilityValue({
-                capability: steppedCapability,
-                value: {
-                    value: 12_343,
-                    scale: 3,
-                    constraintRevisionId: baseRevision.revisionId,
-                },
-            })
-        )
-    })
-})
-
-describe('Capability manifest negotiation', () => {
-    function manifest(supportedObservationEnvelopeVersions: number[]) {
-        return capabilityManifestSchema.parse({
-            schemaVersion: 1,
-            supportedObservationEnvelopeVersions,
-            capabilities: [capability('power', 'W')],
-        })
-    }
-
-    it('selects the highest mutually supported envelope version', () => {
-        assert.deepEqual(
-            negotiateObservationEnvelopeVersion({
-                local: manifest([1, 2, 4]),
-                remote: manifest([2, 3, 4]),
-            }),
-            { status: 'compatible', version: 4 }
-        )
-        assert.deepEqual(
-            negotiateObservationEnvelopeVersion({
-                local: manifest([1]),
-                remote: manifest([2]),
-            }),
-            { status: 'incompatible' }
-        )
-    })
-
-    it('rejects empty, duplicate, or unordered version lists', () => {
-        for (const versions of [[], [1, 1], [2, 1]]) {
-            assert.equal(
-                capabilityManifestSchema.safeParse({
-                    schemaVersion: 1,
-                    supportedObservationEnvelopeVersions: versions,
-                    capabilities: [],
-                }).success,
-                false
-            )
-        }
-    })
-
-    it('rejects duplicate Capability identities', () => {
-        assert.equal(
-            capabilityManifestSchema.safeParse({
-                schemaVersion: 1,
-                supportedObservationEnvelopeVersions: [1],
-                capabilities: [
-                    capability('power', 'W'),
-                    capability('power', 'W'),
-                ],
-            }).success,
-            false
-        )
-    })
-})
-
-describe('command payloads', () => {
-    it('keeps control commands free-form', () => {
-        assert.deepEqual(
-            deviceStateSchema.parse({
-                state: 'ON',
-                brightness: 180,
-            }),
-            {
-                state: 'ON',
-                brightness: 180,
-            }
         )
     })
 })

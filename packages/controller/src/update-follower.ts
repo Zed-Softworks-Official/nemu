@@ -57,7 +57,7 @@ export function createMemoryUpdateMemoryStore(): UpdateMemoryStore {
 }
 
 export const UPDATE_POLL_MS = 5_000
-export const UPDATE_START_GRACE_MS = 10 * 60_000
+const UPDATE_START_GRACE_MS = 10 * 60_000
 export const UPDATE_SILENCE_LIMIT_MS = 45 * 60_000
 
 const UPDATE_STEPS: Record<UpdateKind, UpdateStep[]> = {

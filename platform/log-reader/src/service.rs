@@ -12,6 +12,7 @@ pub enum Service {
     Updater,
     LogReader,
     Archiver,
+    Restarter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub enum Origin {
 }
 
 impl Service {
-    pub const ALL: [Service; 9] = [
+    pub const ALL: [Service; 10] = [
         Service::Core,
         Service::Postgresql,
         Service::MqttBroker,
@@ -31,6 +32,7 @@ impl Service {
         Service::Updater,
         Service::LogReader,
         Service::Archiver,
+        Service::Restarter,
     ];
 
     pub fn origin(self) -> Origin {
@@ -44,6 +46,7 @@ impl Service {
             Service::Updater => Origin::Journald("nemu-updater.service"),
             Service::LogReader => Origin::Journald("nemu-logs.service"),
             Service::Archiver => Origin::Journald("nemu-archiver.service"),
+            Service::Restarter => Origin::Journald("nemu-restarter.service"),
         }
     }
 }
@@ -57,6 +60,14 @@ mod tests {
         assert_eq!(
             Service::Archiver.origin(),
             Origin::Journald("nemu-archiver.service")
+        );
+    }
+
+    #[test]
+    fn reads_the_restarter_from_its_journal() {
+        assert_eq!(
+            Service::Restarter.origin(),
+            Origin::Journald("nemu-restarter.service")
         );
     }
 

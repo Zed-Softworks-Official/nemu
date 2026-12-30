@@ -10,10 +10,6 @@ export function isControllerIssuer(issuer: string): boolean {
     return issuer === CONTROLLER_JWT_ISSUER
 }
 
-export function controllerJwks(): { keys: Array<{ kid?: string }> } {
-    return jwks
-}
-
 function utf8ToBase64(value: string): string {
     if (typeof btoa === 'function') {
         return btoa(value)

@@ -110,23 +110,6 @@ export function mapNodeWithFallback(
     return [device]
 }
 
-export function collapsedLegacyIds(
-    nodeId: NodeId,
-    snapshot: AttributeSnapshot
-): string[] {
-    const mapped = mapNode(nodeId, snapshot)
-    if (mapped.length !== 1 || mapped[0]?.id !== nodeId) return []
-    const { functional, energyOnly } = classify(snapshot)
-    const controlsHaveEnergy = functional.some(([endpoint]) =>
-        hasEnergyMeasurement(snapshot, endpoint)
-    )
-    const energyEndpoint = controlsHaveEnergy ? undefined : energyOnly[0]
-    const endpoints = functional.map(([endpoint]) => endpoint)
-    if (energyEndpoint !== undefined) endpoints.push(energyEndpoint)
-    if (endpoints.length <= 1) return []
-    return endpoints.map((endpoint) => `${nodeId}:${endpoint}`)
-}
-
 export function deviceCoversEndpoint(
     device: EndpointDevice,
     endpoint: number

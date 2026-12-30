@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 pub mod controller_auth;
 pub mod controller_encryption_key;
 pub mod cpace;

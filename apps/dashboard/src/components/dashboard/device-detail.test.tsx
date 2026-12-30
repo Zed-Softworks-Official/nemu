@@ -49,8 +49,7 @@ it.each([
     expect(controller.commands).toHaveLength(1)
 
     controller.devices = [{ ...LAMP, ...change }]
-    await act(async () => controller.emit({ type: 'resync' }))
-    await act(() => vi.advanceTimersByTimeAsync(100))
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
     expect(toggle).toHaveAttribute('aria-checked', 'true')
 
     await act(() => vi.advanceTimersByTimeAsync(CONFIRMATION_WINDOW_MS))

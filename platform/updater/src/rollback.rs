@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::build_identity::{decline_build, installed_build};
+use crate::build_identity::decline_build;
 use crate::install::{
     self, BINARY_DIR, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv, InstallError,
     MATTER_TRUST_ROOT_SCRIPT, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES, STACK_FILES,
@@ -67,9 +67,6 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         return Ok(());
     }
     if rollback_stuck(controller_dir) {
-        if update::current_in_maintenance(controller_dir).is_none() {
-            begin_rollback(controller_dir, env, None);
-        }
         return finish_restore(controller_dir, env);
     }
     if install::maintenance_mode(controller_dir) {
@@ -82,11 +79,11 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         return Err(RollbackError::AlreadyRolledBack);
     }
     install::set_maintenance(controller_dir, true).map_err(unavailable)?;
-    begin_rollback(controller_dir, env, Some(RollbackReason::OwnerRequested));
+    begin_rollback(controller_dir, env);
     finish_restore(controller_dir, env)
 }
 
-fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>, reason: Option<RollbackReason>) {
+fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>) {
     let target = snapshot_release(&controller_dir.join(SNAPSHOT_DIR))
         .ok()
         .and_then(|stored| stored.platform_version);
@@ -94,7 +91,13 @@ fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>, reason: Option<Ro
         .ok()
         .flatten()
         .and_then(|stored| stored.platform_version);
-    update::begin_rollback(controller_dir, target, previous, env.clock.now(), reason);
+    update::begin_rollback(
+        controller_dir,
+        target,
+        previous,
+        env.clock.now(),
+        RollbackReason::OwnerRequested,
+    );
 }
 
 pub(crate) fn restore_after_failed_install(
@@ -151,11 +154,7 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
         Err(error) => return enter_stuck(controller_dir, error),
     };
     let declined_build = match rolled_back_release(controller_dir, &root) {
-        Ok(Some(stored)) => {
-            let key = crate::wrapper::load_pin(controller_dir).or(env.release_key.copied());
-            installed_build(&stored, env.manifests, key.as_ref(), env.arch)
-        }
-        Ok(None) => None,
+        Ok(stored) => stored.and_then(|stored| stored.build_identity),
         Err(error) => return enter_stuck(controller_dir, error),
     };
     let restored_bytes = SNAPSHOT_TREES
@@ -364,13 +363,7 @@ fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<
             .recreate(&service.service, &service.digest, ImagePull::Missing)
             .map_err(RollbackError::Unavailable)?;
     }
-    let running = env.runtime.services().map_err(RollbackError::Unavailable)?;
-    let listed: Vec<&str> = runtime
-        .services
-        .iter()
-        .map(|service| service.service.as_str())
-        .collect();
-    install::remove_unlisted(env.runtime, &running, &listed).map_err(RollbackError::Unavailable)
+    Ok(())
 }
 
 fn read_runtime(snapshot_root: &Path) -> Result<SnapshotRuntime, RollbackError> {

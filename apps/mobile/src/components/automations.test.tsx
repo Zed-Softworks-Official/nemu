@@ -265,7 +265,7 @@ describe.each([
 
         await openList(controller)
 
-        await screen.findByRole('button', { name: 'New Automation' })
+        await screen.findByRole('button', { name: 'New automation' })
         expect(screen.queryByLabelText('Set up schedules')).toBeNull()
     })
 
@@ -286,7 +286,7 @@ describe.each([
             )
         ).toBeTruthy()
         expect(
-            screen.queryByRole('button', { name: 'New Automation' })
+            screen.queryByRole('button', { name: 'New automation' })
         ).toBeNull()
     })
 
@@ -535,12 +535,12 @@ describe.each([
         controller.automations.create(MORNING)
         const rendered = await openAutomation(controller, 'Morning lights')
 
-        await press('Delete Automation')
+        await press('Delete automation')
         expect(screen.getByText('Delete Morning lights?')).toBeTruthy()
         await press('Cancel')
         expect(controller.automations.list()).toHaveLength(1)
 
-        await press('Delete Automation')
+        await press('Delete automation')
         await press('Delete')
 
         await waitFor(() =>
@@ -606,7 +606,7 @@ describe.each([
 
     async function openNew(controller: FakeController) {
         const rendered = await openList(controller)
-        await press('New Automation')
+        await press('New automation')
         await screen.findByLabelText('Action 1')
         return rendered
     }

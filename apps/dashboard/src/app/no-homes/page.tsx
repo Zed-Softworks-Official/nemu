@@ -22,7 +22,7 @@ export default function NoHomesPage() {
                     src={thisIsFine}
                     width={280}
                 />
-                <h1 className="font-bold text-2xl tracking-tight">
+                <h1 className="font-semibold text-2xl tracking-tight">
                     Couldn&apos;t find any paired homes
                 </h1>
                 <p className="mt-3 text-muted-foreground text-sm">

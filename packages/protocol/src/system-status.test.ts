@@ -39,12 +39,23 @@ const status = {
             status: 'up',
             level: 'ok',
             since: '2026-11-30T12:00:00Z',
+            restartable: false,
+            latestRestart: null,
+            gaveUp: false,
         },
         {
             service: 'zigbee',
             status: 'down',
             level: 'critical',
             since: '2026-11-30T12:05:00Z',
+            restartable: true,
+            latestRestart: {
+                trigger: 'automatic',
+                startedAt: '2026-11-30T12:10:00Z',
+                outcome: 'failed',
+                finishedAt: '2026-11-30T12:12:00Z',
+            },
+            gaveUp: true,
         },
     ],
     trustworthyTime: false,
@@ -56,14 +67,22 @@ describe('System status', () => {
         assert.deepEqual(systemStatusSchema.parse(status), status)
     })
 
-    it('reads a status from a Controller that predates Trustworthy time', () => {
-        const { trustworthyTime: _, ...older } = status
-        assert.equal(systemStatusSchema.parse(older).trustworthyTime, undefined)
-    })
+    it('reads services from a Core that restarts none', () => {
+        const [service] = systemStatusSchema.parse({
+            ...status,
+            services: [
+                {
+                    service: 'zigbee',
+                    status: 'down',
+                    level: 'critical',
+                    since: '2026-11-30T12:05:00Z',
+                },
+            ],
+        }).services
 
-    it('reads a status from a Controller that predates saying it was replaced', () => {
-        const { replaced: _, ...older } = status
-        assert.equal(systemStatusSchema.parse(older).replaced, undefined)
+        assert.equal(service?.restartable, false)
+        assert.equal(service?.latestRestart, null)
+        assert.equal(service?.gaveUp, false)
     })
 
     it('refuses a reading that is unavailable yet carries a value', () => {

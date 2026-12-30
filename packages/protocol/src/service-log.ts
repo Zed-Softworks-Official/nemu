@@ -12,6 +12,7 @@ export const loggedServiceSchema = z.enum([
     'updater',
     'logReader',
     'archiver',
+    'restarter',
 ])
 export type LoggedService = z.infer<typeof loggedServiceSchema>
 
@@ -35,11 +36,6 @@ export const serviceLogErrorCode = {
     tailNeedsLan: 'tail_needs_lan',
     tailLimitReached: 'tail_limit_reached',
 } as const
-
-export const tailServiceLogMessageSchema = serviceLogRequestSchema.extend({
-    type: z.literal('tailServiceLog'),
-    requestId: z.string(),
-})
 
 export const endServiceLogTailMessageSchema = z.object({
     type: z.literal('endServiceLogTail'),

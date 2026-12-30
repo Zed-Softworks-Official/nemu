@@ -14,6 +14,7 @@ mod lan_tests;
 mod listen;
 mod local_link;
 mod log_reader;
+mod restarter_control;
 mod retention;
 mod tls_provider;
 mod updater_control;
@@ -193,6 +194,9 @@ async fn main() {
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
         archiver,
+        restarter: Arc::new(restarter_control::SocketRestarter::new(
+            config.restarter_socket.clone(),
+        )),
         backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),

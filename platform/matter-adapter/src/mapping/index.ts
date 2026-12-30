@@ -7,7 +7,6 @@ export {
 } from './commands.ts'
 export { deviceDescriptor, isLimitAttribute } from './descriptor.ts'
 export {
-    collapsedLegacyIds,
     type DeviceKind,
     deviceCoversEndpoint,
     type EndpointDevice,

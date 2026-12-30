@@ -40,30 +40,6 @@ function home(role?: 'owner' | 'member') {
 
 for (const via of ['lan', 'relay'] as const) {
     describe(`Role in the session over ${via}`, () => {
-        it('reports an Owner', async () => {
-            const connection = await connected(via, home('owner'))
-            assert.deepEqual(await connection.getSession(), {
-                role: 'owner',
-                features: ['automations'],
-            })
-        })
-
-        it('reports a Member', async () => {
-            const connection = await connected(via, home('member'))
-            assert.deepEqual(await connection.getSession(), {
-                role: 'member',
-                features: ['automations'],
-            })
-        })
-
-        it('defaults to a Member so Owner-only actions stay hidden', async () => {
-            const connection = await connected(via, home())
-            assert.deepEqual(await connection.getSession(), {
-                role: 'member',
-                features: ['automations'],
-            })
-        })
-
         it('follows a role change on the Controller', async () => {
             const controller = home('member')
             const connection = await connected(via, controller)
@@ -71,16 +47,6 @@ for (const via of ['lan', 'relay'] as const) {
             assert.deepEqual(await connection.getSession(), {
                 role: 'owner',
                 features: ['automations'],
-            })
-        })
-
-        it('reports a Controller without Automations as having no features', async () => {
-            const controller = home('owner')
-            controller.features = []
-            const connection = await connected(via, controller)
-            assert.deepEqual(await connection.getSession(), {
-                role: 'owner',
-                features: [],
             })
         })
 

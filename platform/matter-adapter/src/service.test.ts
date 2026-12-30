@@ -1154,21 +1154,6 @@ describe('Service with a strip', () => {
         })
     })
 
-    it('announces the folded per-endpoint IDs as gone, once each', async () => {
-        const { transport } = await commissionedStrip()
-        await transport.deliver(
-            'matter/bridge/request/commission',
-            JSON.stringify({ code: '34970112332', transaction: 't2' })
-        )
-        await settle()
-        assert.deepEqual(
-            events(transport)
-                .filter((event) => event.type === 'device_leave')
-                .map((event) => event.data.ieee_address),
-            ['1:1', '1:2', '2:1', '2:2']
-        )
-    })
-
     it('sets only the named outlet, and confirms it from the report', async () => {
         const { session, transport } = await commissionedStrip()
         await transport.deliver(
@@ -1232,48 +1217,6 @@ describe('Service with a strip', () => {
                 { id: '2', name: 'Kettle', state: 'OFF' },
             ],
         })
-    })
-})
-
-describe('Service start after the Rust adapter (NEM-121)', () => {
-    it('sends the old Devices away before the inventory, clearing their topics', async () => {
-        const session = new FakeSession()
-        session.nodes.set('1', { ...PLUG })
-        const transport = new FakeTransport()
-        const bus = new MqttBus(transport, 'matter', quiet)
-        await new Service(session, bus, quiet).start(['1', '2', '3:1'])
-        const order = transport.published.map((m) => [m.topic, m.payload])
-        const devices = order.findIndex(
-            ([topic]) => topic === 'matter/bridge/devices'
-        )
-        const leaves = order.filter(
-            ([topic]) => topic === 'matter/bridge/event'
-        )
-        assert.deepEqual(leaves, [
-            [
-                'matter/bridge/event',
-                { type: 'device_leave', data: { ieee_address: '2' } },
-            ],
-            [
-                'matter/bridge/event',
-                { type: 'device_leave', data: { ieee_address: '3:1' } },
-            ],
-        ])
-        const lastLeave = order
-            .map(([topic]) => topic)
-            .lastIndexOf('matter/bridge/event')
-        assert.ok(lastLeave < devices)
-        for (const topic of [
-            'matter/2',
-            'matter/2/availability',
-            'matter/2/capabilities',
-            'matter/2/observations',
-        ])
-            assert.deepEqual(transport.on(topic), [null], topic)
-        assert.deepEqual(
-            lastDevices(transport).map((d) => d.external_id),
-            ['1']
-        )
     })
 })
 

@@ -23,6 +23,7 @@ mod relay_subscription_tests;
 mod retired_http_tests;
 mod routing_tests;
 mod service_log_tests;
+mod service_restart_tests;
 mod service_status_tests;
 mod state_trigger_tests;
 mod system_status_tests;

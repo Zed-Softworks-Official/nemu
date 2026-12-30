@@ -6,11 +6,7 @@ import {
 } from './controller-request.ts'
 import {
     accessClientApprovalStatusSchema,
-    accessClientApprovalsResponseSchema,
-    decideAccessClientApprovalRequestSchema,
     deviceEventSchema,
-    isLocalPairingErrorCode,
-    LOCAL_PAIRING_ERROR_CODES,
     pairingHandshakeReplySchema,
     pairingHandshakeSchema,
     pairResponseSchema,
@@ -36,23 +32,6 @@ const approval = {
 }
 
 describe('Local pairing without a Pairing code (ADR-0039)', () => {
-    it('names every new failure reason', () => {
-        assert.deepEqual(
-            [...LOCAL_PAIRING_ERROR_CODES],
-            [
-                'controller_unregistered',
-                'controller_id_mismatch',
-                'claim_window_closed',
-                'not_a_member',
-                'approval_denied',
-                'approval_expired',
-                'too_many_pending_approvals',
-            ]
-        )
-        assert.ok(isLocalPairingErrorCode('not_a_member'))
-        assert.equal(isLocalPairingErrorCode('invalid_code'), false)
-    })
-
     it('carries the signed start and the sealed pair request strictly', () => {
         const start = {
             runId: 'run_1',
@@ -116,25 +95,6 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
                 }
             )
         }
-    })
-
-    it('lists and decides approval requests over LAN', () => {
-        assert.deepEqual(
-            accessClientApprovalsResponseSchema.parse({
-                approvals: [approval],
-            }),
-            { approvals: [approval] }
-        )
-        assert.deepEqual(
-            decideAccessClientApprovalRequestSchema.parse({ decision: 'deny' }),
-            { decision: 'deny' }
-        )
-        assert.equal(
-            decideAccessClientApprovalRequestSchema.safeParse({
-                decision: 'maybe',
-            }).success,
-            false
-        )
     })
 
     it('announces approval requests on the live event transport', () => {

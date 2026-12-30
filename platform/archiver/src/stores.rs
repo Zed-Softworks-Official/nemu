@@ -80,6 +80,10 @@ fn copy_entry<W: Write>(writer: &mut PayloadWriter<W>, path: &Path, name: &str) 
         let target = fs::read_link(path)?;
         return writer.link(name, &target.to_string_lossy());
     }
+    if meta.is_file() && is_zigbee_configuration(name) {
+        let configuration = without_mqtt_login(&fs::read_to_string(path)?);
+        return writer.file(name, owner, &mut configuration.as_bytes());
+    }
     if meta.is_file() {
         let mut file = fs::File::open(path)?;
         return writer.file(name, owner, &mut file);
@@ -257,5 +261,82 @@ fn remove(path: &Path) -> io::Result<()> {
         Ok(_) => fs::remove_file(path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
+    }
+}
+
+fn is_zigbee_configuration(name: &str) -> bool {
+    name.strip_prefix("zigbee2mqtt/")
+        .is_some_and(|file| !file.contains('/') && file.ends_with(".yaml"))
+}
+const MQTT_LOGIN_KEYS: [&str; 2] = ["user:", "password:"];
+
+pub(crate) fn without_mqtt_login(configuration: &str) -> String {
+    let mut kept = Vec::new();
+    let mut in_mqtt = false;
+    let mut child_indent = None;
+    for line in configuration.split_inclusive('\n') {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let content = line.trim();
+        if indent == 0 && !content.is_empty() {
+            in_mqtt = content == "mqtt:";
+            child_indent = None;
+        } else if in_mqtt && !content.is_empty() {
+            let child = *child_indent.get_or_insert(indent);
+            if indent == child && MQTT_LOGIN_KEYS.iter().any(|key| content.starts_with(key)) {
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    kept.concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_mqtt_login;
+
+    #[test]
+    fn the_zigbee_configuration_loses_its_mqtt_login_and_keeps_the_rest() {
+        let configuration = "\
+homeassistant:
+  enabled: false
+mqtt:
+  base_topic: zigbee2mqtt
+  server: mqtt://mosquitto:1883
+  user: zigbee2mqtt
+  password: not-a-real-password
+  client_id: z2m
+serial:
+  port: /dev/ttyACM0
+devices:
+  '0x01':
+    friendly_name: Lamp
+    password: not-mqtt
+";
+
+        assert_eq!(
+            without_mqtt_login(configuration),
+            "\
+homeassistant:
+  enabled: false
+mqtt:
+  base_topic: zigbee2mqtt
+  server: mqtt://mosquitto:1883
+  client_id: z2m
+serial:
+  port: /dev/ttyACM0
+devices:
+  '0x01':
+    friendly_name: Lamp
+    password: not-mqtt
+"
+        );
+    }
+
+    #[test]
+    fn a_zigbee_configuration_without_a_login_is_unchanged() {
+        let configuration = "mqtt:\n  base_topic: zigbee2mqtt\nserial:\n  port: /dev/ttyACM0";
+
+        assert_eq!(without_mqtt_login(configuration), configuration);
     }
 }

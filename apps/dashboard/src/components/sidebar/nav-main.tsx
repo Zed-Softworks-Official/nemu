@@ -4,6 +4,7 @@ import { useControllerSession } from '@nemu/controller'
 import {
     SidebarGroup,
     SidebarGroupContent,
+    SidebarGroupLabel,
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
@@ -15,20 +16,25 @@ import { navigation } from '~/lib/navigation'
 export function NavMain() {
     const pathname = usePathname()
     const session = useControllerSession()
-    const items = navigation.filter(
-        (item) =>
-            (!item.feature || session?.features.includes(item.feature)) &&
-            (!item.ownersOnly || session?.role === 'owner')
-    )
+    const groups = navigation.map(({ label, items }) => ({
+        label,
+        items: items.filter(
+            (item) =>
+                (!item.feature || session?.features.includes(item.feature)) &&
+                (!item.ownersOnly || session?.role === 'owner')
+        ),
+    }))
 
-    return (
-        <SidebarGroup>
-            <SidebarGroupContent className="flex flex-col gap-2">
-                <SidebarMenu>
+    return groups.map(({ label, items }) => (
+        <SidebarGroup key={label ?? 'main'}>
+            {label ? <SidebarGroupLabel>{label}</SidebarGroupLabel> : null}
+            <SidebarGroupContent>
+                <SidebarMenu aria-label={label}>
                     {items.map((item) => (
                         <SidebarMenuItem key={item.href}>
                             <SidebarMenuButton
                                 asChild
+                                className="h-9 gap-2.5 px-2 text-muted-foreground data-[active=true]:text-sidebar-accent-foreground data-[active=true]:[&_svg]:text-primary"
                                 isActive={isInSection(pathname, item.href)}
                             >
                                 <Link href={item.href}>
@@ -41,7 +47,7 @@ export function NavMain() {
                 </SidebarMenu>
             </SidebarGroupContent>
         </SidebarGroup>
-    )
+    ))
 }
 
 function isInSection(pathname: string, href: string) {

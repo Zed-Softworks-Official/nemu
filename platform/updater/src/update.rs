@@ -118,7 +118,7 @@ pub(crate) fn begin_rollback(
     target: Option<String>,
     previous: Option<String>,
     started_at: u64,
-    reason: Option<RollbackReason>,
+    reason: RollbackReason,
 ) {
     begin(
         controller_dir,
@@ -126,7 +126,7 @@ pub(crate) fn begin_rollback(
         target,
         previous,
         started_at,
-        reason,
+        Some(reason),
     );
 }
 

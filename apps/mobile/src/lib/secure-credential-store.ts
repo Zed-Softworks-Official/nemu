@@ -9,7 +9,6 @@ import {
     textAttentionDismissalStore,
     type UpdateMemoryStore,
 } from '@nemu/controller'
-import { isControllerId } from '@nemu/protocol/relay-crypto'
 import type { MobileHome } from '~/components/home-session'
 import type { HomeSubnetStore } from '~/lib/home-network'
 import type { TypedAddressStore } from '~/lib/local-link-reach'
@@ -33,9 +32,7 @@ export function createSecureAccessClientKeyStore(
             accountId,
             `access-client-keys.${secureSegment(controllerId)}`
         )
-    const legacyKey = (controllerId: string) =>
-        accountKey(accountId, `access-client.${secureSegment(controllerId)}`)
-    const store = createSecretAccessClientKeyStore({
+    return createSecretAccessClientKeyStore({
         get: (controllerId) =>
             SecureStore.getItem(keysKey(controllerId), KEY_OPTIONS),
         set: (controllerId, value) =>
@@ -43,18 +40,6 @@ export function createSecureAccessClientKeyStore(
         delete: (controllerId) =>
             SecureStore.deleteItemAsync(keysKey(controllerId), KEY_OPTIONS),
     })
-    return {
-        ...store,
-        async load(controllerId) {
-            const record = await store.load(controllerId)
-            if (!record) {
-                void SecureStore.deleteItemAsync(legacyKey(controllerId)).catch(
-                    () => {}
-                )
-            }
-            return record
-        },
-    }
 }
 
 export function createSecureBackupKeyStore(accountId: string): BackupKeyStore {
@@ -207,25 +192,6 @@ export function createSecureHomeListStore(accountId: string): HomeListStore {
         set(homes) {
             SecureStore.setItem(key, JSON.stringify(homes))
         },
-    }
-}
-
-export async function forgetOldControllerIds(accountId: string): Promise<void> {
-    const homeList = createSecureHomeListStore(accountId)
-    const homes = homeList.get() ?? []
-    const activeHome = createSecureActiveHomeStore(accountId)
-    const active = activeHome.get()
-    const oldIds = new Set(
-        [...homes.map((home) => home.controllerId), active].filter(
-            (id): id is string => id !== null && !isControllerId(id)
-        )
-    )
-    if (oldIds.size === 0) return
-    homeList.set(homes.filter((home) => !oldIds.has(home.controllerId)))
-    if (active !== null && oldIds.has(active)) activeHome.clear()
-    const keyStore = createSecureAccessClientKeyStore(accountId)
-    for (const controllerId of oldIds) {
-        await keyStore.clear(controllerId)
     }
 }
 

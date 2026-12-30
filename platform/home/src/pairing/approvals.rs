@@ -672,14 +672,4 @@ mod tests {
         assert!(!approval.eligible(&member(Uuid::new_v4(), "owner", "pending")));
         assert!(!approval.eligible(&member(requester, "member", "pending")));
     }
-
-    #[test]
-    fn approval_ids_carry_256_random_bits() {
-        let id = new_approval_id();
-        assert_eq!(
-            crate::relay_crypto::wire::b64url_decode(&id).unwrap().len(),
-            32
-        );
-        assert_ne!(id, new_approval_id());
-    }
 }

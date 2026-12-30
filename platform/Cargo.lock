@@ -1904,6 +1904,7 @@ dependencies = [
  "rand 0.10.2",
  "redis",
  "reqwest",
+ "restarter",
  "ring",
  "rustls",
  "serde",
@@ -1914,6 +1915,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "updater",
  "uuid",
  "webrtc",
 ]
@@ -2624,6 +2626,17 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "restarter"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "socket2",
+ "updater",
 ]
 
 [[package]]

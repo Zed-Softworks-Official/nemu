@@ -238,15 +238,6 @@ export const redeemGrant = internalMutation({
     },
 })
 
-export const reevaluateHome = internalMutation({
-    args: { controllerId: v.string() },
-    returns: v.null(),
-    handler: async (ctx, { controllerId }) => {
-        await reevaluate(ctx, controllerId)
-        return null
-    },
-})
-
 const SWEEP_BATCH = 100
 const GRANT_CLEANUP_BATCH = 500
 const UNRECORDED_BATCH = 200

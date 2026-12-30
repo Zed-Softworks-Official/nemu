@@ -1,0 +1,14 @@
+MainPID=912
+Id=nemu-updater.service
+ActiveState=active
+ActiveEnterTimestampMonotonic=18446712
+
+MainPID=0
+Id=nemu-logs.service
+ActiveState=activating
+ActiveEnterTimestampMonotonic=771203345
+
+MainPID=0
+Id=nemu-archiver.service
+ActiveState=inactive
+ActiveEnterTimestampMonotonic=18450021

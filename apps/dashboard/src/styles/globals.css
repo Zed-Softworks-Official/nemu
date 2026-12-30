@@ -2,24 +2,12 @@
 @import "@clerk/ui/themes/shadcn.css";
 @source "../../../packages/ui/src/components/**/*.{ts,tsx}";
 
-@layer utilities {
-    .landing-glow-text {
-        text-shadow: 0 0 40px oklch(0.78 0.14 220 / 35%);
-    }
-
-    .landing-grid-bg {
-        background-image: radial-gradient(
-            oklch(1 0 0 / 6%) 1px,
-            transparent 1px
-        );
-        background-size: 24px 24px;
-    }
-
-    .landing-hero-glow {
-        background: radial-gradient(
-            ellipse 70% 60% at 65% 45%,
-            oklch(0.78 0.14 220 / 18%),
-            transparent 70%
-        );
-    }
+.dark {
+    --sidebar: oklch(0.165 0.002 256.84);
+    --sidebar-accent: oklch(0.25 0.003 256.84);
+    --background: oklch(0.2 0.002 256.84);
+    --card: oklch(0.235 0.003 256.84);
+    --popover: oklch(0.26 0.003 256.84);
+    --muted: oklch(0.28 0.004 256.84);
+    --secondary: oklch(0.28 0.004 256.84);
 }

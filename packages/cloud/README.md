@@ -115,8 +115,7 @@ npx convex run migrations:clearLanTlsFields
 - `deleteRetiredTables` deletes the rows left in the dropped `pairings`,
   `invites` and `acmeAccounts` tables.
 - `clearLanTlsFields` clears every Controller's LAN address, LAN hostname,
-  LAN certificate, CSR and legacy key (ADR-0044, NEM-338), including the
-  `tlsKeyPem` that `retireLegacyTlsKeys` was for (NEM-148). These fields stay
+  LAN certificate, CSR and legacy key (ADR-0044, NEM-338). These fields stay
   optional in the schema until it has run in every deployment; it returns 0
   when run again.
 

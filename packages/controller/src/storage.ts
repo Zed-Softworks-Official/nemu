@@ -15,8 +15,6 @@ import {
 } from './update-follower.ts'
 
 const CONTROLLER_ID_KEY = 'nemu.controller.id'
-const LEGACY_TOKEN_KEY = 'nemu.controller.clientToken'
-const LEGACY_CREDENTIAL_KEY_PREFIX = 'nemu.controller.credential.'
 const LAST_SEEN_UPDATE_KEY_PREFIX = 'nemu.controller.update.'
 const BACKUP_KEY_SEEN_KEY_PREFIX = 'nemu.controller.backupKeySeen.'
 
@@ -42,17 +40,6 @@ export function setRememberedControllerId(controllerId: string): void {
 export function clearRememberedControllerId(): void {
     if (!canUseStorage()) return
     localStorage.removeItem(CONTROLLER_ID_KEY)
-}
-
-export function discardLegacyClientTokens(): void {
-    if (!canUseStorage()) return
-    localStorage.removeItem(LEGACY_TOKEN_KEY)
-    const legacy: string[] = []
-    for (let i = 0; i < localStorage.length; i += 1) {
-        const key = localStorage.key(i)
-        if (key?.startsWith(LEGACY_CREDENTIAL_KEY_PREFIX)) legacy.push(key)
-    }
-    for (const key of legacy) localStorage.removeItem(key)
 }
 
 export function webUpdateMemoryStore(): UpdateMemoryStore {

@@ -92,7 +92,7 @@ export function DevicesList() {
     }
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="relative flex-1">
                     <SearchIcon className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-3 size-4 text-muted-foreground" />

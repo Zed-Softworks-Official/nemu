@@ -36,6 +36,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 archiver = { path = "../archiver" }
+restarter = { path = "../restarter" }
 async-trait.workspace = true
 chrono-tz.workspace = true
 bytes.workspace = true
@@ -49,3 +50,4 @@ rand.workspace = true
 ring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
+updater = { path = "../updater" }

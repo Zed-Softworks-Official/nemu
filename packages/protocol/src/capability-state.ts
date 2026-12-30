@@ -188,15 +188,6 @@ export class CapabilitySession {
     }
 }
 
-export function deviceEventRefreshesInventory(event: DeviceEvent): boolean {
-    return (
-        event.type === 'resync' ||
-        event.type === 'deviceJoined' ||
-        event.type === 'deviceLeft' ||
-        event.type === 'deviceState'
-    )
-}
-
 function cloneState(state: CapabilityCurrentState): CapabilityCurrentState {
     return {
         ...state,

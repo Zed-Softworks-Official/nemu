@@ -29,7 +29,7 @@ metadata() {
     nemu-home:nemu-backup-format
     archiver:nemu-backup-format
     nemu-home:serde'
-  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater log-reader nemu-local-link archiver nemu-backup-format"
+  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater log-reader nemu-local-link archiver restarter nemu-backup-format"
   local edge extra=()
   for edge in "$@"; do
     case "$edge" in
@@ -66,6 +66,7 @@ fails() {
 
 passes "the agreed layering"
 passes "updater depends on local-link" updater:nemu-local-link
+passes "restarter depends on updater" restarter:updater
 fails "relay depends on api" nemu-relay:nemu-api
 fails "api depends on relay" nemu-api:nemu-relay
 fails "api depends on mqtt" nemu-api:nemu-mqtt
@@ -80,6 +81,7 @@ fails "system has a workspace dependency" nemu-system:nemu-db
 fails "a transport depends on system" nemu-api:nemu-system
 fails "updater depends on home" updater:nemu-home
 fails "log-reader has a workspace dependency" log-reader:nemu-home
+fails "restarter depends on home" restarter:nemu-home
 fails "backup-format has a workspace dependency" nemu-backup-format:nemu-db
 fails "local-link has a workspace dependency" nemu-local-link:nemu-home
 fails "a crate with no layer" +nemu-extra

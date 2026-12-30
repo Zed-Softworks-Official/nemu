@@ -1,42 +1,33 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-    classifyCommissionError,
-    classifyFailure,
-    humanCommissionError,
-} from './commissioning.ts'
+import { classifyCommissionError } from './commissioning.ts'
 
 describe('classifyCommissionError', () => {
-    it('keeps the Rust adapter messages', () => {
+    it('places the Rust adapter errors', () => {
         assert.equal(
-            humanCommissionError('device attestation failed: PaaNotTrusted'),
-            'This device could not be verified. Check that Nemu has Matter trust roots installed.'
+            classifyCommissionError('device attestation failed: PaaNotTrusted')
+                ?.kind,
+            'attestation'
         )
         assert.equal(
-            humanCommissionError('wifi association failed'),
-            'Use the 2.4 GHz network, not 5 GHz, and try again.'
+            classifyCommissionError('wifi association failed')?.kind,
+            'network_rejected'
         )
         assert.equal(
-            humanCommissionError('CASE session establishment failed'),
-            'The device was found but did not finish joining. Put it back in pairing mode and keep it near the controller.'
+            classifyCommissionError('CASE session establishment failed')?.kind,
+            'operational_session'
         )
         assert.equal(
-            humanCommissionError('operation timed out'),
-            'Pairing timed out. Put the device back in pairing mode and keep it near the controller.'
-        )
-        assert.equal(
-            humanCommissionError('something odd'),
-            'Put the device back in pairing mode and try again.'
+            classifyCommissionError('operation timed out')?.kind,
+            'timeout'
         )
     })
 
-    it('gives the step and the message from one rule', () => {
+    it('gives the step and the reason from one rule', () => {
         assert.deepEqual(classifyCommissionError('BTP handshake failed'), {
             kind: 'pase_session',
             step: 'connecting',
             reason: 'unreachable',
-            message:
-                'The device was found but did not finish joining. Put it back in pairing mode and keep it near the controller.',
         })
         assert.equal(
             classifyCommissionError('CASE session establishment failed')?.step,
@@ -53,29 +44,5 @@ describe('classifyCommissionError', () => {
 
     it('places nothing it has no rule for', () => {
         assert.equal(classifyCommissionError('something odd'), undefined)
-    })
-})
-
-describe('classifyFailure', () => {
-    it('fails the step reached before matter.js when the error names none', () => {
-        assert.deepEqual(classifyFailure('something odd', 'connecting'), {
-            step: 'connecting',
-            reason: 'unreachable',
-        })
-        assert.deepEqual(classifyFailure('timed out', 'connecting'), {
-            step: 'connecting',
-            reason: 'timed_out',
-        })
-    })
-
-    it('names configuring_network only when Wi-Fi was sent', () => {
-        assert.deepEqual(classifyFailure('Wi-Fi rejected', 'connecting'), {
-            step: 'configuring_network',
-            reason: 'network_rejected',
-        })
-        assert.deepEqual(
-            classifyFailure('Wi-Fi rejected', 'connecting', false),
-            { step: 'connecting', reason: 'unreachable' }
-        )
     })
 })

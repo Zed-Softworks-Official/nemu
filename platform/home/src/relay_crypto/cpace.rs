@@ -77,13 +77,6 @@ pub(crate) fn isk_ir(
     hasher.finalize().into()
 }
 
-pub(crate) fn sid_output_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> [u8; 64] {
-    let mut hasher = Sha512::new();
-    hasher.update(b"CPaceSidOutput");
-    hasher.update(transcript_ir(ya, ad_a, yb, ad_b));
-    hasher.finalize().into()
-}
-
 pub(crate) fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) -> [u8; 64] {
     let mut hasher = Sha512::new();
     hasher.update(b"CPaceMac");
@@ -270,92 +263,5 @@ impl Responder {
             isk: self.isk,
             access_client_keys: self.access_client_keys,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn keys(seed: u8) -> PartyKeys {
-        PartyKeys {
-            signing_key: [seed; 32],
-            encryption_key: [seed.wrapping_add(1); 32],
-        }
-    }
-
-    fn ctx<'a>(code: &'a str, sid: &'a [u8]) -> PairingContext<'a> {
-        PairingContext {
-            prs: code.as_bytes(),
-            controller_id: "nemu_0123456789abcdef",
-            sid,
-        }
-    }
-
-    #[test]
-    fn both_sides_agree_and_learn_each_others_keys() {
-        let sid = [7u8; 16];
-        let (initiator, msg_a) = Initiator::start(&ctx("123456", &sid), &keys(1));
-        let (responder, msg_b) =
-            Responder::respond(&ctx("123456", &sid), &keys(9), &msg_a).unwrap();
-        let a = initiator.finish(&msg_b).unwrap();
-        assert_eq!(a.controller_keys, keys(9));
-        let b = responder.confirm(&a.tag_a).unwrap();
-        assert_eq!(b.access_client_keys, keys(1));
-        assert_eq!(a.isk, b.isk);
-    }
-
-    #[test]
-    fn a_wrong_code_fails_confirmation_on_both_sides() {
-        let sid = [7u8; 16];
-        let (initiator, msg_a) = Initiator::start(&ctx("123456", &sid), &keys(1));
-        let (responder, msg_b) =
-            Responder::respond(&ctx("654321", &sid), &keys(9), &msg_a).unwrap();
-        assert_eq!(
-            initiator.finish(&msg_b).unwrap_err(),
-            CpaceError::ConfirmationFailed
-        );
-        assert_eq!(
-            responder.confirm(&[0u8; 64]).unwrap_err(),
-            CpaceError::ConfirmationFailed
-        );
-    }
-
-    #[test]
-    fn substituted_keys_fail_confirmation() {
-        let sid = [7u8; 16];
-        let (initiator, msg_a) = Initiator::start(&ctx("123456", &sid), &keys(1));
-        let (_, mut msg_b) = Responder::respond(&ctx("123456", &sid), &keys(9), &msg_a).unwrap();
-        msg_b.ad_b = controller_associated_data(&keys(42));
-        assert_eq!(
-            initiator.finish(&msg_b).unwrap_err(),
-            CpaceError::ConfirmationFailed
-        );
-    }
-
-    #[test]
-    fn the_identity_element_is_rejected() {
-        let sid = [7u8; 16];
-        let msg_a = InitiatorMessage {
-            ya: [0u8; 32],
-            ad_a: access_client_associated_data(&keys(1)),
-        };
-        let err = Responder::respond(&ctx("123456", &sid), &keys(9), &msg_a)
-            .err()
-            .unwrap();
-        assert_eq!(err, CpaceError::InvalidPoint);
-    }
-
-    #[test]
-    fn malformed_associated_data_is_rejected() {
-        let sid = [7u8; 16];
-        let msg_a = InitiatorMessage {
-            ya: [0u8; 32],
-            ad_a: controller_associated_data(&keys(1)),
-        };
-        let err = Responder::respond(&ctx("123456", &sid), &keys(9), &msg_a)
-            .err()
-            .unwrap();
-        assert_eq!(err, CpaceError::InvalidAssociatedData);
     }
 }

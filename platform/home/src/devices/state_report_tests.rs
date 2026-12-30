@@ -3,7 +3,6 @@ use tokio::sync::broadcast;
 
 use super::record_state;
 use crate::devices::{Device, DeviceStateChange, DeviceType, Protocol};
-use crate::events::DeviceEvent;
 use crate::state::Home;
 use crate::test_support;
 
@@ -53,7 +52,6 @@ async fn a_state_report_publishes_each_changed_field_with_its_previous_value() {
     let home = test_support::home(pool.clone(), CONTROLLER_ID);
     let lamp = joined(&home, DeviceType::Light).await;
     let mut changes = home.state_cache.subscribe();
-    let mut events = home.events.subscribe();
 
     record_state(
         &home,
@@ -87,25 +85,6 @@ async fn a_state_report_publishes_each_changed_field_with_its_previous_value() {
     );
     assert_eq!(second[0].epoch, first[0].epoch);
 
-    let mut states = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        if let DeviceEvent::DeviceState { device_id, state } = event {
-            states.push((device_id, state));
-        }
-    }
-    assert_eq!(
-        states,
-        [
-            (
-                lamp.id.to_string(),
-                json!({ "state": "ON", "brightness": 120 })
-            ),
-            (
-                lamp.id.to_string(),
-                json!({ "state": "OFF", "brightness": 120 })
-            ),
-        ]
-    );
     assert_eq!(
         home.state_cache.get_state(lamp.id),
         Some(json!({ "state": "OFF", "brightness": 120 }))

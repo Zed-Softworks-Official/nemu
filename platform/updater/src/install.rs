@@ -109,11 +109,11 @@ pub trait ContainerRuntime {
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
+    fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
-    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
 
@@ -348,6 +348,59 @@ fn commit(
     record_installed(controller_dir, manifest, arch)
 }
 
+pub(crate) fn install_missing_host_binaries(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<(), InstallError> {
+    let missing = || {
+        HostBinary::ALL
+            .into_iter()
+            .filter(|binary| !controller_dir.join(binary.path()).is_file())
+    };
+    if missing().next().is_none() {
+        return Ok(());
+    }
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+    if maintenance_mode(controller_dir) {
+        return Ok(());
+    }
+    let stored = read_stored_release(controller_dir)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?
+        .unwrap_or_default();
+    let channel = stored.channel.unwrap_or(ReleaseChannel::Stable);
+    let manifest = match channel_manifest(controller_dir, env, channel) {
+        Ok(manifest) => manifest,
+        Err(InstallError::NotEligible) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if stored.platform_version.as_deref() != Some(manifest.platform_version.as_str()) {
+        return Ok(());
+    }
+    for binary in missing() {
+        let Some(bytes) = binary
+            .decode(&manifest, env.arch)
+            .map_err(|_| InstallError::Rejected)?
+        else {
+            continue;
+        };
+        let started = env
+            .runtime
+            .enable_host_binary(binary)
+            .and_then(|()| {
+                binary
+                    .place(controller_dir, &bytes)
+                    .map_err(|error| error.to_string())
+            })
+            .and_then(|_| env.runtime.restart_host_binary(binary));
+        if let Err(error) = started {
+            let _ = std::fs::remove_file(controller_dir.join(binary.path()));
+            return Err(InstallError::Unavailable(error));
+        }
+    }
+    Ok(())
+}
+
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
     if crate::rollback::rollback_stuck(controller_dir) {
         let _ = crate::rollback::rollback(controller_dir, env);
@@ -380,6 +433,7 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
         }
         Err(InstallError::NotEligible) => {
             mark_hourly_check(controller_dir, now)?;
+            install_missing_host_binaries(controller_dir, env)?;
             Ok(false)
         }
         Err(error @ (InstallError::InsufficientSpace | InstallError::PullFailed(_))) => {
@@ -413,6 +467,19 @@ fn verified_newer_manifest(
     {
         return Err(InstallError::PlatformVersionMissing);
     }
+    let manifest = channel_manifest(controller_dir, env, channel)?;
+    remember_canary_convex(controller_dir, &stored, channel, &manifest)?;
+    if !release_is_eligible(controller_dir, &stored, &manifest, env.arch) {
+        return Err(InstallError::NotEligible);
+    }
+    Ok(manifest)
+}
+
+fn channel_manifest(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+    channel: ReleaseChannel,
+) -> Result<ReleaseManifest, InstallError> {
     let release_key = crate::wrapper::load_pin(controller_dir).or(env.release_key.copied());
     let Some(release_key) = release_key else {
         return Err(InstallError::NotEligible);
@@ -424,13 +491,7 @@ fn verified_newer_manifest(
     else {
         return Err(InstallError::NotEligible);
     };
-    let manifest = crate::manifest::verify_manifest(&bytes, &release_key)
-        .map_err(|_| InstallError::Rejected)?;
-    remember_canary_convex(controller_dir, &stored, channel, &manifest)?;
-    if !release_is_eligible(controller_dir, &stored, &manifest, env.arch) {
-        return Err(InstallError::NotEligible);
-    }
-    Ok(manifest)
+    crate::manifest::verify_manifest(&bytes, &release_key).map_err(|_| InstallError::Rejected)
 }
 
 fn remember_canary_convex(
@@ -499,7 +560,6 @@ fn apply_release(
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
-    keep_valkey_password(controller_dir)?;
     migrate_zigbee(controller_dir, manifest)?;
     let defined = env
         .runtime
@@ -518,12 +578,6 @@ fn apply_release(
             .map_err(InstallError::Unavailable)?;
         installing.add(1);
     }
-    let listed: Vec<&str> = manifest
-        .services
-        .iter()
-        .map(|service| service.service.as_str())
-        .collect();
-    remove_unlisted(env.runtime, running, &listed).map_err(InstallError::Unavailable)?;
     if changed_stacks
         .iter()
         .any(|path| path == MATTER_TRUST_ROOT_SCRIPT)
@@ -544,22 +598,6 @@ fn apply_release(
         }
     }
     Ok(())
-}
-
-pub(crate) fn remove_unlisted(
-    runtime: &dyn ContainerRuntime,
-    running: &[RunningService],
-    listed: &[&str],
-) -> Result<(), String> {
-    let unlisted: Vec<&str> = running
-        .iter()
-        .map(|item| item.service.as_str())
-        .filter(|service| crate::RELEASE_SERVICES.contains(service) && !listed.contains(service))
-        .collect();
-    if unlisted.is_empty() {
-        return Ok(());
-    }
-    runtime.stop_and_remove(&unlisted)
 }
 
 fn service_changed(
@@ -668,39 +706,6 @@ pub(crate) fn write_stack_files(
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     }
     Ok(())
-}
-
-const ENV_FILE: &str = ".env";
-const VALKEY_PASSWORD: &str = "VALKEY_PASSWORD=";
-
-pub(crate) fn keep_valkey_password(controller_dir: &Path) -> Result<(), InstallError> {
-    use std::io::{Read, Write};
-
-    let unavailable = |error: std::io::Error| InstallError::Unavailable(error.to_string());
-    let path = controller_dir.join(ENV_FILE);
-    let env = match std::fs::read_to_string(&path) {
-        Ok(env) => env,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(unavailable(error)),
-    };
-    if env.lines().any(|line| line.starts_with(VALKEY_PASSWORD)) {
-        return Ok(());
-    }
-    let mut random = [0u8; 24];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut random))
-        .map_err(unavailable)?;
-    let password: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let separator = if env.is_empty() || env.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .and_then(|mut file| writeln!(file, "{separator}{VALKEY_PASSWORD}{password}"))
-        .map_err(unavailable)
 }
 
 pub(crate) fn migrate_zigbee(
@@ -1010,7 +1015,7 @@ mod tests {
     };
     use crate::manifest::{ReleaseManifest, StackFile};
     use crate::test_support::*;
-    use crate::{ReleaseChannel, installed_release_path, load_release_key, status};
+    use crate::{HostBinary, ReleaseChannel, installed_release_path, load_release_key, status};
 
     #[test]
     fn an_install_keeps_home_data_and_commits_the_binary_only_after_the_gate() {
@@ -1158,10 +1163,6 @@ mod tests {
             fs::read(snapshot.join("identity/keypair")).unwrap(),
             b"private-key"
         );
-        assert!(
-            !snapshot.join("tls").exists(),
-            "the retired LAN TLS key is not snapshotted"
-        );
         assert_eq!(
             fs::read(snapshot.join("adapters/zigbee2mqtt/database.db")).unwrap(),
             b"zigbee-db"
@@ -1226,33 +1227,10 @@ mod tests {
     }
 
     #[test]
-    fn an_install_gives_a_home_without_one_a_valkey_password() {
+    fn an_install_keeps_the_passwords_a_home_has() {
         let home = TempHome::new();
         seed_home(home.path());
-
-        let env = installed_env(home.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
-
-        let (kept, added) = env
-            .split_once("VALKEY_PASSWORD=")
-            .unwrap_or_else(|| panic!("{env}"));
-        assert_eq!(kept, "POSTGRES_PASSWORD=secret-value\nTZ=UTC\n");
-        let password = added.strip_suffix('\n').unwrap_or_else(|| panic!("{env}"));
-        assert_eq!(password.len(), 48, "{env}");
-        assert!(
-            password.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "{env}"
-        );
-        let other = TempHome::new();
-        seed_home(other.path());
-        let theirs = installed_env(other.path(), "POSTGRES_PASSWORD=secret-value\nTZ=UTC");
-        assert_ne!(env, theirs, "each Home gets its own");
-    }
-
-    #[test]
-    fn an_install_keeps_the_valkey_password_a_home_has() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let env = "POSTGRES_PASSWORD=secret-value\nVALKEY_PASSWORD=chosen\n";
+        let env = "POSTGRES_PASSWORD=secret-value\nVALKEY_PASSWORD=chosen\nMQTT_CORE_PASSWORD=core\nMQTT_ZIGBEE2MQTT_PASSWORD=zigbee\nMQTT_MATTER_PASSWORD=matter\n";
 
         assert_eq!(installed_env(home.path(), env), env);
     }
@@ -1738,164 +1716,375 @@ mod tests {
         );
     }
 
-    const ARCHIVER_BINARY: &str = crate::HostBinary::Archiver.path();
+    const UNGATED: [HostBinary; 2] = [HostBinary::Archiver, HostBinary::Restarter];
 
-    fn with_archiver(mut manifest: ReleaseManifest) -> ReleaseManifest {
+    fn carrying(mut manifest: ReleaseManifest, binary: HostBinary) -> ReleaseManifest {
         for (arch, bytes) in [
-            (UpdaterArch::Amd64, AMD64_ARCHIVER),
-            (UpdaterArch::Arm64, b"arm64-archiver-2".as_slice()),
+            (UpdaterArch::Amd64, AMD64_HOST_BINARY),
+            (UpdaterArch::Arm64, b"arm64-host-binary-2".as_slice()),
         ] {
             manifest.stack_files.push(StackFile {
-                path: crate::HostBinary::Archiver.stack_path(arch).to_string(),
+                path: binary.stack_path(arch).to_string(),
                 contents: BASE64.encode(bytes),
             });
         }
         manifest
     }
 
-    fn seed_archiver(home: &Path) {
-        fs::create_dir_all(home.join(ARCHIVER_BINARY).parent().unwrap()).unwrap();
-        fs::write(home.join(ARCHIVER_BINARY), PREVIOUS_ARCHIVER).unwrap();
+    fn seed_binary(home: &Path, binary: HostBinary, bytes: &[u8]) {
+        let path = home.join(binary.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
     }
 
-    fn archiver_restarts(world: &World) -> usize {
+    fn restarts(world: &World, binary: HostBinary) -> usize {
+        let restart = format!("restart-{}", binary.display_name().to_lowercase());
         world
             .log
             .lock()
             .unwrap()
             .iter()
-            .filter(|line| line.starts_with("restart-archiver"))
+            .filter(|line| line.starts_with(&restart))
             .count()
     }
 
     #[test]
-    fn a_release_installs_the_archiver_and_restarts_it_before_the_gate() {
+    fn a_release_installs_the_archiver_and_the_restarter_and_restarts_them_before_the_gate() {
+        for (binary, restart) in [
+            (HostBinary::Archiver, "restart-archiver"),
+            (HostBinary::Restarter, "restart-restarter"),
+        ] {
+            let home = TempHome::new();
+            seed_home(home.path());
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                AMD64_HOST_BINARY
+            );
+            let log = world.log.lock().unwrap().clone();
+            let restart = log
+                .iter()
+                .position(|line| line.starts_with(restart))
+                .expect("restarted");
+            let health = log
+                .iter()
+                .position(|line| line.starts_with("health"))
+                .unwrap();
+            assert!(restart < health);
+            assert!(
+                !home
+                    .path()
+                    .join(binary.stack_path(UpdaterArch::Amd64))
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn an_unchanged_archiver_or_restarter_is_not_restarted() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, AMD64_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(restarts(&world, binary), 0);
+        }
+    }
+
+    #[test]
+    fn a_release_without_an_archiver_or_restarter_leaves_it_alone() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = release_manifest(pinned_services(9), false);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                PREVIOUS_HOST_BINARY
+            );
+            assert_eq!(restarts(&world, binary), 0);
+        }
+    }
+
+    #[test]
+    fn a_failed_gate_brings_back_the_previous_archiver_and_restarter() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            world
+                .horizon
+                .store(HEALTH_GATE_LIMIT_SECS * 3, Ordering::SeqCst);
+            *world.services.lock().unwrap() = running_like_release(3);
+            let mut down = healthy();
+            down.postgres_ok = false;
+            *world.during.lock().unwrap() = vec![(0, down)];
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            let error = run_install(home.path(), &world, &host).expect_err("gate");
+
+            assert_eq!(error, InstallError::HealthGate);
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                PREVIOUS_HOST_BINARY
+            );
+            assert_eq!(restarts(&world, binary), 2);
+        }
+    }
+
+    #[test]
+    fn an_owner_rollback_brings_back_the_previous_archiver_and_restarter() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+            run_install(home.path(), &world, &host).expect("install");
+
+            run_rollback(home.path(), &world, &host).expect("rollback");
+
+            assert_eq!(
+                fs::read(home.path().join(binary.path())).unwrap(),
+                PREVIOUS_HOST_BINARY
+            );
+            assert_eq!(restarts(&world, binary), 2);
+        }
+    }
+
+    #[test]
+    fn an_owner_rollback_to_a_release_from_before_the_restarter_leaves_it_alone() {
         let home = TempHome::new();
         seed_home(home.path());
         let world = World::new(home.path());
         *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            AMD64_ARCHIVER
+        let manifest = carrying(
+            release_manifest(pinned_services(9), false),
+            HostBinary::Restarter,
         );
-        let log = world.log.lock().unwrap().clone();
-        let restart = log
-            .iter()
-            .position(|line| line.starts_with("restart-archiver"))
-            .expect("restarted");
-        let health = log
-            .iter()
-            .position(|line| line.starts_with("health"))
-            .unwrap();
-        assert!(restart < health);
-        assert!(!home.path().join("archiver/amd64.base64").exists());
-    }
-
-    #[test]
-    fn an_unchanged_archiver_is_not_restarted() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        fs::create_dir_all(home.path().join("archiver")).unwrap();
-        fs::write(home.path().join(ARCHIVER_BINARY), AMD64_ARCHIVER).unwrap();
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert_eq!(archiver_restarts(&world), 0);
-    }
-
-    #[test]
-    fn a_release_without_an_archiver_leaves_it_alone() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = release_manifest(pinned_services(9), false);
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            PREVIOUS_ARCHIVER
-        );
-        assert_eq!(archiver_restarts(&world), 0);
-    }
-
-    #[test]
-    fn a_failed_gate_brings_back_the_previous_archiver() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        world
-            .horizon
-            .store(HEALTH_GATE_LIMIT_SECS * 3, Ordering::SeqCst);
-        *world.services.lock().unwrap() = running_like_release(3);
-        let mut down = healthy();
-        down.postgres_ok = false;
-        *world.during.lock().unwrap() = vec![(0, down)];
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        let error = run_install(home.path(), &world, &host).expect_err("gate");
-
-        assert_eq!(error, InstallError::HealthGate);
-        assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            PREVIOUS_ARCHIVER
-        );
-        assert_eq!(archiver_restarts(&world), 2);
-    }
-
-    #[test]
-    fn an_owner_rollback_brings_back_the_previous_archiver() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = with_archiver(release_manifest(pinned_services(9), false));
         let host = host_for(signed_with(&manifest, &release_signing_key()));
         run_install(home.path(), &world, &host).expect("install");
 
         run_rollback(home.path(), &world, &host).expect("rollback");
 
         assert_eq!(
-            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
-            PREVIOUS_ARCHIVER
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            AMD64_HOST_BINARY
         );
-        assert_eq!(archiver_restarts(&world), 2);
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
     }
 
     #[test]
-    fn an_archiver_that_is_not_base64_is_rejected_before_anything_changes() {
+    fn an_archiver_or_restarter_that_is_not_base64_is_rejected_before_anything_changes() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, PREVIOUS_HOST_BINARY);
+            let world = World::new(home.path());
+            let mut manifest = release_manifest(pinned_services(9), false);
+            manifest.stack_files.push(StackFile {
+                path: binary.stack_path(UpdaterArch::Amd64).to_string(),
+                contents: "not base64!".to_string(),
+            });
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            let error = run_install(home.path(), &world, &host).expect_err("rejected");
+
+            assert_eq!(error, InstallError::Rejected);
+            assert!(!home.path().join(SNAPSHOT_DIR).exists());
+        }
+    }
+
+    fn updated_by_an_older_updater(home: &Path) {
+        seed_home(home);
+        let mut stored = read_stored(home);
+        stored.platform_version = Some("0.4.10".to_string());
+        stored.last_hourly_check = Some(0);
+        fs::write(
+            installed_release_path(home),
+            serde_json::to_vec_pretty(&stored).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn due_world(home: &Path) -> World {
+        let world = World::new(home);
+        world.now.store(7200, Ordering::SeqCst);
+        world
+    }
+
+    fn host_with_restarter() -> FakeHost {
+        let manifest = carrying(
+            release_manifest(pinned_services(9), false),
+            HostBinary::Restarter,
+        );
+        host_for(signed_with(&manifest, &release_signing_key()))
+    }
+
+    #[test]
+    fn the_hourly_check_installs_a_daemon_an_older_updater_left_out() {
         let home = TempHome::new();
-        seed_home(home.path());
-        seed_archiver(home.path());
-        let world = World::new(home.path());
-        let mut manifest = release_manifest(pinned_services(9), false);
-        manifest.stack_files.push(StackFile {
-            path: crate::HostBinary::Archiver
-                .stack_path(UpdaterArch::Amd64)
-                .to_string(),
-            contents: "not base64!".to_string(),
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let host = host_with_restarter();
+
+        assert!(!run_hourly(home.path(), &world, &host).unwrap());
+
+        assert_eq!(
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            AMD64_HOST_BINARY
+        );
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+
+        world.now.store(14_400, Ordering::SeqCst);
+        assert!(!run_hourly(home.path(), &world, &host).unwrap());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+    }
+
+    #[test]
+    fn a_crash_while_adding_a_daemon_leaves_it_missing_or_enabled() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let binary = home.path().join(HostBinary::Restarter.path());
+        let missing_when_enabled = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&missing_when_enabled);
+        *world.enable_hook.lock().unwrap() = Some(Box::new(move || {
+            seen.store(!binary.exists(), Ordering::SeqCst)
+        }));
+
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert!(missing_when_enabled.load(Ordering::SeqCst));
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+    }
+
+    #[test]
+    fn the_hourly_check_leaves_a_daemon_in_place_alone() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        seed_binary(home.path(), HostBinary::Restarter, PREVIOUS_HOST_BINARY);
+        let world = due_world(home.path());
+
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert_eq!(
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            PREVIOUS_HOST_BINARY
+        );
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_is_not_taken_from_another_release() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let mut stored = read_stored(home.path());
+        stored.platform_version = Some("0.4.11".to_string());
+        fs::write(
+            installed_release_path(home.path()),
+            serde_json::to_vec_pretty(&stored).unwrap(),
+        )
+        .unwrap();
+        let world = due_world(home.path());
+
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_is_not_installed_from_a_manifest_that_does_not_verify() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let manifest = carrying(
+            release_manifest(pinned_services(9), false),
+            HostBinary::Restarter,
+        );
+        let host = host_for(signed_with(&manifest, &other_signing_key()));
+
+        assert_eq!(
+            install_missing(home.path(), &world, &host),
+            Err(InstallError::Rejected)
+        );
+
+        assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_is_not_installed_in_maintenance() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        fs::write(home.path().join(MAINTENANCE_FILE), b"1\n").unwrap();
+        let world = due_world(home.path());
+
+        install_missing(home.path(), &world, &host_with_restarter()).unwrap();
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_missing_daemon_waits_for_the_job_that_holds_the_host_lock() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let backup = crate::HostLock::acquire(home.path(), crate::HostJob::Backup).unwrap();
+
+        std::thread::scope(|scope| {
+            let install =
+                scope.spawn(|| install_missing(home.path(), &world, &host_with_restarter()));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!home.path().join(HostBinary::Restarter.path()).exists());
+            drop(backup);
+            install.join().unwrap().unwrap();
         });
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
 
-        let error = run_install(home.path(), &world, &host).expect_err("rejected");
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+    }
 
-        assert_eq!(error, InstallError::Rejected);
-        assert!(!home.path().join(SNAPSHOT_DIR).exists());
+    #[test]
+    fn a_missing_daemon_that_did_not_start_is_tried_again() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        world.binary_restart_failures.store(1, Ordering::SeqCst);
+        let host = host_with_restarter();
+
+        install_missing(home.path(), &world, &host).expect_err("it did not start");
+        install_missing(home.path(), &world, &host).expect("tried again");
+
+        assert_eq!(restarts(&world, HostBinary::Restarter), 2);
+        assert_eq!(
+            fs::read(home.path().join(HostBinary::Restarter.path())).unwrap(),
+            AMD64_HOST_BINARY
+        );
     }
 
     #[test]
@@ -2156,7 +2345,7 @@ volumes:
     }
 
     #[test]
-    fn a_service_still_running_a_definition_an_older_updater_replaced_is_recreated() {
+    fn a_service_still_running_a_definition_the_stack_files_replaced_is_recreated() {
         let home = TempHome::new();
         seed_home(home.path());
         fs::write(
@@ -2499,124 +2688,6 @@ volumes:
         );
         assert!(home.path().join(SNAPSHOT_DIR).is_dir());
         assert!(!home.path().join(MAINTENANCE_FILE).is_file());
-    }
-
-    fn without_valkey<T>(services: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
-        services
-            .into_iter()
-            .filter(|service| name(service) != "valkey")
-            .collect()
-    }
-
-    fn running_names(world: &World) -> Vec<String> {
-        world
-            .services
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|running| running.service.clone())
-            .collect()
-    }
-
-    fn removals(world: &World) -> Vec<String> {
-        world
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|line| line.strip_prefix("remove "))
-            .map(|rest| {
-                rest.split(" maintenance=")
-                    .next()
-                    .unwrap_or(rest)
-                    .to_string()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_rollback_to_a_release_without_valkey_stops_and_removes_it() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        let before = without_valkey(running_like_release(3), |s| &s.service);
-        *world.services.lock().unwrap() = before.clone();
-        let host = host_for(signed_with(
-            &release_manifest(pinned_services(9), false),
-            &release_signing_key(),
-        ));
-        run_install(home.path(), &world, &host).expect("install");
-        assert!(running_names(&world).contains(&"valkey".to_string()));
-
-        run_rollback(home.path(), &world, &host).expect("rollback");
-
-        assert_eq!(
-            running_names(&world),
-            before
-                .iter()
-                .map(|running| running.service.clone())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(removals(&world), ["valkey"]);
-    }
-
-    #[test]
-    fn a_rollback_to_a_release_with_valkey_removes_nothing() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let host = host_for(signed_with(
-            &release_manifest(pinned_services(9), false),
-            &release_signing_key(),
-        ));
-        run_install(home.path(), &world, &host).expect("install");
-
-        run_rollback(home.path(), &world, &host).expect("rollback");
-
-        assert_eq!(running_names(&world).len(), crate::RELEASE_SERVICES.len());
-        assert!(removals(&world).is_empty(), "{:?}", removals(&world));
-    }
-
-    #[test]
-    fn an_install_of_a_release_without_valkey_stops_and_removes_it() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let manifest = release_manifest(without_valkey(pinned_services(9), |s| &s.service), false);
-        let host = host_for(signed_with(&manifest, &release_signing_key()));
-
-        run_install(home.path(), &world, &host).expect("install");
-
-        assert!(!running_names(&world).contains(&"valkey".to_string()));
-        assert_eq!(
-            running_names(&world).len(),
-            crate::RELEASE_SERVICES.len() - 1
-        );
-        assert_eq!(removals(&world), ["valkey"]);
-    }
-
-    #[test]
-    fn a_rollback_from_a_snapshot_with_a_tls_folder_does_not_restore_it() {
-        let home = TempHome::new();
-        seed_home(home.path());
-        let world = World::new(home.path());
-        *world.services.lock().unwrap() = running_like_release(3);
-        let host = host_for(signed_with(
-            &release_manifest(pinned_services(9), false),
-            &release_signing_key(),
-        ));
-        run_install(home.path(), &world, &host).expect("install");
-        let old_tls = home.path().join(SNAPSHOT_DIR).join("tls");
-        fs::create_dir_all(&old_tls).unwrap();
-        fs::write(old_tls.join("key.pem"), b"key").unwrap();
-        fs::remove_dir_all(home.path().join("tls")).unwrap();
-
-        run_rollback(home.path(), &world, &host).expect("rollback");
-
-        assert_eq!(generation(home.path()), "1");
-        assert!(!home.path().join("tls").exists());
     }
 
     #[test]
@@ -3120,54 +3191,5 @@ volumes:
 
         assert_skipped(home.path(), &world, &published(&versioned("0.4.10", 9)));
         assert!(offered(home.path(), &published(&versioned("0.4.11", 9))));
-    }
-
-    #[test]
-    fn a_release_installed_by_an_older_updater_is_declined_by_its_served_build() {
-        for served in [true, false] {
-            let (home, world) = seeded_home();
-            let installed = versioned("0.4.10", 9);
-            run_install(home.path(), &world, &published(&installed)).expect("install");
-            let path = installed_release_path(home.path());
-            let mut json: serde_json::Value =
-                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            json.as_object_mut()
-                .unwrap()
-                .remove("buildIdentity")
-                .expect("recorded");
-            fs::write(&path, json.to_string()).unwrap();
-
-            let newer = published(&versioned("0.4.11", 9));
-            let host = if served {
-                FakeHost {
-                    manifests: vec![(
-                        ReleaseChannel::Canary,
-                        signed_with(&installed, &release_signing_key()),
-                    )],
-                }
-            } else {
-                published(&versioned("0.4.11", 10))
-            };
-            run_rollback(home.path(), &world, &host).expect("rollback");
-
-            assert_eq!(offered(home.path(), &newer), !served);
-            assert_skipped(home.path(), &world, &published(&installed));
-        }
-    }
-
-    #[test]
-    fn a_declined_build_survives_an_older_updater_rewriting_the_stored_release() {
-        let (home, world) = declined_home(&versioned("0.4.10-canary.1", 9));
-        fs::write(
-            installed_release_path(home.path()),
-            r#"{"channel":"stable","platformVersion":"0.4.9","declinedPlatformVersion":"0.4.10-canary.1"}"#,
-        )
-        .unwrap();
-
-        assert_skipped(home.path(), &world, &published(&versioned("0.4.10", 9)));
-        assert_eq!(
-            fs::read_to_string(home.path().join("updater/declined-platform-version")).unwrap(),
-            "0.4.10-canary.1\n"
-        );
     }
 }

@@ -422,12 +422,11 @@ mod tests {
         let sampled = to_stored_precision(Utc::now());
         recorder.record(&pool, sampled, host, &[]).await.unwrap();
 
-        let report = ServiceReport {
-            service: Service::Zigbee,
-            status: ServiceStatus::Down,
-            level: crate::system::Severity::Critical,
-            since: sampled - Duration::seconds(5),
-        };
+        let report = ServiceReport::new(
+            Service::Zigbee,
+            ServiceStatus::Down,
+            sampled - Duration::seconds(5),
+        );
         recorder
             .record(&pool, sampled + Duration::seconds(10), host, &[report])
             .await

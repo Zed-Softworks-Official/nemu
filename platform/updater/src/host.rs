@@ -142,15 +142,6 @@ pub fn run_install(controller_dir: &Path, confirmed: Option<&str>) -> Result<(),
     })
 }
 
-pub fn run_switch_channel(
-    controller_dir: &Path,
-    channel: ReleaseChannel,
-) -> Result<crate::ChannelSwitch, crate::ChannelError> {
-    with_host_env(controller_dir, |env| {
-        crate::switch_channel(controller_dir, channel, env)
-    })
-}
-
 pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
     let manifests = RemoteManifestHost::from_env(controller_dir);
     let release_key = load_release_key(controller_dir);
@@ -227,10 +218,7 @@ pub struct HttpCoreHealth {
 
 impl HttpCoreHealth {
     pub fn from_env(controller_dir: &Path) -> Self {
-        let url = std::env::var("NEMU_HEALTH_URL")
-            .ok()
-            .filter(|url| !url.is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:6368/api/health".to_string());
+        let url = "http://127.0.0.1:6368/api/health".to_string();
         let log_reader_socket = std::env::var_os("NEMU_LOG_READER_SOCKET")
             .filter(|socket| !socket.is_empty())
             .map(PathBuf::from)
@@ -524,23 +512,13 @@ impl ContainerRuntime for DockerComposeRuntime {
         self.compose(&args)
     }
 
-    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String> {
-        let ids = containers_of(&self.compose_ps()?, services);
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-        docker(&[&["stop"], ids.as_slice()].concat())?;
-        docker(&[&["rm"], ids.as_slice()].concat())
-    }
-
     fn start(&self, services: &[&str]) -> Result<(), String> {
         let mut args = vec!["start"];
         args.extend_from_slice(services);
         self.compose(&args)
     }
 
-    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+    fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
         let unit = Path::new(UNIT_DIR).join(binary.unit_name());
@@ -550,8 +528,13 @@ impl ContainerRuntime for DockerComposeRuntime {
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }
-        systemctl(&["enable", binary.unit_name()]).map_err(failed)?;
-        systemctl(&["restart", binary.unit_name()]).map_err(failed)
+        systemctl(&["enable", "--now", "--no-block", binary.unit_name()]).map_err(failed)
+    }
+
+    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+        self.enable_host_binary(binary)?;
+        systemctl(&["restart", binary.unit_name()])
+            .map_err(|error| format!("could not start the {}: {error}", binary.display_name()))
     }
 }
 
@@ -582,19 +565,6 @@ pub(crate) fn log_reader_answers(socket: &Path) -> bool {
     BufReader::new(stream)
         .read_line(&mut reply)
         .is_ok_and(|read| read > 0)
-}
-
-fn containers_of(ps: &str, services: &[&str]) -> Vec<String> {
-    compose_ps_rows(ps)
-        .iter()
-        .filter(|row| {
-            row.get("Service")
-                .and_then(|value| value.as_str())
-                .is_some_and(|service| services.contains(&service))
-        })
-        .filter_map(|row| row.get("ID").and_then(|value| value.as_str()))
-        .map(str::to_string)
-        .collect()
 }
 
 fn compose_ps_rows(text: &str) -> Vec<serde_json::Value> {
@@ -727,8 +697,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, containers_of, digest_from_reference, log_reader_answers,
-        mounted_stack_files, parse_config_hashes, parse_health, recreate_args, superseded_digests,
+        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
+        parse_config_hashes, parse_health, recreate_args, superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
@@ -737,6 +707,7 @@ mod tests {
         let (unit_file, bin) = match binary {
             HostBinary::LogReader => ("${LOG_READER_UNIT_FILE}", "${LOG_READER_BIN}"),
             HostBinary::Archiver => ("${ARCHIVER_UNIT_FILE}", "${ARCHIVER_BIN}"),
+            HostBinary::Restarter => ("${RESTARTER_UNIT_FILE}", "${RESTARTER_BIN}"),
         };
         let script = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -750,21 +721,6 @@ mod tests {
         format!("{body}\n")
             .replace(bin, &format!("{controller_dir}/{}", binary.path()))
             .replace("${INSTALL_DIR}", controller_dir)
-    }
-
-    #[test]
-    fn only_the_named_services_containers_are_picked_for_removal() {
-        let ps = concat!(
-            r#"{"ID":"aaa111","Service":"valkey","State":"running"}"#,
-            "\n",
-            r#"{"ID":"bbb222","Service":"nemu-core","State":"running"}"#,
-            "\n",
-            r#"{"ID":"ccc333","Service":"valkey","State":"exited"}"#,
-            "\n",
-        );
-
-        assert_eq!(containers_of(ps, &["valkey"]), ["aaa111", "ccc333"]);
-        assert!(containers_of(ps, &["postgres"]).is_empty());
     }
 
     #[test]

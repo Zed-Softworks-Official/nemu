@@ -75,7 +75,12 @@ impl ContainerRuntime for FakeRuntime {
     }
 
     fn recreate(&self, service: &str, _digest: &str, _pull: ImagePull) -> Result<(), String> {
-        self.call(format!("recreate {service}"))
+        self.call(format!("recreate {service}"))?;
+        self.stopped
+            .lock()
+            .expect("stopped")
+            .retain(|name| name != service);
+        Ok(())
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
@@ -84,6 +89,10 @@ impl ContainerRuntime for FakeRuntime {
 
     fn rerun_matter_trust_roots(&self, _script: &std::path::Path) -> Result<(), String> {
         self.call("rerun-matter-trust-roots".to_string())
+    }
+
+    fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
+        Ok(())
     }
 
     fn restart_host_binary(&self, binary: crate::HostBinary) -> Result<(), String> {
@@ -120,10 +129,6 @@ impl ContainerRuntime for FakeRuntime {
             }
         }
         Ok(())
-    }
-
-    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String> {
-        self.call(format!("remove {}", services.join(" ")))
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
@@ -205,5 +210,6 @@ fn restart_name(binary: crate::HostBinary) -> &'static str {
     match binary {
         crate::HostBinary::LogReader => "log-reader",
         crate::HostBinary::Archiver => "archiver",
+        crate::HostBinary::Restarter => "restarter",
     }
 }

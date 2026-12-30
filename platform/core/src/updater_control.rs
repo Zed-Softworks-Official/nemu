@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 pub const DEFAULT_UPDATER_SOCKET: &str = "/run/nemu-updater/updater.sock";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-const UNKNOWN_REQUEST: &str = "unknown request";
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
@@ -104,12 +103,7 @@ impl UpdaterControl for SocketUpdater {
     }
 
     fn status_check(&self) -> Result<ReleaseStatus, String> {
-        match self.status_within("localStatus", STATUS_CHECK_TIMEOUT) {
-            Err(error) if error == UNKNOWN_REQUEST => {
-                self.status_within("status", STATUS_CHECK_TIMEOUT)
-            }
-            checked => checked,
-        }
+        self.status_within("localStatus", STATUS_CHECK_TIMEOUT)
     }
 
     fn install(&self, platform_version: Option<&str>) -> Result<(), String> {
@@ -175,14 +169,11 @@ impl UpdaterControl for SocketUpdater {
     }
 
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
-        match self.request(
+        let value = self.request(
             json!({ "op": "canaryConvexSiteUrl", "channel": channel.as_str() }),
             REQUEST_TIMEOUT,
-        ) {
-            Ok(value) => Ok(readable(&value, "canaryConvexSiteUrl")),
-            Err(error) if error == UNKNOWN_REQUEST => Ok(None),
-            Err(error) => Err(error),
-        }
+        )?;
+        Ok(readable(&value, "canaryConvexSiteUrl"))
     }
 
     fn clock_sync(&self) -> ClockSync {
@@ -404,23 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn the_status_check_falls_back_to_the_status_of_an_older_updater() {
-        let (socket, server) = fake_updater_socket(vec![
-            r#"{"ok":false,"error":"unknown request"}"#,
-            r#"{"ok":true,"status":{"platformVersion":"0.1.1","channel":"stable"}}"#,
-        ]);
-        let updater = super::SocketUpdater::new(&socket);
-
-        let status = updater.status_check().expect("status check");
-
-        assert_eq!(status.platform_version, "0.1.1");
-        assert_eq!(
-            server.join().unwrap(),
-            [r#"{"op":"localStatus"}"#, r#"{"op":"status"}"#]
-        );
-    }
-
-    #[test]
     fn a_missing_updater_is_unavailable_and_not_in_maintenance() {
         let updater = super::SocketUpdater::new("/nonexistent/nemu-updater.sock");
         assert!(
@@ -464,11 +438,10 @@ mod tests {
     }
 
     #[test]
-    fn a_channels_canary_convex_is_asked_for_and_an_older_updater_knows_none() {
+    fn a_channels_canary_convex_is_asked_for() {
         let (socket, server) = fake_updater_socket(vec![
             r#"{"ok":true,"canaryConvexSiteUrl":"https://canary-convex.example.site"}"#,
             r#"{"ok":true,"canaryConvexSiteUrl":null}"#,
-            r#"{"ok":false,"error":"unknown request"}"#,
             r#"{"ok":false,"error":"the release manifest was rejected"}"#,
         ]);
         let updater = super::SocketUpdater::new(&socket);
@@ -479,7 +452,6 @@ mod tests {
             Ok(Some("https://canary-convex.example.site".to_string()))
         );
         assert_eq!(updater.canary_convex_site_url(stable), Ok(None));
-        assert_eq!(updater.canary_convex_site_url(canary), Ok(None));
         assert_eq!(
             updater.canary_convex_site_url(canary),
             Err("the release manifest was rejected".to_string())
@@ -489,7 +461,6 @@ mod tests {
             [
                 r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
                 r#"{"op":"canaryConvexSiteUrl","channel":"stable"}"#,
-                r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
                 r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
             ]
         );

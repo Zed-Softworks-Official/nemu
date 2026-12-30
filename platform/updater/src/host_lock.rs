@@ -10,6 +10,7 @@ pub enum HostJob {
     Update,
     Backup,
     Restore,
+    Restart,
 }
 
 impl HostJob {
@@ -18,6 +19,7 @@ impl HostJob {
             Self::Update => "update",
             Self::Backup => "backup",
             Self::Restore => "restore",
+            Self::Restart => "restart",
         }
     }
 
@@ -26,6 +28,7 @@ impl HostJob {
             "update" => Some(Self::Update),
             "backup" => Some(Self::Backup),
             "restore" => Some(Self::Restore),
+            "restart" => Some(Self::Restart),
             _ => None,
         }
     }
@@ -47,21 +50,29 @@ pub struct HostLock {
 impl HostLock {
     pub fn acquire(controller_dir: &Path, job: HostJob) -> Result<Self, HostLockError> {
         let file = open(controller_dir)?;
-        flock(&file, libc::LOCK_EX)
-            .map_err(|error| HostLockError::Unavailable(error.to_string()))?;
+        flock(&file, libc::LOCK_EX).map_err(unavailable)?;
         Self::held(file, job)
     }
 
     pub fn try_acquire(controller_dir: &Path, job: HostJob) -> Result<Self, HostLockError> {
-        let mut file = open(controller_dir)?;
-        match flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
-            Ok(()) => Self::held(file, job),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                let mut holder = String::new();
-                let _ = file.read_to_string(&mut holder);
-                Err(HostLockError::Busy(HostJob::parse(&holder)))
+        let file = open(controller_dir)?;
+        while !try_flock(&file, libc::LOCK_EX)? {
+            let only_a_look_has_it = try_flock(&file, libc::LOCK_SH)?;
+            if !only_a_look_has_it {
+                return Err(HostLockError::Busy(holder(file)));
             }
-            Err(error) => Err(HostLockError::Unavailable(error.to_string())),
+            flock(&file, libc::LOCK_UN).map_err(unavailable)?;
+            std::thread::yield_now();
+        }
+        Self::held(file, job)
+    }
+
+    pub fn look(controller_dir: &Path) -> Result<(), HostLockError> {
+        let file = open(controller_dir)?;
+        if try_flock(&file, libc::LOCK_SH)? {
+            Ok(())
+        } else {
+            Err(HostLockError::Busy(holder(file)))
         }
     }
 
@@ -72,7 +83,7 @@ impl HostLock {
             file.write_all(job.as_str().as_bytes())?;
             file.flush()
         };
-        write(&mut file).map_err(|error| HostLockError::Unavailable(error.to_string()))?;
+        write(&mut file).map_err(unavailable)?;
         Ok(Self { file })
     }
 }
@@ -91,8 +102,7 @@ fn lock_path(controller_dir: &Path) -> PathBuf {
 fn open(controller_dir: &Path) -> Result<File, HostLockError> {
     let path = lock_path(controller_dir);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| HostLockError::Unavailable(error.to_string()))?;
+        std::fs::create_dir_all(parent).map_err(unavailable)?;
     }
     OpenOptions::new()
         .read(true)
@@ -100,7 +110,25 @@ fn open(controller_dir: &Path) -> Result<File, HostLockError> {
         .create(true)
         .truncate(false)
         .open(&path)
-        .map_err(|error| HostLockError::Unavailable(error.to_string()))
+        .map_err(unavailable)
+}
+
+fn unavailable(error: std::io::Error) -> HostLockError {
+    HostLockError::Unavailable(error.to_string())
+}
+
+fn holder(mut file: File) -> Option<HostJob> {
+    let mut holder = String::new();
+    let _ = file.read_to_string(&mut holder);
+    HostJob::parse(&holder)
+}
+
+fn try_flock(file: &File, operation: libc::c_int) -> Result<bool, HostLockError> {
+    match flock(file, operation | libc::LOCK_NB) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+        Err(error) => Err(unavailable(error)),
+    }
 }
 
 fn flock(file: &File, operation: libc::c_int) -> std::io::Result<()> {
@@ -115,10 +143,11 @@ fn flock(file: &File, operation: libc::c_int) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{HostJob, HostLock, HostLockError};
+    use super::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
     use crate::test_support::TempHome;
 
     #[test]
@@ -152,5 +181,51 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("update starts after the backup");
         waiter.join().unwrap();
+    }
+
+    #[test]
+    fn a_look_names_the_job_that_holds_the_lock() {
+        let home = TempHome::new();
+        assert_eq!(HostLock::look(home.path()), Ok(()));
+
+        let backup = HostLock::acquire(home.path(), HostJob::Backup).expect("backup");
+        assert_eq!(
+            HostLock::look(home.path()),
+            Err(HostLockError::Busy(Some(HostJob::Backup)))
+        );
+        std::fs::write(home.path().join(HOST_LOCK_FILE), "defragment").unwrap();
+        assert_eq!(HostLock::look(home.path()), Err(HostLockError::Busy(None)));
+
+        drop(backup);
+        assert_eq!(HostLock::look(home.path()), Ok(()));
+    }
+
+    #[test]
+    fn a_job_that_died_with_the_lock_does_not_look_busy() {
+        let home = TempHome::new();
+        drop(HostLock::acquire(home.path(), HostJob::Backup).expect("backup"));
+        std::fs::write(home.path().join(HOST_LOCK_FILE), "backup").unwrap();
+
+        assert_eq!(HostLock::look(home.path()), Ok(()));
+    }
+
+    #[test]
+    fn looking_never_makes_a_job_find_the_lock_taken() {
+        let home = TempHome::new();
+        drop(HostLock::acquire(home.path(), HostJob::Update).expect("update"));
+        let looking = AtomicBool::new(true);
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while looking.load(Ordering::Relaxed) {
+                    let _ = HostLock::look(home.path());
+                }
+            });
+            let taken = (0..5_000)
+                .filter(|_| HostLock::try_acquire(home.path(), HostJob::Backup).is_err())
+                .count();
+            looking.store(false, Ordering::Relaxed);
+            assert_eq!(taken, 0);
+        });
     }
 }

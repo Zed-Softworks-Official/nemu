@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
-import {
-    BEARER_TOKEN_RETIRED_ERROR_CODE,
-    type PairAgainReason,
-} from './access-client-keys.ts'
+import type { PairAgainReason } from './access-client-keys.ts'
 import { ControllerConnection } from './connection.ts'
 import {
     createMemoryAccessClientKeyStore,
@@ -83,41 +80,6 @@ describe('ControllerConnection with Access Client keys', () => {
             controller.presentedAccessClientIds.at(-1),
             record.enrollment.accessClientId
         )
-    })
-
-    it('asks to pair again on a retired bearer token, and keeps its keys', async () => {
-        const controller = home()
-        const keyStore = createMemoryAccessClientKeyStore()
-        await pairFakeAccessClient(controller, keyStore)
-        const fake = fakeControllerConnectors(controller)
-        const connection = connect({
-            controllerId: 'lake',
-            accessClientKeyStore: keyStore,
-            connectors: {
-                ...fake,
-                createLocalLinkTransport(options) {
-                    const transport = fake.createLocalLinkTransport(options)
-                    if (!transport) return null
-                    transport.connect = async () => {
-                        throw new ApiError(
-                            BEARER_TOKEN_RETIRED_ERROR_CODE,
-                            'Bearer tokens no longer work. Pair this device again at home.',
-                            401
-                        )
-                    }
-                    return transport
-                },
-            },
-        })
-
-        await connection.start()
-
-        assert.deepEqual(connection.getPairingLoss(), {
-            controllerId: 'lake',
-            reason: 'bearer_token_retired',
-        })
-        assert.equal(connection.getStatus().mode, 'offline')
-        assert.ok(await keyStore.load('lake'), 'keys kept')
     })
 
     for (const revoked of ['lan', 'relay'] as const) {

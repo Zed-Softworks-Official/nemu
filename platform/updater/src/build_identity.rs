@@ -1,11 +1,9 @@
 use std::path::Path;
 
-use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};
 
 use crate::install::{UpdaterArch, decode_binary};
-use crate::manifest::{CANARY_CONVEX_STACK_PATH, ManifestHost, ReleaseManifest, verify_manifest};
-use crate::{ReleaseChannel, StoredRelease};
+use crate::manifest::{CANARY_CONVEX_STACK_PATH, ReleaseManifest};
 
 const DECLINED_BUILDS_FILE: &str = "updater/declined-builds";
 
@@ -40,25 +38,6 @@ fn sha256(bytes: &[u8]) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     format!("sha256:{hex}")
-}
-
-pub(crate) fn installed_build(
-    stored: &StoredRelease,
-    manifests: &dyn ManifestHost,
-    release_key: Option<&VerifyingKey>,
-    arch: UpdaterArch,
-) -> Option<String> {
-    if let Some(build) = &stored.build_identity {
-        return Some(build.clone());
-    }
-    let installed = stored.platform_version.as_deref()?;
-    let key = release_key?;
-    [ReleaseChannel::Stable, ReleaseChannel::Canary]
-        .into_iter()
-        .filter_map(|channel| manifests.fetch(channel).ok().flatten())
-        .filter_map(|bytes| verify_manifest(&bytes, key).ok())
-        .find(|manifest| manifest.platform_version == installed)
-        .and_then(|manifest| build_identity(&manifest, arch))
 }
 
 pub(crate) fn build_is_declined(controller_dir: &Path, build: &str) -> bool {

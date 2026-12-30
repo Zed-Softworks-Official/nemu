@@ -31,7 +31,7 @@ The Nemu team's Git automations match this table: a PR merged into `master` move
 
 Rules:
 
-- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish, such as a parent spec with open sub-issues. CI fails a PR with neither.
+- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish, such as a parent spec with open sub-issues. A quick fix with no ticket carries `No ticket: <reason>` instead. CI fails a PR with none of these.
 - Name branches with the Linear branch name from the ticket's `gitBranchName` (for example `kzoltany/nem-123-short-title`), so Linear links the branch and PR to the ticket. An integration branch for a spec uses the spec ticket's branch name. Per-ticket branches under an integration branch stay local (see "Branches" in `AGENTS.md`), so their tickets link to the integration PR through its `Closes` lines and their commits' `Refs` lines.
 - Put `Refs NEM-123` in the body of each commit for a ticket.
 - A `canary` → `master` promotion PR closes each carried ticket that is In Review. CI warns about every ticket its commits reference that it doesn't close.
@@ -41,7 +41,13 @@ Rules:
 
 ## Follow-up tickets
 
-A **follow-up** is work discovered while implementing a ticket that the ticket doesn't cover: a deferred edge case, a review finding left unfixed, a refactor, a gap in tests or docs. Follow-ups are grouped under a parent issue per originating ticket, so each ticket's leftovers can be triaged together without piling every follow-up into one umbrella.
+A **follow-up** is work discovered while implementing a ticket that the ticket doesn't cover and that the product still needs. A finding earns a follow-up only when it is one of:
+
+- a bug users will hit in the intended case, that this change neither caused nor can fix in scope;
+- work the spec or ticket explicitly defers;
+- a human-only step needed to ship or run the change: a credential, a dashboard change, hardware.
+
+Everything else is **declined**, not filed: nits, refactors, extra tests or guards, rare edge cases, small performance costs, extra compatibility, and "decide whether…" questions with no observed problem. Name declined findings in one line each in the report or PR, and stop there. Merge related follow-ups into one ticket. Follow-ups are grouped under a parent issue per originating ticket, so each ticket's leftovers can be triaged together without piling every follow-up into one umbrella.
 
 The **origin** is the ticket in hand. Under `/implement-spec`, or when several tickets share one integration branch, the origin is the spec or parent ticket, so a whole spec's follow-ups share one parent.
 
@@ -51,7 +57,7 @@ The **origin** is the ticket in hand. Under `/implement-spec`, or when several t
 4. Label the follow-up `ready-for-agent` by default. Use `needs-triage` only when the work needs more planning before anyone can start it: the right fix is unclear, there's a product or design decision to make, or the scope is big enough to need a spec. A follow-up with a clear problem, a known location, and an obvious fix is ready for an agent, even if it's small or low priority. Use `ready-for-human` instead when it needs a person, such as a credential, a dashboard change, or hardware.
 5. List each follow-up, as a title wrapping a link, in the In Review comment on the originating ticket.
 
-Implementer subagents report follow-ups to the orchestrating agent instead of filing them, and the orchestrator files them once, so parallel workers don't create duplicates.
+Implementer subagents report follow-ups to the orchestrating agent instead of filing them, and the orchestrator checks each against the bar above and files it once, so parallel workers don't create duplicates.
 
 ## Pull requests as a triage surface
 

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import {
     controllerReplySchema,
     controllerRequestSchema,
+    LOCAL_LINK_ONLY_REQUESTS,
 } from './controller-request.ts'
 
 describe('Leaving a Home and Access Client revocation over Relay', () => {
@@ -85,58 +86,9 @@ describe('Access Clients over Relay (NEM-131)', () => {
         })
         assert.equal(reply.type, 'accessClients')
     })
-
-    it('has no token actions', () => {
-        for (const message of [
-            { type: 'listTokens' },
-            { type: 'revokeToken', tokenId: 'ac-1' },
-        ]) {
-            assert.equal(
-                controllerRequestSchema.safeParse(message).success,
-                false,
-                message.type
-            )
-        }
-        assert.equal(
-            controllerReplySchema.safeParse({ type: 'tokens', tokens: [] })
-                .success,
-            false
-        )
-    })
-})
-
-describe('First-Owner bootstrap', () => {
-    it('is not a Relay action: it pairs on the home network (NEM-126)', () => {
-        const parsed = controllerRequestSchema.safeParse({
-            type: 'bootstrapOwner',
-            userId: 'u',
-            email: 'owner@example.com',
-        })
-        assert.equal(parsed.success, false)
-    })
 })
 
 describe('Sealed Relay plaintext (NEM-129)', () => {
-    it('has no session mint request or result: no bearer token crosses Relay', () => {
-        assert.equal(
-            controllerRequestSchema.safeParse({
-                type: 'sessionMint',
-                userId: 'u',
-                email: 'a@example.com',
-                clientLabel: 'phone',
-            }).success,
-            false
-        )
-        assert.equal(
-            controllerReplySchema.safeParse({
-                type: 'sessionMintResult',
-                clientToken: 'secret',
-                controllerId: 'nemu_1',
-            }).success,
-            false
-        )
-    })
-
     it('reads a refused request with its error details', () => {
         const parsed = controllerReplySchema.parse({
             type: 'commandResult',
@@ -168,6 +120,24 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
             },
             lastUpdateResult: { outcome: 'rollbackStuck' },
         }
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
+    })
+})
+
+describe('Restarting a Controller service', () => {
+    it('names the service on a Local link or over Relay', () => {
+        const request = { type: 'restartService', service: 'zigbee' } as const
+        assert.deepEqual(controllerRequestSchema.parse(request), request)
+        assert.equal(LOCAL_LINK_ONLY_REQUESTS.has(request.type), false)
+        assert.equal(
+            controllerRequestSchema.safeParse({ type: 'restartService' })
+                .success,
+            false
+        )
+    })
+
+    it('answers once the restart started', () => {
+        const reply = { type: 'restartService', started: true }
         assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
 })

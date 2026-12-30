@@ -27,7 +27,6 @@
         "@nemu/ui": "workspace:*",
         "@t3-oss/env-nextjs": "^0.13.11",
         "lucide-react": "^1.23.0",
-        "motion": "^12.42.2",
         "next": "catalog:",
         "react": "catalog:",
         "react-dom": "catalog:",

@@ -262,7 +262,7 @@ function Overview({
                 <Button
                     disabled={disabled}
                     onPress={() => setConfirmDelete(true)}
-                    title="Delete Automation"
+                    title="Delete automation"
                     variant="destructive"
                 />
             </View>

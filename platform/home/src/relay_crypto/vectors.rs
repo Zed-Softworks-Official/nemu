@@ -210,10 +210,6 @@ fn cpace_matches_draft_b_3() {
         cpace::isk_ir(&sid, &k, &ya, &ad_a, &yb, &ad_b),
         h64(&v["iskIr"])
     );
-    assert_eq!(
-        cpace::sid_output_ir(&ya, &ad_a, &yb, &ad_b),
-        h64(&v["sidOutputIr"])
-    );
     let valid = &v["scalarMult"];
     assert_eq!(
         cpace::scalar_mult_vfy(&h32(&valid["s"]), &h(&valid["X"])),
@@ -841,7 +837,13 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
             s(&q["payload"])
         );
         assert_eq!(
-            local_pairing::open(&sealed, &start, &keys.controller.encryption_secret).unwrap(),
+            local_pairing::open_keeping_reply_key(
+                &sealed,
+                &start,
+                &keys.controller.encryption_secret
+            )
+            .unwrap()
+            .0,
             request,
             "{}",
             s(&q["name"])
@@ -914,8 +916,12 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
 
     for r in array(&v["rejections"]["requests"]) {
         let sealed: SealedPairRequest = serde_json::from_value(r["sealed"].clone()).unwrap();
-        let error = local_pairing::open(&sealed, &start, &keys.controller.encryption_secret)
-            .expect_err(s(&r["name"]));
+        let error = local_pairing::open_keeping_reply_key(
+            &sealed,
+            &start,
+            &keys.controller.encryption_secret,
+        )
+        .expect_err(s(&r["name"]));
         assert_eq!(
             error.to_string(),
             s(&r["expectedError"]),

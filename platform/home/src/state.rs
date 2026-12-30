@@ -31,6 +31,7 @@ pub struct Home {
     pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,
     pub archiver: Arc<dyn crate::archiver_control::ArchiverControl>,
+    pub restarter: Arc<dyn crate::restarter_control::RestarterControl>,
     pub backup_activity: Arc<crate::backup_activity::BackupActivity>,
     pub trustworthy_time: Arc<crate::trustworthy_time::TrustworthyTime>,
     pub automations: Arc<crate::automations::AutomationEngine>,

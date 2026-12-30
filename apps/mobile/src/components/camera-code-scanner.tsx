@@ -30,7 +30,7 @@ export const CameraCodeScanner: CodeScanner = ({ onCode }) => {
                     ) : (
                         <Button
                             onPress={() => void Linking.openSettings()}
-                            title="Open Settings"
+                            title="Open settings"
                             variant="outline"
                         />
                     )}

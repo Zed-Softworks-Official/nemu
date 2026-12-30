@@ -4,7 +4,6 @@ import {
     controllerReplySchema,
     controllerRequestSchema,
 } from './controller-request.ts'
-import { clientWsMessageSchema } from './events.ts'
 import {
     designateHomeMeterMessageSchema,
     getHomeMeterDesignationMessageSchema,
@@ -90,28 +89,6 @@ const memberResult = {
 }
 
 describe('history query messages', () => {
-    it('uses the same query on LAN and Relay', () => {
-        const lan = clientWsMessageSchema.parse({
-            ...query,
-            requestId: 'req-1',
-        })
-        const relay = controllerRequestSchema.parse(query)
-        assert.equal(lan.type, 'historyQuery')
-        assert.equal(relay.type, 'historyQuery')
-        if (
-            lan.type === 'historyQuery' &&
-            relay.type === 'historyQuery' &&
-            'scope' in lan &&
-            'scope' in relay
-        ) {
-            assert.deepEqual(lan.scope, relay.scope)
-            assert.equal(lan.metric, relay.metric)
-            assert.equal(lan.resolution, relay.resolution)
-            assert.equal(lan.maxPoints, relay.maxPoints)
-        }
-        historyQueryMessageSchema.parse(query)
-    })
-
     it('parses a member result without operational health', () => {
         const parsed = historyQueryResultSchema.parse(memberResult)
         const relay = controllerReplySchema.parse(memberResult)
@@ -135,16 +112,10 @@ describe('history query messages', () => {
             scope: { type: 'home' },
         })
         assert.equal(home.scope.type, 'home')
-        const lan = clientWsMessageSchema.parse({
-            ...query,
-            scope: { type: 'home' },
-            requestId: 'req-home',
-        })
         const relay = controllerRequestSchema.parse({
             ...query,
             scope: { type: 'home' },
         })
-        assert.equal(lan.type, 'historyQuery')
         assert.equal(relay.type, 'historyQuery')
         assert.throws(() =>
             historyQueryMessageSchema.parse({
@@ -154,29 +125,19 @@ describe('history query messages', () => {
         )
     })
 
-    it('uses the same Home meter designation messages on LAN and Relay', () => {
+    it('carries Home meter designation messages over Relay', () => {
         const selection = {
             type: 'designateHomeMeter' as const,
             powerCapabilityId: capabilityId,
             importedEnergyCapabilityId: null,
             exportedEnergyCapabilityId: null,
         }
-        const lan = clientWsMessageSchema.parse({
-            ...selection,
-            requestId: 'req-designate',
-        })
         const relay = controllerRequestSchema.parse(selection)
-        assert.equal(lan.type, 'designateHomeMeter')
         assert.equal(relay.type, 'designateHomeMeter')
         designateHomeMeterMessageSchema.parse(selection)
         getHomeMeterDesignationMessageSchema.parse({
             type: 'getHomeMeterDesignation',
         })
-        const read = clientWsMessageSchema.parse({
-            type: 'getHomeMeterDesignation',
-            requestId: 'req-read',
-        })
-        assert.equal(read.type, 'getHomeMeterDesignation')
         const result = homeMeterDesignationResultSchema.parse({
             type: 'homeMeterDesignation',
             requestId: 'req-read',
@@ -219,18 +180,12 @@ describe('history query messages', () => {
             ...query,
             cursor: parsed.nextCursor,
         }
-        const lan = clientWsMessageSchema.parse({
-            ...continued,
-            requestId: 'req-2',
-        })
         const relay = controllerRequestSchema.parse(continued)
-        assert.equal(lan.type, 'historyQuery')
         assert.equal(relay.type, 'historyQuery')
         const cursorOnly = {
             type: 'historyQuery' as const,
             cursor: 'hqc_opaque',
         }
-        clientWsMessageSchema.parse({ ...cursorOnly, requestId: 'req-3' })
         controllerRequestSchema.parse(cursorOnly)
         const monthly = historyQueryResultSchema.parse({
             ...memberResult,
@@ -314,26 +269,16 @@ describe('history query messages', () => {
                 status: 'attributed',
             },
         }
-        const lanBreakdown = clientWsMessageSchema.parse({
-            ...query,
-            scope: { type: 'home' as const },
-            breakdown: true,
-            requestId: 'req-breakdown',
-        })
         const relayBreakdown = controllerRequestSchema.parse({
             ...query,
             scope: { type: 'home' as const },
             breakdown: true,
         })
-        assert.equal(lanBreakdown.type, 'historyQuery')
         assert.equal(relayBreakdown.type, 'historyQuery')
         if (
-            lanBreakdown.type === 'historyQuery' &&
             relayBreakdown.type === 'historyQuery' &&
-            'breakdown' in lanBreakdown &&
             'breakdown' in relayBreakdown
         ) {
-            assert.equal(lanBreakdown.breakdown, true)
             assert.equal(relayBreakdown.breakdown, true)
         }
         const relayResult = controllerReplySchema.parse(withShare)
@@ -397,13 +342,5 @@ describe('History backup restore (NEM-436)', () => {
             }).success,
             false
         )
-    })
-
-    it('reads an older Controller that reports none as none', () => {
-        const reply = historyBackupRestoredSchema.parse({
-            type: 'historyBackupRestored',
-            requestId: 'restore-1',
-        })
-        assert.deepEqual(reply.automationsNotRestored, [])
     })
 })

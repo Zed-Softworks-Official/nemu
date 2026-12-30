@@ -205,6 +205,30 @@ export function checkMobileLayout(tracked) {
     return errors
 }
 
+const DASHBOARD_LAYOUT = 'apps/dashboard/src/app/(app)/layout.tsx'
+
+export function checkDashboardWidths(root, tracked) {
+    const errors = []
+    for (const file of tracked) {
+        if (
+            !/^apps\/dashboard\/src\/.*(?<!\.test)\.tsx$/.test(file) ||
+            file === DASHBOARD_LAYOUT ||
+            !existsSync(join(root, file))
+        ) {
+            continue
+        }
+        const width = readFileSync(join(root, file), 'utf8').match(
+            /\bmax-w-[3-7]xl\b/
+        )
+        if (width) {
+            errors.push(
+                `${file} uses ${width[0]}: ${DASHBOARD_LAYOUT} owns page width; use Page from components/dashboard/page.tsx and cap the control inside instead`
+            )
+        }
+    }
+    return errors
+}
+
 export function runAll(root) {
     const tracked = execFileSync(
         'git',
@@ -222,10 +246,12 @@ export function runAll(root) {
         ...checkInstructionFiles(root, tracked),
         ...checkDocLinks(root, tracked),
         ...checkMobileLayout(tracked),
+        ...checkDashboardWidths(root, tracked),
     ]
 }
 
 const TICKET_LINE = /^(Closes|Refs) NEM-\d+\s*$/m
+const NO_TICKET_LINE = /^No ticket: \S.*$/m
 const PROMOTION_HEAD = /^(canary|promote\/.+)$/
 const NO_TICKET_HEAD = /^(sync\/|dependabot\/)/
 
@@ -242,9 +268,13 @@ export function checkPullRequest({ base, head, body, commits = [] }) {
             `${head} -> master: only canary or a promote/* branch merges into master. Retarget this PR to canary.`
         )
     }
-    if (!NO_TICKET_HEAD.test(head) && !TICKET_LINE.test(body ?? '')) {
+    if (
+        !NO_TICKET_HEAD.test(head) &&
+        !TICKET_LINE.test(body ?? '') &&
+        !NO_TICKET_LINE.test(body ?? '')
+    ) {
         errors.push(
-            'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches.'
+            'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches, or a `No ticket: <reason>` line for a quick fix with no ticket.'
         )
     }
     if (base === 'master') {

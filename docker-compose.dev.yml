@@ -1,8 +1,57 @@
 services:
+  # The Controller's broker: the same users and topic ACLs as
+  # infra/prod/docker-compose.yml (ADR-0019), with fixed development passwords.
+  # .env.example gives Core its own. scripts/mqtt-broker.test.sh checks both.
   mosquitto:
     image: eclipse-mosquitto:2
     volumes:
-      - ./infra/mosquitto:/mosquitto/config:ro
+      - ./infra/prod/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    environment:
+      MQTT_CORE_PASSWORD: nemu-core-dev
+      MQTT_ZIGBEE2MQTT_PASSWORD: zigbee2mqtt-dev
+      MQTT_MATTER_PASSWORD: nemu-matter-dev
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        rm -rf /mosquitto/auth
+        mkdir /mosquitto/auth
+        cd /mosquitto/auth
+        : >passwd
+        [ -z "$$MQTT_CORE_PASSWORD" ] || printf 'nemu-core:%s\n' "$$MQTT_CORE_PASSWORD" >>passwd
+        [ -z "$$MQTT_ZIGBEE2MQTT_PASSWORD" ] || printf 'zigbee2mqtt:%s\n' "$$MQTT_ZIGBEE2MQTT_PASSWORD" >>passwd
+        [ -z "$$MQTT_MATTER_PASSWORD" ] || printf 'nemu-matter:%s\n' "$$MQTT_MATTER_PASSWORD" >>passwd
+        if [ -s passwd ]; then
+          mosquitto_passwd -U passwd
+          printf 'allow_anonymous false\npassword_file /mosquitto/auth/passwd\nacl_file /mosquitto/auth/acl\n' >auth.conf
+        else
+          printf 'allow_anonymous true\n' >auth.conf
+        fi
+        cat >acl <<'ACL'
+        # Core reads and writes every adapter namespace, as it always has.
+        user nemu-core
+        topic readwrite zigbee2mqtt/#
+        topic readwrite matter/#
+
+        # zigbee2mqtt stays inside its own namespace. A Zigbee friendly name may
+        # hold slashes, so its set and get topics have no fixed depth.
+        user zigbee2mqtt
+        topic readwrite zigbee2mqtt/#
+
+        # The Matter adapter publishes inside its namespace and reads only its
+        # requests, sets and Capability IDs, plus the answer to its own health
+        # check.
+        user nemu-matter
+        topic write matter/#
+        topic read matter/bridge/request/#
+        topic read matter/+/set
+        topic read matter/+/capability-ids
+        topic read matter/bridge/response/health/check
+        ACL
+        chown -R mosquitto:mosquitto /mosquitto/auth
+        exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
     ports:
       - "1883:1883"
 
@@ -14,6 +63,7 @@ services:
       - "/dev/ttyACM0:/dev/ttyACM0"
     ports:
       - "8081:8080"
+    # Its development login is in infra/zigbee2mqtt/configuration.yaml.
     depends_on:
       - mosquitto
 
@@ -32,6 +82,8 @@ services:
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: matter
+      MQTT_USERNAME: nemu-matter
+      MQTT_PASSWORD: nemu-matter-dev
       MATTER_DATA_DIR: /data
       MATTER_PAA_DIR: /data/paa-roots
       MATTER_CD_DIR: /data/cd-roots

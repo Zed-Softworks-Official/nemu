@@ -30,7 +30,7 @@ pub struct BackupSummary {
 pub enum BackupError {
     #[error("skipped: Update running")]
     UpdateRunning,
-    #[error("another backup or restore is running")]
+    #[error("another backup, restore or Service restart is running")]
     Busy,
     #[error("the Home is in Maintenance mode")]
     InMaintenance,

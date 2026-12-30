@@ -1,7 +1,7 @@
 import { useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import { SidebarProvider } from '@nemu/ui/components/sidebar'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -69,10 +69,24 @@ describe('Main navigation', () => {
             'Automations',
             'Energy',
             'System',
+            'Settings',
         ])
         const system = screen.getByRole('link', { name: 'System' })
         expect(system).toHaveAttribute('href', '/system')
         expect(activeLinks()).toEqual(['System'])
+    })
+
+    it('keeps running the Controller apart from everyday pages', async () => {
+        pathname = '/'
+        renderNav(undefined, 'owner')
+
+        await screen.findByRole('link', { name: 'Backups' })
+        const controller = screen.getByRole('list', { name: 'Controller' })
+        expect(
+            within(controller)
+                .getAllByRole('link')
+                .map((link) => link.textContent)
+        ).toEqual(['Backups', 'System', 'Settings'])
     })
 
     it('links Owners to the Backups page and hides it from Members', async () => {
@@ -96,6 +110,7 @@ describe('Main navigation', () => {
         ['/system/services/zigbee/log', 'System'],
         ['/devices/abc123', 'Devices'],
         ['/', 'Home'],
+        ['/settings', 'Settings'],
     ])('highlights only its section on %s', (path, section) => {
         pathname = path
         renderNav()

@@ -59,7 +59,7 @@ import {
     RecoveryKeyField,
     type RestoreRequest,
 } from './backup-dialog'
-import { Notice, Page } from './backup-page-parts'
+import { BackupsPageFrame, Notice } from './backup-page-parts'
 import { BackupRow } from './backup-row'
 import { CloudBackupCard } from './cloud-backup-card'
 import { RetirementConfirmation } from './retirement-confirmation'
@@ -166,23 +166,23 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
 
     if (!session) {
         return (
-            <Page>
+            <BackupsPageFrame>
                 {restoreNotice}
                 <p className="text-muted-foreground text-sm">
                     {connected
                         ? 'Reading the Home…'
                         : 'Connect to the Home to see its backups.'}
                 </p>
-            </Page>
+            </BackupsPageFrame>
         )
     }
     if (!isOwner) {
         return (
-            <Page>
+            <BackupsPageFrame>
                 <p className="text-muted-foreground text-sm">
                     Backups are for the Home’s Owners.
                 </p>
-            </Page>
+            </BackupsPageFrame>
         )
     }
 
@@ -377,7 +377,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
             (pending.keyRefusal !== null && !recoveryKey.trim()))
 
     return (
-        <Page>
+        <BackupsPageFrame>
             {status_?.banner ? (
                 <div
                     aria-label="Cloud backup"
@@ -648,6 +648,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </Page>
+        </BackupsPageFrame>
     )
 }

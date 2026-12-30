@@ -7,7 +7,6 @@ import {
     formatSince,
     formatUsage,
     hasServiceLog,
-    levelLabel,
     replacedNotice,
     serviceLabel,
     serviceStatusLabel,
@@ -79,8 +78,9 @@ describe('System reading formatting', () => {
         )
     })
 
-    it('gives the Archiver and Valkey a Service log, and the links none', () => {
+    it('gives the Archiver, the Restarter and Valkey a Service log, and the links none', () => {
         assert.equal(hasServiceLog('archiver'), true)
+        assert.equal(hasServiceLog('restarter'), true)
         assert.equal(hasServiceLog('valkey'), true)
         assert.equal(hasServiceLog('relayLink'), false)
     })
@@ -89,20 +89,12 @@ describe('System reading formatting', () => {
         assert.equal(serviceLabel('mqttBroker'), 'MQTT broker')
         assert.equal(serviceLabel('convexLink'), 'Convex link')
         assert.equal(serviceLabel('archiver'), 'Archiver')
+        assert.equal(serviceLabel('restarter'), 'Restarter')
         assert.equal(serviceLabel('threadBorderRouter'), 'Thread border router')
         assert.deepEqual(serviceStatusLabel, {
             up: 'Up',
             degraded: 'Degraded',
             down: 'Down',
-        })
-    })
-
-    it('gives every level its own label', () => {
-        assert.deepEqual(levelLabel, {
-            ok: 'OK',
-            warning: 'Warning',
-            critical: 'Critical',
-            unavailable: 'Unavailable',
         })
     })
 
@@ -133,10 +125,6 @@ describe('Trustworthy time', () => {
             note: 'Time-based Automations are paused until the Controller clock synchronizes.',
         })
     })
-
-    it('shows nothing for a Controller that predates it', () => {
-        assert.equal(trustworthyTimeFact(undefined), null)
-    })
 })
 
 describe('A replaced Controller', () => {
@@ -147,8 +135,7 @@ describe('A replaced Controller', () => {
         )
     })
 
-    it('says nothing otherwise, or for a Controller that predates it', () => {
+    it('says nothing otherwise', () => {
         assert.equal(replacedNotice(false), null)
-        assert.equal(replacedNotice(undefined), null)
     })
 })

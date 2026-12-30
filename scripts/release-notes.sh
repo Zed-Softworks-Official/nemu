@@ -7,9 +7,9 @@
 # `Release-note: <text>` trailer, for what a Home's people must do, such as
 # pairing their phones again. Those notes come first.
 #
-# The previous tag may be on the other branch: a hotfix is on master, where a
-# rebase merge gave canary's commits new hashes. A commit whose change the
-# previous tag already has is left out.
+# The previous tag may be on the other branch: a hotfix is on master, and
+# promotions before 0.1.12 were rebase-merged, which gave canary's commits new
+# hashes there. A commit whose change the previous tag already has is left out.
 #
 # Usage: release-notes.sh <previous-tag-or-empty> <commit>
 

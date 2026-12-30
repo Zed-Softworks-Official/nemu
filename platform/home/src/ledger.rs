@@ -86,7 +86,6 @@ struct Admission {
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = command_outcomes)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
-#[allow(dead_code)]
 pub struct CommandRow {
     pub(crate) command_id: String,
     pub(crate) device_id: Option<Uuid>,
@@ -95,9 +94,6 @@ pub struct CommandRow {
     pub(crate) error_code: Option<String>,
     pub(crate) dispatch_expires_at: DateTime<Utc>,
     pub(crate) retain_until: DateTime<Utc>,
-    pub(crate) claimed_at: Option<DateTime<Utc>>,
-    pub(crate) created_at: DateTime<Utc>,
-    pub(crate) updated_at: DateTime<Utc>,
     pub(crate) chain_depth: i16,
 }
 

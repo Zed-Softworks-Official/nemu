@@ -51,7 +51,7 @@ export function HandoffFallback(props: { failed: HandoffFailure }) {
     return (
         <div className="space-y-6 text-center">
             <div className="space-y-2">
-                <h1 className="font-bold text-2xl tracking-tight">
+                <h1 className="font-semibold text-2xl tracking-tight">
                     {failureHeading(failed)}
                 </h1>
                 <p className="text-muted-foreground text-sm">

@@ -7,15 +7,11 @@ import * as SecureStore from 'expo-secure-store'
 
 import {
     createSecureAccessClientKeyStore,
-    createSecureActiveHomeStore,
-    createSecureHomeListStore,
     createSecureHomeSubnetStore,
-    forgetOldControllerIds,
 } from '~/lib/secure-credential-store'
 
 const LAKE = `nemu_${'a'.repeat(32)}`
 const CITY = `nemu_${'c'.repeat(32)}`
-const OLD_FORMAT_ID = 'nemu_0123456789abcdef'
 
 const reset = (SecureStore as unknown as { __reset: () => void }).__reset
 
@@ -49,16 +45,6 @@ describe('Access Client keys in the secure store', () => {
             await createSecureAccessClientKeyStore('user_bob').load(LAKE)
         ).toBeNull()
         expect(await reopened.load(CITY)).toBeNull()
-    })
-
-    it('treats an alpha bearer token as not paired and deletes it', async () => {
-        const legacy = `nemu.user_alice.access-client.${LAKE}`
-        SecureStore.setItem(legacy, JSON.stringify({ clientToken: 'nemu_old' }))
-        const store = createSecureAccessClientKeyStore('user_alice')
-
-        expect(await store.load(LAKE)).toBeNull()
-        await Promise.resolve()
-        expect(SecureStore.getItem(legacy)).toBeNull()
     })
 
     it('forgets one Home', async () => {
@@ -98,32 +84,5 @@ describe('Home subnets in the secure store', () => {
         const reopened = createSecureHomeSubnetStore('user_alice')
         expect(reopened.get(LAKE)).toBeNull()
         expect(reopened.get(CITY)).toBe('10.0.0')
-    })
-})
-
-describe('Homes from before derived Controller IDs', () => {
-    it('forgets a Home cached under an old random Controller ID, with its keys', async () => {
-        const keyStore = createSecureAccessClientKeyStore('user_alice')
-        for (const controllerId of [OLD_FORMAT_ID, LAKE]) {
-            await keyStore.save({
-                keys: await keyStore.generate(),
-                enrollment: enrollment(controllerId),
-            })
-        }
-        createSecureHomeListStore('user_alice').set([
-            { controllerId: OLD_FORMAT_ID, name: 'Old' },
-            { controllerId: LAKE, name: 'Lake' },
-        ])
-        createSecureActiveHomeStore('user_alice').set(OLD_FORMAT_ID)
-
-        await forgetOldControllerIds('user_alice')
-
-        const reopened = createSecureAccessClientKeyStore('user_alice')
-        expect(await reopened.load(OLD_FORMAT_ID)).toBeNull()
-        expect((await reopened.load(LAKE))?.enrollment.controllerId).toBe(LAKE)
-        expect(createSecureHomeListStore('user_alice').get()).toEqual([
-            { controllerId: LAKE, name: 'Lake' },
-        ])
-        expect(createSecureActiveHomeStore('user_alice').get()).toBeNull()
     })
 })

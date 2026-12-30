@@ -1,5 +1,5 @@
 import { useController } from '@nemu/controller'
-import { FakeController } from '@nemu/controller/testing'
+import { FakeController, fakeServiceReport } from '@nemu/controller/testing'
 import type { HealthTrendSample, SystemStatus } from '@nemu/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
@@ -170,17 +170,6 @@ describe('System page', () => {
         ).toBeInTheDocument()
     })
 
-    it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
-        const controller = home()
-        delete controller.systemStatus.trustworthyTime
-        renderWithController(<SystemDashboard />, controller)
-
-        await screen.findByText('12.5%')
-        expect(
-            screen.queryByText('Clock', { selector: 'dt' })
-        ).not.toBeInTheDocument()
-    })
-
     it('shows a missing sensor as unavailable, never as 0', async () => {
         const controller = home()
         controller.systemStatus.host.cpuTemperature = {
@@ -202,24 +191,21 @@ describe('System page', () => {
         vi.setSystemTime(new Date('2026-11-30T14:05:00Z'))
         const controller = home()
         controller.systemStatus.services = [
-            {
+            fakeServiceReport({
                 service: 'zigbee',
                 status: 'down',
-                level: 'critical',
                 since: '2026-11-30T14:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'convexLink',
                 status: 'degraded',
-                level: 'warning',
                 since: '2026-11-30T12:00:00Z',
-            },
-            {
+            }),
+            fakeServiceReport({
                 service: 'solarInverter',
                 status: 'up',
-                level: 'ok',
                 since: '2026-11-28T11:00:00Z',
-            },
+            }),
         ]
         renderWithController(<SystemDashboard />, controller)
 
@@ -250,15 +236,17 @@ describe('System page', () => {
             'updater',
             'logReader',
             'archiver',
+            'restarter',
             'relayLink',
             'convexLink',
             'wifi',
-        ].map((service) => ({
-            service,
-            status: 'up',
-            level: 'ok',
-            since: '2026-11-30T14:00:00Z',
-        }))
+        ].map((service) =>
+            fakeServiceReport({
+                service,
+                status: 'up',
+                since: '2026-11-30T14:00:00Z',
+            })
+        )
 
         function logLinks(): Record<string, string | null> {
             return Object.fromEntries(
@@ -289,6 +277,7 @@ describe('System page', () => {
                 'Open Updater log': '/system/services/updater/log',
                 'Open Log reader log': '/system/services/logReader/log',
                 'Open Archiver log': '/system/services/archiver/log',
+                'Open Restarter log': '/system/services/restarter/log',
             })
         })
 
@@ -305,6 +294,275 @@ describe('System page', () => {
             expect(
                 screen.queryByRole('link', { name: /log$/ })
             ).not.toBeInTheDocument()
+        })
+    })
+
+    describe('Restarting a service', () => {
+        const pollingClock = {
+            toFake: ['setInterval', 'clearInterval'] as (
+                | 'setInterval'
+                | 'clearInterval'
+            )[],
+        }
+
+        function homeWithZigbeeDown(role: 'owner' | 'member' = 'owner') {
+            const controller = home()
+            controller.role = role
+            controller.takeServiceDown('zigbee')
+            return controller
+        }
+
+        async function row(name: string): Promise<HTMLElement> {
+            const services = await screen.findByRole('list', {
+                name: 'Services',
+            })
+            const found = within(services)
+                .getAllByRole('listitem')
+                .find((item) => item.textContent?.startsWith(name))
+            if (!found) throw new Error(`No ${name} row`)
+            return found
+        }
+
+        async function confirmRestart(): Promise<void> {
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Restart Zigbee' })
+            )
+            const dialog = await screen.findByRole('alertdialog')
+            fireEvent.click(
+                within(dialog).getByRole('button', { name: 'Restart' })
+            )
+        }
+
+        const poll = () =>
+            act(async () => {
+                vi.advanceTimersByTime(SYSTEM_STATUS_POLL_MS)
+            })
+
+        it('is offered to an Owner only on services that are down and restartable', async () => {
+            const controller = homeWithZigbeeDown()
+            controller.takeServiceDown('core')
+            controller.takeServiceDown('postgresql')
+            renderWithController(<SystemDashboard />, controller)
+
+            await screen.findByRole('button', { name: 'Restart Zigbee' })
+            expect(
+                screen
+                    .getAllByRole('button', { name: /^Restart/ })
+                    .map((button) => button.getAttribute('aria-label'))
+            ).toEqual(['Restart Zigbee'])
+        })
+
+        it('is hidden from a Member', async () => {
+            const controller = homeWithZigbeeDown('member')
+            renderWithController(<SystemDashboard />, controller)
+
+            await screen.findByRole('list', { name: 'Services' })
+            await waitFor(() =>
+                expect(controller.sessionRequests).not.toHaveLength(0)
+            )
+            expect(
+                screen.queryByRole('button', { name: /^Restart/ })
+            ).not.toBeInTheDocument()
+        })
+
+        it('is hidden while the readings are not live', async () => {
+            const controller = homeWithZigbeeDown()
+            renderWithController(
+                <>
+                    <SystemDashboard />
+                    <ReadDevices />
+                </>,
+                controller
+            )
+            await screen.findByRole('button', { name: 'Restart Zigbee' })
+
+            controller.revokeAccessClient(DASHBOARD_ACCESS_CLIENT_ID)
+            fireEvent.click(
+                screen.getByRole('button', { name: 'Read devices' })
+            )
+
+            await waitFor(() =>
+                expect(
+                    screen.queryByRole('button', { name: 'Restart Zigbee' })
+                ).not.toBeInTheDocument()
+            )
+        })
+
+        it('names the effect and restarts nothing until confirmed', async () => {
+            const controller = homeWithZigbeeDown()
+            renderWithController(<SystemDashboard />, controller)
+
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Restart Zigbee' })
+            )
+            const dialog = await screen.findByRole('alertdialog', {
+                name: 'Restart Zigbee?',
+            })
+            expect(
+                within(dialog).getByText(
+                    'Zigbee Devices stay unavailable until it’s back.'
+                )
+            ).toBeInTheDocument()
+            fireEvent.click(
+                within(dialog).getByRole('button', { name: 'Cancel' })
+            )
+
+            await waitFor(() =>
+                expect(
+                    screen.queryByRole('alertdialog')
+                ).not.toBeInTheDocument()
+            )
+            expect(controller.serviceRestarts).toEqual([])
+        })
+
+        for (const lanReachable of [true, false]) {
+            it(`shows the restart until the service is up over ${lanReachable ? 'LAN' : 'Relay'}`, async () => {
+                vi.useFakeTimers(pollingClock)
+                const controller = homeWithZigbeeDown()
+                controller.lanReachable = lanReachable
+                renderWithController(<SystemDashboard />, controller)
+
+                await confirmRestart()
+
+                const zigbee = await row('Zigbee')
+                expect(
+                    await within(zigbee).findByText('By an Owner', {
+                        exact: false,
+                    })
+                ).toBeInTheDocument()
+                expect(
+                    within(zigbee).getByText('Restarting…')
+                ).toBeInTheDocument()
+                expect(
+                    within(zigbee).queryByRole('button')
+                ).not.toBeInTheDocument()
+                expect(controller.serviceRestarts).toEqual([
+                    { via: lanReachable ? 'lan' : 'relay', service: 'zigbee' },
+                ])
+
+                controller.finishServiceRestart('zigbee', 'worked')
+                await poll()
+
+                expect(
+                    await within(zigbee).findByText('Restart worked')
+                ).toBeInTheDocument()
+                expect(within(zigbee).getByText('Up')).toBeInTheDocument()
+            })
+        }
+
+        it('points at the Service log when the restart didn’t help, and offers another', async () => {
+            vi.useFakeTimers(pollingClock)
+            const controller = homeWithZigbeeDown()
+            renderWithController(<SystemDashboard />, controller)
+            await confirmRestart()
+            const zigbee = await row('Zigbee')
+            await within(zigbee).findByText('Restarting…')
+
+            await waitFor(() =>
+                expect(controller.serviceRestarts).toHaveLength(1)
+            )
+            controller.finishServiceRestart('zigbee', 'failed')
+            await poll()
+
+            expect(
+                await within(zigbee).findByText('Restart didn’t help')
+            ).toBeInTheDocument()
+            expect(
+                within(zigbee).getByRole('link', {
+                    name: 'See the Service log',
+                })
+            ).toHaveAttribute('href', '/system/services/zigbee/log')
+            expect(
+                within(zigbee).getByRole('button', { name: 'Restart Zigbee' })
+            ).toBeEnabled()
+        })
+
+        it('says how to bring the Restarter back when it does not answer', async () => {
+            const controller = homeWithZigbeeDown()
+            controller.serviceRestartRefusal = 'restarter_unavailable'
+            renderWithController(<SystemDashboard />, controller)
+
+            await confirmRestart()
+
+            const alert = await within(await row('Zigbee')).findByRole('alert')
+            expect(alert).toHaveTextContent('The Restarter isn’t available')
+            expect(
+                within(alert).getByText('sudo systemctl restart nemu-restarter')
+            ).toBeInTheDocument()
+        })
+
+        it('says why a restart was refused, until the next one is accepted', async () => {
+            const controller = homeWithZigbeeDown()
+            controller.serviceRestartRefusal = 'update_running'
+            renderWithController(<SystemDashboard />, controller)
+            await confirmRestart()
+            expect(
+                await screen.findByText(
+                    'An Update is running. Try again after it.'
+                )
+            ).toBeInTheDocument()
+
+            controller.serviceRestartRefusal = null
+            await waitFor(() =>
+                expect(
+                    screen.getByRole('button', { name: 'Restart Zigbee' })
+                ).toBeEnabled()
+            )
+            await confirmRestart()
+
+            await within(await row('Zigbee')).findByText('Restarting…')
+            expect(
+                screen.queryByText('An Update is running. Try again after it.')
+            ).not.toBeInTheDocument()
+        })
+
+        it('shows a Member the latest restart, and when automatic ones stopped', async () => {
+            vi.useFakeTimers({ toFake: ['Date'] })
+            vi.setSystemTime(new Date('2026-11-30T14:05:00Z'))
+            const controller = home()
+            controller.role = 'member'
+            controller.systemStatus.services = [
+                fakeServiceReport({
+                    service: 'zigbee',
+                    status: 'down',
+                    since: '2026-11-30T12:00:00Z',
+                    restartable: true,
+                    latestRestart: {
+                        trigger: 'automatic',
+                        startedAt: '2026-11-30T14:00:00Z',
+                        outcome: 'failed',
+                        finishedAt: '2026-11-30T14:02:00Z',
+                    },
+                    gaveUp: true,
+                }),
+                fakeServiceReport({
+                    service: 'matter',
+                    since: '2026-11-30T13:05:00Z',
+                    latestRestart: {
+                        trigger: 'owner',
+                        startedAt: '2026-11-30T13:05:00Z',
+                        outcome: 'worked',
+                        finishedAt: '2026-11-30T13:05:20Z',
+                    },
+                }),
+            ]
+            renderWithController(<SystemDashboard />, controller)
+
+            const zigbee = await row('Zigbee')
+            expect(
+                within(zigbee).getByText(
+                    'Automatic restarts stopped after 3 tries'
+                )
+            ).toBeInTheDocument()
+            expect(
+                within(zigbee).getByText('Automatic, 5 min ago')
+            ).toBeInTheDocument()
+            expect(within(zigbee).queryByRole('link')).not.toBeInTheDocument()
+            const matter = await row('Matter adapter')
+            expect(within(matter).getByText('Restart worked')).toBeVisible()
+            expect(
+                within(matter).getByText('By an Owner, 1 h ago')
+            ).toBeInTheDocument()
         })
     })
 

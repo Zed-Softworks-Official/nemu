@@ -137,25 +137,28 @@ describe.each([
     })
 
     it('keeps the last values and says a refresh failed', async () => {
-        const controller = home('switch', { state: 'ON' })
-        await show(
-            controller,
-            <>
-                <DeviceSheet deviceId="device" onClose={() => {}} />
-                <DevicesView />
-            </>
-        )
-        await screen.findByLabelText('Device name')
-        controller.devicesAvailable = false
-        await act(async () => controller.setDevices(controller.devices))
+        jest.useFakeTimers()
+        try {
+            const controller = home('switch', { state: 'ON' })
+            await show(
+                controller,
+                <>
+                    <DeviceSheet deviceId="device" onClose={() => {}} />
+                    <DevicesView />
+                </>
+            )
+            await screen.findByLabelText('Device name')
+            controller.devicesAvailable = false
+            await act(async () => {
+                await jest.advanceTimersByTimeAsync(5_000)
+            })
 
-        await waitFor(
-            () =>
-                expect(
-                    screen.getAllByText('Devices couldn’t be refreshed')
-                ).toHaveLength(2),
-            { timeout: 8_000 }
-        )
-        expect(screen.getAllByLabelText('Thing Power')).toHaveLength(2)
-    }, 12_000)
+            expect(
+                screen.getAllByText('Devices couldn’t be refreshed')
+            ).toHaveLength(2)
+            expect(screen.getAllByLabelText('Thing Power')).toHaveLength(2)
+        } finally {
+            jest.useRealTimers()
+        }
+    })
 })

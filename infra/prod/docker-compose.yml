@@ -12,6 +12,56 @@ services:
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/data:/mosquitto/data
+    # Core and each Protocol adapter log in as their own MQTT user and reach
+    # only their own topics (ADR-0019). The installer and a restore write
+    # the passwords to .env; they never leave the Controller.
+    # The users and ACLs are rebuilt at every start, in the container only.
+    environment:
+      MQTT_CORE_PASSWORD: ${MQTT_CORE_PASSWORD:-}
+      MQTT_ZIGBEE2MQTT_PASSWORD: ${MQTT_ZIGBEE2MQTT_PASSWORD:-}
+      MQTT_MATTER_PASSWORD: ${MQTT_MATTER_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        rm -rf /mosquitto/auth
+        mkdir /mosquitto/auth
+        cd /mosquitto/auth
+        : >passwd
+        [ -z "$$MQTT_CORE_PASSWORD" ] || printf 'nemu-core:%s\n' "$$MQTT_CORE_PASSWORD" >>passwd
+        [ -z "$$MQTT_ZIGBEE2MQTT_PASSWORD" ] || printf 'zigbee2mqtt:%s\n' "$$MQTT_ZIGBEE2MQTT_PASSWORD" >>passwd
+        [ -z "$$MQTT_MATTER_PASSWORD" ] || printf 'nemu-matter:%s\n' "$$MQTT_MATTER_PASSWORD" >>passwd
+        if [ -s passwd ]; then
+          mosquitto_passwd -U passwd
+          printf 'allow_anonymous false\npassword_file /mosquitto/auth/passwd\nacl_file /mosquitto/auth/acl\n' >auth.conf
+        else
+          printf 'allow_anonymous true\n' >auth.conf
+        fi
+        cat >acl <<'ACL'
+        # Core reads and writes every adapter namespace, as it always has.
+        user nemu-core
+        topic readwrite zigbee2mqtt/#
+        topic readwrite matter/#
+
+        # zigbee2mqtt stays inside its own namespace. A Zigbee friendly name may
+        # hold slashes, so its set and get topics have no fixed depth.
+        user zigbee2mqtt
+        topic readwrite zigbee2mqtt/#
+
+        # The Matter adapter publishes inside its namespace and reads only its
+        # requests, sets and Capability IDs, plus the answer to its own health
+        # check.
+        user nemu-matter
+        topic write matter/#
+        topic read matter/bridge/request/#
+        topic read matter/+/set
+        topic read matter/+/capability-ids
+        topic read matter/bridge/response/health/check
+        ACL
+        chown -R mosquitto:mosquitto /mosquitto/auth
+        exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
     # Host-networked services (nemu-matter, nemu-core) can't reach the compose
     # bridge network, so expose the broker on the host loopback only.
     ports:
@@ -33,6 +83,11 @@ services:
     # when NEMU_ZIGBEE_DEVICE (or an auto-detected adapter) is present.
     environment:
       TZ: ${TZ:-UTC}
+      # Override mqtt.user and mqtt.password in configuration.yaml. zigbee2mqtt
+      # saves them into that file when it next writes its settings; the
+      # Archiver leaves them out of every Home backup.
+      ZIGBEE2MQTT_CONFIG_MQTT_USER: ${MQTT_ZIGBEE2MQTT_PASSWORD:+zigbee2mqtt}
+      ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD: ${MQTT_ZIGBEE2MQTT_PASSWORD:-}
     depends_on:
       - mosquitto
     networks:
@@ -53,6 +108,9 @@ services:
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: matter
+      # The adapter and its health check log in with these.
+      MQTT_USERNAME: ${MQTT_MATTER_PASSWORD:+nemu-matter}
+      MQTT_PASSWORD: ${MQTT_MATTER_PASSWORD:-}
       MATTER_DATA_DIR: /data
       MATTER_PAA_DIR: /data/paa-roots
       MATTER_CD_DIR: /data/cd-roots
@@ -100,8 +158,6 @@ services:
 
   # Core's memory-only cache of Home reads (ADR-0051). It saves nothing to
   # disk and has no volume, so backups and rollback snapshots leave it out.
-  # Homes installed before it have no VALKEY_PASSWORD until the Updater adds
-  # one, so it falls back to the PostgreSQL password.
   valkey:
     image: valkey/valkey:9-alpine
     restart: unless-stopped
@@ -113,7 +169,7 @@ services:
     # The password reaches valkey-server on stdin, so no process lists it.
     user: valkey
     environment:
-      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-${POSTGRES_PASSWORD}}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
     command:
       - sh
       - -c
@@ -147,11 +203,13 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@127.0.0.1:6370/${POSTGRES_DB:-nemu}
       # Core starts without waiting for Valkey, and reads PostgreSQL while it's
       # down.
-      NEMU_VALKEY_URL: redis://:${VALKEY_PASSWORD:-${POSTGRES_PASSWORD}}@127.0.0.1:6371
+      NEMU_VALKEY_URL: redis://:${VALKEY_PASSWORD}@127.0.0.1:6371
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: zigbee2mqtt
       MQTT_MATTER_BASE_TOPIC: matter
+      MQTT_USERNAME: ${MQTT_CORE_PASSWORD:+nemu-core}
+      MQTT_PASSWORD: ${MQTT_CORE_PASSWORD:-}
       NEMU_LISTEN_ADDR: 0.0.0.0:6368
       NEMU_CONVEX_SITE_URL: ${NEMU_CONVEX_SITE_URL:-}
       NEMU_CLERK_ISSUER: ${NEMU_CLERK_ISSUER:-}
@@ -163,6 +221,8 @@ services:
       NEMU_LOG_READER_SOCKET: /run/nemu-updater/logs.sock
       # Host Archiver socket (ADR-0049), in the same mount.
       NEMU_ARCHIVER_SOCKET: /run/nemu-updater/archiver.sock
+      # Host Restarter socket (ADR-0053), in the same mount.
+      NEMU_RESTARTER_SOCKET: /run/nemu-updater/restarter.sock
       # The System status reads the device-tree model from here (NEM-236).
       NEMU_HOST_FIRMWARE: /run/nemu-host/firmware
       # The Health trend journal (NEM-249). Rollback snapshots copy Home data

@@ -69,7 +69,7 @@ export function SheetSection({
         <View accessibilityLabel={title} className="gap-4">
             <Text
                 accessibilityRole="header"
-                className="font-medium text-muted-foreground text-xs uppercase tracking-[0.18em]"
+                className="font-medium text-muted-foreground text-sm"
             >
                 {title}
             </Text>

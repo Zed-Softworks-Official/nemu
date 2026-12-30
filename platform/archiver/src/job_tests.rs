@@ -322,8 +322,8 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
 
     type Failure = fn(&TestHome, &[u8]) -> Vec<u8>;
     let failures: [(&str, Failure); 2] = [
-        ("start", |home, archive| {
-            home.runtime.fail_next("start");
+        ("recreate", |home, archive| {
+            home.runtime.fail_next("recreate");
             archive.to_vec()
         }),
         ("gate", |home, archive| {
@@ -413,8 +413,8 @@ fn a_restore_that_cannot_roll_back_is_rolled_back_when_the_archiver_next_starts(
     let (archive, _) = source.back_up(&key, &mut FakeCore::default());
     let target = TestHome::populated("crash_target", 2);
     let previous = target.contents();
-    target.runtime.fail_next("start");
-    target.runtime.fail_next("start");
+    target.runtime.fail_next("recreate");
+    target.runtime.fail_next("recreate");
 
     let result = target.restore_from(&archive, &key);
 
@@ -432,6 +432,79 @@ fn a_restore_that_cannot_roll_back_is_rolled_back_when_the_archiver_next_starts(
     assert_same(&target.contents(), &previous, "recovered");
     assert!(!updater::maintenance_mode(&target.dir));
     assert!(target.runtime.stopped().is_empty());
+}
+
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_restore_gives_the_mqtt_users_new_passwords_that_the_mqtt_services_start_with() {
+    let source = TestHome::populated("mqtt_source", 1);
+    let key = owner_key();
+    let (archive, _) = source.back_up(&key, &mut FakeCore::default());
+    let target = TestHome::populated("mqtt_target", 2);
+    let before = "POSTGRES_PASSWORD=pg\nMQTT_CORE_PASSWORD=old-core\nMQTT_ZIGBEE2MQTT_PASSWORD=old-zigbee\nMQTT_MATTER_PASSWORD=old-matter\n";
+    write(&target.dir, ".env", before.as_bytes(), 0o600);
+
+    target.restore_from(&archive, &key).expect("restore");
+
+    let env = fs::read_to_string(target.dir.join(".env")).unwrap();
+    assert!(env.starts_with("POSTGRES_PASSWORD=pg\n"), "{env}");
+    for key in updater::MQTT_PASSWORDS {
+        let password = env
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{key}=")))
+            .unwrap_or_else(|| panic!("no {key}: {env}"));
+        assert_eq!(password.len(), 48, "{key} was not renewed: {env}");
+        assert!(!before.contains(password), "{key} kept its password");
+    }
+    let restarts: Vec<String> = target
+        .runtime
+        .log()
+        .into_iter()
+        .filter(|call| call.starts_with("recreate") || call.starts_with("start"))
+        .collect();
+    assert_eq!(
+        restarts,
+        updater::MQTT_SERVICES.map(|service| format!("recreate {service}")),
+        "every MQTT service starts with the new passwords"
+    );
+    assert!(target.runtime.stopped().is_empty(), "the Home runs again");
+}
+
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_backup_leaves_the_zigbee_mqtt_login_out() {
+    let source = TestHome::populated("z2m_login_source", 1);
+    write(
+        &source.dir,
+        "zigbee2mqtt/configuration.yaml",
+        b"mqtt:\n  base_topic: zigbee2mqtt\n  user: zigbee2mqtt\n  password: not-a-real-password\nserial:\n  port: /dev/ttyACM0\n",
+        0o644,
+    );
+    write(
+        &source.dir,
+        "zigbee2mqtt/configuration_backup_v1.yaml",
+        b"mqtt:\n  password: not-a-real-password\n",
+        0o644,
+    );
+    let key = owner_key();
+    let (archive, _) = source.back_up(&key, &mut FakeCore::default());
+    let target = TestHome::empty("z2m_login_target");
+
+    target.restore_from(&archive, &key).expect("restore");
+
+    assert_eq!(
+        fs::read_to_string(target.dir.join("zigbee2mqtt/configuration.yaml")).unwrap(),
+        "mqtt:\n  base_topic: zigbee2mqtt\nserial:\n  port: /dev/ttyACM0\n"
+    );
+    assert_eq!(
+        fs::read_to_string(target.dir.join("zigbee2mqtt/configuration_backup_v1.yaml")).unwrap(),
+        "mqtt:\n"
+    );
+    assert_eq!(
+        fs::read_to_string(source.dir.join("zigbee2mqtt/configuration.yaml")).unwrap(),
+        "mqtt:\n  base_topic: zigbee2mqtt\n  user: zigbee2mqtt\n  password: not-a-real-password\nserial:\n  port: /dev/ttyACM0\n",
+        "the Home keeps its own"
+    );
 }
 
 fn archive_ok(source: &TestHome, key: &BackupPrivateKey) -> Vec<u8> {
@@ -742,7 +815,7 @@ fn a_retried_rollback_keeps_the_stores_it_already_brought_back() {
     let (archive, _) = source.back_up(&key, &mut FakeCore::default());
     let target = TestHome::populated("retry_target", 2);
     let previous = target.contents();
-    target.runtime.fail_next("start");
+    target.runtime.fail_next("recreate");
     let database = FailingBringBack {
         inner: &target.database,
         fail: std::sync::atomic::AtomicBool::new(true),

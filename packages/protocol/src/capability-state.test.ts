@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CapabilityCurrentState } from './capability.ts'
-import {
-    CapabilitySession,
-    deviceEventRefreshesInventory,
-    measurementsForDevice,
-} from './capability-state.ts'
+import { CapabilitySession, measurementsForDevice } from './capability-state.ts'
 import { type DeviceEvent, deviceEventSchema } from './events.ts'
 
 const powerId = '6f1d7c6a-6a2e-4d0a-9c3e-3d6c1b9a4e21'
@@ -88,12 +84,6 @@ describe('capability current-state session', () => {
         assert.equal(view?.capabilities[0]?.value?.value, 1600)
         assert.equal(view?.capabilities[1], before)
         assert.deepEqual(requests, [])
-        assert.equal(
-            deviceEventRefreshesInventory(
-                change(epochA, 3, reading(powerId, 3, 1600))
-            ),
-            false
-        )
     })
 
     it('asks for one snapshot when a revision is skipped', () => {
@@ -190,35 +180,7 @@ describe('capability current-state session', () => {
         assert.deepEqual(requests, ['reconnect'])
     })
 
-    it('does not treat a legacy state report as capability state', () => {
-        const session = new CapabilitySession()
-        session.deliver(
-            {
-                type: 'deviceState',
-                deviceId: 'device-1',
-                state: { power: 12.5, energy: 3 },
-            },
-            () => {
-                throw new Error('legacy state report requested a snapshot')
-            }
-        )
-        assert.equal(session.view(), null)
-    })
-
     it('keeps device inventory refresh off the live observation path', () => {
-        const live = change(epochA, 3, reading(powerId, 3, 1600))
-        const full = snapshot(epochA, 3, [reading(powerId, 3, 1600)])
-        assert.equal(deviceEventRefreshesInventory(live), false)
-        assert.equal(deviceEventRefreshesInventory(full), false)
-        assert.equal(
-            deviceEventRefreshesInventory({
-                type: 'deviceState',
-                deviceId: 'device-1',
-                state: {},
-            }),
-            true
-        )
-
         const session = new CapabilitySession()
         let inventoryReads = 0
         let commandFinished = false

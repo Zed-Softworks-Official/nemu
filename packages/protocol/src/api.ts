@@ -1,18 +1,8 @@
 import { z } from 'zod'
-import { parseDeviceList, roomSchema } from './device.ts'
 import {
     sealedRecoveryTokenSchema,
     signedPairingStartSchema,
 } from './relay-crypto/local-pairing.ts'
-
-export const apiErrorBodySchema = z.object({
-    error: z.object({
-        code: z.string(),
-        message: z.string(),
-        details: z.unknown().optional(),
-    }),
-})
-export type ApiErrorBody = z.infer<typeof apiErrorBodySchema>
 
 export class ApiError extends Error {
     readonly code: string
@@ -39,11 +29,6 @@ export const MAINTENANCE_ERROR_CODE = 'maintenance'
 
 export const RELAY_DISCONNECTED_ERROR_CODE = 'relay_disconnected'
 
-export const healthResponseSchema = z.object({
-    status: z.string(),
-})
-export type HealthResponse = z.infer<typeof healthResponseSchema>
-
 export const registeredIdentitySchema = z.object({
     registered: z.literal(true),
     controllerId: z.string(),
@@ -62,16 +47,6 @@ export const identifyResponseSchema = z.discriminatedUnion('registered', [
     }),
 ])
 export type IdentifyResponse = z.infer<typeof identifyResponseSchema>
-
-export const devicesResponseSchema = z.object({
-    devices: z.array(z.unknown()).transform((items) => parseDeviceList(items)),
-})
-export type DevicesResponse = z.infer<typeof devicesResponseSchema>
-
-export const roomsResponseSchema = z.object({
-    rooms: z.array(roomSchema),
-})
-export type RoomsResponse = z.infer<typeof roomsResponseSchema>
 
 export const createRoomRequestSchema = z.object({
     name: z.string().trim().min(1),
@@ -130,14 +105,10 @@ const devicePatchSchema = z.object({
     roomId: z.string().nullable().optional(),
 })
 
-const changesSomething = (patch: z.infer<typeof devicePatchSchema>) =>
-    patch.name !== undefined || patch.roomId !== undefined
+export type PatchDeviceRequest = z.infer<typeof devicePatchSchema>
 
-export const patchDeviceRequestSchema = devicePatchSchema.refine(
-    changesSomething,
-    { message: 'name or roomId is required' }
-)
-export type PatchDeviceRequest = z.infer<typeof patchDeviceRequestSchema>
+const changesSomething = (patch: PatchDeviceRequest) =>
+    patch.name !== undefined || patch.roomId !== undefined
 
 export const patchDeviceMessageSchema = devicePatchSchema
     .extend({ type: z.literal('patchDevice'), deviceId: z.string().min(1) })
@@ -175,11 +146,6 @@ export type PatchOutletRequest = z.infer<typeof patchOutletRequestSchema>
 export const pairingSecretSchema = z.enum(['recoveryKey'])
 export type PairingSecret = z.infer<typeof pairingSecretSchema>
 
-export const startPairingRequestSchema = z.object({
-    secret: pairingSecretSchema.optional(),
-})
-export type StartPairingRequest = z.infer<typeof startPairingRequestSchema>
-
 export const startPairingResponseSchema = z.object({
     runId: z.string(),
     sid: z.string(),
@@ -207,9 +173,6 @@ export type PairingExchangeResponse = z.infer<
     typeof pairingExchangeResponseSchema
 >
 
-export const pairingConfirmRequestSchema = z.object({ tagA: z.string() })
-export type PairingConfirmRequest = z.infer<typeof pairingConfirmRequestSchema>
-
 export const pairingConfirmResponseSchema = z.object({
     controllerId: z.string(),
     accessClientId: z.string(),
@@ -229,11 +192,6 @@ export const accessClientSchema = z.object({
 })
 export type AccessClient = z.infer<typeof accessClientSchema>
 
-export const accessClientsResponseSchema = z.object({
-    accessClients: z.array(accessClientSchema),
-})
-export type AccessClientsResponse = z.infer<typeof accessClientsResponseSchema>
-
 export const householdMemberSchema = z.object({
     id: z.string(),
     userId: z.string().nullable(),
@@ -245,16 +203,6 @@ export const householdMemberSchema = z.object({
 })
 export type HouseholdMember = z.infer<typeof householdMemberSchema>
 
-export const membersResponseSchema = z.object({
-    members: z.array(householdMemberSchema),
-})
-export type MembersResponse = z.infer<typeof membersResponseSchema>
-
-export const inviteMemberRequestSchema = z.object({
-    email: z.string().trim().min(1),
-})
-export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>
-
 export const sessionRoleSchema = z.enum(['owner', 'member'])
 export type SessionRole = z.infer<typeof sessionRoleSchema>
 
@@ -263,7 +211,7 @@ export type ControllerFeature = (typeof CONTROLLER_FEATURES)[number]
 
 export const sessionResponseSchema = z.object({
     role: sessionRoleSchema,
-    features: z.array(z.string()).default([]),
+    features: z.array(z.string()),
 })
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 
@@ -361,27 +309,7 @@ export const lanUpdateStatusSchema = z.discriminatedUnion('updating', [
 ])
 export type LanUpdateStatus = z.infer<typeof lanUpdateStatusSchema>
 
-const legacyLanUpdateStatusSchema = z
-    .object({
-        currentVersion: z.string(),
-        updateAvailable: z.boolean(),
-        image: z.string().optional(),
-    })
-    .transform(
-        (legacy): z.infer<typeof releaseStatusSchema> => ({
-            platformVersion: legacy.currentVersion,
-            channel: 'stable',
-            newerReleaseAvailable: legacy.updateAvailable,
-            maintenanceMode: false,
-            rollbackSnapshotAvailable: false,
-            rollbackStuck: false,
-        })
-    )
-
-export const updateStatusResponseSchema = z.union([
-    releaseStatusSchema,
-    legacyLanUpdateStatusSchema,
-])
+export const updateStatusResponseSchema = releaseStatusSchema
 export type UpdateStatusResponse = z.infer<typeof releaseStatusSchema>
 
 export const applyUpdateRequestSchema = z.object({
@@ -393,13 +321,6 @@ export const applyUpdateResponseSchema = z.object({
     started: z.boolean(),
 })
 export type ApplyUpdateResponse = z.infer<typeof applyUpdateResponseSchema>
-
-export const switchReleaseChannelRequestSchema = z.object({
-    channel: releaseChannelSchema,
-})
-export type SwitchReleaseChannelRequest = z.infer<
-    typeof switchReleaseChannelRequestSchema
->
 
 export const switchReleaseChannelResponseSchema = z.object({
     channel: releaseChannelSchema,

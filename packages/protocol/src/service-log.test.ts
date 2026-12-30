@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { z } from 'zod'
 import {
-    controllerPushSchema,
     controllerReplySchema,
     controllerRequestSchema,
 } from './controller-request.ts'
-import { clientWsMessageSchema } from './events.ts'
 import {
     loggedServiceSchema,
-    serviceLogTailEventSchema,
+    serviceLogTailPushSchemas,
 } from './service-log.ts'
 
 const LOGGED_SERVICES_URL = new URL(
@@ -60,45 +59,6 @@ describe('Service log over Relay', () => {
     })
 })
 
-describe('Service log tail on the LAN WebSocket', () => {
-    it('asks for a tail and its end as Core reads them', () => {
-        for (const message of [
-            {
-                type: 'tailServiceLog',
-                requestId: 'tail-1',
-                service: 'zigbee',
-                since: '2026-11-30T10:00:00Z',
-            },
-            { type: 'endServiceLogTail', requestId: 'tail-1' },
-        ]) {
-            assert.deepEqual(clientWsMessageSchema.parse(message), message)
-        }
-    })
-
-    it('reads the snapshot, appended lines, and the end Core sends', () => {
-        for (const event of [
-            {
-                type: 'serviceLogTailStarted',
-                requestId: 'tail-1',
-                lines: ['zigbee started'],
-                truncated: true,
-            },
-            {
-                type: 'serviceLogLine',
-                requestId: 'tail-1',
-                line: 'coordinator ready',
-            },
-            {
-                type: 'serviceLogTailEnded',
-                requestId: 'tail-1',
-                reason: 'idle',
-            },
-        ]) {
-            assert.deepEqual(serviceLogTailEventSchema.parse(event), event)
-        }
-    })
-})
-
 describe('Service log tail as Controller requests on a Local link', () => {
     it('asks for a tail by its sealed request and ends it by that requestId', () => {
         for (const message of [
@@ -144,7 +104,10 @@ describe('Service log tail as Controller requests on a Local link', () => {
                 reason: 'closed',
             },
         ]) {
-            assert.deepEqual(controllerPushSchema.parse(push), push)
+            assert.deepEqual(
+                z.union(serviceLogTailPushSchemas).parse(push),
+                push
+            )
         }
     })
 })

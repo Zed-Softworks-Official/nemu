@@ -10,7 +10,6 @@ import {
     RELAY_TTL_MS,
 } from '../lib/relay'
 import { api, internal } from './_generated/api'
-import http from './http'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -865,10 +864,6 @@ describe('Relay HTTP fallback', () => {
         expect(
             await client.query(api.relay.responses, responsesFor(['req']))
         ).toEqual([])
-    })
-
-    test('http routes stay registered', () => {
-        expect(http.isRouter).toBe(true)
     })
 })
 

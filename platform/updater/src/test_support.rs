@@ -11,6 +11,7 @@ use ed25519_dalek::SigningKey;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
+    install_missing_host_binaries,
 };
 use crate::manifest::{
     ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration, StackFile,
@@ -24,8 +25,8 @@ pub(crate) const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
 pub(crate) const AMD64_UPDATER: &[u8] = b"amd64-generation-2";
 pub(crate) const ARM64_UPDATER: &[u8] = b"arm64-generation-2";
 pub(crate) const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
-pub(crate) const PREVIOUS_ARCHIVER: &[u8] = b"previous-archiver";
-pub(crate) const AMD64_ARCHIVER: &[u8] = b"amd64-archiver-2";
+pub(crate) const PREVIOUS_HOST_BINARY: &[u8] = b"previous-host-binary";
+pub(crate) const AMD64_HOST_BINARY: &[u8] = b"amd64-host-binary-2";
 pub(crate) const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -83,12 +84,14 @@ pub(crate) struct World {
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
+    pub(crate) binary_restart_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) images: Mutex<Vec<(String, String, u64)>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
     pub(crate) during: Mutex<Vec<(u64, HealthView)>>,
+    pub(crate) enable_hook: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
     pub(crate) observer: Mutex<Option<Observer>>,
     pub(crate) clock_sync: Mutex<crate::ClockSync>,
@@ -107,12 +110,14 @@ impl World {
             resume_failures: AtomicU64::new(0),
             recreate_failures: AtomicU64::new(0),
             pull_failures: AtomicU64::new(0),
+            binary_restart_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
             images: Mutex::new(Vec::new()),
             reran_trust_roots: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
             during: Mutex::new(vec![(0, healthy())]),
+            enable_hook: Mutex::new(None),
             during_hook: Mutex::new(None),
             observer: Mutex::new(None),
             clock_sync: Mutex::new(crate::ClockSync::Synchronized),
@@ -137,7 +142,18 @@ impl World {
     pub(crate) fn defined(&self, service: &str) -> Option<String> {
         let compose = fs::read_to_string(self.home.join("docker-compose.yml")).ok()?;
         let block = crate::host::service_block(&compose, service);
-        (!block.is_empty()).then_some(block)
+        if block.is_empty() {
+            return None;
+        }
+        let env = fs::read_to_string(self.home.join(".env")).unwrap_or_default();
+        let interpolated = env
+            .lines()
+            .filter(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, _)| block.contains(&format!("${{{key}")))
+            })
+            .fold(block.clone(), |hash, line| format!("{hash}\n{line}"));
+        Some(interpolated)
     }
 
     pub(crate) fn created_from_stack_on_disk(&self) {
@@ -302,17 +318,15 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
-    fn stop_and_remove(&self, services: &[&str]) -> Result<(), String> {
-        self.note(&format!("remove {}", services.join(" ")));
-        self.services
-            .lock()
-            .expect("services")
-            .retain(|running| !services.contains(&running.service.as_str()));
+    fn start(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("start {}", services.join(" ")));
         Ok(())
     }
 
-    fn start(&self, services: &[&str]) -> Result<(), String> {
-        self.note(&format!("start {}", services.join(" ")));
+    fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
+        if let Some(hook) = self.enable_hook.lock().expect("hook").as_ref() {
+            hook();
+        }
         Ok(())
     }
 
@@ -320,7 +334,12 @@ impl crate::install::ContainerRuntime for World {
         self.note(match binary {
             crate::HostBinary::LogReader => "restart-log-reader",
             crate::HostBinary::Archiver => "restart-archiver",
+            crate::HostBinary::Restarter => "restart-restarter",
         });
+        if self.binary_restart_failures.load(Ordering::SeqCst) > 0 {
+            self.binary_restart_failures.fetch_sub(1, Ordering::SeqCst);
+            return Err("restart failed".to_string());
+        }
         Ok(())
     }
 }
@@ -558,9 +577,6 @@ pub(crate) fn seed_home(home: &Path) {
     fs::create_dir_all(home.join("identity")).unwrap();
     fs::write(home.join("identity/controller-id"), b"controller-1").unwrap();
     fs::write(home.join("identity/keypair"), b"private-key").unwrap();
-    fs::create_dir_all(home.join("tls")).unwrap();
-    fs::write(home.join("tls/cert.pem"), b"cert").unwrap();
-    fs::write(home.join("tls/key.pem"), b"key").unwrap();
     fs::create_dir_all(home.join("volumes/postgres")).unwrap();
     fs::write(home.join("volumes/postgres/PG_VERSION"), b"16\n").unwrap();
     fs::create_dir_all(home.join("volumes/matter")).unwrap();
@@ -629,6 +645,27 @@ pub(crate) fn run_hourly(
     let key = release_signing_key();
     let public = key.verifying_key();
     hourly_check(
+        home,
+        &InstallEnv {
+            manifests: host,
+            release_key: Some(&public),
+            runtime: world,
+            health: world,
+            space: world,
+            clock: world,
+            arch: UpdaterArch::Amd64,
+        },
+    )
+}
+
+pub(crate) fn install_missing(
+    home: &Path,
+    world: &World,
+    host: &FakeHost,
+) -> Result<(), InstallError> {
+    let key = release_signing_key();
+    let public = key.verifying_key();
+    install_missing_host_binaries(
         home,
         &InstallEnv {
             manifests: host,

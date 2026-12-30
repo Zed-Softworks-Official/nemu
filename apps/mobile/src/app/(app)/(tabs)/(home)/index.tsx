@@ -7,13 +7,12 @@ import { RoomsView } from '~/components/control-surface'
 import { DrawerMenuButton } from '~/components/drawer-menu-button'
 import { useHomeSession } from '~/components/home-session'
 import { Text } from '~/components/ui/text'
-import { getGreeting, getToday } from '~/lib/greeting'
+import { getToday } from '~/lib/today'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
 export default function HomeScreen() {
     const { activeHome } = useHomeSession()
-    const greeting = useMemo(() => getGreeting(), [])
     const today = useMemo(() => getToday(), [])
 
     return (
@@ -21,14 +20,14 @@ export default function HomeScreen() {
             <StyledSafeAreaView className="flex-1 gap-6 p-8">
                 <View className="flex-row items-start justify-between gap-4">
                     <View className="min-w-0 flex-1 gap-1.5">
-                        <Text className="font-medium text-md text-primary uppercase tracking-[0.18em]">
+                        <Text
+                            accessibilityRole="header"
+                            className="font-semibold text-4xl text-foreground"
+                        >
+                            {activeHome?.name ?? 'Home'}
+                        </Text>
+                        <Text className="text-muted-foreground text-sm">
                             {today}
-                        </Text>
-                        <Text className="font-semibold text-4xl text-foreground">
-                            {greeting}
-                        </Text>
-                        <Text className="text-muted-foreground text-sm leading-relaxed">
-                            {activeHome?.name}
                         </Text>
                     </View>
                     <DrawerMenuButton />

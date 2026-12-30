@@ -425,6 +425,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         }),
         updater: Arc::new(MissingUpdater),
         archiver: Arc::new(crate::archiver_control::MissingArchiver),
+        restarter: Arc::new(crate::restarter_control::MissingRestarter),
         backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),

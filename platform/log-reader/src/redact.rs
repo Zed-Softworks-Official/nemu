@@ -78,7 +78,9 @@ impl Redactor {
             Service::Valkey => valkey(line),
             Service::Zigbee => zigbee(line),
             Service::Matter => matter(line),
-            Service::Updater | Service::LogReader | Service::Archiver => journal(line),
+            Service::Updater | Service::LogReader | Service::Archiver | Service::Restarter => {
+                journal(line)
+            }
         }
     }
 }

@@ -17,7 +17,7 @@ export function AutomationBanners() {
     const { items, timezone, dismiss } = useAutomationAttention(store)
     if (items.length === 0) return null
     return (
-        <div className="mb-5 flex flex-col gap-3">
+        <div className="flex flex-col gap-3">
             {items.map((item) => (
                 <Banner
                     item={item}

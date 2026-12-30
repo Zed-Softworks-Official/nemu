@@ -563,6 +563,7 @@ describe('RelayTransport writes while disconnected', () => {
             cancelMatterCommission: (relay) => relay.cancelMatterCommission(),
             installRelease: (relay) => relay.installRelease('0.4.10'),
             rollbackRelease: (relay) => relay.rollbackRelease(),
+            restartService: (relay) => relay.restartService('zigbee'),
             switchReleaseChannel: (relay) =>
                 relay.switchReleaseChannel('canary'),
             designateHomeMeter: (relay) =>
@@ -1702,18 +1703,6 @@ describe('Controller features in the session over Relay (NEM-412)', () => {
                 assert.deepEqual(await relay.getSession(), {
                     role: 'owner',
                     features: ['automations'],
-                })
-            }
-        )
-    })
-
-    it('reads an older Controller that sends no features as none', async () => {
-        await withRelay(
-            { answer: answering({ type: 'session', role: 'member' }) },
-            async ({ relay }) => {
-                assert.deepEqual(await relay.getSession(), {
-                    role: 'member',
-                    features: [],
                 })
             }
         )

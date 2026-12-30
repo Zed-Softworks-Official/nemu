@@ -80,6 +80,7 @@ import {
     selectableMeterScopes,
 } from '~/lib/energy-presentation'
 import { DeviceIcon } from './device-icon'
+import { Page } from './page'
 import { PageHeader } from './page-header'
 
 const powerChartConfig = {
@@ -824,7 +825,7 @@ function NoHomeMeter({
         <>
             <Card className="border-dashed bg-muted/20 shadow-none">
                 <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                         <GaugeIcon className="size-5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1094,7 +1095,7 @@ function QuantityChoices({
 
 function EnergyPageFrame({ children }: { children: React.ReactNode }) {
     return (
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+        <Page>
             <PageHeader
                 actions={
                     <Badge variant="outline">
@@ -1103,11 +1104,10 @@ function EnergyPageFrame({ children }: { children: React.ReactNode }) {
                     </Badge>
                 }
                 description="Home energy stays on your controller. A designated meter supplies only the quantities it supports."
-                eyebrow="Energy management"
                 title="Energy"
             />
             {children}
-        </div>
+        </Page>
     )
 }
 
@@ -1135,7 +1135,7 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                         key={reading.id}
                     >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary">
+                            <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground group-hover:bg-accent group-hover:text-foreground">
                                 <DeviceIcon
                                     category={reading.device.category}
                                 />
@@ -1295,7 +1295,7 @@ function StatusNotice({
 
 function EnergySkeleton() {
     return (
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+        <Page>
             <div className="space-y-3">
                 <Skeleton className="h-3 w-32" />
                 <Skeleton className="h-9 w-44" />
@@ -1303,7 +1303,7 @@ function EnergySkeleton() {
             </div>
             <Skeleton className="h-24" />
             <Skeleton className="h-[26rem]" />
-        </div>
+        </Page>
     )
 }
 

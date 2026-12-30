@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 import { AutomationDetails } from '~/components/automations/automation-details'
 import { AutomationsGate } from '~/components/automations/automations-gate'
+import { Page } from '~/components/dashboard/page'
 
 export default async function AutomationPage({
     params,
@@ -10,10 +11,10 @@ export default async function AutomationPage({
     await auth.protect()
     const { id } = await params
     return (
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+        <Page>
             <AutomationsGate>
                 <AutomationDetails automationId={id} />
             </AutomationsGate>
-        </div>
+        </Page>
     )
 }

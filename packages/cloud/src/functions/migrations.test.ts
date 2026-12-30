@@ -5,7 +5,6 @@ import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
 
-const OLD_ID = 'nemu_0123456789abcdef'
 const NEW_ID = 'nemu_25d5ba67a8c15121c405e90e7fdffe80'
 
 beforeEach(() => {
@@ -14,100 +13,6 @@ beforeEach(() => {
 
 afterEach(() => {
     vi.useRealTimers()
-})
-
-type TestConvex = ReturnType<typeof convexTest>
-
-async function seed(t: TestConvex, controllerId: string) {
-    await t.run(async (ctx) => {
-        await ctx.db.insert('controllers', {
-            controllerId,
-            publicKey: 'key',
-            name: 'Home',
-            registeredAt: 1,
-        })
-        await ctx.db.insert('spentControllerChallenges', {
-            controllerId,
-            nonce: `nonce-${controllerId}`,
-            expiresAt: Date.now() + 60_000,
-        })
-        await ctx.db.insert('membershipRoutes', {
-            controllerId,
-            identityEpoch: 1,
-            membershipId: 'mem_1',
-            accountId: 'user_1',
-            state: 'active',
-            sequence: 1,
-            accessClientIds: [],
-            signature: 'sig',
-        })
-        await ctx.db.insert('invitations', {
-            controllerId,
-            identityEpoch: 1,
-            invitationId: 'inv_1',
-            email: 'a@example.com',
-            state: 'pending',
-            sequence: 1,
-            signature: 'sig',
-        })
-        await ctx.db.insert('relayMessages', {
-            kind: 'request',
-            controllerId,
-            identityEpoch: 1,
-            accessClientId: 'ac_1',
-            requestId: 'req_1',
-            ciphertext: 'ct',
-            signature: 'sig',
-            deleteAt: Date.now() + 60_000,
-        })
-        await ctx.db.insert('setupOffers', {
-            controllerId,
-            accountId: 'user_1',
-            offer: 'offer',
-            deleteAt: Date.now() + 60_000,
-        })
-        await ctx.db.insert('openClaimWindows', {
-            controllerId,
-            publicNetwork: '203.0.113.7',
-            expiresAt: Date.now() + 60_000,
-        })
-    })
-}
-
-const TABLES = [
-    'controllers',
-    'spentControllerChallenges',
-    'membershipRoutes',
-    'invitations',
-    'relayMessages',
-    'setupOffers',
-    'openClaimWindows',
-] as const
-
-async function controllerIdsIn(t: TestConvex) {
-    return await t.run(async (ctx) => {
-        const ids: Record<string, string[]> = {}
-        for (const table of TABLES) {
-            const rows = await ctx.db.query(table).collect()
-            ids[table] = rows.map((row) => row.controllerId)
-        }
-        return ids
-    })
-}
-
-describe('Deleting old-format Controller IDs', () => {
-    test('deletes every row keyed by an old random ID and keeps derived ones', async () => {
-        const t = convexTest(schema, modules)
-        await seed(t, OLD_ID)
-        await seed(t, NEW_ID)
-
-        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
-        await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-        expect(await controllerIdsIn(t)).toEqual(
-            Object.fromEntries(TABLES.map((table) => [table, [NEW_ID]]))
-        )
-    })
 })
 
 const RETIRED_CONTROLLER_FIELDS = {

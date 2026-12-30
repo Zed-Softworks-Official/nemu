@@ -145,7 +145,7 @@ function capital(text: string): string {
     return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-export function weekdaysText(days: readonly Weekday[]): string {
+function weekdaysText(days: readonly Weekday[]): string {
     return WEEKDAYS.filter(({ value }) => days.includes(value))
         .map(({ label }) => label)
         .join(', ')

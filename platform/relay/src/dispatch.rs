@@ -213,6 +213,8 @@ pub(crate) enum ControllerRequest {
     GetSession,
     #[serde(rename = "getSystemStatus")]
     GetSystemStatus,
+    #[serde(rename = "restartService")]
+    RestartService { service: String },
     #[serde(rename = "getHealthTrend")]
     GetHealthTrend {
         #[serde(default)]
@@ -1011,6 +1013,10 @@ pub(crate) async fn dispatch(
         ControllerRequest::GetSystemStatus => body_outcome(
             "systemStatus",
             nemu_home::system::read_system_status(&state.home, auth).await,
+        ),
+        ControllerRequest::RestartService { service } => body_outcome(
+            "restartService",
+            nemu_home::restarter_control::restart_service(&state.home, auth, &service).await,
         ),
         ControllerRequest::GetHealthTrend { since } => body_outcome(
             "healthTrend",

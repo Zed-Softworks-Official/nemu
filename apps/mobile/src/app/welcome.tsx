@@ -32,20 +32,20 @@ export default function Welcome() {
                         source={nemuLogo}
                     />
                     <Text className="text-left text-4xl text-foreground">
-                        Control Everything.
+                        Control everything.
                     </Text>
                     <Text className="text-left text-4xl text-primary">
-                        Share Nothing.
+                        Share nothing.
                     </Text>
                 </View>
                 <View className="w-full max-w-sm flex-col gap-4 px-4">
                     <Button
                         onPress={() => handleAuth('sign-in')}
-                        title="Sign In"
+                        title="Sign in"
                     />
                     <Button
                         onPress={() => handleAuth('sign-up')}
-                        title="Sign Up"
+                        title="Sign up"
                         variant="secondary"
                     />
                 </View>

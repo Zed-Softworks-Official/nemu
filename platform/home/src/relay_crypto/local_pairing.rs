@@ -199,14 +199,6 @@ pub fn seal_keeping_reply_key_with_ikm(
     ))
 }
 
-pub(crate) fn open(
-    sealed: &SealedPairRequest,
-    start: &PairingStart<'_>,
-    controller_encryption_secret: &[u8; 32],
-) -> Result<PairRequest, PairRequestRejection> {
-    open_keeping_reply_key(sealed, start, controller_encryption_secret).map(|(request, _)| request)
-}
-
 pub(crate) fn open_keeping_reply_key(
     sealed: &SealedPairRequest,
     start: &PairingStart<'_>,

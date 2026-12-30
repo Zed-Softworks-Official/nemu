@@ -2,7 +2,6 @@
 
 import { useCapabilityState, useController, useDevices } from '@nemu/controller'
 import type { Room } from '@nemu/protocol'
-import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
     Empty,
@@ -15,10 +14,7 @@ import {
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     ArrowRightIcon,
-    CircleGaugeIcon,
-    HousePlugIcon,
     PlusIcon,
-    RadioTowerIcon,
     RefreshCwIcon,
     ServerOffIcon,
     TriangleAlertIcon,
@@ -27,8 +23,9 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { presentDevice } from '~/lib/device-presentation'
 import { DeviceCard } from './device-card'
+import { Page } from './page'
 import { PageHeader } from './page-header'
-import { StatCard } from './stat-card'
+import { StatStrip } from './stat-strip'
 
 export function HomeDashboard() {
     const { devices, error, refresh, status } = useDevices()
@@ -77,6 +74,7 @@ export function HomeDashboard() {
     )
 
     const onlineDevices = presentedDevices.filter((device) => device.online)
+    const offlineCount = presentedDevices.length - onlineDevices.length
     const activeDevices = presentedDevices.filter(
         (device) => device.online && device.enabled
     )
@@ -116,7 +114,7 @@ export function HomeDashboard() {
         return sections.filter((section) => section.devices.length > 0)
     }, [presentedDevices, rooms])
 
-    const greeting = getGreeting()
+    const today = formatToday()
     const connectionLabel =
         status.mode === 'lan'
             ? 'Home'
@@ -128,10 +126,10 @@ export function HomeDashboard() {
 
     if (!devices && error) {
         return (
-            <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+            <Page>
                 <PageHeader
                     description="Nemu could not load devices from your controller."
-                    title={greeting}
+                    title={today}
                 />
                 <Empty className="rounded-sm border">
                     <EmptyHeader>
@@ -152,16 +150,16 @@ export function HomeDashboard() {
                         </Button>
                     </EmptyContent>
                 </Empty>
-            </div>
+            </Page>
         )
     }
 
     if (!devices && status.mode === 'offline') {
         return (
-            <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+            <Page>
                 <PageHeader
                     description="Connect to your Nemu controller to control devices."
-                    title={greeting}
+                    title={today}
                 />
                 <Empty className="rounded-sm border">
                     <EmptyHeader>
@@ -184,29 +182,25 @@ export function HomeDashboard() {
                         </Button>
                     </EmptyContent>
                 </Empty>
-            </div>
+            </Page>
         )
     }
 
     if (!devices) {
         return (
-            <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+            <Page>
                 <div className="space-y-3">
                     <Skeleton className="h-8 w-48" />
                     <Skeleton className="h-4 w-72 max-w-full" />
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                    <Skeleton className="h-28" />
-                    <Skeleton className="h-28" />
-                    <Skeleton className="h-28" />
-                </div>
+                <Skeleton className="h-28" />
                 <Skeleton className="h-64" />
-            </div>
+            </Page>
         )
     }
 
     return (
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-8">
+        <Page>
             <PageHeader
                 actions={
                     <Button asChild>
@@ -223,30 +217,31 @@ export function HomeDashboard() {
                           ? 'Controlling your home over the remote relay.'
                           : 'Waiting for a controller connection.'
                 }
-                eyebrow={formatToday()}
-                title={greeting}
+                title={today}
             />
 
-            <div className="grid gap-3 sm:grid-cols-3">
-                <StatCard
-                    detail={`${presentedDevices.length - onlineDevices.length} needs attention`}
-                    icon={HousePlugIcon}
-                    label="Devices online"
-                    value={`${onlineDevices.length} / ${presentedDevices.length}`}
-                />
-                <StatCard
-                    detail={`Across ${rooms.length || 'no'} room${rooms.length === 1 ? '' : 's'}`}
-                    icon={CircleGaugeIcon}
-                    label="Currently active"
-                    value={String(activeDevices.length)}
-                />
-                <StatCard
-                    detail={status.label}
-                    icon={RadioTowerIcon}
-                    label="Connection"
-                    value={connectionLabel}
-                />
-            </div>
+            <StatStrip
+                stats={[
+                    {
+                        label: 'Devices online',
+                        value: `${onlineDevices.length} / ${presentedDevices.length}`,
+                        detail:
+                            offlineCount === 0
+                                ? 'None offline'
+                                : `${offlineCount} offline`,
+                    },
+                    {
+                        label: 'Currently active',
+                        value: String(activeDevices.length),
+                        detail: `Across ${rooms.length || 'no'} room${rooms.length === 1 ? '' : 's'}`,
+                    },
+                    {
+                        label: 'Connection',
+                        value: connectionLabel,
+                        detail: status.label,
+                    },
+                ]}
+            />
 
             {roomsError ? (
                 <p className="text-muted-foreground text-sm">
@@ -257,7 +252,7 @@ export function HomeDashboard() {
             <section className="space-y-5">
                 <div className="flex items-center justify-between gap-4">
                     <div>
-                        <h2 className="font-heading font-semibold text-lg">
+                        <h2 className="font-heading font-medium text-lg">
                             Your rooms
                         </h2>
                         <p className="text-muted-foreground text-sm">
@@ -296,23 +291,23 @@ export function HomeDashboard() {
                         </EmptyContent>
                     </Empty>
                 ) : (
-                    <div className="space-y-8">
+                    <div className="grid gap-x-4 gap-y-8 xl:grid-cols-2">
                         {roomSections.map((room) => (
                             <div className="space-y-3" key={room.id}>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-baseline gap-2">
                                     <h3 className="font-heading font-medium">
                                         {room.name}
                                     </h3>
-                                    <Badge variant="outline">
+                                    <span className="font-mono text-muted-foreground text-xs tabular-nums">
                                         {room.devices.length}
-                                    </Badge>
+                                    </span>
                                 </div>
                                 {room.devices.length === 0 ? (
                                     <p className="text-muted-foreground text-sm">
                                         No devices in this room yet.
                                     </p>
                                 ) : (
-                                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                                    <div className="grid gap-4 sm:grid-cols-2">
                                         {room.devices.map((device) => (
                                             <DeviceCard
                                                 device={device}
@@ -326,15 +321,8 @@ export function HomeDashboard() {
                     </div>
                 )}
             </section>
-        </div>
+        </Page>
     )
-}
-
-function getGreeting(): string {
-    const hour = new Date().getHours()
-    if (hour >= 4 && hour < 12) return 'Good morning'
-    if (hour >= 12 && hour < 18) return 'Good afternoon'
-    return 'Good evening'
 }
 
 function formatToday(): string {
