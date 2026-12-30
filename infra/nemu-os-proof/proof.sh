@@ -88,7 +88,8 @@ settled() {
 }
 
 # write_bundle BUNDLE [PERCENT]: into the other slot, without restarting. With
-# a percentage it calls cut_power once that much of the bundle has been sent.
+# a percentage it calls cut_power once that much of the bundle has been sent, if
+# the Controller is still writing it.
 write_bundle() {
   local bundle=$1 hash bytes
   hash=$(cat "$bundle-hash")
@@ -99,6 +100,8 @@ write_bundle() {
   bytes=$(($(wc -c <"$bundle") * $2 / 100))
   {
     head -c "$bytes" "$bundle"
+    remote 'pgrep -x rugix-ctrl' </dev/null >/dev/null || exit 1
+    touch results/.cut
     cut_power >&2
     tail -c "+$((bytes + 1))" "$bundle"
   } | remote "rugix-ctrl update install - --bundle-hash $hash --reboot no"
@@ -124,10 +127,19 @@ wait_for_power() {
 # How often a repeated confirm ran to its end instead of being cut.
 uncut_confirms() { remote 'grep -c "repeated the confirm" /run/rugix/state/nemu-proof/events.log || true' </dev/null; }
 
+# Ends a run: its line in the log, then the exit status. Uses run's variables.
+finish() {
+  local result=$1
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$kind" "$(basename "$bundle")" \
+    "${point:--}" "$slot" "$version" "$after_slot" "$after_version" $((SECONDS - start)) "$result" |
+    tee -a "$log"
+  [ "$result" = ok ] || die "$result after $kind of $(basename "$bundle"); see README.md, When a run fails"
+}
+
 # run KIND BUNDLE [POINT]
 run() {
   local kind=$1 bundle=$2 point=${3:-} start=$SECONDS
-  local boot slot version trial after_slot after_version result expected late='' uncut seen events
+  local boot slot version trial after_slot='-' after_version='-' result expected late='' uncut seen events
   [ -s "$bundle" ] && [ -s "$bundle-hash" ] || die "$bundle or $bundle-hash is missing"
   read -r boot slot version trial < <(state) || die "$host does not answer"
   [ "$trial" = confirmed ] || die "the Controller is in a $trial start; wait until it is confirmed"
@@ -136,17 +148,19 @@ run() {
 
   case "$kind" in
     install)
-      write_bundle "$bundle"
+      write_bundle "$bundle" || finish "NOT WRITTEN"
       restart_into_trial
       ;;
     write)
       # The connection dies with the power. If it doesn't, the bundle was
-      # written before the cut.
+      # written before the cut. If it dies before the cut, nothing was tested.
+      rm -f results/.cut
       if write_bundle "$bundle" "$point"; then late=1; fi
+      [ -e results/.cut ] || finish "NOT WRITTEN"
       wait_for_power
       ;;
     trial)
-      write_bundle "$bundle"
+      write_bundle "$bundle" || finish "NOT WRITTEN"
       restart_into_trial
       sleep "$point"
       cut_power
@@ -154,7 +168,7 @@ run() {
       ;;
     confirm)
       uncut=$(uncut_confirms)
-      write_bundle "$bundle"
+      write_bundle "$bundle" || finish "NOT WRITTEN"
       remote 'echo 60 >/run/rugix/state/nemu-proof/stretch-confirm; sync' </dev/null
       restart_into_trial
       echo "waiting for the confirm"
@@ -172,7 +186,8 @@ run() {
 
   case "$kind:$bundle" in
     install:*-b.rugixb) expected=other ;;
-    install:* | write:*) expected=same ;;
+    # A trial that was cut is over: the next start is the old slot again.
+    install:* | write:* | trial:*) expected=same ;;
     # Either slot is right: the cut may land before or after the confirm.
     *) expected=any ;;
   esac
@@ -185,15 +200,14 @@ run() {
     case "$kind:$bundle" in
       install:*-hang.rugixb) grep -q 'guard restarts' <<<"$events" || result="NOT BY THE GUARD" ;;
     esac
+    # Confirmed after all, so the cut came later than the trial, or never.
+    if [ "$kind" = trial ] && grep -q ' confirmed$' <<<"$events"; then late=1; fi
     if [ "$kind" = confirm ] && [ "$(uncut_confirms)" != "$uncut" ]; then late=1; fi
     if [ -n "$late" ]; then result="CUT TOO LATE"; fi
   else
-    after_slot='-' after_version='-' result="NO ANSWER"
+    result="NO ANSWER"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$kind" "$(basename "$bundle")" \
-    "${point:--}" "$slot" "$version" "$after_slot" "$after_version" $((SECONDS - start)) "$result" |
-    tee -a "$log"
-  [ "$result" = ok ] || die "$result after $kind of $(basename "$bundle"); see README.md, When a run fails"
+  finish "$result"
 }
 
 collect() {
@@ -259,6 +273,8 @@ case "${1:-}:$#" in
     done
     ;;
   cut:3 | cut:4)
+    # Another bundle would fall back without a cut too.
+    [[ "$3" = *-b.rugixb ]] || die "cut the power on nemu-os-b.rugixb, not on $(basename "$3")"
     case "$2" in
       write) run write "$3" "${4:-$((RANDOM % 95 + 2))}" ;;
       trial) run trial "$3" "${4:-$((RANDOM % trial_span + 1))}" ;;

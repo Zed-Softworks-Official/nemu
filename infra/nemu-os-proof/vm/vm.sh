@@ -17,17 +17,18 @@ EOF
 }
 
 name=nem569-vm
-in_vm() { docker exec -i "$name" bash -euc "$1"; }
+in_vm() { docker exec -i "$name" bash -euo pipefail -c "$1"; }
 
 container() {
-  docker container inspect "$name" >/dev/null 2>&1 && return
+  # Also starts one that Docker stopped, after a restart of the host say.
+  docker start "$name" >/dev/null 2>&1 && return
   docker build -q -t nem569-qemu vm >/dev/null
   # Its own subnet. The guest's docker0 has the addresses of Docker's default
   # network, so it would send its replies to itself.
   docker network inspect nem569-net >/dev/null 2>&1 ||
     docker network create --subnet 192.168.69.0/24 nem569-net >/dev/null
   docker run -d --init --name "$name" --network nem569-net -p 127.0.0.1:2569:2222 \
-    -v nem569-vm:/vm -v "$PWD/out:/out:ro" nem569-qemu sleep infinity >/dev/null
+    -v nem569-vm:/vm -v "$PWD/out:/out:ro" nem569-qemu >/dev/null
 }
 
 case "${1:-}" in
@@ -48,6 +49,10 @@ case "${1:-}" in
     # the Raspberry Pi 5. cache=unsafe only skips flushes to the host: what the
     # guest has written survives `cut`, what it still holds in memory does not.
     in_vm '! pgrep qemu-system >/dev/null || { echo "already on" >&2; exit 1; }
+      getent hosts deb.debian.org >/dev/null || { echo "no DNS" >&2; exit 1; }
+      for blocked in any.convex.site any.convex.cloud; do
+        ! getent hosts "$blocked" >/dev/null || { echo "the VM could reach $blocked" >&2; exit 1; }
+      done
       qemu-system-aarch64 -machine virt -cpu cortex-a76 -smp 4 -m 4096 \
         -accel tcg,thread=multi,tb-size=1024 \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \

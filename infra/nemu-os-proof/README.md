@@ -73,8 +73,9 @@ claim code, so read it before you share it.
 
 - `WRONG SLOT`: the Controller answers, but from the slot it should not be in.
 - `NOT BY THE GUARD`: the `hang` bundle fell back, but the trial guard didn't do it.
-- `CUT TOO LATE`: the write or confirm was over before the cut. It doesn't count;
-  run it again.
+- `CUT TOO LATE`: the write, trial or confirm was over before the cut. It doesn't
+  count; run it again.
+- `NOT WRITTEN`: the bundle failed to install, or a write ended before the cut.
 - `NO ANSWER`: nothing answered within `--timeout`. Look at the screen, write down
   whether it needed its power cycled, and count that as a failure.
 - After a new flash, ssh refuses the new host key: delete `results/known_hosts`.
@@ -112,6 +113,7 @@ First start runs [scripts/install.sh](../../scripts/install.sh) with
 |---|---|---|
 | `detect_ubuntu` | Also accepts `ID=debian` | It refuses every other system |
 | `check_matter_prereqs` | Leaves BlueZ alone when it is installed | It would start `bluetoothd` again after someone turned it off |
+| `write_files` | Writes `.env` whole, then moves it into place | After a power cut it would keep a half-written one |
 | `print_claim` | Returns when there is no terminal | It would wait 30 minutes for the claim |
 
 The image also has what the installer would otherwise add or expect: Docker, `jq`,
@@ -147,7 +149,9 @@ vm/vm.sh on
   cut write out/vm/nemu-os-b.rugixb
 ```
 
-Its Home points at addresses that don't exist, so it registers nowhere and can't be
-claimed. The VM boots through GRUB, so it says nothing about the Raspberry Pi's
+Its Home points at addresses that don't exist, and the container refuses to look up
+Convex names, so the Home registers nowhere and can't be claimed. The second part
+matters: a Home on Canary also registers with the Canary Convex, at an address it
+takes from the installed Release. Don't run the VM image any other way. The VM boots through GRUB, so it says nothing about the Raspberry Pi's
 firmware, its kernel on real hardware, Zigbee, Bluetooth, timing, or what a
 power cut does to an SD card.

@@ -18,7 +18,27 @@
      return
    fi
  
-@@ -971,6 +971,7 @@
+@@ -459,7 +459,7 @@
+ 
+   if [ ! -f "${ENV_FILE}" ]; then
+     password="$(random_hex)"
+-    cat >"${ENV_FILE}" <<EOF
++    cat >"${ENV_FILE}.new" <<EOF
+ POSTGRES_USER=nemu
+ POSTGRES_PASSWORD=${password}
+ POSTGRES_DB=nemu
+@@ -470,7 +470,9 @@
+ TZ=${TZ:-UTC}
+ PRIMARY_INTERFACE=$(detect_primary_interface)
+ EOF
+-    chmod 600 "${ENV_FILE}"
++    chmod 600 "${ENV_FILE}.new"
++    sync
++    mv "${ENV_FILE}.new" "${ENV_FILE}"
+     log "Wrote ${ENV_FILE}"
+   else
+     log "Keeping existing ${ENV_FILE}"
+@@ -971,6 +973,7 @@
        ;;
    esac
  
