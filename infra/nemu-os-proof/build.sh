@@ -72,14 +72,28 @@ report="$out/report.md"
 bundle_args=()
 [ "$board" = pi5 ] || bundle_args=(--disable-compression)
 args=(--param-file /project/.generated/params.toml --source-date "$source_date")
+# On Linux, what the containers write belongs to root.
+own() { docker run --rm -v "$PWD:/project" --entrypoint chown "$image" -R "$(id -u):$(id -g)" /project/build; }
 in_cache() {
   docker run --rm --name "nem569-cache-$$" -v nem569-bakery-cache:/cache -w /cache \
     --entrypoint bash "$image" -euc "$1"
 }
+row() {
+  # One row per artefact, the latest build.
+  grep -vF "| $1 |" "$report" >"$report.new" || true
+  mv "$report.new" "$report"
+  printf '| %s | %s | %ss | %s |\n' "$1" "$2" "$3" "$snapshot" >>"$report"
+}
+
 # The layers all variants share. What one variant adds on top is several GB,
-# so it is dropped again after each: Docker's disk would fill up otherwise.
+# so it is dropped again after each: Docker's disk would fill up otherwise. The
+# cache starts and ends empty for the same reason.
+drop_cache() { docker volume rm --force nem569-bakery-cache >/dev/null; }
+drop_cache
+start=$SECONDS
 bakery bake layer "$board" --arch arm64 "${args[@]}"
 in_cache 'find rules -mindepth 1 -maxdepth 2 | sort >keep'
+row "(layers they share)" - $((SECONDS - start))
 
 for variant in "${variants[@]}"; do
   echo "== $board $variant"
@@ -89,11 +103,13 @@ for variant in "${variants[@]}"; do
   if [ "$variant" = a ]; then artifact=system.img; else artifact=system.rugixb; fi
   bakery bake system "$board-$variant" --output "/project/$work" --artifact "$artifact" "${args[@]}" \
     ${bundle_args[@]+"${bundle_args[@]}"}
+  own
   if [ "$variant" = a ]; then
     file=nemu-os-a.img.xz
     # xz from the Bakery image, so the Mac or runner needs none.
     docker run --rm --name "nem569-xz-$$" -v "$PWD:/project" --entrypoint xz "$image" \
       -T0 -3 --force --keep "/project/$work/system.img"
+    own
     mv "$work/system.img.xz" "$out/$file"
     echo "nemu-os-a.img: $(size "$work/system.img") bytes unpacked"
   else
@@ -104,11 +120,9 @@ for variant in "${variants[@]}"; do
   fi
   rm -rf "$work"
   in_cache 'find rules -mindepth 1 -maxdepth 2 | sort | comm -13 keep - | xargs -r rm -rf; du -sh .'
-  # One row per artefact, the latest build.
-  grep -vF "| $file |" "$report" >"$report.new" || true
-  mv "$report.new" "$report"
-  printf '| %s | %s | %ss | %s |\n' "$file" "$(size "$out/$file")" $((SECONDS - start)) "$snapshot" >>"$report"
+  row "$file" "$(size "$out/$file")" $((SECONDS - start))
 done
 
+drop_cache
 (cd "$out" && sha256 nemu-os-* >SHA256SUMS)
 cat "$report"

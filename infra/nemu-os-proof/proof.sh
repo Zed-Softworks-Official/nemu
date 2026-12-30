@@ -116,10 +116,18 @@ cut_power() {
   fi
 }
 
+# Without this, an answer from before the cut would count as the outcome.
+wait_for_power() {
+  [ -n "$cut_with" ] || read -r -p 'Press Enter once the power is on again. ' </dev/tty
+}
+
+# How often a repeated confirm ran to its end instead of being cut.
+uncut_confirms() { remote 'grep -c "repeated the confirm" /run/rugix/state/nemu-proof/events.log || true' </dev/null; }
+
 # run KIND BUNDLE [POINT]
 run() {
   local kind=$1 bundle=$2 point=${3:-} start=$SECONDS
-  local boot slot version trial after_slot after_version result expected
+  local boot slot version trial after_slot after_version result expected late='' uncut
   [ -s "$bundle" ] && [ -s "$bundle-hash" ] || die "$bundle or $bundle-hash is missing"
   read -r boot slot version trial < <(state) || die "$host does not answer"
   [ "$trial" = confirmed ] || die "the Controller is in a $trial start; wait until it is confirmed"
@@ -131,16 +139,20 @@ run() {
       restart_into_trial
       ;;
     write)
-      # The connection dies with the power.
-      write_bundle "$bundle" "$point" || true
+      # The connection dies with the power. If it doesn't, the bundle was
+      # written before the cut.
+      if write_bundle "$bundle" "$point"; then late=1; fi
+      wait_for_power
       ;;
     trial)
       write_bundle "$bundle"
       restart_into_trial
       sleep "$point"
       cut_power
+      wait_for_power
       ;;
     confirm)
+      uncut=$(uncut_confirms)
       write_bundle "$bundle"
       remote 'echo 60 >/run/rugix/state/nemu-proof/stretch-confirm; sync' </dev/null
       restart_into_trial
@@ -149,8 +161,11 @@ run() {
         [ $((SECONDS - start)) -lt "$timeout" ] || die "the confirm never began"
         sleep 1
       done
+      # From here on, a start other than the trial that is running counts.
+      read -r boot _ < <(state)
       sleep "$point"
       cut_power
+      wait_for_power
       ;;
   esac
 
@@ -163,6 +178,8 @@ run() {
   if read -r boot after_slot after_version < <(settled "$boot"); then
     if [ "$after_slot" = "$slot" ]; then result=same; else result=other; fi
     if [ $expected = any ] || [ $expected = $result ]; then result="ok"; else result="WRONG SLOT"; fi
+    if [ "$kind" = confirm ] && [ "$(uncut_confirms)" != "$uncut" ]; then late=1; fi
+    if [ -n "$late" ]; then result="CUT TOO LATE"; fi
   else
     after_slot='-' after_version='-' result="NO ANSWER"
   fi
@@ -186,6 +203,8 @@ collect() {
   save memory.txt 'free -m'
   save disk.txt 'df -h; lsblk -b -o NAME,SIZE,FSTYPE,PARTUUID,MOUNTPOINTS'
   save start.txt 'systemd-analyze time; systemd-analyze blame --no-pager | head -30; systemctl --failed --no-pager'
+  # On a Raspberry Pi: boot loader version, reset reason and trial flag.
+  save bootloader.txt 'cd /proc/device-tree/chosen/bootloader && for f in *; do echo "$f: $(od -An -c "$f" | tr -d " \n")"; done; wdctl; journalctl -b -k -g watchdog --no-pager'
   save hardware.txt 'uname -a; tr -d "\0" 2>/dev/null </proc/device-tree/model || echo -n unknown; echo; cat /proc/cmdline; lsusb 2>/dev/null; ls -l /dev/watchdog* /dev/serial/by-id 2>/dev/null; systemctl is-active bluetooth || true'
   gzip -f "$dir/journal.txt"
   cp "$log" "$dir/runs.tsv"

@@ -27,7 +27,7 @@ container() {
   docker network inspect nem569-net >/dev/null 2>&1 ||
     docker network create --subnet 192.168.69.0/24 nem569-net >/dev/null
   docker run -d --init --name "$name" --network nem569-net -p 127.0.0.1:2569:2222 \
-    -v nem569-vm:/vm -v "$PWD/out/vm:/images:ro" nem569-qemu sleep infinity >/dev/null
+    -v nem569-vm:/vm -v "$PWD/out:/out:ro" nem569-qemu sleep infinity >/dev/null
 }
 
 case "${1:-}" in
@@ -36,7 +36,7 @@ case "${1:-}" in
     container
     in_vm 'pkill -9 qemu-system || true
       rm -f /vm/*
-      xz -dc /images/nemu-os-a.img.xz | dd of=/vm/disk.img bs=4M conv=sparse status=none
+      xz -dc /out/vm/nemu-os-a.img.xz | dd of=/vm/disk.img bs=4M conv=sparse status=none
       truncate -s 24G /vm/disk.img
       cp /usr/share/AAVMF/AAVMF_VARS.fd /vm/vars.fd'
     in_vm 'start=$(sfdisk -J /vm/disk.img | jq ".partitiontable.partitions[0].start")

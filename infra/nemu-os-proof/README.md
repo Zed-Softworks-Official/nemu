@@ -41,9 +41,10 @@ of 4 GiB and gives the rest to data.
 
 1. Write `nemu-os-a.img.xz` with Raspberry Pi Imager ("Use custom", no
    customisation), or `xz -dc nemu-os-a.img.xz | sudo dd of=/dev/DISK bs=4M`.
-2. Mount the first partition, the only one a Mac or Windows PC opens, and
-   put your public SSH key on it as `nemu-ssh.pub`:
-   `cp ~/.ssh/id_ed25519.pub /Volumes/NAME/nemu-ssh.pub`.
+2. A Mac opens two volumes. Put your public SSH key on the first partition, the
+   one with `autoboot.txt` in it, as `nemu-ssh.pub`:
+   `cp ~/.ssh/id_ed25519.pub "/Volumes/NAME/nemu-ssh.pub"`. On the other volume
+   it is ignored.
 3. Connect Ethernet and the Zigbee stick, then power. The first start installs the
    current Canary by itself. The claim code is in `journalctl -u nemu-first-start`.
 
@@ -71,9 +72,15 @@ claim code, so read it before you share it.
 ### When a run fails
 
 - `WRONG SLOT`: the Controller answers, but from the slot it should not be in.
+- `CUT TOO LATE`: the write or confirm was over before the cut. It doesn't count;
+  run it again.
 - `NO ANSWER`: nothing answered within `--timeout`. Look at the screen, write down
   whether it needed its power cycled, and count that as a failure.
 - After a new flash, ssh refuses the new host key: delete `results/known_hosts`.
+
+A bundle whose kernel doesn't start leaves no trace on the Controller, so `ok` for
+`no-kernel` and `panic` says only that the old slot came back. Watch the screen or the
+serial console during the first run of each.
 
 ## How a trial start works
 
@@ -83,10 +90,13 @@ trial is confirmed. Four things end a trial that goes wrong.
 
 | Failure | What restarts the Controller | After |
 |---|---|---|
-| Kernel panics | `panic=60` on the kernel command line | 60 s |
+| Kernel panics | `panic=60`, or the watchdog if it is sooner | Up to 60 s |
 | Kernel or systemd stops | Hardware watchdog, started by the firmware | 60 s, then 15 s |
 | Docker or Core isn't healthy | `nemu-trial-confirm` | 5 min of uptime |
 | A unit hangs before Docker | `nemu-trial-guard`, which waits for no other unit | 10 min of uptime |
+
+The boot loader in the Raspberry Pi's EEPROM starts the watchdog, so an old one may not.
+Update it before the proof. `collect` saves its version.
 
 `/run/rugix/state/nemu-proof/events.log` has a line for every start, confirm and forced
 restart. `cut confirm` makes the trial confirm repeat the real confirm for a minute,
