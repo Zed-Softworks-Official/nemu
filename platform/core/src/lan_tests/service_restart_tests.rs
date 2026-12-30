@@ -429,6 +429,40 @@ async fn a_restart_core_never_saw_the_service_come_up_from_did_not_help() {
     assert_eq!(zigbee["status"], "down");
     assert_eq!(zigbee["latestRestart"]["outcome"], "failed");
     assert_ne!(zigbee["latestRestart"]["finishedAt"], Value::Null);
+
+    restarts
+        .household
+        .home
+        .state
+        .health
+        .set_bridge(Protocol::Zigbee, true);
+    let status = restarts.household.status().await;
+    let zigbee = service(&status, "zigbee");
+    assert_eq!(zigbee["status"], "up");
+    assert_eq!(zigbee["latestRestart"]["outcome"], "failed");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_service_core_only_saw_go_down_after_the_restart_began_still_has_to_come_up() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let restarts = restarts().await;
+    let home = &restarts.household.home.state;
+    home.health.set_bridge(Protocol::Zigbee, true);
+    restarts.household.status().await;
+    home.system.advance(Duration::seconds(10));
+    restarts.remember(
+        Service::Zigbee,
+        by_an_owner(home.system.now(), RestartOutcome::Worked),
+    );
+    home.health.set_bridge(Protocol::Zigbee, false);
+    let outcome = || async {
+        service(&restarts.household.status().await, "zigbee")["latestRestart"]["outcome"].clone()
+    };
+
+    assert_eq!(outcome().await, "running");
+    home.system.advance(Duration::minutes(2));
+    assert_eq!(outcome().await, "failed");
 }
 
 #[tokio::test]

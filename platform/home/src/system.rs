@@ -240,34 +240,6 @@ impl ServiceReport {
             gave_up: false,
         }
     }
-
-    fn with_restarts(self, restarts: Option<ServiceRestarts>, now: DateTime<Utc>) -> Self {
-        let Some(ServiceRestarts { latest, gave_up }) = restarts else {
-            return self;
-        };
-        let never_came_up = latest.outcome == RestartOutcome::Worked
-            && self.status == ServiceStatus::Down
-            && self.since <= latest.started_at;
-        let window_ends = latest.started_at + RESTART_WINDOW;
-        let latest = match never_came_up {
-            true if now < window_ends => LatestRestart {
-                outcome: RestartOutcome::Running,
-                finished_at: None,
-                ..latest
-            },
-            true => LatestRestart {
-                outcome: RestartOutcome::Failed,
-                finished_at: Some(window_ends),
-                ..latest
-            },
-            false => latest,
-        };
-        Self {
-            latest_restart: Some(latest),
-            gave_up,
-            ..self
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +363,50 @@ struct KnownService {
     status: ServiceStatus,
     since: DateTime<Utc>,
     order: u64,
+    watched_since: DateTime<Utc>,
+    last_up: Option<DateTime<Utc>>,
+    restart_without_recovery: Option<DateTime<Utc>>,
+}
+
+impl KnownService {
+    fn first_seen(status: ServiceStatus, gathering: Gathering) -> Self {
+        Self {
+            status,
+            since: gathering.at,
+            order: gathering.order,
+            watched_since: gathering.at,
+            last_up: None,
+            restart_without_recovery: None,
+        }
+    }
+
+    fn judge(&mut self, latest: LatestRestart, now: DateTime<Utc>) -> LatestRestart {
+        let window_ends = latest.started_at + RESTART_WINDOW;
+        let failed = LatestRestart {
+            outcome: RestartOutcome::Failed,
+            finished_at: Some(window_ends),
+            ..latest
+        };
+        let came_up = self.last_up.is_some_and(|at| at >= latest.started_at);
+        if latest.outcome != RestartOutcome::Worked {
+            latest
+        } else if self.restart_without_recovery == Some(latest.started_at) {
+            failed
+        } else if self.status != ServiceStatus::Down || came_up {
+            latest
+        } else if now < window_ends {
+            LatestRestart {
+                outcome: RestartOutcome::Running,
+                finished_at: None,
+                ..latest
+            }
+        } else if self.watched_since <= latest.started_at {
+            self.restart_without_recovery = Some(latest.started_at);
+            failed
+        } else {
+            latest
+        }
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -472,14 +488,15 @@ impl SystemMonitor {
             let seen = known.get(&service);
             if seen.is_none_or(|seen| seen.status == status) {
                 let order = seen.map_or(0, |seen| seen.order);
-                known.insert(
-                    service,
-                    KnownService {
-                        status,
-                        since,
+                let first_seen = KnownService::first_seen(
+                    status,
+                    Gathering {
                         order,
+                        at: self.now(),
                     },
                 );
+                let seen = seen.copied().unwrap_or(first_seen);
+                known.insert(service, KnownService { since, ..seen });
             }
         }
     }
@@ -488,6 +505,25 @@ impl SystemMonitor {
         Gathering {
             order: self.gatherings.fetch_add(1, Ordering::Relaxed) + 1,
             at: self.now(),
+        }
+    }
+
+    fn with_restarts(
+        &self,
+        report: ServiceReport,
+        restarts: Option<ServiceRestarts>,
+        now: DateTime<Utc>,
+    ) -> ServiceReport {
+        let Some(ServiceRestarts { latest, gave_up }) = restarts else {
+            return report;
+        };
+        let judged = locked(&self.services)
+            .get_mut(&report.service)
+            .map_or(latest, |known| known.judge(latest, now));
+        ServiceReport {
+            latest_restart: Some(judged),
+            gave_up,
+            ..report
         }
     }
 
@@ -500,17 +536,17 @@ impl SystemMonitor {
         statuses
             .into_iter()
             .map(|(service, status)| {
-                let changed = KnownService {
-                    status,
-                    since: gathering.at,
-                    order: gathering.order,
-                };
-                let entry = known.entry(service).or_insert(changed);
+                let entry = known
+                    .entry(service)
+                    .or_insert(KnownService::first_seen(status, gathering));
+                if status == ServiceStatus::Up {
+                    entry.last_up = entry.last_up.max(Some(gathering.at));
+                }
                 if gathering.order > entry.order {
-                    if entry.status == status {
-                        entry.order = gathering.order;
-                    } else {
-                        *entry = changed;
+                    entry.order = gathering.order;
+                    if entry.status != status {
+                        entry.status = status;
+                        entry.since = gathering.at;
                     }
                 }
                 let KnownService { status, since, .. } = *entry;
@@ -645,7 +681,7 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
         .into_iter()
         .map(|report| {
             let restarts = restarts.remove(&report.service);
-            report.with_restarts(restarts, now)
+            monitor.with_restarts(report, restarts, now)
         })
         .collect();
     let cpu = locked(&monitor.cpu).reading(now);

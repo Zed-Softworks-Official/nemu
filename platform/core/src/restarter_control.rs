@@ -39,6 +39,16 @@ impl SocketRestarter {
     }
 }
 
+impl SocketRestarter {
+    fn owner_restart_since(&self, service: Service, asked_at: i64) -> bool {
+        self.service_restarts()
+            .get(&service)
+            .is_some_and(|ServiceRestarts { latest, .. }| {
+                latest.trigger == RestartTrigger::Owner && latest.started_at.timestamp() >= asked_at
+            })
+    }
+}
+
 fn epoch_seconds(seconds: i64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(seconds, 0)
 }
@@ -98,12 +108,17 @@ impl RestarterControl for SocketRestarter {
     }
 
     fn restart(&self, service: Service) -> Result<RestartAccepted, RestartRefusal> {
+        let asked_at = Utc::now().timestamp();
         let answer = self
             .ask(
                 &json!({ "op": "restart", "service": service }),
                 REQUEST_TIMEOUT,
             )
-            .map_err(|_| RestartRefusal::Unavailable)?;
+            .or_else(|_| {
+                self.owner_restart_since(service, asked_at)
+                    .then(|| json!({ "ok": true }))
+                    .ok_or(RestartRefusal::Unavailable)
+            })?;
         if answer["ok"] != true {
             return Err(refusal_of(&answer));
         }
@@ -229,6 +244,43 @@ mod tests {
             answered_with("").0.restart(Service::Zigbee),
             Err(RestartRefusal::Unavailable)
         );
+    }
+
+    #[test]
+    fn a_restart_whose_reply_is_lost_counts_when_the_restarter_started_it() {
+        for (started_in, accepted) in [
+            (0, Ok(RestartAccepted::Started)),
+            (-60, Err(RestartRefusal::Unavailable)),
+        ] {
+            let dir = PathBuf::from(format!(
+                "/tmp/nemu-core-lost-reply-{}{started_in}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let socket = dir.join("restarter.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let (lost, _) = listener.accept().unwrap();
+                BufReader::new(&lost).read_line(&mut line).unwrap();
+                drop(lost);
+                let (mut stream, _) = listener.accept().unwrap();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let latest = json!({
+                    "trigger": "owner",
+                    "startedAt": chrono::Utc::now().timestamp() + started_in,
+                    "outcome": "running",
+                });
+                let answer = json!({ "ok": true, "services": { "zigbee": { "latest": latest } } });
+                stream.write_all(format!("{answer}\n").as_bytes()).unwrap();
+            });
+
+            assert_eq!(
+                SocketRestarter::new(&socket).restart(Service::Zigbee),
+                accepted
+            );
+        }
     }
 
     #[test]
