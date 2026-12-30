@@ -242,6 +242,7 @@ pub fn install(
         let _ = env.runtime.resume();
         update::abandoned(controller_dir, Some(RollbackReason::SnapshotFailed));
         update::close(controller_dir).map_err(InstallError::Unavailable)?;
+        mark_hourly_check(controller_dir, env.clock.now())?;
         Err(error)
     };
     if let Err(error) = env.runtime.quiesce() {
@@ -259,10 +260,9 @@ pub fn install(
     }
     preparing.complete();
     let restore = |reason: RollbackReason, error: InstallError| {
-        if let Err(rollback) =
-            crate::rollback::restore_after_failed_install(controller_dir, env, reason)
-        {
-            eprintln!("updater: rollback failed: {rollback}");
+        match crate::rollback::restore_after_failed_install(controller_dir, env, reason) {
+            Ok(()) => mark_hourly_check(controller_dir, env.clock.now())?,
+            Err(rollback) => eprintln!("updater: rollback failed: {rollback}"),
         }
         Err(error)
     };
@@ -458,12 +458,7 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
             mark_hourly_check(controller_dir, now)?;
             Err(error)
         }
-        Err(InstallError::HealthGate) => {
-            if !maintenance_mode(controller_dir) {
-                mark_hourly_check(controller_dir, now)?;
-            }
-            Ok(false)
-        }
+        Err(InstallError::HealthGate) => Ok(false),
         Err(error) => Err(error),
     }
 }
