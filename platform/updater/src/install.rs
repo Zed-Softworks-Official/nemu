@@ -2728,7 +2728,12 @@ volumes:
         assert!(report.rollback_stuck);
         assert!(report.maintenance_mode);
 
-        assert!(!run_hourly(home.path(), &world, &host).unwrap());
+        assert_eq!(
+            run_hourly(home.path(), &world, &host),
+            Err(InstallError::Unavailable(
+                "rollback failed: the previous Release did not stay healthy".to_string()
+            ))
+        );
         assert_eq!(digest_count(&world, "nemu-matter", &digest(9)), applied);
         assert_eq!(generation(home.path()), "1");
         assert!(home.path().join(MAINTENANCE_FILE).is_file());

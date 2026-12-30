@@ -1,4 +1,5 @@
 use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,6 +29,7 @@ pub(crate) const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
 pub(crate) const PREVIOUS_HOST_BINARY: &[u8] = b"previous-host-binary";
 pub(crate) const AMD64_HOST_BINARY: &[u8] = b"amd64-host-binary-2";
 pub(crate) const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
+pub(crate) const MATTER_WRITTEN_BY: &str = "volumes/matter/written-by";
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
 pub(crate) struct TempHome(PathBuf);
@@ -73,6 +75,8 @@ impl ManifestHost for FakeHost {
 pub(crate) type DuringGateHook = Box<dyn Fn(u64) + Send>;
 pub(crate) type Observer = Box<dyn Fn() + Send>;
 
+struct Killed;
+
 pub(crate) struct World {
     pub(crate) home: PathBuf,
     pub(crate) now: AtomicU64,
@@ -95,6 +99,10 @@ pub(crate) struct World {
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
     pub(crate) observer: Mutex<Option<Observer>>,
     pub(crate) clock_sync: Mutex<crate::ClockSync>,
+    pub(crate) clock_step: AtomicU64,
+    pub(crate) paused: AtomicBool,
+    pub(crate) stopped: Mutex<Vec<String>>,
+    kill_at: Mutex<Option<(String, usize)>>,
 }
 
 impl World {
@@ -121,10 +129,77 @@ impl World {
             during_hook: Mutex::new(None),
             observer: Mutex::new(None),
             clock_sync: Mutex::new(crate::ClockSync::Synchronized),
+            clock_step: AtomicU64::new(1),
+            paused: AtomicBool::new(false),
+            stopped: Mutex::new(Vec::new()),
+            kill_at: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn kill<T>(&self, phase: &str, nth: usize, run: impl FnOnce() -> T) {
+        *self.kill_at.lock().expect("kill") = Some((phase.to_string(), nth));
+        match catch_unwind(AssertUnwindSafe(run)) {
+            Ok(_) => panic!("the Updater never reached phase {nth} of {phase:?}"),
+            Err(cause) if cause.is::<Killed>() => {}
+            Err(cause) => resume_unwind(cause),
+        }
+    }
+
+    fn die_if_killed(&self, phase: &str) {
+        let mut kill_at = self.kill_at.lock().expect("kill");
+        let Some((prefix, left)) = kill_at.as_mut() else {
+            return;
+        };
+        if !phase.starts_with(prefix.as_str()) {
+            return;
+        }
+        *left -= 1;
+        if *left == 0 {
+            *kill_at = None;
+            drop(kill_at);
+            resume_unwind(Box::new(Killed));
+        }
+    }
+
+    pub(crate) fn reboot(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn containers_run(&self) -> bool {
+        !self.paused.load(Ordering::SeqCst) && self.stopped.lock().expect("stopped").is_empty()
+    }
+
+    fn mark_started(&self, services: &[&str]) {
+        self.stopped
+            .lock()
+            .expect("stopped")
+            .retain(|name| !services.contains(&name.as_str()));
+    }
+
+    fn matter_writes_its_data(&self) {
+        let stopped = self.stopped.lock().expect("stopped");
+        if self.paused.load(Ordering::SeqCst) || stopped.iter().any(|name| name == "nemu-matter") {
+            return;
+        }
+        let services = self.services.lock().expect("services");
+        if let Some(matter) = services
+            .iter()
+            .find(|running| running.service == "nemu-matter")
+        {
+            let _ = fs::write(self.home.join(MATTER_WRITTEN_BY), &matter.digest);
         }
     }
 
     pub(crate) fn note(&self, phase: &str) {
+        self.write_log(phase);
+        if let Some(observer) = self.observer.lock().expect("observer").as_ref() {
+            observer();
+        }
+        self.matter_writes_its_data();
+        self.die_if_killed(phase);
+    }
+
+    fn write_log(&self, phase: &str) {
         let maintenance = self.home.join(MAINTENANCE_FILE).is_file();
         let snapshot = self.home.join(SNAPSHOT_DIR).is_dir();
         let generation = fs::read_to_string(self.home.join(GENERATION_FILE))
@@ -134,9 +209,6 @@ impl World {
         self.log.lock().expect("log").push(format!(
             "{phase} maintenance={maintenance} snapshot={snapshot} generation={generation}"
         ));
-        if let Some(observer) = self.observer.lock().expect("observer").as_ref() {
-            observer();
-        }
     }
 
     pub(crate) fn defined(&self, service: &str) -> Option<String> {
@@ -195,6 +267,9 @@ impl crate::install::ContainerRuntime for World {
 
     fn quiesce(&self) -> Result<(), String> {
         self.note("quiesce");
+        if self.paused.swap(true, Ordering::SeqCst) {
+            return Err("already paused".to_string());
+        }
         Ok(())
     }
 
@@ -204,6 +279,7 @@ impl crate::install::ContainerRuntime for World {
             self.resume_failures.fetch_sub(1, Ordering::SeqCst);
             return Err("resume failed".to_string());
         }
+        self.paused.store(false, Ordering::SeqCst);
         Ok(())
     }
 
@@ -267,6 +343,7 @@ impl crate::install::ContainerRuntime for World {
             .lock()
             .expect("recreated")
             .push((service.to_string(), digest.to_string()));
+        self.mark_started(&[service]);
         let definition = self.defined(service);
         let mut services = self.services.lock().expect("services");
         match services
@@ -288,6 +365,8 @@ impl crate::install::ContainerRuntime for World {
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+        self.write_log("definitions");
+        self.die_if_killed("definitions");
         Ok(RELEASE_SERVICES
             .iter()
             .filter_map(|service| {
@@ -315,11 +394,17 @@ impl crate::install::ContainerRuntime for World {
 
     fn stop(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("stop {}", services.join(" ")));
+        self.paused.store(false, Ordering::SeqCst);
+        self.stopped
+            .lock()
+            .expect("stopped")
+            .extend(services.iter().map(|service| (*service).to_string()));
         Ok(())
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("start {}", services.join(" ")));
+        self.mark_started(services);
         Ok(())
     }
 
@@ -354,6 +439,12 @@ impl crate::install::CoreHealth for World {
         if let Some(hook) = self.during_hook.lock().expect("hook").as_ref() {
             hook(at_seconds);
         }
+        if !self.containers_run() {
+            return HealthView {
+                answered: false,
+                ..healthy()
+            };
+        }
         let during = self.during.lock().expect("during");
         during
             .iter()
@@ -383,7 +474,8 @@ impl crate::install::Clock for World {
         if deadline > self.horizon.load(Ordering::SeqCst) {
             return false;
         }
-        self.now.store(deadline, Ordering::SeqCst);
+        let step = self.clock_step.load(Ordering::SeqCst);
+        self.now.store(deadline - 1 + step, Ordering::SeqCst);
         true
     }
 }

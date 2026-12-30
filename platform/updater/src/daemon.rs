@@ -1020,7 +1020,16 @@ mod tests {
             let driven = Driven::new();
             let daemon = driven.daemon(every_service_changes());
             handle_line(r#"{"op":"install"}"#, &daemon);
+            let record = driven.home.path().join("updater/update.json");
+            let left = Arc::new(Mutex::new(None));
+            let keep = Arc::clone(&left);
+            let open = record.clone();
+            *driven.world.observer.lock().unwrap() = Some(Box::new(move || {
+                *keep.lock().unwrap() = std::fs::read(&open).ok();
+            }));
             handle_line(r#"{"op":"rollback"}"#, &daemon);
+            *driven.world.observer.lock().unwrap() = None;
+            std::fs::write(record, left.lock().unwrap().take().unwrap()).unwrap();
             std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
             std::fs::write(driven.home.path().join("updater/maintenance"), b"1\n").unwrap();
 
@@ -1029,7 +1038,10 @@ mod tests {
             let after = local_status(&daemon);
             assert_eq!(after["update"], Value::Null);
             assert_eq!(after["maintenanceMode"], false);
-            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "ownerRequested"})
+            );
         }
 
         #[test]

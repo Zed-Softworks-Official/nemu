@@ -19,6 +19,8 @@ mod lan_status;
 mod link;
 mod manifest;
 mod publish;
+#[cfg(test)]
+mod recovery_tests;
 mod rollback;
 mod supervise;
 #[cfg(test)]
