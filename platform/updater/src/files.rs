@@ -50,7 +50,11 @@ fn replace(path: &Path, bytes: &[u8], owner: Option<&Metadata>, mode: u32) -> Re
         if FLUSH {
             file.sync_all()?;
         }
-        std::fs::rename(staged, path)
+        std::fs::rename(staged, path)?;
+        match path.parent() {
+            Some(parent) if FLUSH => File::open(parent)?.sync_all(),
+            _ => Ok(()),
+        }
     };
     stage().map_err(|error| {
         let _ = std::fs::remove_file(staged);
