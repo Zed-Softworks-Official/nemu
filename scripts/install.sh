@@ -597,7 +597,15 @@ fetch_release() {
   # no Updater writes to disk.
   extract_host_binary "${work}" "log-reader/${arch}.base64" log-reader "Log reader"
   extract_host_binary "${work}" "archiver/${arch}.base64" archiver Archiver
-  extract_host_binary "${work}" "restarter/${arch}.base64" restarter Restarter
+  if release_has_restarter "${work}" "${arch}"; then
+    extract_host_binary "${work}" "restarter/${arch}.base64" restarter Restarter
+  fi
+}
+
+# Releases from before ADR-0053 have no Restarter. The Updater adds it with the
+# first Release that does.
+release_has_restarter() {
+  jq -e --arg path "restarter/$2.base64" 'any(.stackFiles[]; .path == $path)' "$1/signed.json" >/dev/null
 }
 
 # Decodes the host daemon the Release carries at stack path $2 into
@@ -1017,7 +1025,7 @@ main() {
   install_updater "${work}" "${CHANNEL}"
   install_log_reader "${work}"
   install_archiver "${work}"
-  install_restarter "${work}"
+  if [ -f "${work}/restarter" ]; then install_restarter "${work}"; fi
   INSTALLED_VERSION="$(jq -r '.platformVersion // empty' "${INSTALLED_RELEASE}" 2>/dev/null || true)"
   install_matter_trust_roots
   start_stack
@@ -1027,7 +1035,9 @@ main() {
   wait_for_socket updater.sock Updater nemu-updater || true
   wait_for_socket logs.sock "Log reader" nemu-logs || true
   wait_for_socket archiver.sock Archiver nemu-archiver || true
-  wait_for_socket restarter.sock Restarter nemu-restarter || true
+  if [ -f "${work}/restarter" ]; then
+    wait_for_socket restarter.sock Restarter nemu-restarter || true
+  fi
   print_next_steps
   print_claim || true
 }
