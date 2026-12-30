@@ -518,9 +518,7 @@ impl ContainerRuntime for DockerComposeRuntime {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
         let unit = Path::new(UNIT_DIR).join(binary.unit_name());
-        let written = binary
-            .install_unit(&unit, &self.dir)
-            .map_err(|error| failed(error.to_string()))?;
+        let written = binary.install_unit(&unit, &self.dir).map_err(failed)?;
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }

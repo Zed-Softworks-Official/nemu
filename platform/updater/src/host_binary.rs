@@ -3,6 +3,7 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use crate::files;
 use crate::install::UpdaterArch;
 use crate::manifest::ReleaseManifest;
 
@@ -79,24 +80,16 @@ impl HostBinary {
         BASE64.decode(file.contents.trim()).map(Some)
     }
 
-    pub(crate) fn place(self, controller_dir: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-        use std::os::unix::fs::PermissionsExt;
-
+    pub(crate) fn place(self, controller_dir: &Path, bytes: &[u8]) -> Result<bool, String> {
         let path = controller_dir.join(self.path());
         if std::fs::read(&path).is_ok_and(|current| current == bytes) {
             return Ok(false);
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let staged = path.with_extension("next");
-        std::fs::write(&staged, bytes)?;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&staged, &path)?;
+        files::write_executable(&path, bytes)?;
         Ok(true)
     }
 
-    pub(crate) fn install_unit(self, unit: &Path, controller_dir: &Path) -> std::io::Result<bool> {
+    pub(crate) fn install_unit(self, unit: &Path, controller_dir: &Path) -> Result<bool, String> {
         let text = format!(
             "[Unit]
 Description={description}
@@ -120,10 +113,7 @@ WantedBy=multi-user.target
         if std::fs::read_to_string(unit).is_ok_and(|current| current == text) {
             return Ok(false);
         }
-        if let Some(parent) = unit.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(unit, text)?;
+        files::write(unit, text)?;
         Ok(true)
     }
 }
