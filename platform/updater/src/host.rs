@@ -10,8 +10,8 @@ use ed25519_dalek::VerifyingKey;
 use crate::HostBinary;
 use crate::ReleaseChannel;
 use crate::install::{
-    Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, ImagePull, InstallEnv,
-    InstallError, RunningService, SpaceReport, UpdaterArch, install,
+    Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
+    InstallEnv, InstallError, RunningService, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
 
@@ -326,7 +326,7 @@ impl DockerComposeRuntime {
         Self { dir: dir.into() }
     }
 
-    fn compose(&self, args: &[&str]) -> Result<(), String> {
+    fn compose(&self, args: &[&str]) -> Result<String, String> {
         let output = Command::new("docker")
             .arg("compose")
             .args(args)
@@ -334,7 +334,7 @@ impl DockerComposeRuntime {
             .output()
             .map_err(|error| format!("container runtime is unavailable: {error}"))?;
         if output.status.success() {
-            Ok(())
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
             Err(format!(
                 "container runtime is unavailable: {}",
@@ -343,19 +343,25 @@ impl DockerComposeRuntime {
         }
     }
 
-    fn compose_ps(&self) -> Result<String, String> {
-        let output = Command::new("docker")
-            .args(["compose", "ps", "--all", "--format", "json"])
-            .current_dir(&self.dir)
-            .output()
-            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "container runtime is unavailable: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+    fn compose_on(&self, command: &str, services: &[&str]) -> Result<(), String> {
+        if services.is_empty() {
+            return Ok(());
         }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        let mut args = vec![command];
+        args.extend_from_slice(services);
+        self.compose(&args).map(|_| ())
+    }
+
+    fn data_services_that_are(&self, states: &[&str]) -> Result<Vec<&'static str>, String> {
+        let mut args = vec!["ps", "--services"];
+        for state in states {
+            args.extend(["--status", state]);
+        }
+        let listed = self.compose(&args)?;
+        Ok(DATA_SERVICES
+            .into_iter()
+            .filter(|service| listed.lines().any(|line| line.trim() == *service))
+            .collect())
     }
 }
 
@@ -378,7 +384,7 @@ impl ContainerRuntime for DockerComposeRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String> {
         let compose =
             std::fs::read_to_string(self.dir.join("docker-compose.yml")).unwrap_or_default();
-        let text = self.compose_ps()?;
+        let text = self.compose(&["ps", "--all", "--format", "json"])?;
         let mut services = Vec::new();
         for row in compose_ps_rows(&text) {
             let Some(service) = row.get("Service").and_then(|value| value.as_str()) else {
@@ -408,25 +414,14 @@ impl ContainerRuntime for DockerComposeRuntime {
     }
 
     fn quiesce(&self) -> Result<(), String> {
-        self.compose(&[
+        self.compose_on(
             "pause",
-            "postgres",
-            "mosquitto",
-            "zigbee2mqtt",
-            "nemu-matter",
-            "nemu-core",
-        ])
+            &self.data_services_that_are(&["running", "restarting"])?,
+        )
     }
 
     fn resume(&self) -> Result<(), String> {
-        self.compose(&[
-            "unpause",
-            "postgres",
-            "mosquitto",
-            "zigbee2mqtt",
-            "nemu-matter",
-            "nemu-core",
-        ])
+        self.compose_on("unpause", &self.data_services_that_are(&["paused"])?)
     }
 
     fn pull(&self, reference: &str) -> Result<(), String> {
@@ -462,7 +457,12 @@ impl ContainerRuntime for DockerComposeRuntime {
     }
 
     fn recreate(&self, service: &str, _digest: &str, pull: ImagePull) -> Result<(), String> {
-        self.compose(&recreate_args(service, pull))
+        let containers = self.compose(&["ps", "--all", "--quiet", service])?;
+        let earlier_recreate_was_cut_off = containers.lines().count() > 1;
+        if earlier_recreate_was_cut_off {
+            self.compose(&["rm", "--stop", "--force", service])?;
+        }
+        self.compose(&recreate_args(service, pull)).map(|_| ())
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
@@ -499,32 +499,26 @@ impl ContainerRuntime for DockerComposeRuntime {
     }
 
     fn pause(&self, service: &str) -> Result<(), String> {
-        self.compose(&["pause", service])
+        self.compose_on("pause", &[service])
     }
 
     fn unpause(&self, service: &str) -> Result<(), String> {
-        self.compose(&["unpause", service])
+        self.compose_on("unpause", &[service])
     }
 
     fn stop(&self, services: &[&str]) -> Result<(), String> {
-        let mut args = vec!["stop"];
-        args.extend_from_slice(services);
-        self.compose(&args)
+        self.compose_on("stop", services)
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
-        let mut args = vec!["start"];
-        args.extend_from_slice(services);
-        self.compose(&args)
+        self.compose_on("start", services)
     }
 
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
         let unit = Path::new(UNIT_DIR).join(binary.unit_name());
-        let written = binary
-            .install_unit(&unit, &self.dir)
-            .map_err(|error| failed(error.to_string()))?;
+        let written = binary.install_unit(&unit, &self.dir).map_err(failed)?;
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }

@@ -10,6 +10,7 @@ mod clock_sync;
 mod daemon;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes;
+mod files;
 mod home_env;
 mod host;
 mod host_binary;
@@ -19,6 +20,8 @@ mod lan_status;
 mod link;
 mod manifest;
 mod publish;
+#[cfg(test)]
+mod recovery_tests;
 mod rollback;
 mod supervise;
 #[cfg(test)]
@@ -174,7 +177,8 @@ pub(crate) fn read_stored_release(
     if !path.exists() {
         return Ok(None);
     }
-    let bytes = std::fs::read(&path).map_err(|error| StatusError::Read(error.to_string()))?;
+    let bytes = std::fs::read(&path)
+        .map_err(|error| StatusError::Read(files::failed("read", &path)(error)))?;
     serde_json::from_slice(&bytes).map_err(|error| StatusError::Read(error.to_string()))
 }
 
@@ -182,13 +186,9 @@ pub(crate) fn write_stored_release(
     controller_dir: &Path,
     stored: &StoredRelease,
 ) -> Result<(), StatusError> {
-    let path = installed_release_path(controller_dir);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| StatusError::Write(error.to_string()))?;
-    }
     let bytes =
         serde_json::to_vec_pretty(stored).map_err(|error| StatusError::Write(error.to_string()))?;
-    std::fs::write(path, bytes).map_err(|error| StatusError::Write(error.to_string()))
+    files::write(&installed_release_path(controller_dir), bytes).map_err(StatusError::Write)
 }
 
 pub fn status(
