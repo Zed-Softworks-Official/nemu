@@ -1,0 +1,16 @@
+#!/bin/bash
+# Restarts an unconfirmed trial start GUARD_S seconds after the kernel started,
+# whatever else runs or hangs. The boot loader then starts the previous slot.
+set -euo pipefail
+. /usr/lib/nemu-os/trial.sh
+
+[ "$(trial_state)" = trial ] || exit 0
+echo "trial start: restarting at ${GUARD_S}s of uptime unless it is confirmed"
+while [ "$(uptime_s)" -lt "$GUARD_S" ]; do
+  sleep 5
+  [ "$(trial_state)" != confirmed ] || exit 0
+done
+timeout 10 bash -c '. /usr/lib/nemu-os/trial.sh; record "guard restarts the Controller"' || true
+timeout 10 sync || true
+# Without asking systemd to stop anything: a hung unit must not hold this up.
+systemctl reboot --force --force || echo b >/proc/sysrq-trigger

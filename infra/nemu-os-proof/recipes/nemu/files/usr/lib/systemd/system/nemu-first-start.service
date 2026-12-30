@@ -1,0 +1,16 @@
+[Unit]
+Description=Nemu OS first start
+ConditionPathExists=!/opt/nemu/.nemu-os-first-start-done
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/nemu-os/first-start
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

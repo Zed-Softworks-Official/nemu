@@ -1,0 +1,74 @@
+# One system per board and variant. The board picks the layer and Rugix's
+# target. The variant is a mixin on top, the same one for both boards.
+
+[systems.pi5-a]
+layer = "pi5"
+mixins = ["a"]
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.pi5-b]
+layer = "pi5"
+mixins = ["b"]
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.pi5-no-kernel]
+layer = "pi5"
+mixins = ["no-kernel"]
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.pi5-panic]
+layer = "pi5"
+mixins = ["panic"]
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.pi5-hang]
+layer = "pi5"
+mixins = ["hang"]
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.pi5-no-docker]
+layer = "pi5"
+mixins = ["no-docker"]
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.vm-a]
+layer = "vm"
+mixins = ["a"]
+architecture = "arm64"
+target = "generic-grub-efi"
+
+[systems.vm-b]
+layer = "vm"
+mixins = ["b"]
+architecture = "arm64"
+target = "generic-grub-efi"
+
+[systems.vm-no-kernel]
+layer = "vm"
+mixins = ["no-kernel"]
+architecture = "arm64"
+target = "generic-grub-efi"
+
+[systems.vm-panic]
+layer = "vm"
+mixins = ["panic"]
+architecture = "arm64"
+target = "generic-grub-efi"
+
+[systems.vm-hang]
+layer = "vm"
+mixins = ["hang"]
+architecture = "arm64"
+target = "generic-grub-efi"
+
+[systems.vm-no-docker]
+layer = "vm"
+mixins = ["no-docker"]
+architecture = "arm64"
+target = "generic-grub-efi"

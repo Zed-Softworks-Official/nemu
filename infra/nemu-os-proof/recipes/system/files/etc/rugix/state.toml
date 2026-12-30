@@ -1,0 +1,41 @@
+# The system slot is read-only under an overlay that is thrown away at every
+# restart. These paths are bind mounts from the data partition instead, shared
+# by both slots.
+
+overlay = "discard"
+
+[[persist]]
+directory = "/opt/nemu"
+
+# Docker Engine 29 keeps images in containerd's store and the rest in its own.
+[[persist]]
+directory = "/var/lib/docker"
+
+[[persist]]
+directory = "/var/lib/containerd"
+
+# The installer and the Updater write the host daemons' units, and the links
+# that enable them, here. The image keeps its own units in
+# /usr/lib/systemd/system (see recipes/finish), so this directory holds only
+# what was added on the Controller and never hides a unit of a newer image.
+[[persist]]
+directory = "/etc/systemd/system"
+
+# The installer's mDNS record.
+[[persist]]
+directory = "/etc/avahi/services"
+
+[[persist]]
+directory = "/var/log/journal"
+
+[[persist]]
+directory = "/var/lib/systemd/timesync"
+
+[[persist]]
+directory = "/var/lib/bluetooth"
+
+[[persist]]
+directory = "/etc/NetworkManager/system-connections"
+
+[[persist]]
+directory = "/var/lib/nemu-ssh"

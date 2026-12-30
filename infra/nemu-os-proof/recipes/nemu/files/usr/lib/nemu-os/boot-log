@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+. /usr/lib/nemu-os/trial.sh
+record "started state=$(trial_state)"
