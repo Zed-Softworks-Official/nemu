@@ -16,7 +16,7 @@ use crate::error::Result;
 use crate::health::check_db;
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
-use crate::restarter_control::{self, LatestRestart, Recovery, RestartOutcome};
+use crate::restarter_control::{self, LatestRestart, RestartOutcome, ServiceRestarts};
 use crate::state::Home;
 use crate::updater_control::{self, ReleaseStatus};
 
@@ -241,23 +241,29 @@ impl ServiceReport {
         }
     }
 
-    fn with_recovery(self, recovery: Option<Recovery>, now: DateTime<Utc>) -> Self {
-        let Some(Recovery { latest, gave_up }) = recovery else {
+    fn with_restarts(self, restarts: Option<ServiceRestarts>, now: DateTime<Utc>) -> Self {
+        let Some(ServiceRestarts { latest, gave_up }) = restarts else {
             return self;
         };
-        let settling = latest.outcome == RestartOutcome::Worked
+        let never_came_up = latest.outcome == RestartOutcome::Worked
             && self.status == ServiceStatus::Down
-            && now < latest.started_at + RESTART_WINDOW;
+            && self.since <= latest.started_at;
+        let window_ends = latest.started_at + RESTART_WINDOW;
+        let latest = match never_came_up {
+            true if now < window_ends => LatestRestart {
+                outcome: RestartOutcome::Running,
+                finished_at: None,
+                ..latest
+            },
+            true => LatestRestart {
+                outcome: RestartOutcome::Failed,
+                finished_at: Some(window_ends),
+                ..latest
+            },
+            false => latest,
+        };
         Self {
-            latest_restart: Some(if settling {
-                LatestRestart {
-                    outcome: RestartOutcome::Running,
-                    finished_at: None,
-                    ..latest
-                }
-            } else {
-                latest
-            }),
+            latest_restart: Some(latest),
             gave_up,
             ..self
         }
@@ -628,8 +634,8 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
         home.canary_convex.follow(Ok(status)).await;
     }
     let statuses = service_statuses(home, &release).await;
-    let mut recoveries = if statuses.contains(&(Service::Restarter, ServiceStatus::Up)) {
-        restarter_control::recoveries(&home.restarter).await
+    let mut restarts = if statuses.contains(&(Service::Restarter, ServiceStatus::Up)) {
+        restarter_control::service_restarts(&home.restarter).await
     } else {
         HashMap::new()
     };
@@ -638,8 +644,8 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
         .observe_services(statuses, gathering)
         .into_iter()
         .map(|report| {
-            let recovery = recoveries.remove(&report.service);
-            report.with_recovery(recovery, now)
+            let restarts = restarts.remove(&report.service);
+            report.with_restarts(restarts, now)
         })
         .collect();
     let cpu = locked(&monitor.cpu).reading(now);

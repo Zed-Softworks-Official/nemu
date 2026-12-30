@@ -40,7 +40,7 @@ pub struct LatestRestart {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Recovery {
+pub struct ServiceRestarts {
     pub latest: LatestRestart,
     pub gave_up: bool,
 }
@@ -102,7 +102,7 @@ fn restarter_unavailable() -> Error {
 pub trait RestarterControl: Send + Sync {
     fn answers(&self) -> bool;
     fn restart(&self, service: Service) -> Result<RestartAccepted, RestartRefusal>;
-    fn recoveries(&self) -> HashMap<Service, Recovery>;
+    fn service_restarts(&self) -> HashMap<Service, ServiceRestarts>;
 }
 
 #[derive(Debug, Default)]
@@ -117,7 +117,7 @@ impl RestarterControl for MissingRestarter {
         Err(RestartRefusal::Unavailable)
     }
 
-    fn recoveries(&self) -> HashMap<Service, Recovery> {
+    fn service_restarts(&self) -> HashMap<Service, ServiceRestarts> {
         HashMap::new()
     }
 }
@@ -129,11 +129,11 @@ pub async fn answers(restarter: &Arc<dyn RestarterControl>) -> bool {
     PING.ask(move || restarter.answers()).await
 }
 
-pub(crate) async fn recoveries(
+pub(crate) async fn service_restarts(
     restarter: &Arc<dyn RestarterControl>,
-) -> HashMap<Service, Recovery> {
+) -> HashMap<Service, ServiceRestarts> {
     let restarter = Arc::clone(restarter);
-    tokio::task::spawn_blocking(move || restarter.recoveries())
+    tokio::task::spawn_blocking(move || restarter.service_restarts())
         .await
         .unwrap_or_default()
 }

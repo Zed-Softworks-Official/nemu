@@ -5,8 +5,8 @@ use chrono::{DateTime, Duration, Utc};
 use nemu_home::cache::CacheKey;
 use nemu_home::devices::Protocol;
 use nemu_home::restarter_control::{
-    LatestRestart, Recovery, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
-    RestarterControl,
+    LatestRestart, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
+    RestarterControl, ServiceRestarts,
 };
 use nemu_home::system::Service;
 use nemu_home::test_support::{MemoryCache, cache_over, execute_sql};
@@ -22,7 +22,7 @@ pub(super) struct FakeRestarter {
     silent: Mutex<bool>,
     refusal: Mutex<Option<RestartRefusal>>,
     asked: Mutex<Vec<Service>>,
-    recoveries: Mutex<HashMap<Service, Recovery>>,
+    restarts: Mutex<HashMap<Service, ServiceRestarts>>,
 }
 
 impl RestarterControl for FakeRestarter {
@@ -35,24 +35,24 @@ impl RestarterControl for FakeRestarter {
             return Err(refusal);
         }
         self.asked.lock().unwrap().push(service);
-        let mut recoveries = self.recoveries.lock().unwrap();
-        if recoveries
+        let mut restarts = self.restarts.lock().unwrap();
+        if restarts
             .get(&service)
-            .is_some_and(|recovery| recovery.latest.outcome == RestartOutcome::Running)
+            .is_some_and(|restarts| restarts.latest.outcome == RestartOutcome::Running)
         {
             return Ok(RestartAccepted::Joined);
         }
-        recoveries.insert(service, by_an_owner(Utc::now(), RestartOutcome::Running));
+        restarts.insert(service, by_an_owner(Utc::now(), RestartOutcome::Running));
         Ok(RestartAccepted::Started)
     }
 
-    fn recoveries(&self) -> HashMap<Service, Recovery> {
-        self.recoveries.lock().unwrap().clone()
+    fn service_restarts(&self) -> HashMap<Service, ServiceRestarts> {
+        self.restarts.lock().unwrap().clone()
     }
 }
 
-fn by_an_owner(started_at: DateTime<Utc>, outcome: RestartOutcome) -> Recovery {
-    Recovery {
+fn by_an_owner(started_at: DateTime<Utc>, outcome: RestartOutcome) -> ServiceRestarts {
+    ServiceRestarts {
         latest: LatestRestart {
             trigger: RestartTrigger::Owner,
             started_at,
@@ -97,12 +97,12 @@ impl Restarts {
         self.restarter.asked.lock().unwrap().clone()
     }
 
-    fn remember(&self, service: Service, recovery: Recovery) {
+    fn remember(&self, service: Service, restarts: ServiceRestarts) {
         self.restarter
-            .recoveries
+            .restarts
             .lock()
             .unwrap()
-            .insert(service, recovery);
+            .insert(service, restarts);
     }
 
     async fn records(&self) -> Vec<Value> {
@@ -349,7 +349,7 @@ async fn every_membership_sees_the_latest_restart_of_each_service() {
     );
     restarts.remember(
         Service::Matter,
-        Recovery {
+        ServiceRestarts {
             latest: LatestRestart {
                 trigger: RestartTrigger::Automatic,
                 ..by_an_owner(started, RestartOutcome::Failed).latest
@@ -386,6 +386,7 @@ async fn a_restart_stays_running_until_core_sees_the_service_up_or_two_minutes_p
     let _home = nemu_db::HOME_TABLES.lock().await;
     let restarts = restarts().await;
     let home = &restarts.household.home.state;
+    restarts.household.status().await;
     let started = home.system.now();
     restarts.remember(
         Service::Zigbee,
@@ -401,9 +402,33 @@ async fn a_restart_stays_running_until_core_sees_the_service_up_or_two_minutes_p
     home.health.set_bridge(Protocol::Zigbee, true);
     assert_eq!(latest().await["outcome"], "worked");
 
+    home.system.advance(Duration::seconds(10));
     home.health.set_bridge(Protocol::Zigbee, false);
+    assert_eq!(latest().await["outcome"], "worked");
     home.system.advance(Duration::minutes(2));
     assert_eq!(latest().await["outcome"], "worked");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restart_core_never_saw_the_service_come_up_from_did_not_help() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let restarts = restarts().await;
+    let system = &restarts.household.home.state.system;
+    restarts.household.status().await;
+    let started = system.now();
+    restarts.remember(
+        Service::Zigbee,
+        by_an_owner(started, RestartOutcome::Worked),
+    );
+
+    system.advance(Duration::minutes(2));
+
+    let status = restarts.household.status().await;
+    let zigbee = service(&status, "zigbee");
+    assert_eq!(zigbee["status"], "down");
+    assert_eq!(zigbee["latestRestart"]["outcome"], "failed");
+    assert_ne!(zigbee["latestRestart"]["finishedAt"], Value::Null);
 }
 
 #[tokio::test]

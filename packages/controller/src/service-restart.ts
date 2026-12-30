@@ -49,6 +49,7 @@ export type ServiceRestartNote = {
     kind: ServiceRestart['outcome'] | 'gaveUp'
     text: string
     detail: string
+    unsolved: boolean
 }
 
 const NOTE_TEXT: Record<ServiceRestartNote['kind'], string> = {
@@ -64,7 +65,7 @@ const TRIGGER_LABEL: Record<ServiceRestart['trigger'], string> = {
 }
 
 export function serviceRestartNote(
-    { latestRestart, gaveUp }: ServiceReport,
+    { latestRestart, gaveUp, status }: ServiceReport,
     now: number
 ): ServiceRestartNote | null {
     if (latestRestart === null) return null
@@ -74,6 +75,7 @@ export function serviceRestartNote(
         kind,
         text: NOTE_TEXT[kind],
         detail: `${TRIGGER_LABEL[trigger]}, ${formatReadingAge(Date.parse(startedAt), now)}`,
+        unsolved: status === 'down' && (kind === 'failed' || kind === 'gaveUp'),
     }
 }
 

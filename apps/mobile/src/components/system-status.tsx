@@ -409,9 +409,6 @@ function LatestRestart({
         if (progress) AccessibilityInfo.announceForAccessibility(progress)
     }, [progress])
     if (note === null) return null
-    const unsolved =
-        report.status === 'down' &&
-        (note.kind === 'failed' || note.kind === 'gaveUp')
     return (
         <View className="flex-row flex-wrap items-center gap-x-2">
             <View
@@ -425,7 +422,9 @@ function LatestRestart({
                 <Text
                     className={cn(
                         'text-xs',
-                        unsolved ? 'text-destructive' : 'text-muted-foreground'
+                        note.unsolved
+                            ? 'text-destructive'
+                            : 'text-muted-foreground'
                     )}
                 >
                     {note.text}
@@ -434,7 +433,7 @@ function LatestRestart({
                     {note.detail}
                 </Text>
             </View>
-            {unsolved && onOpenLog ? (
+            {note.unsolved && onOpenLog ? (
                 <Pressable
                     accessibilityLabel={`See the Service log for ${label}`}
                     accessibilityRole="link"

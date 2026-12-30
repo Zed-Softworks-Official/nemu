@@ -209,16 +209,19 @@ describe('Describing the latest restart', () => {
             kind: 'running',
             text: 'Restarting…',
             detail: 'By an Owner, 5 min ago',
+            unsolved: false,
         })
         assert.deepEqual(noteOf(restarted('worked', 'automatic')), {
             kind: 'worked',
             text: 'Restart worked',
             detail: 'Automatic, 5 min ago',
+            unsolved: false,
         })
         assert.deepEqual(noteOf(restarted('failed')), {
             kind: 'failed',
             text: 'Restart didn’t help',
             detail: 'By an Owner, 5 min ago',
+            unsolved: true,
         })
     })
 
@@ -235,8 +238,17 @@ describe('Describing the latest restart', () => {
             kind: 'gaveUp',
             text: 'Automatic restarts stopped after 3 tries',
             detail: 'Automatic, 5 min ago',
+            unsolved: true,
         })
         assert.equal(noteOf('running')?.kind, 'running')
+    })
+
+    it('is settled once the service is up, however the restart went', () => {
+        const note = serviceRestartNote(
+            report({ latestRestart: restarted('failed'), status: 'up' }),
+            now
+        )
+        assert.equal(note?.unsolved, false)
     })
 
     it('does not count a clock that runs ahead', () => {

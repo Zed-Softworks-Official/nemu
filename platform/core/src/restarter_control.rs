@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use nemu_home::restarter_control::{
-    LatestRestart, Recovery, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
-    RestarterControl,
+    LatestRestart, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
+    RestarterControl, ServiceRestarts,
 };
 use nemu_home::system::Service;
 use serde::Deserialize;
@@ -61,9 +61,9 @@ struct Latest {
     finished_at: Option<i64>,
 }
 
-fn recovery_of(record: &Value) -> Option<Recovery> {
+fn restarts_of(record: &Value) -> Option<ServiceRestarts> {
     let Record { latest, gave_up } = Record::deserialize(record).ok()?;
-    Some(Recovery {
+    Some(ServiceRestarts {
         latest: LatestRestart {
             trigger: latest.trigger,
             started_at: epoch_seconds(latest.started_at)?,
@@ -114,7 +114,7 @@ impl RestarterControl for SocketRestarter {
         })
     }
 
-    fn recoveries(&self) -> HashMap<Service, Recovery> {
+    fn service_restarts(&self) -> HashMap<Service, ServiceRestarts> {
         let Ok(answer) = self.ask(&json!({ "op": "latest" }), PING_TIMEOUT) else {
             return HashMap::new();
         };
@@ -124,7 +124,7 @@ impl RestarterControl for SocketRestarter {
             .flatten()
             .filter_map(|(name, record)| {
                 let service = serde_json::from_value(Value::String(name.clone())).ok()?;
-                Some((service, recovery_of(record)?))
+                Some((service, restarts_of(record)?))
             })
             .collect()
     }
@@ -143,8 +143,8 @@ mod tests {
 
     use chrono::DateTime;
     use nemu_home::restarter_control::{
-        LatestRestart, Recovery, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
-        RestarterControl,
+        LatestRestart, RestartAccepted, RestartOutcome, RestartRefusal, RestartTrigger,
+        RestarterControl, ServiceRestarts,
     };
     use nemu_home::system::Service;
     use serde_json::{Value, json};
@@ -238,7 +238,10 @@ mod tests {
             "{\"ok\":true,\"services\":{\"wifi6\":{},\"zigbee\":{\"latest\":\"soon\"}}}\n",
             "",
         ] {
-            assert!(answered_with(answer).0.recoveries().is_empty(), "{answer}");
+            assert!(
+                answered_with(answer).0.service_restarts().is_empty(),
+                "{answer}"
+            );
         }
     }
 
@@ -324,7 +327,7 @@ mod tests {
     fn the_real_restarter_restarts_what_core_lets_an_owner_restart_and_says_how_it_went() {
         let (real, core) = RealRestarter::start("restarts");
         assert!(core.answers());
-        assert!(core.recoveries().is_empty());
+        assert!(core.service_restarts().is_empty());
 
         assert_eq!(core.restart(Service::Zigbee), Ok(RestartAccepted::Started));
         assert_eq!(core.restart(Service::Zigbee), Ok(RestartAccepted::Joined));
@@ -340,10 +343,10 @@ mod tests {
             finished_at: None,
         };
         assert_eq!(
-            core.recoveries(),
+            core.service_restarts(),
             HashMap::from([(
                 Service::Zigbee,
-                Recovery {
+                ServiceRestarts {
                     latest: running,
                     gave_up: false,
                 }
@@ -352,12 +355,12 @@ mod tests {
 
         real.stack.answers.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while core.recoveries()[&Service::Zigbee].latest == running {
+        while core.service_restarts()[&Service::Zigbee].latest == running {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(
-            core.recoveries()[&Service::Zigbee].latest,
+            core.service_restarts()[&Service::Zigbee].latest,
             LatestRestart {
                 outcome: RestartOutcome::Worked,
                 finished_at: Some(started_at),

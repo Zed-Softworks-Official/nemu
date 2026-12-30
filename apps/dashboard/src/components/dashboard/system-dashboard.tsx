@@ -595,9 +595,6 @@ function LatestRestart({
 }) {
     const note = serviceRestartNote(report, now)
     if (note === null) return null
-    const unsolved =
-        report.status === 'down' &&
-        (note.kind === 'failed' || note.kind === 'gaveUp')
     return (
         <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
             {note.kind === 'running' ? (
@@ -608,12 +605,12 @@ function LatestRestart({
             ) : null}
             <span
                 aria-live="polite"
-                className={cn(unsolved && 'text-destructive')}
+                className={cn(note.unsolved && 'text-destructive')}
             >
                 {note.text}
             </span>
             <span>{note.detail}</span>
-            {unsolved && isOwner && hasServiceLog(report.service) ? (
+            {note.unsolved && isOwner && hasServiceLog(report.service) ? (
                 <Link
                     className="underline underline-offset-4"
                     href={`/system/services/${report.service}/log`}
