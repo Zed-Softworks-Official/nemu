@@ -1,0 +1,2 @@
+description = "Docker Engine and the Compose plugin from Docker's Debian packages."
+priority = 90

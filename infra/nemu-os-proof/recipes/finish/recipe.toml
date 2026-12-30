@@ -1,0 +1,2 @@
+description = "Move the image's enabled units to /usr/lib and drop the package lists."
+priority = -100

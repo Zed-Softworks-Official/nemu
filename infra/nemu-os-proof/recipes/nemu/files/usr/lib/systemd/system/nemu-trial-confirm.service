@@ -1,0 +1,10 @@
+[Unit]
+Description=Nemu OS trial confirm
+After=docker.service network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/nemu-os/trial-confirm
+
+[Install]
+WantedBy=multi-user.target

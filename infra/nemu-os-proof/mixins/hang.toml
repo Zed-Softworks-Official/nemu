@@ -1,0 +1,5 @@
+recipes = ["variant"]
+
+[parameters.variant]
+variant = "hang"
+version = "0.0.5"

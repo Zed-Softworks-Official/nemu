@@ -1,0 +1,7 @@
+description = "What makes each bundle different: a version label, and for the broken ones one fault."
+
+[parameters.variant]
+description = "a, b, no-kernel, panic, hang or no-docker."
+
+[parameters.version]
+description = "OS version written to /etc/nemu-os/release.json."
