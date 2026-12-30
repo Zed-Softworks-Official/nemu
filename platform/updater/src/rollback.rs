@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::build_identity::decline_build;
 use crate::install::{
-    self, BINARY_DIR, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv, InstallError,
-    MATTER_TRUST_ROOT_SCRIPT, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES, STACK_FILES,
+    self, BINARY_DIR, DATA_SERVICES, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv,
+    InstallError, MATTER_TRUST_ROOT_SCRIPT, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES,
+    STACK_FILES,
 };
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
@@ -162,7 +163,7 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
         .map(|(_, snap_rel)| install::tree_size(&root.join(snap_rel)))
         .sum();
     let mut rolling_back = update::enter(controller_dir, UpdateStep::RollingBack, restored_bytes);
-    if let Err(error) = env.runtime.quiesce() {
+    if let Err(error) = env.runtime.stop(&DATA_SERVICES) {
         return enter_stuck(controller_dir, RollbackError::Unavailable(error));
     }
     let replaced_binaries = match restore_files(
@@ -174,13 +175,10 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
     ) {
         Ok(replaced) => replaced,
         Err(error) => {
-            let _ = env.runtime.resume();
+            let _ = env.runtime.start(&DATA_SERVICES);
             return enter_stuck(controller_dir, error);
         }
     };
-    if let Err(error) = env.runtime.resume() {
-        return enter_stuck(controller_dir, RollbackError::Unavailable(error));
-    }
     if let Err(error) = recreate_previous(env, &runtime) {
         return enter_stuck(controller_dir, error);
     }

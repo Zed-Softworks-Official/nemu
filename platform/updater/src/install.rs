@@ -37,6 +37,14 @@ pub(crate) const SNAPSHOT_TREES: &[(&str, &str)] = &[
     ("mosquitto/data", "adapters/mosquitto"),
 ];
 
+pub(crate) const DATA_SERVICES: [&str; 5] = [
+    "postgres",
+    "mosquitto",
+    "zigbee2mqtt",
+    "nemu-matter",
+    "nemu-core",
+];
+
 pub fn maintenance_mode(controller_dir: &Path) -> bool {
     controller_dir.join(MAINTENANCE_FILE).is_file()
 }
@@ -223,6 +231,7 @@ pub fn install(
         snapshot_bytes,
     );
     if let Err(error) = env.runtime.quiesce() {
+        let _ = env.runtime.resume();
         update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
         set_maintenance(controller_dir, false)?;
         update::close(controller_dir);
