@@ -69,10 +69,15 @@ impl CoreHealth {
         }
     }
 
-    pub(crate) fn flag(&self, name: &str) -> Answer {
+    pub(crate) fn reaches_the_broker(&self) -> bool {
+        self.body.get("mqtt").and_then(Value::as_bool) == Some(true)
+    }
+
+    pub(crate) fn adapter(&self, name: &str) -> Answer {
         self.body
             .get(name)
             .and_then(Value::as_bool)
+            .filter(|_| self.reaches_the_broker())
             .map_or(Answer::Unknown, answered)
     }
 }
@@ -181,9 +186,9 @@ mod tests {
         let core = CoreHealth::ask(&address, WITHIN);
 
         assert_eq!(core.answers, Answer::Yes);
-        assert_eq!(core.flag("zigbee"), Answer::No);
-        assert_eq!(core.flag("matter"), Answer::Yes);
-        assert_eq!(core.flag("wifi"), Answer::Unknown);
+        assert_eq!(core.adapter("zigbee"), Answer::No);
+        assert_eq!(core.adapter("matter"), Answer::Yes);
+        assert_eq!(core.adapter("wifi"), Answer::Unknown);
     }
 
     #[test]
@@ -193,7 +198,7 @@ mod tests {
         let core = CoreHealth::ask(&address, WITHIN);
 
         assert_eq!(core.answers, Answer::Yes);
-        assert_eq!(core.flag("zigbee"), Answer::Unknown);
+        assert_eq!(core.adapter("zigbee"), Answer::Unknown);
     }
 
     #[test]
@@ -201,6 +206,18 @@ mod tests {
         let core = CoreHealth::ask(&closed(), WITHIN);
 
         assert_eq!(core.answers, Answer::No);
-        assert_eq!(core.flag("zigbee"), Answer::Unknown);
+        assert_eq!(core.adapter("zigbee"), Answer::Unknown);
+    }
+
+    #[test]
+    fn adapters_are_unknown_while_core_cannot_reach_the_broker() {
+        let (address, _) =
+            server(b"HTTP/1.1 200 OK\r\n\r\n{\"mqtt\":false,\"zigbee\":false,\"matter\":false}");
+
+        let core = CoreHealth::ask(&address, WITHIN);
+
+        assert!(!core.reaches_the_broker());
+        assert_eq!(core.adapter("zigbee"), Answer::Unknown);
+        assert_eq!(core.adapter("matter"), Answer::Unknown);
     }
 }

@@ -171,7 +171,7 @@ The Restarter also restarts a service by itself when the service is running but 
 
 - It restarts a service that has been down for 5 minutes without a break. If that doesn't help, it tries again after 15 minutes, and once more after 45. Then it stops, and the System page says so. It starts over once the service answers or an Owner restarts it.
 - It leaves a service that keeps crashing to Docker or systemd. It leaves a service alone that someone stopped on the host.
-- A status it can't read doesn't count as down. It learns from Core whether Zigbee and Matter answer, so it doesn't restart them while Core is down.
+- A status it can't read doesn't count as down. It learns from Core whether Zigbee and Matter answer, so it doesn't restart them while Core is down or can't reach the MQTT broker.
 - When the MQTT broker, PostgreSQL or Core is down, it restarts that one first. The 5 minutes start again for the services that depend on it.
 - It restarts nothing during an Update, a Home backup or a Home restore, or in Maintenance mode. Afterwards the 5 minutes start again.
 - After the Restarter itself restarts, it remembers the failed tries and waits the full time again before the next one.

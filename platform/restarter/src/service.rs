@@ -23,7 +23,7 @@ pub enum Unit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     CoreHealth,
-    CoreFlag(&'static str),
+    Adapter(&'static str),
     ContainerHealth(&'static str),
     Mqtt,
     Valkey,
@@ -82,13 +82,13 @@ impl Service {
             },
             Self::Zigbee => Row {
                 unit: Unit::Compose("zigbee2mqtt"),
-                probe: Probe::CoreFlag("zigbee"),
+                probe: Probe::Adapter("zigbee"),
                 manual: true,
                 depends_on: &[Self::MqttBroker, Self::Core],
             },
             Self::Matter => Row {
                 unit: Unit::Compose("nemu-matter"),
-                probe: Probe::CoreFlag("matter"),
+                probe: Probe::Adapter("matter"),
                 manual: true,
                 depends_on: &[Self::MqttBroker, Self::Core],
             },

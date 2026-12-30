@@ -113,10 +113,11 @@ impl ControllerHost {
         };
         let answers = match probe {
             Probe::CoreHealth => core().answers,
-            Probe::CoreFlag(name) => core().flag(name),
+            Probe::Adapter(name) => core().adapter(name),
             Probe::ContainerHealth(name) => self
                 .container(name, seen)
                 .map_or(Answer::Unknown, |container| container.healthy),
+            Probe::Mqtt if core().reaches_the_broker() => Answer::Yes,
             Probe::Mqtt => probe::mqtt(&self.mqtt.into(), PROBE_WITHIN),
             Probe::Valkey => probe::valkey(&self.valkey.into(), PROBE_WITHIN),
             Probe::Socket { path, request } => SockAddr::unix(self.dir.join(path))
@@ -343,6 +344,22 @@ exit 0"#,
             ]
         );
         assert_eq!(controller.asked().len(), 3, "{:?}", controller.asked());
+    }
+
+    #[test]
+    fn the_broker_is_only_asked_when_core_does_not_reach_it() {
+        let mut controller = Controller::new();
+        controller.host.mqtt = ([127, 0, 0, 1], 1).into();
+        let broker =
+            |host: &ControllerHost| host.read(&[Service::MqttBroker])[&Service::MqttBroker].answers;
+        assert_eq!(broker(&controller.host), Answer::Yes);
+
+        controller.host.core = serve("HTTP/1.1 200 OK\r\n\r\n{\"mqtt\":false}");
+        assert_eq!(broker(&controller.host), Answer::No);
+
+        controller.host.core = ([127, 0, 0, 1], 1).into();
+        controller.host.mqtt = serve("\x20\x02\x00\x05");
+        assert_eq!(broker(&controller.host), Answer::Yes);
     }
 
     #[test]
