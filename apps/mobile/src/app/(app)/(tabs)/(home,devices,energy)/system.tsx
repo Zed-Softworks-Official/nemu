@@ -4,10 +4,7 @@ import { styled } from 'nativewind'
 import { View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
-import {
-    MembershipRoleProvider,
-    useMembershipRole,
-} from '~/components/membership-role'
+import { MembershipRoleProvider } from '~/components/membership-role'
 import { ScreenHeader } from '~/components/screen-header'
 import { SystemStatusView } from '~/components/system-status'
 
@@ -26,7 +23,6 @@ export default function SystemScreen() {
 
 function System() {
     const focused = useIsFocused()
-    const owner = useMembershipRole() === 'owner'
     return (
         <View className="flex-1 bg-background">
             <StyledSafeAreaView className="flex-1 gap-6 p-8">
@@ -34,7 +30,7 @@ function System() {
                 <View className="min-h-0 flex-1">
                     <SystemStatusView
                         active={focused}
-                        onOpenServiceLog={owner ? openServiceLog : undefined}
+                        onOpenServiceLog={openServiceLog}
                     />
                 </View>
             </StyledSafeAreaView>
