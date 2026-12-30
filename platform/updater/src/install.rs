@@ -266,16 +266,17 @@ pub fn install(
         }
         Err(error)
     };
-    if let Err(error) = env.runtime.resume() {
-        return restore(
-            RollbackReason::RecreateFailed,
-            InstallError::Unavailable(error),
-        );
-    }
+    let resumed = env.runtime.resume();
     files::sync();
     if let Err(error) = update::start_installing(controller_dir) {
         let _ = clear_snapshot(controller_dir);
         return abandon(InstallError::Unavailable(error));
+    }
+    if let Err(error) = resumed {
+        return restore(
+            RollbackReason::RecreateFailed,
+            InstallError::Unavailable(error),
+        );
     }
     if let Err(error) = apply_release(
         controller_dir,

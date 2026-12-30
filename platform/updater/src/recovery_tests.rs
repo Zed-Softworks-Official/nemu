@@ -252,6 +252,31 @@ fn an_install_cut_off_before_docker_is_up_again_recovers_on_a_later_check() {
 }
 
 #[test]
+fn an_install_that_cannot_record_its_progress_never_starts_to_replace_the_data() {
+    let home = Home::new();
+    let before = home.release();
+    home.world.resume_failures.store(1, Ordering::SeqCst);
+    let snapshot_done = home.path().join(SNAPSHOT_DIR).join("runtime.json");
+    let staged_record = home.path().join(format!("{RECORD}.next"));
+    *home.world.observer.lock().unwrap() = Some(Box::new(move || {
+        if snapshot_done.is_file() {
+            let _ = fs::create_dir(&staged_record);
+        }
+    }));
+
+    let error = home.install().unwrap_err();
+
+    let phases = home.world.log.lock().unwrap().clone();
+    assert!(
+        !phases.iter().any(|phase| phase.starts_with("stop")),
+        "{phases:?}"
+    );
+    assert!(error.contains(RECORD), "{error}");
+    home.assert_out_of_maintenance();
+    assert_eq!(home.release(), before);
+}
+
+#[test]
 fn a_rollback_cut_off_while_it_restores_is_finished_by_the_first_check() {
     let home = Home::new();
     let before = home.release();
