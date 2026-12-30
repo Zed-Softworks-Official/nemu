@@ -100,7 +100,7 @@ write_bundle() {
   bytes=$(($(wc -c <"$bundle") * $2 / 100))
   {
     head -c "$bytes" "$bundle"
-    remote 'pgrep -x rugix-ctrl' </dev/null >/dev/null || exit 1
+    remote 'pgrep -f "^rugix-ctrl update install"' </dev/null >/dev/null || exit 1
     touch results/.cut
     cut_power >&2
     tail -c "+$((bytes + 1))" "$bundle"
@@ -200,8 +200,8 @@ run() {
     case "$kind:$bundle" in
       install:*-hang.rugixb) grep -q 'guard restarts' <<<"$events" || result="NOT BY THE GUARD" ;;
     esac
-    # Confirmed after all, so the cut came later than the trial, or never.
-    if [ "$kind" = trial ] && grep -q ' confirmed$' <<<"$events"; then late=1; fi
+    # The trial ended by itself, so the cut came later, or never.
+    if [ "$kind" = trial ] && grep -qE ' confirmed$|not healthy after|guard restarts' <<<"$events"; then late=1; fi
     if [ "$kind" = confirm ] && [ "$(uncut_confirms)" != "$uncut" ]; then late=1; fi
     if [ -n "$late" ]; then result="CUT TOO LATE"; fi
   else
