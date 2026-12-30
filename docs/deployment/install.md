@@ -68,7 +68,7 @@ Under `/opt/nemu`:
 - `log-reader/nemu-logs` — the Log reader binary from the Release
 - `archiver/nemu-archiver` — the Archiver binary from the Release
 - `restarter/nemu-restarter` — the Restarter binary from the Release
-- `restarter/state.json` — the latest restart of each service
+- `restarter/state.json` — the latest restart of each service, and how many automatic restarts in a row failed
 - `run/updater.sock` — the Updater control socket
 - `run/logs.sock` — the Log reader socket
 - `run/archiver.sock` — the Archiver socket
@@ -165,7 +165,18 @@ journalctl -u nemu-archiver -f
 
 The Restarter runs on the host as `nemu-restarter.service` (ADR-0053). It runs as root, because restarting containers and systemd units takes root. It listens on the Unix socket `/opt/nemu/run/restarter.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_RESTARTER_SOCKET` set in the compose file. There is no TCP port, and no fallback wrapper: a broken Restarter shows as down on the System page, where Owners can also read its Service log, and the next Release replaces it.
 
-An Owner restarts a down service from the System page. Core checks the Account and that the service is down, writes an Audit record, and asks the Restarter. The Restarter runs `docker compose restart` or `systemctl restart` for the service, which also starts a stopped one, and then waits up to 2 minutes for the service to answer. It acts only on its fixed list: the MQTT broker, Valkey, Zigbee, Matter, the Updater, the Log reader and the Archiver. Core and PostgreSQL are never restarted from Nemu. It runs one restart at a time under the host lock it shares with the Updater and the Archiver, so it refuses while an Update, a Home backup or a Home restore runs, and in Maintenance mode. It keeps the latest restart of each service in `/opt/nemu/restarter/state.json`, and every Membership sees it on the System page.
+An Owner restarts a down service from the System page. Core checks the Account and that the service is down, writes an Audit record, and asks the Restarter. The Restarter runs `docker compose restart` or `systemctl restart` for the service, which also starts a stopped one, and then waits up to 2 minutes for the service to answer. It acts only on its fixed list: the MQTT broker, Valkey, Zigbee, Matter, the Updater, the Log reader and the Archiver. An Owner can't restart Core or PostgreSQL, because no request reaches the Home while either is down. The Restarter runs one restart at a time under the host lock it shares with the Updater and the Archiver, so it refuses while an Update, a Home backup or a Home restore runs, and in Maintenance mode. It keeps the latest restart of each service in `/opt/nemu/restarter/state.json`, and every Membership sees it on the System page.
+
+The Restarter also restarts a service by itself when the service is running but has stopped answering. This covers the whole list above, and Core and PostgreSQL too. It looks at each service every 15 seconds, and it doesn't need Core for that. No setting turns this off.
+
+- It restarts a service that has been down for 5 minutes without a break. If that doesn't help, it tries again after 15 minutes, and once more after 45. Then it stops, and the System page says so. It starts over once the service answers or an Owner restarts it.
+- It leaves a service that keeps crashing to Docker or systemd. It leaves a service alone that someone stopped on the host.
+- A status it can't read doesn't count as down. It learns from Core whether Zigbee and Matter answer, so it doesn't restart them while Core is down.
+- When the MQTT broker, PostgreSQL or Core is down, it restarts that one first. The 5 minutes start again for the services that depend on it.
+- It restarts nothing during an Update, a Home backup or a Home restore, or in Maintenance mode. Afterwards the 5 minutes start again.
+- After the Restarter itself restarts, it remembers the failed tries and waits the full time again before the next one.
+
+An automatic restart writes no Audit record. The System page shows it as automatic, and the Restarter's log says why it happened.
 
 If the Restarter itself is down, restart it on the Controller:
 

@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use socket2::SockAddr;
@@ -25,6 +25,8 @@ pub struct ControllerHost {
     mqtt: SocketAddr,
     valkey: SocketAddr,
     started: Instant,
+    docker_error: Mutex<Option<String>>,
+    systemctl_error: Mutex<Option<String>>,
 }
 
 impl ControllerHost {
@@ -38,6 +40,8 @@ impl ControllerHost {
             mqtt: local(1883),
             valkey: local(6371),
             started: Instant::now(),
+            docker_error: Mutex::default(),
+            systemctl_error: Mutex::default(),
         }
     }
 
@@ -79,7 +83,9 @@ impl ControllerHost {
     }
 
     fn container(&self, name: &str, seen: &Seen) -> Option<Container> {
-        let containers = seen.containers.get_or_init(|| looked(self.containers()));
+        let containers = seen
+            .containers
+            .get_or_init(|| looked(self.containers(), &self.docker_error));
         Some(
             containers
                 .as_ref()?
@@ -97,7 +103,7 @@ impl ControllerHost {
                 .map(|container| container.instance),
             Unit::Systemd(unit) => seen
                 .units
-                .get_or_init(|| looked(self.units()))
+                .get_or_init(|| looked(self.units(), &self.systemctl_error))
                 .as_ref()
                 .map(|units| units.get(unit).cloned().flatten()),
         };
@@ -139,10 +145,21 @@ struct Seen {
     core: OnceLock<CoreHealth>,
 }
 
-fn looked<T>(result: Result<T, String>) -> Option<T> {
-    result
-        .inspect_err(|error| eprintln!("restarter: {error}"))
-        .ok()
+fn looked<T>(result: Result<T, String>, logged: &Mutex<Option<String>>) -> Option<T> {
+    let mut logged = logged.lock().unwrap_or_else(PoisonError::into_inner);
+    match result {
+        Ok(seen) => {
+            *logged = None;
+            Some(seen)
+        }
+        Err(error) => {
+            if logged.as_ref() != Some(&error) {
+                eprintln!("restarter: {error}");
+                *logged = Some(error);
+            }
+            None
+        }
+    }
 }
 
 impl Host for ControllerHost {

@@ -6,14 +6,18 @@ use crate::host::{Answer, Host, Reading};
 use crate::service::Service;
 
 type OnRestart = Box<dyn Fn(Service, Duration) -> Result<(), String> + Send>;
+type OnRead = Box<dyn FnOnce() + Send>;
 
 struct World {
     uptime: Duration,
     answers: BTreeMap<Service, Answer>,
     comes_back_at: BTreeMap<Service, Duration>,
-    restarted: Vec<Service>,
+    runs: BTreeMap<Service, u32>,
+    restarted: Vec<(Duration, Service)>,
     on_restart: Option<OnRestart>,
+    on_read: Option<OnRead>,
     held: bool,
+    asleep: bool,
 }
 
 #[derive(Clone)]
@@ -28,9 +32,12 @@ impl FakeHost {
                 uptime: Duration::ZERO,
                 answers: BTreeMap::new(),
                 comes_back_at: BTreeMap::new(),
+                runs: BTreeMap::new(),
                 restarted: Vec::new(),
                 on_restart: None,
+                on_read: None,
                 held: false,
+                asleep: false,
             }),
             Condvar::new(),
         )))
@@ -67,14 +74,42 @@ impl FakeHost {
     }
 
     pub(crate) fn restarted(&self) -> Vec<Service> {
+        self.restarted_at()
+            .into_iter()
+            .map(|(_, service)| service)
+            .collect()
+    }
+
+    pub(crate) fn restarted_at(&self) -> Vec<(Duration, Service)> {
         self.world().restarted.clone()
+    }
+
+    pub(crate) fn runs(&self, service: Service) {
+        *self.world().runs.entry(service).or_default() += 1;
+    }
+
+    pub(crate) fn is_stopped(&self, service: Service) {
+        self.world().runs.remove(&service);
+    }
+
+    pub(crate) fn during_the_next_read(&self, hook: impl FnOnce() + Send + 'static) {
+        self.world().on_read = Some(Box::new(hook));
+    }
+
+    pub(crate) fn pass(&self, duration: Duration) {
+        self.world().uptime += duration;
+    }
+
+    pub(crate) fn asleep(&self) -> bool {
+        self.world().asleep
     }
 }
 
 impl Host for FakeHost {
     fn read(&self, services: &[Service]) -> BTreeMap<Service, Reading> {
+        let hook = self.world().on_read.take();
         let world = self.world();
-        services
+        let readings = services
             .iter()
             .map(|service| {
                 let back = world
@@ -89,17 +124,24 @@ impl Host for FakeHost {
                 (
                     *service,
                     Reading {
-                        instance: None,
+                        instance: world.runs.get(service).map(u32::to_string),
                         answers,
                     },
                 )
             })
-            .collect()
+            .collect();
+        drop(world);
+        if let Some(hook) = hook {
+            hook();
+        }
+        readings
     }
 
     fn restart(&self, service: Service, within: Duration) -> Result<(), String> {
         let mut world = self.world();
-        world.restarted.push(service);
+        let at = world.uptime;
+        world.restarted.push((at, service));
+        *world.runs.entry(service).or_default() += 1;
         world
             .on_restart
             .as_ref()
@@ -117,7 +159,10 @@ impl Host for FakeHost {
     fn sleep(&self, duration: Duration) {
         let (_, released) = &*self.0;
         let mut world = released
-            .wait_while(self.world(), |world| world.held)
+            .wait_while(self.world(), |world| {
+                world.asleep = world.held;
+                world.held
+            })
             .unwrap();
         world.uptime += duration;
     }

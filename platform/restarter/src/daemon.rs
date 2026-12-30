@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
@@ -43,10 +44,23 @@ fn handle(mut stream: UnixStream, restarter: &Arc<Restarter>) -> io::Result<()> 
             Ok(accepted) => json!({ "ok": true, "joined": accepted == Accepted::Joined }),
             Err(refusal) => refused(&refusal),
         },
-        Ok(Request::Latest {}) => json!({ "ok": true, "services": restarter.records() }),
+        Ok(Request::Latest {}) => json!({ "ok": true, "services": latest(restarter) }),
         Err(error) => failure("badRequest", &error.to_string()),
     };
     stream.write_all(format!("{answer}\n").as_bytes())
+}
+
+fn latest(restarter: &Restarter) -> BTreeMap<Service, Value> {
+    restarter
+        .records()
+        .into_iter()
+        .map(|(service, record)| {
+            (
+                service,
+                json!({ "latest": record.latest, "gaveUp": record.gave_up() }),
+            )
+        })
+        .collect()
 }
 
 fn refused(refusal: &Refusal) -> Value {

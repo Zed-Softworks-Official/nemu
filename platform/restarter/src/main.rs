@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use restarter::daemon::{SOCKET_PATH, serve};
-use restarter::{ControllerHost, Restarter};
+use restarter::{AutomaticRestarts, ControllerHost, Restarter};
 
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("version") {
@@ -24,6 +24,8 @@ fn main() -> ExitCode {
         }
     };
     eprintln!("restarter: listening on {}", socket.display());
+    let automatic = AutomaticRestarts::new(Arc::clone(&restarter));
+    std::thread::spawn(move || automatic.run());
     serve(listener, restarter);
     ExitCode::SUCCESS
 }

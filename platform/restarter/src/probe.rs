@@ -31,10 +31,11 @@ fn ask(
         let mut socket = Socket::new(address.domain(), Type::STREAM, None)?;
         socket.connect_timeout(address, left()?)?;
         socket.set_write_timeout(Some(left()?))?;
+        socket.set_read_timeout(Some(left()?))?;
         socket.write_all(request)?;
         let mut piece = [0u8; 4096];
         while !enough(&reply) && reply.len() < MAX_REPLY_BYTES {
-            socket.set_read_timeout(Some(left()?))?;
+            left()?;
             match socket.read(&mut piece)? {
                 0 => break,
                 read => reply.extend_from_slice(&piece[..read]),

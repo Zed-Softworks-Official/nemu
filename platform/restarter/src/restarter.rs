@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use updater::{HostJob, HostLock, HostLockError};
 
-use crate::host::{Answer, Host};
+use crate::host::{Answer, Host, Reading};
+use crate::policy;
 use crate::service::Service;
 
 const STATE_FILE: &str = "restarter/state.json";
@@ -47,7 +48,22 @@ pub struct Latest {
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub latest: Latest,
-    pub gave_up: bool,
+    #[serde(default)]
+    pub attempts: u8,
+}
+
+impl Record {
+    pub fn gave_up(&self) -> bool {
+        policy::wait_before(self.attempts).is_none()
+            && matches!(self.latest.outcome, Outcome::Failed { .. })
+    }
+
+    fn finish(&mut self, outcome: Outcome) {
+        self.latest.outcome = outcome;
+        if matches!(outcome, Outcome::Worked { .. }) {
+            self.attempts = 0;
+        }
+    }
 }
 
 pub type Records = BTreeMap<Service, Record>;
@@ -83,7 +99,7 @@ impl Restarter {
             .iter_mut()
             .find(|(_, record)| record.latest.outcome == Outcome::Running)
         {
-            record.latest.outcome = settle(host.as_ref(), answers(host.as_ref(), interrupted));
+            record.finish(settle(host.as_ref(), answers(host.as_ref(), interrupted)));
             save_records(&dir, &records);
         }
         Self {
@@ -112,6 +128,13 @@ impl Restarter {
             None => {}
         }
         let lock = self.take_host()?;
+        let attempts = match trigger {
+            Trigger::Owner => 0,
+            Trigger::Automatic => records
+                .get(&service)
+                .map_or(0, |record| record.attempts)
+                .saturating_add(1),
+        };
         records.insert(
             service,
             Record {
@@ -120,13 +143,42 @@ impl Restarter {
                     started_at: self.host.unix_time(),
                     outcome: Outcome::Running,
                 },
-                gave_up: false,
+                attempts,
             },
         );
         save_records(&self.dir, &records);
         let restarter = Arc::clone(self);
         std::thread::spawn(move || restarter.carry_out(service, lock));
         Ok(Accepted::Started)
+    }
+
+    pub(crate) fn host(&self) -> &dyn Host {
+        self.host.as_ref()
+    }
+
+    pub(crate) fn must_wait(&self) -> bool {
+        !matches!(
+            HostLock::look(&self.dir),
+            Ok(()) | Err(HostLockError::Busy(Some(HostJob::Restart)))
+        ) || updater::maintenance_mode(&self.dir)
+    }
+
+    pub(crate) fn forget_attempts(&self, readings: &BTreeMap<Service, Reading>) {
+        let mut records = self.locked();
+        let mut changed = false;
+        for (service, record) in records.iter_mut() {
+            let answers = readings
+                .get(service)
+                .is_some_and(|reading| reading.answers == Answer::Yes);
+            if answers && record.attempts > 0 && record.latest.outcome != Outcome::Running {
+                eprintln!("restarter: {service:?} answers again");
+                record.attempts = 0;
+                changed = true;
+            }
+        }
+        if changed {
+            save_records(&self.dir, &records);
+        }
     }
 
     fn take_host(&self) -> Result<HostLock, Refusal> {
@@ -161,7 +213,10 @@ impl Restarter {
         eprintln!("restarter: restarted {service:?}: {outcome:?}");
         let mut records = self.locked();
         if let Some(record) = records.get_mut(&service) {
-            record.latest.outcome = outcome;
+            record.finish(outcome);
+            if record.gave_up() {
+                eprintln!("restarter: no more automatic restarts of {service:?} until it answers");
+            }
         }
         save_records(&self.dir, &records);
         drop(lock);
@@ -172,7 +227,7 @@ impl Restarter {
     }
 }
 
-fn running(records: &Records) -> Option<Service> {
+pub(crate) fn running(records: &Records) -> Option<Service> {
     records
         .iter()
         .find(|(_, record)| record.latest.outcome == Outcome::Running)

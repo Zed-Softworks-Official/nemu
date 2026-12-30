@@ -359,6 +359,41 @@ fn a_restart_the_restarter_did_not_finish_is_settled_by_what_the_service_does_no
 }
 
 #[test]
+fn a_service_it_gave_up_on_says_so_until_an_owner_restarts_it() {
+    let daemon = Daemon::start();
+    let saved = daemon.dir.path().join("restarter/state.json");
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    let latest = json!({
+        "trigger": "automatic",
+        "startedAt": BOOTED_AT,
+        "outcome": "failed",
+        "finishedAt": BOOTED_AT + 120,
+    });
+    std::fs::write(
+        &saved,
+        json!({
+            "core": { "latest": latest, "attempts": 2 },
+            "zigbee": { "latest": latest, "attempts": 3 },
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    daemon.run();
+    assert_eq!(
+        daemon.services(),
+        json!({
+            "core": { "latest": latest, "gaveUp": false },
+            "zigbee": { "latest": latest, "gaveUp": true },
+        })
+    );
+
+    daemon.restart("zigbee");
+    assert_eq!(daemon.settled("zigbee")["outcome"], "failed");
+    assert_eq!(daemon.services()["zigbee"]["gaveUp"], false);
+}
+
+#[test]
 fn saved_restarts_it_cannot_read_do_not_stop_it() {
     let daemon = Daemon::start();
     daemon.host.answers(Service::Zigbee, Answer::Yes);
