@@ -1,13 +1,11 @@
 use std::io::Read;
 use std::sync::Arc;
-use std::sync::PoisonError;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tokio::sync::watch;
 
 use crate::backup_key::BackupKeyHeader;
 use crate::devices::Protocol;
+use crate::shared_ping::SharedPing;
 use crate::state::Home;
 
 pub use nemu_backup_format::keys::wipe;
@@ -75,7 +73,7 @@ pub struct RestoreSummary {
 pub enum ArchiverError {
     #[error("skipped: Update running")]
     UpdateRunning,
-    #[error("another backup or restore is running")]
+    #[error("another backup, restore or Service restart is running")]
     Busy,
     #[error("the Home is in Maintenance mode")]
     InMaintenance,
@@ -255,58 +253,11 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
     last_restore_from(&home.archiver).await
 }
 
-const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
-
-static IN_FLIGHT: std::sync::Mutex<Option<watch::Receiver<Option<bool>>>> =
-    std::sync::Mutex::new(None);
-static PING_OUT: AtomicBool = AtomicBool::new(false);
-
-struct PingOut;
-
-impl Drop for PingOut {
-    fn drop(&mut self) {
-        PING_OUT.store(false, Ordering::Release);
-    }
-}
+static PING: SharedPing = SharedPing::new();
 
 pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
-    let mut answer = {
-        let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
-        match in_flight.as_ref() {
-            Some(answer) if answer.has_changed().is_ok() => answer.clone(),
-            _ => {
-                let (send, answer) = watch::channel(None);
-                *in_flight = Some(answer.clone());
-                tokio::spawn(ping(Arc::clone(archiver), send));
-                answer
-            }
-        }
-    };
-    matches!(
-        answer
-            .wait_for(Option::is_some)
-            .await
-            .map(|answered| *answered),
-        Ok(Some(true))
-    )
-}
-
-async fn ping(archiver: Arc<dyn ArchiverControl>, send: watch::Sender<Option<bool>>) {
-    let answered = if PING_OUT.swap(true, Ordering::AcqRel) {
-        false
-    } else {
-        let out = PingOut;
-        let ping = tokio::task::spawn_blocking(move || {
-            let _out = out;
-            archiver.answers()
-        });
-        matches!(
-            tokio::time::timeout(ANSWER_DEADLINE, ping).await,
-            Ok(Ok(true))
-        )
-    };
-    *IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    let _ = send.send(Some(answered));
+    let archiver = Arc::clone(archiver);
+    PING.ask(move || archiver.answers()).await
 }
 
 pub async fn last_restore_from(
@@ -395,7 +346,7 @@ mod answer_tests {
             let archiver = Arc::clone(&archiver);
             async move { answers(&archiver).await }
         });
-        while !PING_OUT.load(Ordering::Acquire) {
+        while !PING.is_out() {
             tokio::task::yield_now().await;
         }
         let second = tokio::spawn({

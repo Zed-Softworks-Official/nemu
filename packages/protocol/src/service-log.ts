@@ -12,6 +12,7 @@ export const loggedServiceSchema = z.enum([
     'updater',
     'logReader',
     'archiver',
+    'restarter',
 ])
 export type LoggedService = z.infer<typeof loggedServiceSchema>
 

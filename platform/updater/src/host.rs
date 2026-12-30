@@ -518,7 +518,7 @@ impl ContainerRuntime for DockerComposeRuntime {
         self.compose(&args)
     }
 
-    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+    fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
         let unit = Path::new(UNIT_DIR).join(binary.unit_name());
@@ -528,8 +528,13 @@ impl ContainerRuntime for DockerComposeRuntime {
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }
-        systemctl(&["enable", binary.unit_name()]).map_err(failed)?;
-        systemctl(&["restart", binary.unit_name()]).map_err(failed)
+        systemctl(&["enable", "--now", "--no-block", binary.unit_name()]).map_err(failed)
+    }
+
+    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+        self.enable_host_binary(binary)?;
+        systemctl(&["restart", binary.unit_name()])
+            .map_err(|error| format!("could not start the {}: {error}", binary.display_name()))
     }
 }
 
@@ -702,6 +707,7 @@ mod tests {
         let (unit_file, bin) = match binary {
             HostBinary::LogReader => ("${LOG_READER_UNIT_FILE}", "${LOG_READER_BIN}"),
             HostBinary::Archiver => ("${ARCHIVER_UNIT_FILE}", "${ARCHIVER_BIN}"),
+            HostBinary::Restarter => ("${RESTARTER_UNIT_FILE}", "${RESTARTER_BIN}"),
         };
         let script = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),

@@ -66,6 +66,24 @@ grep -qx 'VALKEY_PASSWORD=chosen' "$env_file" || fail "an existing Valkey passwo
 grep -qx 'MQTT_CORE_PASSWORD=kept' "$env_file" || fail "an existing MQTT password was replaced: $(cat "$env_file")"
 [[ "$(wc -l <"$env_file")" == 4 ]] || fail "want the two missing MQTT passwords added: $(cat "$env_file")"
 
+# A Release from before the Restarter still installs; a broken Restarter doesn't.
+extract_restarter() {
+  printf '%s' "$1" >"$stubs/signed.json"
+  rm -f "$stubs/restarter"
+  NEMU_INSTALL_SOURCED=1 sh -c '. "$1"; channel=stable
+    if release_has_restarter "$2" amd64; then extract_host_binary "$2" restarter/amd64.base64 restarter Restarter; fi' \
+    sh "$root/scripts/install.sh" "$stubs" >/dev/null 2>&1
+}
+extract_restarter '{"stackFiles":[{"path":"archiver/amd64.base64","contents":"aGk="}]}' \
+  || fail "a Release without a Restarter does not install"
+[[ ! -e "$stubs/restarter" ]] || fail "a Restarter came from a Release that has none"
+extract_restarter '{"stackFiles":[{"path":"restarter/amd64.base64","contents":"aGk="}]}' \
+  || fail "a Release with a Restarter does not install"
+[[ "$(cat "$stubs/restarter")" == hi ]] || fail "the Restarter was not decoded"
+if extract_restarter '{"stackFiles":[{"path":"restarter/amd64.base64","contents":""}]}'; then
+  fail "a Release with an empty Restarter installs"
+fi
+
 if [[ "$failed" -ne 0 ]]; then
   exit 1
 fi

@@ -234,6 +234,10 @@ mod tests {
             Ok(())
         }
 
+        fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
+            Ok(())
+        }
+
         fn restart_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
             Ok(())
         }

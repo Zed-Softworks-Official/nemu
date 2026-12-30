@@ -353,6 +353,14 @@ _Avoid_: log daemon, log agent, log monitor
 The part of a Controller installation that takes, encrypts and restores Home backups. It can make backups but cannot read them without a key given for one restore.
 _Avoid_: Backup daemon, backup service
 
+**Restarter**:
+The part of a Controller installation that restarts Controller services that are down, by itself or when an Owner asks. It restarts services and has no other duties.
+_Avoid_: Watchdog, supervisor, service manager
+
+**Service restart**:
+One attempt to bring back a Controller service that is down. It is automatic when the service is running but has stopped answering, or manual when an Owner asks for it. It never interrupts an Update, a Home backup or a Home restore, and it changes no Release or Home data.
+_Avoid_: Reboot, reset, redeploy
+
 **Updater wrapper**:
 The small host supervisor that starts the installed Updater and falls back to the previous Updater binary when the installed one fails. It also holds the pinned release-signing key.
 _Avoid_: Watchdog, launcher

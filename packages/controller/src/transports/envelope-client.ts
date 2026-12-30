@@ -68,6 +68,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestartServiceResponse,
     type RestoreCloudBackupRequest,
     type RestoreOutcome,
     type RestorePiece,
@@ -76,6 +77,7 @@ import {
     type Room,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
+    restartServiceResponseSchema,
     roundCoordinate,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
@@ -513,6 +515,15 @@ export class EnvelopeClient implements ControllerTransport {
         const ended = [...this.tails.values()]
         this.tails.clear()
         for (const tail of ended) tail.listener.onEnd(reason)
+    }
+
+    async restartService(service: string): Promise<RestartServiceResponse> {
+        const parsed = await this.request({ type: 'restartService', service })
+        if (parsed.message.type === 'restartService') {
+            return restartServiceResponseSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'restart the service')
+        throw new Error('Unexpected relay response for restartService')
     }
 
     async installRelease(

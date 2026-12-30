@@ -71,6 +71,7 @@ const FIRST_SEEN: &[(&str, &str)] = &[
     ("updater", "down"),
     ("logReader", "down"),
     ("archiver", "down"),
+    ("restarter", "down"),
 ];
 
 fn assert_close(left: DateTime<Utc>, right: DateTime<Utc>) {

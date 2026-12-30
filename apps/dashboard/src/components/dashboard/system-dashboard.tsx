@@ -6,6 +6,13 @@ import {
     useControllerSession,
 } from '@nemu/controller'
 import {
+    offersServiceRestart,
+    type ServiceRestartRefusal,
+    serviceRestartConfirmation,
+    serviceRestartNote,
+    serviceRestartRefusal,
+} from '@nemu/controller/service-restart'
+import {
     formatReading,
     formatSince,
     formatUsage,
@@ -23,6 +30,17 @@ import type {
     ServiceReport,
     SystemStatus,
 } from '@nemu/protocol'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@nemu/ui/components/alert-dialog'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -35,14 +53,16 @@ import {
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
 import {
+    LoaderCircleIcon,
     LogsIcon,
     RefreshCwIcon,
+    RotateCwIcon,
     ServerOffIcon,
     ShieldCheckIcon,
     TriangleAlertIcon,
 } from 'lucide-react'
 import Link from 'next/link'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { lastUpdatedLabel } from '~/lib/system-presentation'
 import { Page } from './page'
 import { PageHeader } from './page-header'
@@ -58,31 +78,37 @@ export function SystemDashboard() {
     const isOwner = useIsOwner()
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
     const [readFailed, setReadFailed] = useState(false)
-    const [attempt, setAttempt] = useState(0)
+    const reads = useRef({ issued: 0, settled: 0 })
     const now = useNow(SYSTEM_STATUS_POLL_MS)
+
+    const read = useCallback(async () => {
+        reads.current.issued += 1
+        const turn = reads.current.issued
+        const settle = () => {
+            if (turn <= reads.current.settled) return false
+            reads.current.settled = turn
+            return true
+        }
+        try {
+            const next = await getSystemStatus()
+            if (!settle()) return
+            setSnapshot({ status: next, readAt: Date.now() })
+            setReadFailed(false)
+        } catch {
+            if (settle()) setReadFailed(true)
+        }
+    }, [getSystemStatus])
 
     useEffect(() => {
         if (!connected) return
-        let cancelled = false
-        const read = () => {
-            getSystemStatus().then(
-                (next) => {
-                    if (cancelled) return
-                    setSnapshot({ status: next, readAt: Date.now() })
-                    setReadFailed(false)
-                },
-                () => {
-                    if (!cancelled) setReadFailed(true)
-                }
-            )
-        }
-        read()
-        const timer = setInterval(read, SYSTEM_STATUS_POLL_MS)
+        const { current } = reads
+        void read()
+        const timer = setInterval(() => void read(), SYSTEM_STATUS_POLL_MS)
         return () => {
-            cancelled = true
+            current.settled = current.issued
             clearInterval(timer)
         }
-    }, [attempt, connected, getSystemStatus])
+    }, [connected, read])
 
     const stale = !connected || unreachable !== null || readFailed
 
@@ -116,13 +142,14 @@ export function SystemDashboard() {
                             : 'Nemu could not read the System status from your Controller.'
                     }
                     icon={TriangleAlertIcon}
-                    onAction={() => setAttempt((n) => n + 1)}
+                    onAction={() => void read()}
                     title="System status could not be refreshed"
                 />
             ) : null}
             {snapshot ? (
                 <SystemReadings
                     isOwner={isOwner}
+                    onRestartAsked={read}
                     stale={stale}
                     status={snapshot.status}
                 />
@@ -153,10 +180,12 @@ function SystemReadings({
     status,
     stale,
     isOwner,
+    onRestartAsked,
 }: {
     status: SystemStatus
     stale: boolean
     isOwner: boolean
+    onRestartAsked: () => Promise<void>
 }) {
     const { identity, host, storage } = status
     const clock = trustworthyTimeFact(status.trustworthyTime)
@@ -280,7 +309,12 @@ function SystemReadings({
                     </CardContent>
                 </Card>
             </div>
-            <ServicesCard isOwner={isOwner} services={status.services} />
+            <ServicesCard
+                isOwner={isOwner}
+                onRestartAsked={onRestartAsked}
+                services={status.services}
+                stale={stale}
+            />
         </section>
     )
 }
@@ -400,9 +434,13 @@ function ToneBadge({ tone }: { tone: ReadingLevel }) {
 function ServicesCard({
     services,
     isOwner,
+    stale,
+    onRestartAsked,
 }: {
     services: ServiceReport[]
     isOwner: boolean
+    stale: boolean
+    onRestartAsked: () => Promise<void>
 }) {
     const now = Date.now()
     return (
@@ -417,34 +455,170 @@ function ServicesCard({
             <CardContent>
                 <ul aria-label="Services" className="divide-y">
                     {services.map((report) => (
-                        <li
-                            className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
-                            data-level={report.level}
+                        <ServiceRow
+                            isOwner={isOwner}
                             key={report.service}
-                        >
-                            <span className="font-medium text-sm">
-                                {serviceLabel(report.service)}
-                            </span>
-                            <span className="flex items-center gap-3">
-                                <ServiceSince now={now} since={report.since} />
-                                <ServiceBadge report={report} />
-                                {isOwner && hasServiceLog(report.service) ? (
-                                    <Button asChild size="sm" variant="ghost">
-                                        <Link
-                                            aria-label={`Open ${serviceLabel(report.service)} log`}
-                                            href={`/system/services/${report.service}/log`}
-                                        >
-                                            <LogsIcon data-icon="inline-start" />
-                                            Log
-                                        </Link>
-                                    </Button>
-                                ) : null}
-                            </span>
-                        </li>
+                            now={now}
+                            onRestartAsked={onRestartAsked}
+                            report={report}
+                            stale={stale}
+                        />
                     ))}
                 </ul>
             </CardContent>
         </Card>
+    )
+}
+
+function ServiceRow({
+    report,
+    isOwner,
+    stale,
+    now,
+    onRestartAsked,
+}: {
+    report: ServiceReport
+    isOwner: boolean
+    stale: boolean
+    now: number
+    onRestartAsked: () => Promise<void>
+}) {
+    const { restartService } = useController()
+    const [asking, setAsking] = useState(false)
+    const [refusal, setRefusal] = useState<ServiceRestartRefusal | null>(null)
+    const label = serviceLabel(report.service)
+
+    async function restart() {
+        setAsking(true)
+        setRefusal(null)
+        try {
+            await restartService(report.service)
+        } catch (error) {
+            setRefusal(serviceRestartRefusal(error))
+        }
+        await onRestartAsked()
+        setAsking(false)
+    }
+
+    return (
+        <li
+            className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0"
+            data-level={report.level}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <span className="font-medium text-sm">{label}</span>
+                <span className="flex items-center gap-3">
+                    <ServiceSince now={now} since={report.since} />
+                    <ServiceBadge report={report} />
+                    {offersServiceRestart(report, { isOwner, stale }) ? (
+                        <RestartButton
+                            asking={asking}
+                            onConfirm={() => void restart()}
+                            service={report.service}
+                        />
+                    ) : null}
+                    {isOwner && hasServiceLog(report.service) ? (
+                        <Button asChild size="sm" variant="ghost">
+                            <Link
+                                aria-label={`Open ${label} log`}
+                                href={`/system/services/${report.service}/log`}
+                            >
+                                <LogsIcon data-icon="inline-start" />
+                                Log
+                            </Link>
+                        </Button>
+                    ) : null}
+                </span>
+            </div>
+            <LatestRestart isOwner={isOwner} now={now} report={report} />
+            {refusal && report.status === 'down' ? (
+                <div className="text-destructive text-sm" role="alert">
+                    {refusal.message}
+                    {refusal.command ? (
+                        <code className="mt-1 block w-fit select-all rounded-sm bg-muted px-2 py-1 font-mono text-foreground text-xs">
+                            {refusal.command}
+                        </code>
+                    ) : null}
+                </div>
+            ) : null}
+        </li>
+    )
+}
+
+function RestartButton({
+    service,
+    asking,
+    onConfirm,
+}: {
+    service: string
+    asking: boolean
+    onConfirm: () => void
+}) {
+    const { title, body, action } = serviceRestartConfirmation(service)
+    return (
+        <AlertDialog>
+            <AlertDialogTrigger asChild>
+                <Button
+                    aria-label={`Restart ${serviceLabel(service)}`}
+                    disabled={asking}
+                    size="sm"
+                    variant="outline"
+                >
+                    <RotateCwIcon data-icon="inline-start" />
+                    Restart
+                </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>{title}</AlertDialogTitle>
+                    <AlertDialogDescription>{body}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={onConfirm}>
+                        {action}
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    )
+}
+
+function LatestRestart({
+    report,
+    isOwner,
+    now,
+}: {
+    report: ServiceReport
+    isOwner: boolean
+    now: number
+}) {
+    const note = serviceRestartNote(report, now)
+    if (note === null) return null
+    return (
+        <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+            {note.kind === 'running' ? (
+                <LoaderCircleIcon
+                    aria-hidden
+                    className="size-3.5 animate-spin"
+                />
+            ) : null}
+            <span
+                aria-live="polite"
+                className={cn(note.unsolved && 'text-destructive')}
+            >
+                {note.text}
+            </span>
+            <span>{note.detail}</span>
+            {note.unsolved && isOwner && hasServiceLog(report.service) ? (
+                <Link
+                    className="underline underline-offset-4"
+                    href={`/system/services/${report.service}/log`}
+                >
+                    See the Service log
+                </Link>
+            ) : null}
+        </p>
     )
 }
 

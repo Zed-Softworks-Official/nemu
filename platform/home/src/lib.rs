@@ -33,9 +33,11 @@ pub mod members;
 pub mod pairing;
 pub mod relay_crypto;
 pub mod relay_requests;
+pub mod restarter_control;
 pub mod service_log;
 pub mod session;
 pub mod setup;
+mod shared_ping;
 mod state;
 pub mod system;
 #[cfg(any(test, feature = "test-support"))]

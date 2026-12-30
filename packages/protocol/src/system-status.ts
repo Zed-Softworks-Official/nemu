@@ -25,11 +25,22 @@ export type ReadingLevel = Reading['level']
 export const serviceStatusSchema = z.enum(['up', 'degraded', 'down'])
 export type ServiceStatus = z.infer<typeof serviceStatusSchema>
 
+export const serviceRestartSchema = z.object({
+    trigger: z.enum(['owner', 'automatic']),
+    startedAt: instantSchema,
+    outcome: z.enum(['running', 'worked', 'failed']),
+    finishedAt: instantSchema.optional(),
+})
+export type ServiceRestart = z.infer<typeof serviceRestartSchema>
+
 export const serviceReportSchema = z.object({
     service: z.string(),
     status: serviceStatusSchema,
     level: measuredLevelSchema,
     since: instantSchema,
+    restartable: z.boolean().default(false),
+    latestRestart: serviceRestartSchema.nullable().default(null),
+    gaveUp: z.boolean().default(false),
 })
 export type ServiceReport = z.infer<typeof serviceReportSchema>
 

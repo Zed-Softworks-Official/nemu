@@ -70,6 +70,10 @@ import {
     serviceLogTailReplySchemas,
     serviceLogTailRequestSchemas,
 } from './service-log.ts'
+import {
+    restartServiceRequestSchema,
+    restartServiceResponseSchema,
+} from './service-restart.ts'
 import { systemStatusSchema } from './system-status.ts'
 
 const relayCommandMessageSchema = z.object({
@@ -185,6 +189,7 @@ export const controllerRequestSchema = z.union([
     }),
     serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
     ...serviceLogTailRequestSchemas,
+    restartServiceRequestSchema.extend({ type: z.literal('restartService') }),
     ...automationRequestSchemas,
     ...backupKeyRequestSchemas,
     ...homeBackupRequestSchemas,
@@ -266,6 +271,9 @@ export const controllerReplySchema = z.union([
         type: z.literal('serviceLogSnapshot'),
     }),
     ...serviceLogTailReplySchemas,
+    restartServiceResponseSchema.extend({
+        type: z.literal('restartService'),
+    }),
     ...automationReplySchemas,
     backupKeyReplySchema,
     recoveryKeyReplySchema,

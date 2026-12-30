@@ -67,13 +67,16 @@ Under `/opt/nemu`:
 - `updater/` — the Updater wrapper, installed Updater binaries, the pinned release-signing key, and the installed Release (`installed-release.json`)
 - `log-reader/nemu-logs` — the Log reader binary from the Release
 - `archiver/nemu-archiver` — the Archiver binary from the Release
+- `restarter/nemu-restarter` — the Restarter binary from the Release
+- `restarter/state.json` — the latest restart of each service, and how many automatic restarts in a row failed
 - `run/updater.sock` — the Updater control socket
 - `run/logs.sock` — the Log reader socket
 - `run/archiver.sock` — the Archiver socket
+- `run/restarter.sock` — the Restarter socket
 
 Core also keeps the Health trend journal (`NEMU_HEALTH_TREND_JOURNAL_PATH`) on the Docker named volume `core-data`, outside `/opt/nemu`, so a Rollback doesn't revert the last 24 hours of Controller health readings and a Home backup doesn't carry them. Core reads the host's CPU temperature and uptime from the `/sys` and `/proc` Docker already shows it, and the hardware model through a read-only mount of `/sys/firmware` (at `/run/nemu-host/firmware`). It measures the disk that holds PostgreSQL's data through a read-only mount of `volumes/postgres` (at `/run/nemu-host/postgres`, set as `NEMU_POSTGRES_DATA_DIR`).
 
-Outside `/opt/nemu`, it installs `nemu-updater.service` and `nemu-logs.service` (systemd), and `/etc/avahi/services/nemu.service`, which advertises the Controller by mDNS as `_nemu._tcp` on port 6368 with its `controllerId` in a TXT record. The mobile app browses for it to find a Controller to claim, pair with or control, identifies it over `/api/identify`, then opens its Local link, a WebSocket to `ws://<address>:6368/link`. On a network that blocks mDNS, the person types the Controller's IP address in the app instead; it stays on the phone. The installer installs and enables `avahi-daemon` if it is missing; avahi also answers for `<hostname>.local`, so a host named `nemu` is reachable as `nemu.local`. Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
+Outside `/opt/nemu`, it installs `nemu-updater.service`, `nemu-logs.service`, `nemu-archiver.service` and `nemu-restarter.service` (systemd), and `/etc/avahi/services/nemu.service`, which advertises the Controller by mDNS as `_nemu._tcp` on port 6368 with its `controllerId` in a TXT record. The mobile app browses for it to find a Controller to claim, pair with or control, identifies it over `/api/identify`, then opens its Local link, a WebSocket to `ws://<address>:6368/link`. On a network that blocks mDNS, the person types the Controller's IP address in the app instead; it stays on the phone. The installer installs and enables `avahi-daemon` if it is missing; avahi also answers for `<hostname>.local`, so a host named `nemu` is reachable as `nemu.local`. Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
 
 Before anything from a Release runs, the installer downloads the channel manifest from `https://get.nemu.sh/releases/<channel>.json` and verifies its ed25519 signature with OpenSSL against the release key. That key is pinned in the script, or the Home's own pin on a re-run. The Updater checks it again before laying the Release down.
 
@@ -120,7 +123,7 @@ Update status: `http://<host-ip>:6369`, served by the host Updater. It is read-o
 
 ## Updates
 
-A Home installs one **Release** at a time from its **Release channel**. A Release is a signed manifest naming the Platform version, the digest of every service image, the stack files, and the Updater, Log reader and Archiver binaries. Moving the `:latest` or `:canary` image tags does not update a Home.
+A Home installs one **Release** at a time from its **Release channel**. A Release is a signed manifest naming the Platform version, the digest of every service image, the stack files, and the Updater, Log reader, Archiver and Restarter binaries. Moving the `:latest` or `:canary` image tags does not update a Home.
 
 The Updater runs on the host as `nemu-updater.service`, outside the compose stack. systemd starts the Updater wrapper, which runs the installed Updater binary as a daemon. If that binary fails its startup check or exits three times within a minute, the wrapper starts the previous one. The daemon:
 
@@ -136,7 +139,7 @@ journalctl -u nemu-updater -f
 
 ### Log reader
 
-The Log reader runs on the host as `nemu-logs.service` and lets Owners read each Controller service's log on the dashboard and on mobile (ADR-0042). It runs as root, because reading Docker's logs and journald takes root, and it reads only the logs of Core, PostgreSQL, Mosquitto, Zigbee, Matter, the Updater, the Archiver, and itself. It redacts every line before the line leaves it. It listens on the Unix socket `/opt/nemu/run/logs.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_LOG_READER_SOCKET` set in the compose file. There is no TCP port. Nemu stores no Service log of its own; Docker keeps the capped logs above, and journald keeps the Updater's, the Archiver's and the Log reader's. Docker applies a log cap when it creates a container, and only the stack files of a Home's Release carry the caps. An install recreates every service whose compose definition changed, so a Release that changes a cap applies it.
+The Log reader runs on the host as `nemu-logs.service` and lets Owners read each Controller service's log on the dashboard and on mobile (ADR-0042). It runs as root, because reading Docker's logs and journald takes root, and it reads only the logs of Core, PostgreSQL, Mosquitto, Zigbee, Matter, the Updater, the Archiver, the Restarter, and itself. It redacts every line before the line leaves it. It listens on the Unix socket `/opt/nemu/run/logs.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_LOG_READER_SOCKET` set in the compose file. There is no TCP port. Nemu stores no Service log of its own; Docker keeps the capped logs above, and journald keeps the Updater's, the Archiver's, the Restarter's and the Log reader's. Docker applies a log cap when it creates a container, and only the stack files of a Home's Release carry the caps. An install recreates every service whose compose definition changed, so a Release that changes a cap applies it.
 
 Each Release carries the Log reader binary for both architectures, beside the Updater binary. The installer installs it and enables `nemu-logs.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release. Before the health gate it writes and enables `nemu-logs.service` the same way the installer does, and restarts it when the binary changed or the Log reader wasn't answering, so a Home that never re-ran the installer gets the service too. The gate waits for the Log reader's socket to answer, so a Release whose Log reader doesn't start rolls back, and the Log reader returns to the previous binary with it.
 
@@ -158,13 +161,43 @@ systemctl status nemu-archiver
 journalctl -u nemu-archiver -f
 ```
 
+### Restarter
+
+The Restarter runs on the host as `nemu-restarter.service` (ADR-0053). It runs as root, because restarting containers and systemd units takes root. It listens on the Unix socket `/opt/nemu/run/restarter.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_RESTARTER_SOCKET` set in the compose file. There is no TCP port, and no fallback wrapper: a broken Restarter shows as down on the System page, where Owners can also read its Service log, and the next Release replaces it.
+
+An Owner restarts a down service from the System page. Core checks the Account and that the service is down, writes an Audit record, and asks the Restarter. The Restarter runs `docker compose restart` or `systemctl restart` for the service, which also starts a stopped one, and then waits up to 2 minutes for the service to answer. It acts only on its fixed list: the MQTT broker, Valkey, Zigbee, Matter, the Updater, the Log reader and the Archiver. An Owner can't restart Core or PostgreSQL, because no request reaches the Home while either is down. The Restarter runs one restart at a time under the host lock it shares with the Updater and the Archiver, so it refuses while an Update, a Home backup or a Home restore runs, and in Maintenance mode. It keeps the latest restart of each service in `/opt/nemu/restarter/state.json`, and every Membership sees it on the System page.
+
+The Restarter also restarts a service by itself when the service is running but has stopped answering. This covers the whole list above, and Core and PostgreSQL too. It looks at each service every 15 seconds, and it doesn't need Core for that. No setting turns this off.
+
+- It restarts a service that has been down for 5 minutes without a break. If that doesn't help, it tries again after 15 minutes, and once more after 45. Then it stops, and the System page says so. It starts over once the service answers or an Owner restarts it.
+- It leaves a service that keeps crashing to Docker or systemd. It leaves a service alone that someone stopped on the host.
+- A status it can't read doesn't count as down. It learns from Core whether Zigbee and Matter answer, so it doesn't restart them while Core is down or can't reach the MQTT broker.
+- When the MQTT broker, PostgreSQL or Core is down, it restarts that one first. The 5 minutes start again for the services that depend on it.
+- It restarts nothing during an Update, a Home backup or a Home restore, or in Maintenance mode. Afterwards the 5 minutes start again.
+- After the Restarter itself restarts, it remembers the failed tries and waits the full time again before the next one.
+
+An automatic restart writes no Audit record. The System page shows it as automatic, and the Restarter's log says why it happened.
+
+If the Restarter itself is down, restart it on the Controller:
+
+```bash
+sudo systemctl restart nemu-restarter
+```
+
+Each Release carries the Restarter binary for both architectures, and the installer and the Updater install it the way they install the Archiver. The health gate doesn't wait for it. A Release that rolls back brings back the previous Restarter binary. A Release from before the Restarter leaves it alone.
+
+```bash
+systemctl status nemu-restarter
+journalctl -u nemu-restarter -f
+```
+
 A re-run on a Home that is already on a Release refreshes the wrapper, `.env`, and the service. It does not change the Release or the channel. Switch channel in dashboard Settings.
 
 ## Publishing a Release (maintainers)
 
-This is how Homes receive updates. A Home runs the Updater binary from its own Release, so the first Release that carries a given Updater change has to be installed by the previous Updater, or by the installer.
+This is how Homes receive updates. A Home runs the Updater binary from its own Release, so the first Release that carries a given Updater change has to be installed by the previous Updater, or by the installer. The previous Updater skips a host daemon it doesn't know. The new Updater installs a missing one, and starts its unit, when it starts and again in its hourly check. It takes the binary from the channel manifest, and only while that manifest is for the installed Platform version. It waits for the host lock and does nothing in maintenance mode.
 
-The manifest carries the Log reader binaries as the stack files `log-reader/amd64.base64` and `log-reader/arm64.base64`, and the Archiver binaries as `archiver/amd64.base64` and `archiver/arm64.base64`, not as new fields. Every Updater since 0.1.0 rejects a manifest field it doesn't know, but it skips a stack file path it doesn't know and never writes one to disk.
+The manifest carries the Log reader binaries as the stack files `log-reader/amd64.base64` and `log-reader/arm64.base64`, the Archiver binaries as `archiver/amd64.base64` and `archiver/arm64.base64`, and the Restarter binaries as `restarter/amd64.base64` and `restarter/arm64.base64`, not as new fields. Every Updater since 0.1.0 rejects a manifest field it doesn't know, but it skips a stack file path it doesn't know and never writes one to disk.
 
 A push to `canary` whose `platform/` or `infra/prod/` differs from the newest Release candidate or promoted Release publishes the next Release candidate, such as `0.1.4-canary.1`. The workflow builds the Nemu images, freezes every service image at a digest, signs the Canary manifest, tags those images with the Platform version and `:canary`, and tags the commit `v0.MINOR.PATCH-canary.N`. Its GitHub release is a pre-release. A dashboard-only, marketing-only, or Convex-only push skips the publish. Vercel and Convex deploy on their own.
 

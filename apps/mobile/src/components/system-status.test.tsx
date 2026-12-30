@@ -1,14 +1,17 @@
 import { useController } from '@nemu/controller'
-import { FakeController } from '@nemu/controller/testing'
-import type { SessionRole } from '@nemu/protocol'
+import { FakeController, fakeServiceReport } from '@nemu/controller/testing'
+import type { LoggedService, SessionRole, SystemStatus } from '@nemu/protocol'
 import {
+    act,
     fireEvent,
     render,
     screen,
     waitFor,
 } from '@testing-library/react-native'
+import { AccessibilityInfo } from 'react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
+import { MembershipRoleProvider } from '~/components/membership-role'
 import { SystemStatusView } from '~/components/system-status'
 import { Button } from '~/components/ui/button'
 import { pairedServices } from '~/test/home-session-services'
@@ -26,15 +29,23 @@ async function renderSystem(
     {
         clock = { now: READ_AT },
         refreshEveryMs = 60_000,
-    }: { clock?: { now: Date }; refreshEveryMs?: number } = {}
+        onOpenServiceLog = () => {},
+    }: {
+        clock?: { now: Date }
+        refreshEveryMs?: number
+        onOpenServiceLog?: (service: LoggedService) => void
+    } = {}
 ) {
     const { services } = await pairedServices(controller)
     await render(
         <HomeSessionProvider homes={[LAKE]} services={services}>
-            <SystemStatusView
-                now={() => clock.now}
-                refreshEveryMs={refreshEveryMs}
-            />
+            <MembershipRoleProvider>
+                <SystemStatusView
+                    now={() => clock.now}
+                    onOpenServiceLog={onOpenServiceLog}
+                    refreshEveryMs={refreshEveryMs}
+                />
+            </MembershipRoleProvider>
             <Reprobe />
         </HomeSessionProvider>
     )
@@ -139,12 +150,11 @@ describe('System screen readings', () => {
             unit: 'bytes',
             level: 'warning',
         }
-        controller.systemStatus.services[1] = {
+        controller.systemStatus.services[1] = fakeServiceReport({
             service: 'postgresql',
             status: 'down',
-            level: 'critical',
             since: '2026-11-30T12:03:00Z',
-        }
+        })
         await renderSystem(controller)
 
         expect(
@@ -180,18 +190,20 @@ describe('System screen readings', () => {
 
     it('shows a service it does not know under its own name', async () => {
         const controller = lake('member', { lanReachable: true })
-        controller.systemStatus.services.push({
-            service: 'convexLink',
-            status: 'degraded',
-            level: 'warning',
-            since: '2026-11-30T11:05:00Z',
-        })
-        controller.systemStatus.services.push({
-            service: 'threadBorderRouter',
-            status: 'up',
-            level: 'ok',
-            since: '2026-11-30T12:05:00Z',
-        })
+        controller.systemStatus.services.push(
+            fakeServiceReport({
+                service: 'convexLink',
+                status: 'degraded',
+                since: '2026-11-30T11:05:00Z',
+            })
+        )
+        controller.systemStatus.services.push(
+            fakeServiceReport({
+                service: 'threadBorderRouter',
+                status: 'up',
+                since: '2026-11-30T12:05:00Z',
+            })
+        )
         await renderSystem(controller)
 
         expect(
@@ -229,7 +241,9 @@ describe('System screen refresh', () => {
         const { services } = await pairedServices(controller)
         await render(
             <HomeSessionProvider homes={[LAKE]} services={services}>
-                <SystemStatusView />
+                <MembershipRoleProvider>
+                    <SystemStatusView onOpenServiceLog={() => {}} />
+                </MembershipRoleProvider>
             </HomeSessionProvider>
         )
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
@@ -243,7 +257,13 @@ describe('System screen refresh', () => {
         const { services } = await pairedServices(controller)
         await render(
             <HomeSessionProvider homes={[LAKE]} services={services}>
-                <SystemStatusView active={false} refreshEveryMs={20} />
+                <MembershipRoleProvider>
+                    <SystemStatusView
+                        active={false}
+                        onOpenServiceLog={() => {}}
+                        refreshEveryMs={20}
+                    />
+                </MembershipRoleProvider>
             </HomeSessionProvider>
         )
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -276,6 +296,17 @@ describe('System screen while the Controller is unreachable', () => {
 
     it('keeps the age of the last readings current', async () => {
         const controller = lake('member', { lanReachable: true })
+        controller.systemStatus.services = [
+            fakeServiceReport({
+                service: 'zigbee',
+                latestRestart: {
+                    trigger: 'owner',
+                    startedAt: '2026-11-30T12:00:00Z',
+                    outcome: 'worked',
+                    finishedAt: '2026-11-30T12:00:20Z',
+                },
+            }),
+        ]
         const clock = { now: READ_AT }
         await renderSystem(controller, { clock, refreshEveryMs: 20 })
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
@@ -286,6 +317,11 @@ describe('System screen while the Controller is unreachable', () => {
         clock.now = new Date('2026-11-30T12:10:00Z')
 
         expect(await screen.findByText('Last updated 5 min ago')).toBeTruthy()
+        expect(
+            screen.getByLabelText(
+                'Zigbee: Restart worked, By an Owner, 10 min ago'
+            )
+        ).toBeTruthy()
     })
 
     it('says when this phone reaches neither network', async () => {
@@ -357,5 +393,350 @@ describe('System screen when the read fails', () => {
             await screen.findByText('The Controller did not answer')
         ).toBeTruthy()
         expect(screen.getByLabelText('CPU: 12.5%, last known')).toBeTruthy()
+    })
+})
+
+describe('Restarting a service', () => {
+    const RESTART = { name: 'Restart Zigbee' }
+
+    function homeWithZigbeeDown(
+        role: SessionRole = 'owner',
+        lanReachable = true
+    ): FakeController {
+        const controller = lake(role, { lanReachable })
+        controller.takeServiceDown('zigbee')
+        return controller
+    }
+
+    async function confirmRestart(): Promise<void> {
+        await fireEvent.press(await screen.findByRole('button', RESTART))
+        await fireEvent.press(screen.getByRole('button', RESTART))
+    }
+
+    it('is offered to an Owner only on services that are down and restartable', async () => {
+        const controller = homeWithZigbeeDown()
+        controller.takeServiceDown('core')
+        controller.takeServiceDown('postgresql')
+        await renderSystem(controller)
+
+        await screen.findByRole('button', RESTART)
+        expect(
+            screen
+                .getAllByRole('button', { name: /^Restart/ })
+                .map((button) => button.props.accessibilityLabel)
+        ).toEqual(['Restart Zigbee'])
+    })
+
+    it('is hidden from a Member', async () => {
+        const controller = homeWithZigbeeDown('member')
+        await renderSystem(controller)
+
+        await screen.findByLabelText(/^Zigbee: Down for/)
+        await waitFor(() =>
+            expect(controller.sessionRequests).not.toHaveLength(0)
+        )
+        expect(screen.queryByRole('button', { name: /^Restart/ })).toBeNull()
+    })
+
+    it('is hidden while the Controller is unreachable', async () => {
+        const controller = homeWithZigbeeDown()
+        await renderSystem(controller)
+        await screen.findByRole('button', RESTART)
+
+        controller.goOffline()
+        await fireEvent.press(screen.getByText('Reprobe'))
+
+        await screen.findByText('Controller unreachable')
+        expect(screen.getByLabelText(/^Zigbee: Down for/)).toBeTruthy()
+        expect(screen.queryByRole('button', RESTART)).toBeNull()
+    })
+
+    it('is hidden while the last read failed', async () => {
+        const controller = homeWithZigbeeDown()
+        await renderSystem(controller, { refreshEveryMs: 20 })
+        await screen.findByRole('button', RESTART)
+
+        controller.readSystemStatus = () => {
+            throw new Error('The Controller did not answer')
+        }
+
+        await screen.findByText('The Controller did not answer')
+        expect(screen.queryByRole('button', RESTART)).toBeNull()
+    })
+
+    it('names the effect and restarts nothing until confirmed', async () => {
+        const controller = homeWithZigbeeDown()
+        await renderSystem(controller)
+
+        await fireEvent.press(await screen.findByRole('button', RESTART))
+        expect(screen.getByText('Restart Zigbee?')).toBeTruthy()
+        expect(
+            screen.getByText('Zigbee Devices stay unavailable until it’s back.')
+        ).toBeTruthy()
+        await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+
+        expect(screen.queryByText('Restart Zigbee?')).toBeNull()
+        expect(screen.getByRole('button', RESTART)).toBeTruthy()
+        expect(controller.serviceRestarts).toEqual([])
+    })
+
+    it.each([
+        ['LAN', 'lan', true],
+        ['Relay', 'relay', false],
+    ] as const)('shows the restart until the service is up over %s', async (_label, via, lanReachable) => {
+        const controller = homeWithZigbeeDown('owner', lanReachable)
+        await renderSystem(controller, { refreshEveryMs: 50 })
+
+        await confirmRestart()
+
+        expect(await screen.findByText('Restarting…')).toBeTruthy()
+        expect(
+            screen.getByLabelText(/^Zigbee: Restarting…, By an Owner, /)
+        ).toBeTruthy()
+        expect(screen.queryByRole('button', RESTART)).toBeNull()
+        expect(controller.serviceRestarts).toEqual([{ via, service: 'zigbee' }])
+
+        controller.finishServiceRestart('zigbee', 'worked')
+
+        expect(await screen.findByText('Restart worked')).toBeTruthy()
+        expect(screen.getByLabelText(/^Zigbee: Up for/)).toBeTruthy()
+        expect(screen.queryByRole('button', RESTART)).toBeNull()
+    })
+
+    it('reads the System status as soon as the Controller accepts', async () => {
+        const controller = homeWithZigbeeDown()
+        await renderSystem(controller, { refreshEveryMs: 60_000 })
+
+        await confirmRestart()
+
+        expect(await screen.findByText('Restarting…')).toBeTruthy()
+        expect(controller.systemStatusRequests).toEqual(['lan', 'lan'])
+    })
+
+    it('points at the Service log when the restart didn’t help, and offers another', async () => {
+        const controller = homeWithZigbeeDown()
+        const opened: LoggedService[] = []
+        await renderSystem(controller, {
+            refreshEveryMs: 50,
+            onOpenServiceLog: (service) => opened.push(service),
+        })
+        await confirmRestart()
+        await screen.findByText('Restarting…')
+
+        controller.finishServiceRestart('zigbee', 'failed')
+
+        expect(await screen.findByText('Restart didn’t help')).toBeTruthy()
+        expect(screen.getByRole('button', RESTART)).toBeEnabled()
+        await fireEvent.press(
+            screen.getByRole('link', { name: 'See the Service log for Zigbee' })
+        )
+        expect(opened).toEqual(['zigbee'])
+    })
+
+    it('opens the Service log from the row without asking for a restart', async () => {
+        const controller = homeWithZigbeeDown()
+        const opened: LoggedService[] = []
+        await renderSystem(controller, {
+            onOpenServiceLog: (service) => opened.push(service),
+        })
+
+        await fireEvent.press(
+            await screen.findByRole('button', { name: /^Zigbee: Down for/ })
+        )
+
+        expect(opened).toEqual(['zigbee'])
+        expect(screen.queryByText('Restart Zigbee?')).toBeNull()
+    })
+
+    it('says how to bring the Restarter back when it does not answer', async () => {
+        const controller = homeWithZigbeeDown()
+        controller.serviceRestartRefusal = 'restarter_unavailable'
+        await renderSystem(controller)
+
+        await confirmRestart()
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'The Restarter isn’t available. Restart it on the Controller, then try again.'
+        )
+        expect(
+            screen.getByText('sudo systemctl restart nemu-restarter')
+        ).toBeTruthy()
+    })
+
+    it('says why a restart was refused, until the next one is accepted', async () => {
+        const controller = homeWithZigbeeDown()
+        controller.serviceRestartRefusal = 'update_running'
+        await renderSystem(controller)
+        await confirmRestart()
+        expect(
+            await screen.findByText('An Update is running. Try again after it.')
+        ).toBeTruthy()
+
+        controller.serviceRestartRefusal = null
+        await waitFor(() =>
+            expect(screen.getByRole('button', RESTART)).toBeEnabled()
+        )
+        await confirmRestart()
+
+        await screen.findByText('Restarting…')
+        expect(
+            screen.queryByText('An Update is running. Try again after it.')
+        ).toBeNull()
+    })
+
+    it('shows a Member the latest restart, and when automatic ones stopped', async () => {
+        const controller = lake('member', { lanReachable: true })
+        controller.systemStatus.services = [
+            fakeServiceReport({
+                service: 'zigbee',
+                status: 'down',
+                restartable: true,
+                latestRestart: {
+                    trigger: 'automatic',
+                    startedAt: '2026-11-30T12:00:00Z',
+                    outcome: 'failed',
+                    finishedAt: '2026-11-30T12:02:00Z',
+                },
+                gaveUp: true,
+            }),
+            fakeServiceReport({
+                service: 'matter',
+                latestRestart: {
+                    trigger: 'owner',
+                    startedAt: '2026-11-30T11:05:00Z',
+                    outcome: 'worked',
+                    finishedAt: '2026-11-30T11:05:20Z',
+                },
+            }),
+        ]
+        await renderSystem(controller)
+
+        expect(
+            await screen.findByLabelText(
+                'Zigbee: Automatic restarts stopped after 3 tries, Automatic, 5 min ago'
+            )
+        ).toBeTruthy()
+        expect(
+            screen.getByLabelText(
+                'Matter adapter: Restart worked, By an Owner, 1 h ago'
+            )
+        ).toBeTruthy()
+        expect(screen.queryByRole('link')).toBeNull()
+        expect(screen.queryByRole('button', { name: /Zigbee/ })).toBeNull()
+    })
+
+    it('offers no way to the log of a service that has none', async () => {
+        const controller = lake('owner', { lanReachable: true })
+        controller.systemStatus.services = [
+            fakeServiceReport({
+                service: 'threadBorderRouter',
+                status: 'down',
+                latestRestart: {
+                    trigger: 'automatic',
+                    startedAt: '2026-11-30T12:00:00Z',
+                    outcome: 'failed',
+                    finishedAt: '2026-11-30T12:02:00Z',
+                },
+            }),
+        ]
+        await renderSystem(controller)
+
+        expect(await screen.findByText('Restart didn’t help')).toBeTruthy()
+        expect(screen.queryByRole('link')).toBeNull()
+    })
+
+    describe('with a screen reader', () => {
+        const announce = jest.spyOn(
+            AccessibilityInfo,
+            'announceForAccessibility'
+        )
+        const announced = () => announce.mock.calls.map(([message]) => message)
+        beforeEach(() => announce.mockClear())
+        afterAll(() => announce.mockRestore())
+
+        it('announces each step of the restart, and nothing on opening the screen', async () => {
+            const controller = homeWithZigbeeDown()
+            controller.systemStatus.services.push(
+                fakeServiceReport({
+                    service: 'threadBorderRouter',
+                    latestRestart: {
+                        trigger: 'automatic',
+                        startedAt: '2026-11-30T12:00:00Z',
+                        outcome: 'worked',
+                        finishedAt: '2026-11-30T12:02:00Z',
+                    },
+                })
+            )
+            await renderSystem(controller, { refreshEveryMs: 50 })
+            await confirmRestart()
+            await screen.findByText('Restarting…')
+            expect(announced()).toEqual(['Zigbee: Restarting…'])
+
+            controller.finishServiceRestart('zigbee', 'failed')
+
+            await screen.findByText('Restart didn’t help')
+            expect(announced()).toEqual([
+                'Zigbee: Restarting…',
+                'Zigbee: Restart didn’t help',
+            ])
+        })
+
+        it('announces why a restart was refused, each time', async () => {
+            const controller = homeWithZigbeeDown()
+            controller.serviceRestartRefusal = 'backup_running'
+            await renderSystem(controller)
+            const refused =
+                'Zigbee: A Home backup is running. Try again after it.'
+
+            await confirmRestart()
+            await waitFor(() => expect(announced()).toEqual([refused]))
+            await waitFor(() =>
+                expect(screen.getByRole('button', RESTART)).toBeEnabled()
+            )
+            await confirmRestart()
+
+            await waitFor(() => expect(announced()).toEqual([refused, refused]))
+        })
+    })
+})
+
+describe('System screen reads that overlap', () => {
+    function heldReads(controller: FakeController) {
+        const answers: ((cpu: number) => Promise<void>)[] = []
+        controller.readSystemStatus = () => {
+            const status = structuredClone(controller.systemStatus)
+            return new Promise<SystemStatus>((resolve) => {
+                answers.push((cpu) =>
+                    act(async () => {
+                        status.host.cpu.value = cpu
+                        resolve(status)
+                    })
+                )
+            }) as unknown as SystemStatus
+        }
+        return answers
+    }
+
+    it('keeps the newer readings when an older answer comes late', async () => {
+        const controller = lake('member', { lanReachable: true })
+        const answers = heldReads(controller)
+        await renderSystem(controller, { refreshEveryMs: 20 })
+        await waitFor(() => expect(answers.length).toBeGreaterThan(1))
+
+        await answers[1]?.(20)
+        await answers[0]?.(10)
+
+        expect(screen.getByLabelText('CPU: 20%')).toBeTruthy()
+    })
+
+    it('shows an answer that takes longer than the refresh interval', async () => {
+        const controller = lake('member', { lanReachable: true })
+        const answers = heldReads(controller)
+        await renderSystem(controller, { refreshEveryMs: 20 })
+        await waitFor(() => expect(answers.length).toBeGreaterThan(1))
+
+        await answers[0]?.(10)
+
+        expect(screen.getByLabelText('CPU: 10%')).toBeTruthy()
     })
 })

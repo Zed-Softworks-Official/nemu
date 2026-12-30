@@ -1038,7 +1038,9 @@ fn was_home_restore(carry_over: &[u8]) -> bool {
 
 pub fn archiver_error(error: &ArchiverError) -> Error {
     let message = match error {
-        ArchiverError::Busy => "A backup, restore or Update is already running.".to_string(),
+        ArchiverError::Busy => {
+            "A backup, restore, Update or Service restart is already running.".to_string()
+        }
         ArchiverError::UpdateRunning => "An Update is running. Try again after it.".to_string(),
         ArchiverError::InMaintenance => "The Home is in Maintenance mode.".to_string(),
         ArchiverError::TooLarge => {

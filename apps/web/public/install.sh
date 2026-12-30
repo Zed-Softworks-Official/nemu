@@ -53,6 +53,8 @@ LOG_READER_BIN="${INSTALL_DIR}/log-reader/nemu-logs"
 LOG_READER_UNIT_FILE="/etc/systemd/system/nemu-logs.service"
 ARCHIVER_BIN="${INSTALL_DIR}/archiver/nemu-archiver"
 ARCHIVER_UNIT_FILE="/etc/systemd/system/nemu-archiver.service"
+RESTARTER_BIN="${INSTALL_DIR}/restarter/nemu-restarter"
+RESTARTER_UNIT_FILE="/etc/systemd/system/nemu-restarter.service"
 
 # Release-signing public key (base64 of the 32-byte ed25519 key). It is the
 # first wrapper pin on a new Home. A Home that already has a pin keeps it: a
@@ -591,10 +593,19 @@ fetch_release() {
     || die "the ${channel} Release has no Updater for ${arch}"
   chmod 0755 "${work}/updater"
 
-  # The Log reader and the Archiver ride as stack files that no Updater
-  # writes to disk.
+  # The Log reader, the Archiver and the Restarter ride as stack files that
+  # no Updater writes to disk.
   extract_host_binary "${work}" "log-reader/${arch}.base64" log-reader "Log reader"
   extract_host_binary "${work}" "archiver/${arch}.base64" archiver Archiver
+  if release_has_restarter "${work}" "${arch}"; then
+    extract_host_binary "${work}" "restarter/${arch}.base64" restarter Restarter
+  fi
+}
+
+# Releases from before ADR-0053 have no Restarter. The Updater adds it with the
+# first Release that does.
+release_has_restarter() {
+  jq -e --arg path "restarter/$2.base64" 'any(.stackFiles[]; .path == $path)' "$1/signed.json" >/dev/null
 }
 
 # Decodes the host daemon the Release carries at stack path $2 into
@@ -721,6 +732,35 @@ UNIT
   systemctl daemon-reload
   systemctl enable nemu-archiver.service >/dev/null 2>&1
   systemctl restart nemu-archiver.service
+}
+
+# Installs the Restarter the Release carries and (re)starts
+# nemu-restarter.service. It runs as root to restart containers and systemd
+# units, and hands its socket under run/ to nemu-core's uid (ADR-0053).
+install_restarter() {
+  work="$1"
+  log "Installing nemu-restarter.service"
+  mkdir -p "$(dirname "${RESTARTER_BIN}")"
+  install -m 0755 "${work}/restarter" "${RESTARTER_BIN}"
+  cat >"${RESTARTER_UNIT_FILE}" <<UNIT
+[Unit]
+Description=Nemu Restarter
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR=${INSTALL_DIR}
+ExecStart=${RESTARTER_BIN}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable nemu-restarter.service >/dev/null 2>&1
+  systemctl restart nemu-restarter.service
 }
 
 install_matter_trust_roots() {
@@ -985,6 +1025,7 @@ main() {
   install_updater "${work}" "${CHANNEL}"
   install_log_reader "${work}"
   install_archiver "${work}"
+  if [ -f "${work}/restarter" ]; then install_restarter "${work}"; fi
   INSTALLED_VERSION="$(jq -r '.platformVersion // empty' "${INSTALLED_RELEASE}" 2>/dev/null || true)"
   install_matter_trust_roots
   start_stack
@@ -994,6 +1035,9 @@ main() {
   wait_for_socket updater.sock Updater nemu-updater || true
   wait_for_socket logs.sock "Log reader" nemu-logs || true
   wait_for_socket archiver.sock Archiver nemu-archiver || true
+  if [ -f "${work}/restarter" ]; then
+    wait_for_socket restarter.sock Restarter nemu-restarter || true
+  fi
   print_next_steps
   print_claim || true
 }

@@ -1,5 +1,12 @@
 import { useController } from '@nemu/controller'
 import {
+    offersServiceRestart,
+    type ServiceRestartRefusal,
+    serviceRestartConfirmation,
+    serviceRestartNote,
+    serviceRestartRefusal,
+} from '@nemu/controller/service-restart'
+import {
     formatReading,
     formatReadingAge,
     formatSince,
@@ -20,9 +27,17 @@ import type {
     SystemStatus,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+    AccessibilityInfo,
+    ActivityIndicator,
+    Pressable,
+    ScrollView,
+    View,
+} from 'react-native'
 
+import { useMembershipRole } from '~/components/membership-role'
+import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
@@ -48,7 +63,7 @@ export function SystemStatusView({
     active?: boolean
     refreshEveryMs?: number
     now?: () => Date
-    onOpenServiceLog?: (service: LoggedService) => void
+    onOpenServiceLog: (service: LoggedService) => void
 }) {
     const { status, unreachable, getSystemStatus } = useController()
     const connected = isConnected(status)
@@ -56,6 +71,7 @@ export function SystemStatusView({
     const [last, setLast] = useState<LastRead | null>(null)
     const [failure, setFailure] = useState<string | null>(null)
     const [tick, setTick] = useState(0)
+    const reads = useRef({ issued: 0, settled: 0 })
 
     useEffect(() => {
         if (!active) return
@@ -66,26 +82,36 @@ export function SystemStatusView({
         return () => clearInterval(timer)
     }, [active, refreshEveryMs])
 
+    const read = useCallback(async () => {
+        reads.current.issued += 1
+        const turn = reads.current.issued
+        const settle = () => {
+            if (turn <= reads.current.settled) return false
+            reads.current.settled = turn
+            return true
+        }
+        try {
+            const next = await getSystemStatus()
+            if (!settle()) return
+            setLast({ status: next, readAt: now() })
+            setFailure(null)
+        } catch (cause) {
+            if (!settle()) return
+            setFailure(errorMessage(cause, 'Could not read the System status'))
+        }
+    }, [getSystemStatus, now])
+
+    useEffect(() => {
+        if (polling) void read()
+    }, [polling, read, tick])
+
     useEffect(() => {
         if (!polling) return
-        let current = true
-        getSystemStatus().then(
-            (read) => {
-                if (!current) return
-                setLast({ status: read, readAt: now() })
-                setFailure(null)
-            },
-            (cause: unknown) => {
-                if (!current) return
-                setFailure(
-                    errorMessage(cause, 'Could not read the System status')
-                )
-            }
-        )
+        const { current } = reads
         return () => {
-            current = false
+            current.settled = current.issued
         }
-    }, [getSystemStatus, now, polling, tick])
+    }, [polling, read])
 
     const stale = !connected || failure !== null
     const at = now()
@@ -128,6 +154,7 @@ export function SystemStatusView({
                     at={at}
                     last={last}
                     onOpenServiceLog={onOpenServiceLog}
+                    onRestartAsked={read}
                     stale={stale}
                 />
             )}
@@ -140,12 +167,15 @@ function Readings({
     stale,
     at,
     onOpenServiceLog,
+    onRestartAsked,
 }: {
     last: LastRead
     stale: boolean
     at: Date
-    onOpenServiceLog?: (service: LoggedService) => void
+    onOpenServiceLog: (service: LoggedService) => void
+    onRestartAsked: () => Promise<void>
 }) {
+    const isOwner = useMembershipRole() === 'owner'
     const { identity, host, storage, services } = last.status
     const clock = trustworthyTimeFact(last.status.trustworthyTime)
     const replaced = replacedNotice(last.status.replaced)
@@ -207,8 +237,11 @@ function Readings({
                 {services.map((report) => (
                     <ServiceRow
                         at={last.readAt}
+                        isOwner={isOwner}
                         key={report.service}
+                        now={at}
                         onOpenServiceLog={onOpenServiceLog}
+                        onRestartAsked={onRestartAsked}
                         report={report}
                         stale={stale}
                     />
@@ -295,33 +328,212 @@ function ReadingRow({
 function ServiceRow({
     report,
     at,
+    now,
+    isOwner,
     stale,
     onOpenServiceLog,
+    onRestartAsked,
 }: {
     report: ServiceReport
     at: Date
+    now: Date
+    isOwner: boolean
     stale: boolean
-    onOpenServiceLog?: (service: LoggedService) => void
+    onOpenServiceLog: (service: LoggedService) => void
+    onRestartAsked: () => Promise<void>
 }) {
+    const { restartService } = useController()
+    const [asking, setAsking] = useState(false)
+    const [refusal, setRefusal] = useState<ServiceRestartRefusal | null>(null)
     const label = serviceLabel(report.service)
     const status = serviceStatusLabel[report.status]
     const duration = formatSince(report.since, at.getTime())
     const service = report.service
     const open =
-        onOpenServiceLog && hasServiceLog(service)
+        isOwner && hasServiceLog(service)
             ? {
                   hint: `Opens the ${label} log`,
                   onPress: () => onOpenServiceLog(service),
               }
             : undefined
+
+    async function restart() {
+        setAsking(true)
+        setRefusal(null)
+        try {
+            await restartService(service)
+        } catch (cause) {
+            setRefusal(serviceRestartRefusal(cause))
+        }
+        await onRestartAsked()
+        setAsking(false)
+    }
+
     return (
-        <Row
-            label={label}
-            open={open}
-            stale={stale}
-            tone={report.level}
-            value={`${status} for ${duration}`}
-        />
+        <View className="gap-2">
+            <Row
+                label={label}
+                open={open}
+                stale={stale}
+                tone={report.level}
+                value={`${status} for ${duration}`}
+            />
+            <LatestRestart at={now} onOpenLog={open?.onPress} report={report} />
+            {refusal && report.status === 'down' ? (
+                <Refusal label={label} refusal={refusal} />
+            ) : null}
+            {offersServiceRestart(report, { isOwner, stale }) ? (
+                <RestartAction
+                    asking={asking}
+                    onConfirm={() => void restart()}
+                    service={service}
+                />
+            ) : null}
+        </View>
+    )
+}
+
+function LatestRestart({
+    report,
+    at,
+    onOpenLog,
+}: {
+    report: ServiceReport
+    at: Date
+    onOpenLog?: () => void
+}) {
+    const label = serviceLabel(report.service)
+    const note = serviceRestartNote(report, at.getTime())
+    const progress = note && `${label}: ${note.text}`
+    const announced = useRef(progress)
+    useEffect(() => {
+        if (progress === announced.current) return
+        announced.current = progress
+        if (progress) AccessibilityInfo.announceForAccessibility(progress)
+    }, [progress])
+    if (note === null) return null
+    return (
+        <View className="flex-row flex-wrap items-center gap-x-2">
+            <View
+                accessibilityLabel={`${label}: ${note.text}, ${note.detail}`}
+                accessible
+                className="shrink flex-row flex-wrap items-center gap-x-2"
+            >
+                {note.kind === 'running' ? (
+                    <ActivityIndicator color={colors.primary} size="small" />
+                ) : null}
+                <Text
+                    className={cn(
+                        'text-xs',
+                        note.unsolved
+                            ? 'text-destructive'
+                            : 'text-muted-foreground'
+                    )}
+                >
+                    {note.text}
+                </Text>
+                <Text className="text-muted-foreground text-xs">
+                    {note.detail}
+                </Text>
+            </View>
+            {note.unsolved && onOpenLog ? (
+                <Pressable
+                    accessibilityLabel={`See the Service log for ${label}`}
+                    accessibilityRole="link"
+                    className="py-2"
+                    hitSlop={8}
+                    onPress={onOpenLog}
+                >
+                    <Text className="text-muted-foreground text-xs underline">
+                        See the Service log
+                    </Text>
+                </Pressable>
+            ) : null}
+        </View>
+    )
+}
+
+function Refusal({
+    label,
+    refusal,
+}: {
+    label: string
+    refusal: ServiceRestartRefusal
+}) {
+    useEffect(() => {
+        AccessibilityInfo.announceForAccessibility(
+            `${label}: ${refusal.message}`
+        )
+    }, [label, refusal])
+    return (
+        <View className="gap-1">
+            <Text
+                accessibilityRole="alert"
+                className="text-destructive text-sm"
+            >
+                {refusal.message}
+            </Text>
+            {refusal.command ? (
+                <Text
+                    className="self-start rounded-sm bg-muted px-2 py-1 font-mono text-foreground text-xs"
+                    selectable
+                >
+                    {refusal.command}
+                </Text>
+            ) : null}
+        </View>
+    )
+}
+
+function RestartAction({
+    service,
+    asking,
+    onConfirm,
+}: {
+    service: string
+    asking: boolean
+    onConfirm: () => void
+}) {
+    const [confirming, setConfirming] = useState(false)
+    const { title, body, action } = serviceRestartConfirmation(service)
+    const accessibilityLabel = `Restart ${serviceLabel(service)}`
+    if (!confirming) {
+        return (
+            <View className="flex-row">
+                <Button
+                    accessibilityLabel={accessibilityLabel}
+                    disabled={asking}
+                    onPress={() => setConfirming(true)}
+                    title={action}
+                    variant="outline"
+                />
+            </View>
+        )
+    }
+    return (
+        <View className="gap-3">
+            <View className="gap-1">
+                <Text className="font-medium text-foreground text-sm">
+                    {title}
+                </Text>
+                <Text className="text-muted-foreground text-sm">{body}</Text>
+            </View>
+            <View className="flex-row gap-3">
+                <Button
+                    accessibilityLabel={accessibilityLabel}
+                    onPress={() => {
+                        setConfirming(false)
+                        onConfirm()
+                    }}
+                    title={action}
+                />
+                <Button
+                    onPress={() => setConfirming(false)}
+                    title="Cancel"
+                    variant="ghost"
+                />
+            </View>
+        </View>
     )
 }
 

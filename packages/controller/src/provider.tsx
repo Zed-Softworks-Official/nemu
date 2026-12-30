@@ -32,6 +32,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestartServiceResponse,
     type Room,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
@@ -134,6 +135,7 @@ type ControllerContextValue = {
     getSystemStatus: () => Promise<SystemStatus>
     getHealthTrend: (since?: string) => Promise<HealthTrend>
     getServiceLog: (request: ServiceLogRequest) => Promise<ServiceLogSnapshot>
+    restartService: (service: string) => Promise<RestartServiceResponse>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
     followedUpdate: FollowedUpdate
@@ -404,6 +406,10 @@ export function ControllerProvider({
         (request: ServiceLogRequest) => connection.getServiceLog(request),
         [connection]
     )
+    const restartService = useCallback(
+        (service: string) => connection.restartService(service),
+        [connection]
+    )
     const installRelease = useCallback(
         (platformVersion?: string) =>
             connection.installRelease(platformVersion),
@@ -509,6 +515,7 @@ export function ControllerProvider({
             getSystemStatus,
             getHealthTrend,
             getServiceLog,
+            restartService,
             installRelease,
             rollbackRelease,
             followedUpdate,
@@ -569,6 +576,7 @@ export function ControllerProvider({
             getSystemStatus,
             getHealthTrend,
             getServiceLog,
+            restartService,
             installRelease,
             rollbackRelease,
             followedUpdate,

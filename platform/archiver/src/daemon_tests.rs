@@ -291,6 +291,21 @@ fn a_backup_during_an_update_is_skipped_with_its_reason() {
 }
 
 #[test]
+fn a_backup_during_a_service_restart_is_refused_with_its_reason() {
+    let world = World::new(b"dump");
+    let _restart = HostLock::acquire(&world.dir, HostJob::Restart).unwrap();
+
+    let (events, data, done) = take_backup(&world, backup_request(&key()));
+
+    assert!(events.is_empty() && data.is_empty());
+    assert_eq!(done["error"]["code"], "busy");
+    assert_eq!(
+        done["error"]["message"],
+        "another backup, restore or Service restart is running"
+    );
+}
+
+#[test]
 fn a_backup_request_cannot_carry_a_private_key() {
     let world = World::new(b"dump");
     let mut request = backup_request(&key());

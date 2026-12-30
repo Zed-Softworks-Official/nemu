@@ -260,11 +260,21 @@ impl HostOps {
     pub fn spawn_hourly(self: &Arc<Self>) {
         let ops = Arc::clone(self);
         std::thread::spawn(move || {
+            ops.install_missing_host_binaries();
             loop {
                 ops.hourly_tick();
                 std::thread::sleep(Duration::from_secs(HOURLY_TICK_SECS));
             }
         });
+    }
+
+    fn install_missing_host_binaries(&self) {
+        let result = crate::host::with_host_env(&self.controller_dir, |env| {
+            crate::install::install_missing_host_binaries(&self.controller_dir, env)
+        });
+        if let Err(error) = result {
+            eprintln!("updater: could not install a missing host daemon: {error}");
+        }
     }
 
     fn hourly_tick(&self) {
