@@ -51,8 +51,11 @@ impl Home {
         self.host.pass(LOOK_EVERY);
         self.automatic.look();
         self.wait_until_it_sleeps();
-        if self.restarting().is_some_and(|restart| {
-            self.host.unix_time() >= restart.started_at + RESTART_WINDOW.as_secs()
+        let records = self.restarter.records();
+        if running(&records).is_some_and(|service| {
+            let window_ends = records[&service].latest.started_at + RESTART_WINDOW.as_secs();
+            let answers = self.host.read(&[service])[&service].answers;
+            answers == Answer::Yes || self.host.unix_time() >= window_ends
         }) {
             self.host.release_the_clock();
             self.wait_until(|home| home.restarting().is_none());
@@ -211,7 +214,7 @@ fn a_look_during_a_restart_does_not_decide_how_it_went() {
     assert!(home.restarting().is_some());
 
     home.host.answers(Service::Zigbee, Answer::Yes);
-    home.look();
+    home.automatic.look();
     home.hangs(Service::Zigbee);
     home.pass(3);
 
@@ -520,4 +523,47 @@ fn a_service_an_owner_brought_back_while_it_looked_is_not_restarted_again() {
 
     assert_eq!(home.restarts(), [(5, Service::Zigbee)]);
     assert_eq!(home.latest(Service::Zigbee).trigger, Trigger::Owner);
+}
+
+#[test]
+fn an_answer_read_during_the_last_try_does_not_undo_giving_up() {
+    let mut home = Home::up();
+    home.hangs(Service::MqttBroker);
+    home.pass(65);
+    home.pass(1);
+    assert!(home.restarting().is_some());
+    home.host.answers(Service::MqttBroker, Answer::Yes);
+    let restarter = Arc::clone(&home.restarter);
+    let host = home.host.clone();
+    home.host.during_the_next_read(move || {
+        host.answers(Service::MqttBroker, Answer::No);
+        host.release_the_clock();
+        while running(&restarter.records()).is_some() {
+            std::thread::yield_now();
+        }
+        host.hold_the_clock();
+    });
+
+    home.automatic.look();
+
+    assert!(home.gave_up(Service::MqttBroker));
+}
+
+#[test]
+fn an_answer_that_comes_after_the_window_is_too_late() {
+    let home = Home::up();
+    let host = home.host.clone();
+    home.host.during_the_next_read(move || {
+        host.pass(RESTART_WINDOW + Duration::from_secs(1));
+    });
+
+    home.restarter
+        .restart(Service::Zigbee, Trigger::Owner)
+        .unwrap();
+    home.wait_until(|home| home.restarting().is_none());
+
+    assert!(matches!(
+        home.latest(Service::Zigbee).outcome,
+        Outcome::Failed { .. }
+    ));
 }

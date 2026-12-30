@@ -35,7 +35,7 @@ fn ask(
         socket.write_all(request)?;
         let mut piece = [0u8; 4096];
         while !enough(&reply) && reply.len() < MAX_REPLY_BYTES {
-            left()?;
+            let _ = socket.set_read_timeout(Some(left()?));
             match socket.read(&mut piece)? {
                 0 => break,
                 read => reply.extend_from_slice(&piece[..read]),
@@ -175,6 +175,25 @@ mod tests {
         assert_eq!(CoreHealth::ask(&address, WITHIN).answers, Answer::No);
         assert_eq!(mqtt(&closed(), WITHIN), Answer::No);
         assert!(started.elapsed() < WITHIN * 6);
+    }
+
+    #[test]
+    fn a_reply_that_stalls_halfway_still_ends_in_time() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = SockAddr::from(listener.local_addr().unwrap());
+        let (done, finished) = channel::<()>();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            std::thread::sleep(WITHIN * 2 / 3);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n");
+            let _ = finished.recv();
+        });
+        let started = Instant::now();
+
+        CoreHealth::ask(&address, WITHIN);
+
+        assert!(started.elapsed() < WITHIN * 3 / 2);
+        drop(done);
     }
 
     #[test]

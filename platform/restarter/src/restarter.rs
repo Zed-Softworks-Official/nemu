@@ -163,14 +163,20 @@ impl Restarter {
         ) || updater::maintenance_mode(&self.dir)
     }
 
-    pub(crate) fn forget_attempts(&self, readings: &BTreeMap<Service, Reading>) {
+    pub(crate) fn forget_attempts(
+        &self,
+        readings: &BTreeMap<Service, Reading>,
+        records_before: &Records,
+    ) {
         let mut records = self.locked();
         let mut changed = false;
         for (service, record) in records.iter_mut() {
             let answers = readings
                 .get(service)
                 .is_some_and(|reading| reading.answers == Answer::Yes);
-            if answers && record.attempts > 0 && record.latest.outcome != Outcome::Running {
+            let read_outside_a_restart = record.latest.outcome != Outcome::Running
+                && records_before.get(service) == Some(&*record);
+            if answers && record.attempts > 0 && read_outside_a_restart {
                 eprintln!("restarter: {service:?} answers again");
                 record.attempts = 0;
                 changed = true;
@@ -242,7 +248,7 @@ fn answers(host: &dyn Host, service: Service) -> bool {
 
 fn answers_by(host: &dyn Host, service: Service, deadline: Duration) -> bool {
     loop {
-        if answers(host, service) {
+        if answers(host, service) && host.uptime() <= deadline {
             return true;
         }
         let Some(left) = deadline

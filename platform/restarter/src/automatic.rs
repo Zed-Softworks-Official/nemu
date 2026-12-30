@@ -33,8 +33,9 @@ impl AutomaticRestarts {
             return;
         }
         let host = self.restarter.host();
+        let records_before = self.restarter.records();
         let readings = host.read(&Service::ALL);
-        self.restarter.forget_attempts(&readings);
+        self.restarter.forget_attempts(&readings, &records_before);
         let records = self.restarter.records();
         let Some(service) = self.policy.observe(host.uptime(), &readings, &records) else {
             return;
