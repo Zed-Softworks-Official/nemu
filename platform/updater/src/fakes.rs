@@ -91,6 +91,10 @@ impl ContainerRuntime for FakeRuntime {
         self.call("rerun-matter-trust-roots".to_string())
     }
 
+    fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
+        Ok(())
+    }
+
     fn restart_host_binary(&self, binary: crate::HostBinary) -> Result<(), String> {
         self.call(format!("restart-{}", restart_name(binary)))
     }

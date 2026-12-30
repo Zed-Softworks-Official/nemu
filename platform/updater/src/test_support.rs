@@ -91,6 +91,7 @@ pub(crate) struct World {
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
     pub(crate) during: Mutex<Vec<(u64, HealthView)>>,
+    pub(crate) enable_hook: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
     pub(crate) observer: Mutex<Option<Observer>>,
     pub(crate) clock_sync: Mutex<crate::ClockSync>,
@@ -116,6 +117,7 @@ impl World {
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
             during: Mutex::new(vec![(0, healthy())]),
+            enable_hook: Mutex::new(None),
             during_hook: Mutex::new(None),
             observer: Mutex::new(None),
             clock_sync: Mutex::new(crate::ClockSync::Synchronized),
@@ -318,6 +320,13 @@ impl crate::install::ContainerRuntime for World {
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("start {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
+        if let Some(hook) = self.enable_hook.lock().expect("hook").as_ref() {
+            hook();
+        }
         Ok(())
     }
 

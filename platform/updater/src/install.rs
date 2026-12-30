@@ -109,6 +109,7 @@ pub trait ContainerRuntime {
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
+    fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
@@ -383,9 +384,14 @@ pub(crate) fn install_missing_host_binaries(
         else {
             continue;
         };
-        let started = binary
-            .place(controller_dir, &bytes)
-            .map_err(|error| error.to_string())
+        let started = env
+            .runtime
+            .enable_host_binary(binary)
+            .and_then(|()| {
+                binary
+                    .place(controller_dir, &bytes)
+                    .map_err(|error| error.to_string())
+            })
             .and_then(|_| env.runtime.restart_host_binary(binary));
         if let Err(error) = started {
             let _ = std::fs::remove_file(controller_dir.join(binary.path()));
@@ -1954,6 +1960,24 @@ mod tests {
 
         world.now.store(14_400, Ordering::SeqCst);
         assert!(!run_hourly(home.path(), &world, &host).unwrap());
+        assert_eq!(restarts(&world, HostBinary::Restarter), 1);
+    }
+
+    #[test]
+    fn a_crash_while_adding_a_daemon_leaves_it_missing_or_enabled() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        let world = due_world(home.path());
+        let binary = home.path().join(HostBinary::Restarter.path());
+        let missing_when_enabled = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&missing_when_enabled);
+        *world.enable_hook.lock().unwrap() = Some(Box::new(move || {
+            seen.store(!binary.exists(), Ordering::SeqCst)
+        }));
+
+        assert!(!run_hourly(home.path(), &world, &host_with_restarter()).unwrap());
+
+        assert!(missing_when_enabled.load(Ordering::SeqCst));
         assert_eq!(restarts(&world, HostBinary::Restarter), 1);
     }
 

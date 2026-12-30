@@ -518,7 +518,7 @@ impl ContainerRuntime for DockerComposeRuntime {
         self.compose(&args)
     }
 
-    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+    fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
         let unit = Path::new(UNIT_DIR).join(binary.unit_name());
@@ -528,8 +528,13 @@ impl ContainerRuntime for DockerComposeRuntime {
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }
-        systemctl(&["enable", binary.unit_name()]).map_err(failed)?;
-        systemctl(&["restart", binary.unit_name()]).map_err(failed)
+        systemctl(&["enable", binary.unit_name()]).map_err(failed)
+    }
+
+    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+        self.enable_host_binary(binary)?;
+        systemctl(&["restart", binary.unit_name()])
+            .map_err(|error| format!("could not start the {}: {error}", binary.display_name()))
     }
 }
 
