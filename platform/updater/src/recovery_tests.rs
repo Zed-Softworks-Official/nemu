@@ -201,6 +201,22 @@ fn a_release_whose_install_was_cut_off_is_installed_after_the_next_interval() {
 }
 
 #[test]
+fn a_release_whose_services_do_not_start_is_tried_again_after_the_next_interval() {
+    let home = Home::new();
+    let before = home.release();
+    home.world.recreate_failures.store(1, Ordering::SeqCst);
+
+    assert!(home.check().unwrap_err().contains("recreate failed"));
+    assert_eq!(home.check(), Ok(false));
+    home.assert_out_of_maintenance();
+    assert_eq!(home.release(), before, "the interval has not passed");
+
+    home.an_interval_later();
+    assert_eq!(home.check(), Ok(true));
+    assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
 fn an_install_cut_off_before_it_changed_the_home_resumes_it_without_restoring_a_snapshot() {
     let home = Home::holding_an_older_snapshot();
     let before = home.release();
