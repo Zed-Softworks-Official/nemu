@@ -528,7 +528,7 @@ impl ContainerRuntime for DockerComposeRuntime {
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }
-        systemctl(&["enable", binary.unit_name()]).map_err(failed)
+        systemctl(&["enable", "--now", "--no-block", binary.unit_name()]).map_err(failed)
     }
 
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
