@@ -296,6 +296,17 @@ describe('System screen while the Controller is unreachable', () => {
 
     it('keeps the age of the last readings current', async () => {
         const controller = lake('member', { lanReachable: true })
+        controller.systemStatus.services = [
+            fakeServiceReport({
+                service: 'zigbee',
+                latestRestart: {
+                    trigger: 'owner',
+                    startedAt: '2026-11-30T12:00:00Z',
+                    outcome: 'worked',
+                    finishedAt: '2026-11-30T12:00:20Z',
+                },
+            }),
+        ]
         const clock = { now: READ_AT }
         await renderSystem(controller, { clock, refreshEveryMs: 20 })
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
@@ -306,6 +317,11 @@ describe('System screen while the Controller is unreachable', () => {
         clock.now = new Date('2026-11-30T12:10:00Z')
 
         expect(await screen.findByText('Last updated 5 min ago')).toBeTruthy()
+        expect(
+            screen.getByLabelText(
+                'Zigbee: Restart worked, By an Owner, 10 min ago'
+            )
+        ).toBeTruthy()
     })
 
     it('says when this phone reaches neither network', async () => {

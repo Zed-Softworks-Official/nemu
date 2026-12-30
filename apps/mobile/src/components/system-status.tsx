@@ -239,6 +239,7 @@ function Readings({
                         at={last.readAt}
                         isOwner={isOwner}
                         key={report.service}
+                        now={at}
                         onOpenServiceLog={onOpenServiceLog}
                         onRestartAsked={onRestartAsked}
                         report={report}
@@ -327,6 +328,7 @@ function ReadingRow({
 function ServiceRow({
     report,
     at,
+    now,
     isOwner,
     stale,
     onOpenServiceLog,
@@ -334,6 +336,7 @@ function ServiceRow({
 }: {
     report: ServiceReport
     at: Date
+    now: Date
     isOwner: boolean
     stale: boolean
     onOpenServiceLog: (service: LoggedService) => void
@@ -375,7 +378,7 @@ function ServiceRow({
                 tone={report.level}
                 value={`${status} for ${duration}`}
             />
-            <LatestRestart at={at} onOpenLog={open?.onPress} report={report} />
+            <LatestRestart at={now} onOpenLog={open?.onPress} report={report} />
             {refusal && report.status === 'down' ? (
                 <Refusal label={label} refusal={refusal} />
             ) : null}
