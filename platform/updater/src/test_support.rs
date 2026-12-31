@@ -18,6 +18,8 @@ use crate::manifest::{
     ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration, StackFile,
     UpdaterBinaries, sign_manifest,
 };
+use crate::os_manifest::{OsBoardFiles, OsFile, OsManifest, OsVersion};
+use crate::version::PlatformVersion;
 use crate::{RELEASE_SERVICES, ReleaseChannel, installed_release_path};
 
 pub(crate) const PREVIOUS_UPDATER: &[u8] = b"previous-updater";
@@ -644,6 +646,31 @@ pub(crate) fn release_manifest(
 
 pub(crate) fn signed_with(manifest: &ReleaseManifest, key: &SigningKey) -> Vec<u8> {
     sign_manifest(manifest, key)
+}
+
+pub(crate) fn os_manifest(version: &str) -> OsManifest {
+    let file = |name: &str| OsFile {
+        url: format!("https://example.com/{name}"),
+        sha256: "ab".repeat(32),
+        size: 1,
+    };
+    OsManifest {
+        os_version: OsVersion::parse(version).expect("OS version"),
+        build: "next-build".to_string(),
+        boards: [(
+            "pi5".to_string(),
+            OsBoardFiles {
+                bundle: file("bundle"),
+                image: file("image"),
+            },
+        )]
+        .into(),
+        min_platform_version: PlatformVersion::parse("0.2.0").expect("Platform version"),
+        withdrawn: Vec::new(),
+        served: Vec::new(),
+        urgent: false,
+        release_notes: Some("- Kernel fixes".to_string()),
+    }
 }
 
 pub(crate) fn seed_home(home: &Path) {

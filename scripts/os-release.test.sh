@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Runs scripts/publish-os-release.sh through whole cuts, promotions, urgent fixes
+# and withdrawals in a scratch repository, with stand-ins for the image recipe,
+# gh and the Blob store. Nothing leaves this computer.
+#
+# Usage: PLANNER=<publish-os-release binary> scripts/os-release.test.sh
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLANNER="$(cd "$(dirname "${PLANNER:?}")" && pwd)/$(basename "$PLANNER")"
+# shellcheck source=scripts/os-recipe.sh
+source "$here/os-recipe.sh"
+
+tmp=$(mktemp -d)
+server=''
+trap '[ -z "$server" ] || kill "$server"; rm -rf "$tmp"' EXIT
+export FAKE="$tmp/fake" PLANNER
+mkdir -p "$FAKE/github" "$FAKE/blob/releases/os" "$tmp/bin"
+: >"$FAKE/writes"
+
+failed=0
+fail() { echo "not ok - $*" >&2; failed=1; }
+ok() { echo "ok - $*"; }
+# expect WHAT WANTED GOT
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: wanted '$2', got '$3'"; fi; }
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+cat >"$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+args="$*"
+releases() {
+  for dir in "$FAKE"/github/*/; do
+    [ -d "$dir" ] || continue
+    (cd "$dir/assets" && for file in *; do
+      jq -cn --arg name "$file" --arg digest "sha256:$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1)" '$ARGS.named'
+    done) | jq -s --arg tag "$(cat "$dir/tag")" --arg commit "$(cat "$dir/commit")" --arg id "$(basename "$dir")" \
+      --argjson draft "$(cat "$dir/draft")" \
+      '{id: $id, tag_name: $tag, target_commitish: $commit, draft: $draft, assets: .}'
+  done | jq -s .
+}
+of_tag() { grep -lxF "$1" "$FAKE"/github/*/tag | xargs dirname; }
+case "$args" in
+  "release download "*)
+    mkdir -p "$7"
+    cp "$(of_tag "$3")/assets/$5" "$7/"
+    ;;
+  "release create "*)
+    tag=$3 id=$(date +%s)$RANDOM
+    dir="$FAKE/github/$id"
+    mkdir -p "$dir/assets"
+    echo "$tag" >"$dir/tag"
+    echo true >"$dir/draft"
+    shift 3
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --target) echo "$2" >"$dir/commit"; shift 2 ;;
+        --title | --notes-file) shift 2 ;;
+        --*) shift ;;
+        *) cp "$1" "$dir/assets/"; shift ;;
+      esac
+    done
+    echo "draft $tag" >>"$FAKE/writes"
+    ;;
+  "release edit "*)
+    [ "${FAIL_AT:-}" != edit ] || exit 1
+    dir=$(of_tag "$3")
+    echo false >"$dir/draft"
+    git --git-dir="$FAKE/origin.git" tag "$3" "$(cat "$dir/commit")"
+    echo "release $3" >>"$FAKE/writes"
+    ;;
+  "api --paginate "*) releases ;;
+  "api --method DELETE "*) rm -r "$FAKE/github/${4##*/}" ;;
+  "api repos/"*) releases | jq ".[] | select(.id == \"${2##*/}\")" | jq -r "$4" ;;
+  "pr list "*) grep -cxF "pr $8" "$FAKE/writes" || true ;;
+  "pr create "*)
+    [ "${FAIL_AT:-}" != pr ] || exit 1
+    echo "pr $6" >>"$FAKE/writes"
+    ;;
+  *) echo "unexpected: gh $args" >&2; exit 1 ;;
+esac
+GH
+chmod +x "$tmp/bin/gh"
+cat >"$tmp/publisher.mjs" <<'JS'
+import { appendFileSync, copyFileSync } from 'node:fs'
+const [name, file] = process.argv.slice(2)
+if (process.env.FAIL_AT === 'channel') process.exit(1)
+copyFileSync(file, `${process.env.FAKE}/blob/releases/${name}.json`)
+appendFileSync(`${process.env.FAKE}/writes`, `channel ${name}\n`)
+console.log(`${process.env.RELEASE_BASE_URL}/${name}.json`)
+JS
+
+port=$(python3 -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])')
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$FAKE/blob" >/dev/null 2>&1 &
+server=$!
+curl -s --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "http://127.0.0.1:$port/"
+
+export PATH="$tmp/bin:$PATH" RELEASE_BASE_URL="http://127.0.0.1:$port/releases"
+export GITHUB_REPOSITORY=example/nemu CHANNEL_PUBLISHER="$tmp/publisher.mjs" BLOB_READ_WRITE_TOKEN=token
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
+git config --global user.name test
+git config --global user.email test@example.invalid
+git config --global init.defaultBranch canary
+git config --global advice.detachedHead false
+key=$(head -c 32 /dev/urandom | base64)
+
+git init -q --bare "$FAKE/origin.git"
+git clone -q "$FAKE/origin.git" "$tmp/repo" 2>/dev/null
+cd "$tmp/repo"
+mkdir "$OS_RECIPE"
+cat >"$OS_RECIPE/build.sh" <<'BUILD'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+out="out/$1"
+mkdir -p "$out"
+printf '{"osVersion":"%s","board":"%s","build":"%s"}' "$3" "$1" "$5" >"$out/release.json"
+for kind in img.xz rugixb packages.tsv; do echo "$kind of $3 from $(cat input)" >"$out/nemu-os-$1.$kind"; done
+BUILD
+printf '#!/bin/sh\n' >"$OS_RECIPE/check.sh"
+chmod +x "$OS_RECIPE"/*.sh
+echo /out/ >"$OS_RECIPE/.gitignore"
+# commit INPUT: changes the recipe and pushes the branch.
+commit() {
+  echo "$1" >"$OS_RECIPE/input"
+  git add -A
+  git commit -q -m "$1"
+  git push -q origin HEAD
+}
+
+# run ACTION [OS_VERSION]: what the workflow does, on the checked-out commit.
+run() {
+  export ACTION=$1 OS_VERSION=${2:-} MIN_PLATFORM_VERSION='' COMMIT BRANCH
+  export DRY_RUN=${REHEARSE:-false} BUILD_DIR="$tmp/os-build" GITHUB_STEP_SUMMARY="$tmp/summary.md"
+  COMMIT=$(git rev-parse HEAD)
+  BRANCH=$(git branch --show-current)
+  case "$1" in cut | urgent) MIN_PLATFORM_VERSION=0.1.0 ;; esac
+  rm -rf "$tmp/work" "$BUILD_DIR"
+  : >"$GITHUB_STEP_SUMMARY"
+  "$here/publish-os-release.sh" decide "$tmp/work" >"$tmp/decision.json" 2>"$tmp/log" || return 1
+  EXPECTED_VERSION=$(jq -r .osVersion "$tmp/decision.json")
+  EXPECTED_COMMIT=$(jq -r .commit "$tmp/decision.json")
+  export EXPECTED_VERSION EXPECTED_COMMIT
+  if [ "$(jq -r .action "$tmp/decision.json")" = build ]; then
+    mv "$(build_os "$OS_RECIPE" "$EXPECTED_VERSION" "$(os_recipe_tree "$COMMIT")")" "$BUILD_DIR"
+  fi
+  if [ "$DRY_RUN" = true ]; then
+    "$here/publish-os-release.sh" rehearse "$tmp/work" >"$tmp/log" 2>&1
+  else
+    NEMU_RELEASE_SIGNING_KEY="$key" "$here/publish-os-release.sh" publish "$tmp/work" >"$tmp/log" 2>&1
+  fi || { [ -n "${FAIL_AT:-}" ] || cat "$tmp/log" >&2; return 1; }
+}
+writes() { paste -sd, "$FAKE/writes"; }
+forget() { : >"$FAKE/writes"; }
+served() { jq -r .manifest.osVersion "$FAKE/blob/releases/os/$1.json"; }
+refused() {
+  local what=$1 message=$2
+  shift 2
+  if run "$@"; then fail "$what was accepted"; else expect "$what is refused" "$message" "$(cat "$tmp/log")"; fi
+  expect "and changes nothing" '' "$(writes)"
+}
+
+git switch -q -c feature
+commit one
+REHEARSE=true run cut
+expect "a dry run writes no tag, release or channel" '' "$(writes)"
+expect "a dry run names the version it would take" 0.1.0 "$(jq -r .manifest.osVersion "$tmp/work/os-manifest.json")"
+expect "a dry run reports the sizes" 2 "$(grep -c '^| nemu-os-pi5' "$tmp/summary.md")"
+refused "a cut away from canary" "a cut runs on canary, a promotion and an urgent fix on master, and a withdrawal on either" cut
+git switch -q -c canary
+git push -q origin canary
+
+run cut
+expect "a cut publishes one release and moves Canary" "draft os-v0.1.0,release os-v0.1.0,channel os/canary" "$(writes)"
+assets=$(echo "$FAKE"/github/*/assets)
+public_key=$(jq -r .publicKey "$tmp/work/plan.json")
+if "$PLANNER" verify os "$public_key" <"$assets/os-manifest.json"; then
+  ok "the release's manifest verifies"
+else
+  fail "the release's manifest does not verify"
+fi
+expect "the channel serves the release's manifest" '' "$(cmp "$assets/os-manifest.json" "$FAKE/blob/releases/os/canary.json" 2>&1)"
+jq -r '.manifest.boards[][] | "\(.sha256)  \(.url | split("/")[-1])"' "$assets/os-manifest.json" >"$tmp/SHA256SUMS"
+if [ -s "$tmp/SHA256SUMS" ] && (cd "$assets" && sha256 -c "$tmp/SHA256SUMS" >/dev/null); then
+  ok "the release's files have the hashes in the manifest"
+else
+  fail "the release's files do not have the hashes in the manifest"
+fi
+expect "the manifest links to the release's files" \
+  "https://github.com/example/nemu/releases/download/os-v0.1.0/nemu-os-pi5.rugixb" \
+  "$(jq -r .manifest.boards.pi5.bundle.url "$assets/os-manifest.json")"
+expect "the manifest's build is the recipe's tree" "$(git rev-parse HEAD:os)" "$(jq -r .manifest.build "$assets/os-manifest.json")"
+if grep -rqF "$key" "$tmp/work" "$tmp/log" "$tmp/summary.md"; then fail "the signing key was written down"; else ok "the signing key is not written down"; fi
+
+forget
+run cut
+expect "a finished cut takes no second version" "channel os/canary" "$(writes)"
+git tag v0.1.0-canary.1
+expect "an OS release does not read v0.* tags" 1 "$(jq '.cuts | length' "$tmp/work/facts.json")"
+SOURCE=canary BRANCH=canary COMMIT=$(git rev-parse HEAD) "$here/release-facts.sh" "$tmp/release" >"$tmp/release.json"
+expect "a Release does not read os-v* tags" 0.1.0-canary.1 "$(jq -r '.cutReleases[].platformVersion' "$tmp/release.json")"
+
+commit two
+forget
+FAIL_AT=edit run cut && fail "the interrupted publish succeeded"
+FAIL_AT=channel run cut && fail "the interrupted channel move succeeded"
+expect "Canary keeps its version while a cut is interrupted" 0.1.0 "$(served canary)"
+run cut
+expect "a retry finishes the same version" "draft os-v0.1.1,draft os-v0.1.1,release os-v0.1.1,channel os/canary" "$(writes)"
+expect "a retry leaves one release for each version" 2 "$(find "$FAKE/github" -name draft | wc -l | tr -d ' ')"
+
+git switch -q -c master
+git push -q origin master
+forget
+refused "a promotion of a version that was never cut" "OS version 0.1.9 was never cut" promote 0.1.9
+refused "a promotion when master's recipe differs" "the image recipe on master is not the one OS version 0.1.0 was built from" promote 0.1.0
+run promote 0.1.1
+expect "a promotion moves Stable and builds nothing" "channel os/stable" "$(writes)"
+expect "a promotion keeps the candidate's files" \
+  "$(jq -c '.manifest | [.osVersion, .build, .boards]' "$FAKE/blob/releases/os/canary.json")" \
+  "$(jq -c '.manifest | [.osVersion, .build, .boards]' "$FAKE/blob/releases/os/stable.json")"
+
+commit fix
+forget
+run urgent
+expect "an urgent fix moves Stable and opens the sync pull request" \
+  "draft os-v0.1.2,release os-v0.1.2,channel os/stable,pr sync/os-0.1.2-to-canary" "$(writes)"
+expect "an urgent fix leaves Canary alone" 0.1.1 "$(served canary)"
+expect "the sync branch carries the fix" "$(git rev-parse HEAD)" "$(git --git-dir="$FAKE/origin.git" rev-parse sync/os-0.1.2-to-canary)"
+forget
+echo "pr sync/os-0.1.2-to-canary" >"$FAKE/writes"
+run urgent
+expect "a retried urgent fix opens no second pull request" "pr sync/os-0.1.2-to-canary,channel os/stable" "$(writes)"
+forget
+FAIL_AT="pr" run urgent
+expect "a sync pull request that can't be opened is a warning" 1 "$(grep -c '^::warning title=Sync PR not opened::' "$tmp/log")"
+forget
+refused "a promotion below Stable" "OS version 0.1.1 is not newer than 0.1.2, which the channel serves" promote 0.1.1
+
+run withdraw 0.1.2
+expect "a withdrawal signs both channels again" "channel os/canary,channel os/stable" "$(writes)"
+expect "Stable goes back to what it served before" 0.1.1 "$(served stable)"
+expect "both channels list the withdrawn version" '["0.1.2"]["0.1.2"]' \
+  "$(jq -c .manifest.withdrawn "$FAKE"/blob/releases/os/{canary,stable}.json | tr -d '\n')"
+expect "the run says that Stable was serving it" "- stable was serving 0.1.2. It serves 0.1.1 instead." "$(grep '^- stable' "$tmp/summary.md")"
+
+exit "$failed"

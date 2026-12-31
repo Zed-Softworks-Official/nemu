@@ -1,0 +1,41 @@
+# The system partition is read-only under an overlay that is thrown away at
+# every restart. These directories come from the data partition instead, which
+# both System slots share. Rugix keeps /etc/machine-id there by itself.
+
+overlay = "discard"
+
+[[persist]]
+directory = "/opt/nemu"
+
+# Docker Engine 29 keeps images in containerd's store and the rest in its own.
+[[persist]]
+directory = "/var/lib/docker"
+
+[[persist]]
+directory = "/var/lib/containerd"
+
+# Nemu's host daemons have their units here. The image's own are in
+# /usr/lib/systemd/system (recipes/finish), so this never hides a newer one.
+# Provisional until the hardware proof.
+[[persist]]
+directory = "/etc/systemd/system"
+
+[[persist]]
+directory = "/etc/avahi/services"
+
+[[persist]]
+directory = "/var/log/journal"
+
+[[persist]]
+directory = "/etc/NetworkManager/system-connections"
+
+# The key behind the Controller's stable IPv6 addresses.
+[[persist]]
+directory = "/var/lib/NetworkManager"
+
+[[persist]]
+directory = "/var/lib/bluetooth"
+
+# The last known time, for a board without a clock battery.
+[[persist]]
+directory = "/var/lib/systemd/timesync"

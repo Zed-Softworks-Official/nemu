@@ -1,6 +1,6 @@
 # Restart down services with a separate Restarter
 
-Status: proposed.
+Status: proposed. Amended on 2026-12-30 by ADR-0054: the host lock gains an OS update job. While it holds the lock, automatic restarts wait and a manual restart is refused, as for an Update.
 
 This amends ADR-0049, which says only the Updater and the Archiver stop and start containers.
 

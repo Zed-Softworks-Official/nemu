@@ -1,0 +1,7 @@
+description = "Everything both boards share."
+root = true
+recipes = ["debian", "docker", "system", "nemu"]
+
+[parameters.system]
+# Provisional until the hardware proof: "enable" or "disable".
+bluetoothd = "enable"

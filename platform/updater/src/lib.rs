@@ -19,6 +19,10 @@ mod install;
 mod lan_status;
 mod link;
 mod manifest;
+mod os_manifest;
+mod os_publish;
+mod os_release;
+mod os_test_source;
 mod publish;
 #[cfg(test)]
 mod recovery_tests;
@@ -65,15 +69,25 @@ pub use manifest::{
     UpdaterBinaries, manifest_signing_bytes, sign_manifest, verify_manifest,
 };
 
+pub use os_manifest::{
+    OsBoardFiles, OsFile, OsManifest, OsManifestError, OsVersion, sign_os_manifest,
+    verify_os_manifest,
+};
+pub use os_publish::{
+    OsAction, OsBuild, OsChannelMove, OsChannels, OsCut, OsDecision, OsFacts, OsInputs, OsPlan,
+    OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, plan_os_publish,
+};
+pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
+pub use os_test_source::{TestSourceError, test_os_manifest, test_release_manifest};
+
 pub use publish::{
     BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,
     PublishDecision, PublishError, PublishPlan, PublishRequest, PublishSource, ReleaseRequest,
     ResolvedService, decide, plan_publish, signing_key_from_base64,
 };
 
+pub use version::PlatformVersion;
 pub use zigbee_coordinator::{SERIAL_BY_ID, ZigbeeCoordinator, zigbee_coordinator};
-
-use version::PlatformVersion;
 
 pub const INSTALLED_RELEASE_FILE: &str = "updater/installed-release.json";
 
@@ -116,6 +130,8 @@ pub struct ReleaseStatus {
     pub last_update_result: Option<UpdateResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_convex_site_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Box<OsStatus>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -245,6 +261,7 @@ fn installed_status(controller_dir: &Path) -> Result<(StoredRelease, ReleaseStat
             .canary_convex_site_url
             .clone()
             .filter(|_| channel == ReleaseChannel::Canary),
+        os: None,
     };
     Ok((stored, report))
 }

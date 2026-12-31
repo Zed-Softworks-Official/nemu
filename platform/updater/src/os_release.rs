@@ -1,0 +1,474 @@
+use std::path::Path;
+
+use ed25519_dalek::VerifyingKey;
+use serde::{Deserialize, Serialize};
+
+use crate::build_identity::build_is_declined;
+use crate::install::UpdaterArch;
+use crate::manifest::ManifestHost;
+use crate::os_manifest::{OsBoardFiles, OsManifest, OsVersion, verify_os_manifest};
+use crate::version::PlatformVersion;
+use crate::{ReleaseChannel, ReleaseStatus, StatusError, read_stored_release};
+
+pub(crate) const OS_IDENTITY_FILE: &str = "/etc/nemu-os/release.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OsIdentity {
+    pub os_version: OsVersion,
+    pub board: String,
+    pub build: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OsStatus {
+    pub os_version: OsVersion,
+    pub board: String,
+    pub os_release: OsReleaseCheck,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "result",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum OsReleaseCheck {
+    NotChecked,
+    NoneToInstall,
+    Available {
+        os_version: OsVersion,
+        release_notes: Option<String>,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OsIneligible {
+    OtherBoard,
+    NotNewer,
+    Withdrawn,
+    RunningBuild,
+    DeclinedBuild,
+    PlatformTooOld,
+}
+
+pub(crate) fn eligible_os_release<'a>(
+    controller_dir: &Path,
+    manifest: &'a OsManifest,
+    running: &OsIdentity,
+    installed: PlatformVersion,
+) -> Result<&'a OsBoardFiles, OsIneligible> {
+    let files = manifest
+        .boards
+        .get(&running.board)
+        .ok_or(OsIneligible::OtherBoard)?;
+    if manifest.os_version <= running.os_version {
+        Err(OsIneligible::NotNewer)
+    } else if manifest.withdrawn.contains(&manifest.os_version) {
+        Err(OsIneligible::Withdrawn)
+    } else if manifest.build == running.build {
+        Err(OsIneligible::RunningBuild)
+    } else if build_is_declined(controller_dir, &manifest.build) {
+        Err(OsIneligible::DeclinedBuild)
+    } else if installed < manifest.min_platform_version {
+        Err(OsIneligible::PlatformTooOld)
+    } else {
+        Ok(files)
+    }
+}
+
+pub(crate) struct OsHost<'a> {
+    pub(crate) identity_file: &'a Path,
+    pub(crate) manifests: &'a dyn ManifestHost,
+}
+
+pub(crate) fn status(
+    controller_dir: &Path,
+    releases: &dyn ManifestHost,
+    os: &OsHost<'_>,
+    release_key: Option<&VerifyingKey>,
+    arch: UpdaterArch,
+) -> Result<ReleaseStatus, StatusError> {
+    std::thread::scope(|scope| {
+        let os = scope.spawn(|| {
+            os_status(os.identity_file, |running| {
+                check(controller_dir, running, os.manifests, release_key)
+                    .unwrap_or_else(|error| OsReleaseCheck::Failed { error })
+            })
+        });
+        let report = crate::status(controller_dir, releases, release_key, arch);
+        let os = os.join().expect("the OS release check does not panic");
+        Ok(ReleaseStatus { os, ..report? })
+    })
+}
+
+pub(crate) fn local_status(
+    controller_dir: &Path,
+    identity_file: &Path,
+) -> Result<ReleaseStatus, StatusError> {
+    Ok(ReleaseStatus {
+        os: os_status(identity_file, |_| OsReleaseCheck::NotChecked),
+        ..crate::local_status(controller_dir)?
+    })
+}
+
+fn os_status(
+    identity_file: &Path,
+    check: impl FnOnce(&OsIdentity) -> OsReleaseCheck,
+) -> Option<Box<OsStatus>> {
+    let running = match read_identity(identity_file) {
+        Ok(running) => running?,
+        Err(error) => {
+            eprintln!("updater: {error}");
+            return None;
+        }
+    };
+    let os_release = check(&running);
+    Some(Box::new(OsStatus {
+        os_version: running.os_version,
+        board: running.board,
+        os_release,
+    }))
+}
+
+fn read_identity(path: &Path) -> Result<Option<OsIdentity>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(crate::files::failed("read", path)(error)),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))
+}
+
+fn check(
+    controller_dir: &Path,
+    running: &OsIdentity,
+    manifests: &dyn ManifestHost,
+    release_key: Option<&VerifyingKey>,
+) -> Result<OsReleaseCheck, String> {
+    let release_key = release_key.ok_or("no release key is pinned")?;
+    let stored = read_stored_release(controller_dir)
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let installed = stored
+        .platform_version
+        .as_deref()
+        .and_then(PlatformVersion::parse)
+        .ok_or("the installed Platform version is not known")?;
+    let channel = stored.channel.unwrap_or(ReleaseChannel::Stable);
+    let Some(bytes) = manifests
+        .fetch(channel)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(OsReleaseCheck::NoneToInstall);
+    };
+    let manifest = verify_os_manifest(&bytes, release_key).map_err(|error| error.to_string())?;
+    Ok(
+        match eligible_os_release(controller_dir, &manifest, running, installed) {
+            Ok(_) => OsReleaseCheck::Available {
+                os_version: manifest.os_version,
+                release_notes: manifest.release_notes,
+            },
+            Err(_) => OsReleaseCheck::NoneToInstall,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::build_identity::decline_build;
+    use crate::host::{DirectoryManifestHost, RemoteManifestHost};
+    use crate::manifest::ManifestHostError;
+    use crate::os_manifest::sign_os_manifest;
+    use crate::test_support::*;
+
+    fn running() -> OsIdentity {
+        OsIdentity {
+            os_version: OsVersion::parse("0.3.0").unwrap(),
+            board: "pi5".to_string(),
+            build: "running-build".to_string(),
+        }
+    }
+
+    fn eligibility(manifest: &OsManifest, installed: &str) -> Result<OsBoardFiles, OsIneligible> {
+        let home = TempHome::new();
+        eligible_os_release(
+            home.path(),
+            manifest,
+            &running(),
+            PlatformVersion::parse(installed).unwrap(),
+        )
+        .cloned()
+    }
+
+    #[test]
+    fn an_eligible_os_release_names_this_boards_files() {
+        let manifest = os_manifest("0.4.0");
+
+        assert_eq!(
+            eligibility(&manifest, "0.2.0"),
+            Ok(manifest.boards["pi5"].clone())
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_this_board_is_not_eligible() {
+        let mut manifest = os_manifest("0.4.0");
+        let files = manifest.boards.remove("pi5").unwrap();
+        manifest.boards.insert("cm5".to_string(), files);
+
+        assert_eq!(
+            eligibility(&manifest, "0.2.0"),
+            Err(OsIneligible::OtherBoard)
+        );
+    }
+
+    #[test]
+    fn an_older_or_equal_os_version_is_not_eligible() {
+        for version in ["0.2.9", "0.3.0"] {
+            assert_eq!(
+                eligibility(&os_manifest(version), "0.2.0"),
+                Err(OsIneligible::NotNewer),
+                "{version}"
+            );
+        }
+        assert!(eligibility(&os_manifest("0.10.0"), "0.2.0").is_ok());
+    }
+
+    #[test]
+    fn a_withdrawn_os_version_is_not_eligible() {
+        let mut manifest = os_manifest("0.4.0");
+        manifest.withdrawn = vec![OsVersion::parse("0.3.5").unwrap()];
+        assert!(eligibility(&manifest, "0.2.0").is_ok());
+
+        manifest.withdrawn.push(manifest.os_version);
+
+        assert_eq!(
+            eligibility(&manifest, "0.2.0"),
+            Err(OsIneligible::Withdrawn)
+        );
+    }
+
+    #[test]
+    fn the_running_build_under_a_newer_os_version_is_not_eligible() {
+        let mut manifest = os_manifest("0.4.0");
+        manifest.build = running().build;
+
+        assert_eq!(
+            eligibility(&manifest, "0.2.0"),
+            Err(OsIneligible::RunningBuild)
+        );
+    }
+
+    #[test]
+    fn a_declined_build_is_not_eligible_under_any_os_version() {
+        let home = TempHome::new();
+        let installed = PlatformVersion::parse("0.2.0").unwrap();
+        decline_build(home.path(), &os_manifest("0.4.0").build).unwrap();
+
+        for version in ["0.4.0", "0.5.0"] {
+            assert_eq!(
+                eligible_os_release(home.path(), &os_manifest(version), &running(), installed),
+                Err(OsIneligible::DeclinedBuild),
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_installed_release_below_the_minimum_is_not_eligible() {
+        let manifest = os_manifest("0.4.0");
+        assert_eq!(manifest.min_platform_version.to_string(), "0.2.0");
+
+        for installed in ["0.1.9", "0.2.0-canary.3"] {
+            assert_eq!(
+                eligibility(&manifest, installed),
+                Err(OsIneligible::PlatformTooOld),
+                "{installed}"
+            );
+        }
+        assert!(eligibility(&manifest, "0.2.1-canary.1").is_ok());
+    }
+
+    struct NemuOs {
+        home: TempHome,
+        fetched: Mutex<Vec<ReleaseChannel>>,
+        answer: Result<Option<Vec<u8>>, ManifestHostError>,
+    }
+
+    impl ManifestHost for NemuOs {
+        fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
+            self.fetched.lock().unwrap().push(channel);
+            self.answer.clone()
+        }
+    }
+
+    impl NemuOs {
+        fn serving(answer: Result<Option<Vec<u8>>, ManifestHostError>) -> Self {
+            let home = TempHome::new();
+            seed_home(home.path());
+            std::fs::write(
+                identity_file(&home),
+                r#"{"osVersion":"0.3.0","board":"pi5","build":"running-build","extra":1}"#,
+            )
+            .unwrap();
+            Self {
+                home,
+                fetched: Mutex::new(Vec::new()),
+                answer,
+            }
+        }
+
+        fn status(&self) -> Value {
+            status_of(&self.home, self)
+        }
+    }
+
+    fn identity_file(home: &TempHome) -> PathBuf {
+        home.path().join("nemu-os-release.json")
+    }
+
+    fn status_of(home: &TempHome, manifests: &dyn ManifestHost) -> Value {
+        let key = release_signing_key().verifying_key();
+        let releases = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+        let report = status(
+            home.path(),
+            &releases,
+            &OsHost {
+                identity_file: &identity_file(home),
+                manifests,
+            },
+            Some(&key),
+            UpdaterArch::Amd64,
+        )
+        .unwrap();
+        assert!(report.newer_release_available);
+        serde_json::to_value(report).unwrap()
+    }
+
+    fn signed(version: &str) -> Vec<u8> {
+        sign_os_manifest(&os_manifest(version), &release_signing_key())
+    }
+
+    #[test]
+    fn on_nemu_os_the_status_names_the_running_os_and_the_os_release_available() {
+        let host = NemuOs::serving(Ok(None));
+        let manifests = DirectoryManifestHost::new(host.home.path()).for_os_releases();
+        let served = host.home.path().join("updater/manifests/os/stable.json");
+        crate::files::write(&served, signed("0.4.0")).unwrap();
+
+        assert_eq!(
+            status_of(&host.home, &manifests)["os"],
+            json!({
+                "osVersion": "0.3.0",
+                "board": "pi5",
+                "osRelease": {
+                    "result": "available",
+                    "osVersion": "0.4.0",
+                    "releaseNotes": "- Kernel fixes",
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn an_ineligible_or_missing_os_manifest_leaves_none_to_install() {
+        for answer in [None, Some(signed("0.3.0"))] {
+            assert_eq!(
+                NemuOs::serving(Ok(answer)).status()["os"]["osRelease"],
+                json!({ "result": "noneToInstall" })
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_check_is_not_reported_as_no_os_release() {
+        let unreachable = Err(ManifestHostError::Unavailable("offline".to_string()));
+        let forged = sign_os_manifest(&os_manifest("0.4.0"), &other_signing_key());
+
+        for answer in [unreachable, Ok(Some(forged))] {
+            let status = NemuOs::serving(answer).status();
+            assert_eq!(status["os"]["osVersion"], "0.3.0");
+            assert_eq!(status["os"]["osRelease"]["result"], "failed");
+        }
+    }
+
+    #[test]
+    fn without_the_identity_file_there_is_no_os_part_and_no_os_manifest_is_fetched() {
+        let host = NemuOs::serving(Ok(Some(signed("0.4.0"))));
+        assert!(host.status().get("os").is_some());
+        assert_eq!(*host.fetched.lock().unwrap(), [ReleaseChannel::Stable]);
+        host.fetched.lock().unwrap().clear();
+
+        std::fs::remove_file(identity_file(&host.home)).unwrap();
+
+        assert_eq!(host.status().get("os"), None);
+        assert_eq!(*host.fetched.lock().unwrap(), []);
+    }
+
+    #[test]
+    fn the_local_status_names_the_running_os_without_checking_the_channel() {
+        let host = NemuOs::serving(Ok(None));
+
+        let report = local_status(host.home.path(), &identity_file(&host.home)).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(report).unwrap()["os"],
+            json!({
+                "osVersion": "0.3.0",
+                "board": "pi5",
+                "osRelease": { "result": "notChecked" },
+            })
+        );
+    }
+
+    #[test]
+    fn os_manifests_are_fetched_from_their_own_path_and_kept_for_an_outage() {
+        let home = TempHome::new();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            ["200 OK", "503 Service Unavailable", "404 Not Found"].map(|status| {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut head = [0u8; 1024];
+                let read = socket.read(&mut head).unwrap();
+                write!(
+                    socket,
+                    "HTTP/1.1 {status}\r\nContent-Length: 6\r\nConnection: close\r\n\r\nserved"
+                )
+                .unwrap();
+                let head = String::from_utf8_lossy(&head[..read]);
+                head.lines().next().unwrap().to_string()
+            })
+        });
+        let releases = DirectoryManifestHost::new(home.path());
+        let manifests = RemoteManifestHost::new(home.path(), base_url).for_os_releases();
+
+        let answers = [(); 3].map(|()| manifests.fetch(ReleaseChannel::Canary));
+
+        let served = Ok(Some(b"served".to_vec()));
+        assert_eq!(answers, [served.clone(), served, Ok(None)]);
+        assert_eq!(
+            server.join().unwrap(),
+            ["GET /releases/os/canary.json HTTP/1.1"; 3]
+        );
+        assert_eq!(releases.fetch(ReleaseChannel::Canary), Ok(None));
+    }
+}

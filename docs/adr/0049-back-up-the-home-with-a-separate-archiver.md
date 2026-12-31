@@ -1,6 +1,6 @@
 # Back up the Home with a separate Archiver
 
-Status: proposed. Amended by ADR-0053: the Restarter also restarts containers and takes the same host lock.
+Status: proposed. Amended by ADR-0053: the Restarter also restarts containers and takes the same host lock. Amended on 2026-12-30 by ADR-0054: the host lock gains an OS update job, so an OS update never overlaps a backup, a restore or an Update.
 
 ADR-0013 takes a Home backup in Maintenance mode, which stops Commands for the whole backup. Nightly Cloud backups (ADR-0050) would pause the Home every night, so Home backups are taken live by a separate host daemon, the Archiver. It runs like the Updater (ADR-0033): its own systemd unit, and a Unix socket that only `nemu-core` mounts. The Updater installs it as part of the Release (ADR-0010). It has no fallback wrapper. A broken Archiver shows up as failed backups, and the next Release replaces it.
 
