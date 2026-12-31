@@ -1,0 +1,14 @@
+[Unit]
+Description=Nemu Archiver
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR=/opt/nemu
+ExecStart=/opt/nemu/archiver/nemu-archiver
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

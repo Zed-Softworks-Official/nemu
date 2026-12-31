@@ -1,0 +1,13 @@
+[Unit]
+Description=Nemu OS screen
+
+[Service]
+ExecStart=/usr/lib/nemu-os/screen
+# The last console= of the kernel command line: the screen on a Raspberry Pi.
+StandardOutput=tty
+TTYPath=/dev/console
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
