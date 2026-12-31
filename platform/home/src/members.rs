@@ -260,8 +260,8 @@ fn claim_window_closed() -> Error {
     Error::forbidden(
         "claim_window_closed",
         format!(
-            "This Controller's Claim window has closed. Reopen it on the Controller's host with `{}`.",
-            claim::OPEN_COMMAND
+            "This Controller's Claim window has closed. {}",
+            claim::REOPEN_BY_RESTARTING
         ),
     )
 }

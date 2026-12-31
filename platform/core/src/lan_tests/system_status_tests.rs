@@ -38,6 +38,7 @@ pub(super) fn healthy_host() -> HostScript {
             used_bytes: 100 * GIB,
             free_bytes: 900 * GIB,
         }),
+        boot_id: None,
     }
 }
 

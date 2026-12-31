@@ -2,6 +2,8 @@
 
 Nemu creates an offline Recovery Key during first-Owner setup. The key and Home-network access can authorize a new Owner Access Client when every existing Access Client is lost. Operating-system access to the Controller provides a final local recovery command. Convex cannot bypass either recovery check.
 
+Amended on 2026-12-30 for unclaimed Controllers (NEM-585). A Controller with no Members opens a fresh 30-minute Claim window once after each Controller restart. Restarting the box proves presence, as operating-system access does above, so an Owner who missed the first window needs no terminal. Core tells a Controller restart from its own by the kernel's boot ID, so a Core that crashes in a loop can't hold the window open. A claimed Controller never opens a window this way.
+
 ## How the Controller checks the Recovery Key
 
 Decided in NEM-145. The Recovery Key is 160 random bits, written as 32 Crockford base32 characters in groups of four. The Controller makes it inside the First-Owner claim's transaction and sends it once, in the claim's pair reply, encrypted under a key exported from that pair request's HPKE context, because a Local link's handshakes aren't sealed. A claim after an OS-level reset makes a new one.

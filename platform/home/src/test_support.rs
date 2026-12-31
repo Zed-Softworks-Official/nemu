@@ -337,6 +337,7 @@ pub struct HostScript {
     pub temperature: Option<nemu_system::Celsius>,
     pub cpu: Option<nemu_system::CpuTimes>,
     pub disk: Option<nemu_system::FilesystemUsage>,
+    pub boot_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Default)]
@@ -376,6 +377,16 @@ impl nemu_system::Host for FakeHost {
             .lock()
             .unwrap()
             .disk
+            .ok_or(nemu_system::Unavailable::Missing {
+                path: "fake".into(),
+            })
+    }
+
+    fn boot_id(&self) -> Result<uuid::Uuid, nemu_system::Unavailable> {
+        self.0
+            .lock()
+            .unwrap()
+            .boot_id
             .ok_or(nemu_system::Unavailable::Missing {
                 path: "fake".into(),
             })

@@ -202,7 +202,7 @@ function Results({
                             <Text className="text-muted-foreground text-sm">
                                 {controller.claimable
                                     ? 'Ready to set up'
-                                    : 'Already set up, or its Claim window has closed'}
+                                    : 'Already set up, or its Claim window has closed. If nobody has set it up, unplug it, wait ten seconds, plug it in again, then search again.'}
                             </Text>
                         </View>
                         <ChevronRight

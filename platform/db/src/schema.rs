@@ -202,6 +202,7 @@ diesel::table! {
         claimed_at -> Nullable<Timestamptz>,
         #[max_length = 255]
         claimed_email -> Nullable<Varchar>,
+        boot_id -> Nullable<Uuid>,
     }
 }
 

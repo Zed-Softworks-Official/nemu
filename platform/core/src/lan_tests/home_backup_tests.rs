@@ -947,7 +947,7 @@ async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
 
 pub(super) async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     let home = Home::new().await;
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap();
     with_archiver(home)
@@ -1027,6 +1027,34 @@ async fn restore_a_home_on_new_hardware_during_the_claim_window() {
         body_of(outcome, "restoreOutcome")["restore"]["state"],
         "restored"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_controller_restart_makes_restore_a_home_reachable_again() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, _archiver) = with_archiver(Home::new().await);
+    online(&home);
+    let foreign = foreign_backup();
+    let key = || Some(RestoreKeyPayload::BackupKey(foreign.key));
+    let start_core = async |boot, now| {
+        claim::open_on_boot(
+            &home.state.db,
+            CONTROLLER_ID,
+            Some(uuid::Uuid::from_u128(boot)),
+            now,
+        )
+        .await
+        .unwrap()
+    };
+    start_core(1, Utc::now() - chrono::Duration::hours(1)).await;
+    let refused = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(code(&refused), "claim_window_closed", "{refused}");
+
+    start_core(2, Utc::now()).await;
+
+    let started = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(started["state"], "started", "{started}");
 }
 
 #[tokio::test]

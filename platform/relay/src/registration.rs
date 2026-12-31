@@ -252,6 +252,7 @@ impl ControllerSessions {
         if let Some(expires_at) = nemu_home::pairing::claim::record_registration(
             db,
             &self.identity.controller_id,
+            self.system.as_ref().and_then(|system| system.boot_id()),
             chrono::Utc::now(),
         )
         .await?
@@ -528,7 +529,7 @@ mod tests {
     use nemu_home::identity::is_registered;
     use nemu_home::pairing::claim;
     use nemu_home::test_support::{
-        FakeHost, HOME_TABLES, clear_memberships, test_pool, unreachable_pool,
+        FakeHost, HOME_TABLES, HostScript, clear_memberships, test_pool, unreachable_pool,
     };
 
     #[derive(Default)]
@@ -657,6 +658,8 @@ mod tests {
         })
     }
 
+    const BOOT: uuid::Uuid = uuid::Uuid::from_u128(1);
+
     fn sessions(fake: &Arc<FakeConvex>, keypair: ControllerKeypair) -> ControllerSessions {
         sessions_as(fake, id_of(&keypair), keypair)
     }
@@ -670,7 +673,10 @@ mod tests {
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
             Some(Arc::new(SystemMonitor::new(
-                Arc::new(FakeHost::default()),
+                Arc::new(FakeHost::new(HostScript {
+                    boot_id: Some(BOOT),
+                    ..HostScript::default()
+                })),
                 nemu_home::test_support::test_file("health-trend.journal"),
             ))),
         )
@@ -802,6 +808,9 @@ mod tests {
                 .await
                 .unwrap()
         );
+        let core_started_again =
+            claim::open_on_boot(&pool, &id_of(&keypair), Some(BOOT), chrono::Utc::now()).await;
+        assert_eq!(core_started_again, Ok(None));
     }
 
     #[tokio::test]

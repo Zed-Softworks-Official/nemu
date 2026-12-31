@@ -333,7 +333,7 @@ async fn an_owner_of_a_home_without_a_recovery_key_makes_its_first_one() {
 async fn an_owner_whose_claim_reply_was_lost_replaces_the_recovery_key() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = routed_home().await;
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap()
         .expect("first boot opens the window");

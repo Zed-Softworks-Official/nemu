@@ -2,6 +2,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use uuid::Uuid;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Unavailable {
     #[error("{} is missing", path.display())]
@@ -64,6 +66,7 @@ pub struct FilesystemUsage {
 pub trait Host: Send + Sync {
     fn readings(&self) -> HostReadings;
     fn filesystem(&self, path: &Path) -> Result<FilesystemUsage, Unavailable>;
+    fn boot_id(&self) -> Result<Uuid, Unavailable>;
 }
 
 #[derive(Debug, Clone)]
@@ -340,5 +343,10 @@ impl Host for HostReader {
             used_bytes: blocks(stat.f_blocks.saturating_sub(stat.f_bfree)),
             free_bytes: blocks(stat.f_bavail),
         })
+    }
+
+    fn boot_id(&self) -> Result<Uuid, Unavailable> {
+        let (path, text) = self.read("proc/sys/kernel/random/boot_id")?;
+        text.trim().parse().map_err(|_| malformed(path))
     }
 }

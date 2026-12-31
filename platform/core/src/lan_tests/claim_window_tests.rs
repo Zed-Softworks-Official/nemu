@@ -21,7 +21,7 @@ async fn status_line(home: &Home) -> String {
 }
 
 async fn open_from_host(home: &Home, at: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
-    match claim::open_from_host(&home.state.db, CONTROLLER_ID, at)
+    match claim::open_from_host(&home.state.db, CONTROLLER_ID, None, at)
         .await
         .unwrap()
     {
@@ -40,7 +40,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
     assert_eq!(identify(&home).await["claimable"], false);
 
     let now = Utc::now();
-    let expires_at = claim::open_on_boot(&home.state.db, CONTROLLER_ID, now)
+    let expires_at = claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, now)
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -48,9 +48,14 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
     assert!(status_line(&home).await.starts_with("open until "));
     assert_eq!(identify(&home).await["claimable"], true);
     assert_eq!(
-        claim::open_on_boot(&home.state.db, CONTROLLER_ID, now + Duration::minutes(1))
-            .await
-            .unwrap(),
+        claim::open_on_boot(
+            &home.state.db,
+            CONTROLLER_ID,
+            None,
+            now + Duration::minutes(1)
+        )
+        .await
+        .unwrap(),
         None
     );
 
@@ -69,7 +74,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
             .err(),
         refused("not_a_member")
     );
-    let reopened = claim::open_from_host(&home.state.db, CONTROLLER_ID, Utc::now())
+    let reopened = claim::open_from_host(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap();
     assert_eq!(
@@ -131,7 +136,7 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
         refused("claim_window_closed")
     );
     assert_eq!(
-        claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
             .await
             .unwrap(),
         None
@@ -170,7 +175,7 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
 async fn a_reset_that_removes_every_member_reopens_the_window_on_boot() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -189,7 +194,7 @@ async fn a_reset_that_removes_every_member_reopens_the_window_on_boot() {
     .unwrap();
     assert_eq!(status_line(&home).await, ClaimStatus::Closed.to_string());
     assert!(
-        claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
             .await
             .unwrap()
             .is_some()
@@ -281,7 +286,7 @@ async fn an_unregistered_controller_hides_its_id_until_it_first_registers() {
     assert_eq!(fields, ["name", "registered", "version"]);
     assert_eq!(before["registered"], false);
 
-    claim::record_registration(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::record_registration(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap();
 
@@ -326,7 +331,7 @@ async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_i
     let booted = Utc::now() - Duration::minutes(40);
 
     assert_eq!(
-        claim::open_on_boot(&home.state.db, CONTROLLER_ID, booted)
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, booted)
             .await
             .unwrap(),
         None
@@ -334,7 +339,7 @@ async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_i
     assert!(status_line(&home).await.starts_with("closed: "));
 
     let registered = Utc::now();
-    let expires_at = claim::record_registration(&home.state.db, CONTROLLER_ID, registered)
+    let expires_at = claim::record_registration(&home.state.db, CONTROLLER_ID, None, registered)
         .await
         .unwrap()
         .expect("first registration opens the window");
@@ -345,6 +350,7 @@ async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_i
         claim::record_registration(
             &home.state.db,
             CONTROLLER_ID,
+            None,
             registered + Duration::minutes(5)
         )
         .await
@@ -355,6 +361,7 @@ async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_i
         claim::open_on_boot(
             &home.state.db,
             CONTROLLER_ID,
+            None,
             registered + Duration::minutes(6)
         )
         .await
@@ -372,7 +379,7 @@ async fn the_host_cannot_open_the_claim_window_before_the_first_registration() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::unregistered().await;
 
-    let outcome = claim::open_from_host(&home.state.db, CONTROLLER_ID, Utc::now())
+    let outcome = claim::open_from_host(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap();
 
