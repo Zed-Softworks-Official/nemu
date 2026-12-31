@@ -19,6 +19,9 @@ permissions:
 jobs:
   image:
     name: ${{ matrix.board }}
+    # The refresh starts this workflow itself on the pull request it opens.
+    # Approving that pull request's waiting runs would build it a second time.
+    if: github.event_name != 'pull_request' || github.head_ref != 'refresh/nemu-os' || github.actor != 'github-actions[bot]'
     strategy:
       fail-fast: false
       matrix:
