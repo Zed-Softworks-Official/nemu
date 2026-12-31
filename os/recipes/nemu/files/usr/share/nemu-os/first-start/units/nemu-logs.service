@@ -1,0 +1,14 @@
+[Unit]
+Description=Nemu Log reader
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR=/opt/nemu
+ExecStart=/opt/nemu/log-reader/nemu-logs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

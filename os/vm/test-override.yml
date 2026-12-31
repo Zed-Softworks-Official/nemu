@@ -1,0 +1,8 @@
+# Core, and nothing else in the VM, trusts the certificate of convex.py, and no
+# other. The Updater leaves an override that it didn't write alone.
+services:
+  nemu-core:
+    environment:
+      SSL_CERT_FILE: /test-ca.pem
+    volumes:
+      - ./test-ca.pem:/test-ca.pem:ro

@@ -1,0 +1,30 @@
+#!/bin/bash
+# Keeps the Controller's name, its address and one line of state on the screen.
+set -uo pipefail
+
+first_start_state() { cat /run/nemu-os/first-start 2>/dev/null || echo "Setting up"; }
+
+while true; do
+  core=$(curl -fsS --max-time 5 http://127.0.0.1:6368/api/identify 2>/dev/null)
+  name=$(jq -r '.name // empty' <<<"$core" 2>/dev/null)
+  address=$(ip -4 -json route get 192.0.2.1 2>/dev/null | jq -r '.[0].prefsrc // empty')
+
+  if [ ! -e /opt/nemu/.first-start/finished ]; then
+    state=$(first_start_state)
+  elif [ -n "$name" ]; then
+    state=Running
+    if jq -e .claimable <<<"$core" >/dev/null; then
+      state="Waiting for network"
+      [ -z "$address" ] || state="Ready to claim at app.nemu.sh"
+    fi
+  elif [ "$(cut -d. -f1 /proc/uptime)" -lt 600 ]; then
+    state="Starting"
+  else
+    state="Nemu is not answering"
+  fi
+
+  # Over what is there, not after a clear, so the screen doesn't flicker.
+  printf '\e[?25l\e[H%s\e[K\n%s\e[K\n%s\e[K\n\e[J' \
+    "Nemu Controller${name:+: $name}" "Address: ${address:-none yet}" "$state"
+  sleep 5
+done

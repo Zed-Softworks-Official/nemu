@@ -1,0 +1,13 @@
+[Unit]
+Description=Nemu OS first start
+ConditionPathExists=!/opt/nemu/.first-start/finished
+Wants=docker.service
+After=docker.service
+
+[Service]
+ExecStart=/usr/lib/nemu-os/first-start
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
