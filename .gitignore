@@ -123,3 +123,6 @@ yarn-error.log*
 
 # Core dev data (platform/core/scripts/dev.sh)
 /.nemu-dev/
+
+# The private OS test source: its key and bundles (scripts/os-test-source.sh)
+/.os-test-source/

@@ -14,10 +14,10 @@ pub(crate) const OS_IDENTITY_FILE: &str = "/etc/nemu-os/release.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct OsIdentity {
-    pub(crate) os_version: OsVersion,
-    pub(crate) board: String,
-    pub(crate) build: String,
+pub struct OsIdentity {
+    pub os_version: OsVersion,
+    pub board: String,
+    pub build: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

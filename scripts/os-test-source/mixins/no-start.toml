@@ -1,0 +1,4 @@
+recipes = ["fault"]
+
+[parameters.fault]
+fault = "no-start"

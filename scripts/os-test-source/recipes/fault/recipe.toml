@@ -1,0 +1,4 @@
+description = "One deliberate fault, for the OS update hardware check."
+
+[parameters.fault]
+description = "no-docker or no-start."
