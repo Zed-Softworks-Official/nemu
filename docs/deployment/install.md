@@ -287,7 +287,13 @@ When to publish one, and how a security fix gets from upstream to Homes: [Securi
 
 **Retry.** Re-run the interrupted run, or start it again with the same inputs on the same commit. It finishes the same OS version from the step that was interrupted, and never moves a channel backwards. A commit has one OS version. An old run that never published is refused once a later cut contains its commit. A refused request changes nothing.
 
-While Canary serves no manifest although an OS version was cut for it, only a retry of that cut can finish. Every other run is refused, because the versions that Canary served and the withdrawn ones would be lost. Stable has the same rule for urgent fixes. If the manifest was there before, restore it in the Blob store. A run also stops if it saw no manifest on a channel but the Blob store has one.
+Before it plans, a run reads both channels' manifests from the Blob store and compares them with what `get.nemu.sh` serves. It waits up to two minutes for each, because of the cache, then stops and changes nothing. Wait a few minutes and re-run it.
+
+While Canary has no manifest although an OS version was cut for it, only a retry of that cut can finish. Every other run is refused, because the versions that Canary served and the withdrawn ones would be lost. Stable has the same rule for urgent fixes. If the manifest was there before, restore it: download `os-canary.json` or `os-stable.json` from the newest run that wrote that channel, in its artifact `nemu-os-channels-<attempt>`, and write it back with [`publish-channel-manifest.mjs`](../../scripts/channel-publisher/publish-channel-manifest.mjs). The artifacts stay for 90 days.
+
+If the first cut was interrupted and can't be retried, delete its GitHub release and then its `os-v` tag. GitHub never gives out that tag name again, so raise `OsVersion::first` in [`os_manifest.rs`](../../platform/updater/src/os_manifest.rs) to the next patch before you cut again. Do this only if Canary never had a manifest.
+
+**Another release key.** The publisher verifies every earlier manifest with the one pinned release key. Before you change that key, make the publisher accept the earlier key too, or every run is refused.
 
 **Several runs.** Only the `publish` jobs wait for each other, so a withdrawal doesn't wait for a build. If two cuts were prepared at once, the first to publish takes the OS version and the other stops. Start that one again.
 
