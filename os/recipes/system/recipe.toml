@@ -1,0 +1,5 @@
+description = "The update engine and the host services a Controller needs."
+priority = 80
+
+[parameters.bluetoothd]
+description = "enable or disable."

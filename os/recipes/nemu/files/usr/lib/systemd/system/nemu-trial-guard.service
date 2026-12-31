@@ -1,0 +1,16 @@
+[Unit]
+Description=Nemu OS trial guard
+# It must run when everything else hangs, so it waits for nothing.
+DefaultDependencies=no
+StartLimitIntervalSec=0
+
+[Service]
+# Seconds since the kernel started. The Updater's health gate must end sooner.
+# Provisional: no healthy Trial start has been timed on a Raspberry Pi 5.
+Environment=GUARD_S=600
+ExecStart=/usr/lib/nemu-os/trial-guard
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=sysinit.target

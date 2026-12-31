@@ -172,6 +172,19 @@ describe('System screen readings', () => {
         expect(tone('CPU')).toContain('text-foreground')
     })
 
+    it.each([
+        ['notFound', /^No Zigbee coordinator found/],
+        ['found', /^The Zigbee coordinator is plugged in/],
+    ] as const)('says why Zigbee is down when its coordinator is %s', async (coordinator, note) => {
+        const controller = lake('member', { lanReachable: true })
+        controller.takeServiceDown('zigbee')
+        controller.systemStatus.zigbeeCoordinator = coordinator
+        await renderSystem(controller)
+
+        expect(await screen.findByText(note)).toBeTruthy()
+        expect(screen.getAllByText(/Zigbee coordinator/)).toHaveLength(1)
+    })
+
     it('says a missing sensor is unavailable instead of showing 0', async () => {
         const controller = lake('member', { lanReachable: true })
         controller.systemStatus.host.cpuTemperature = {

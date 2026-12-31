@@ -18,6 +18,8 @@ use crate::manifest::{
     ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration, StackFile,
     UpdaterBinaries, sign_manifest,
 };
+use crate::os_manifest::{OsBoardFiles, OsFile, OsManifest, OsVersion};
+use crate::version::PlatformVersion;
 use crate::{RELEASE_SERVICES, ReleaseChannel, installed_release_path};
 
 pub(crate) const PREVIOUS_UPDATER: &[u8] = b"previous-updater";
@@ -263,6 +265,13 @@ impl crate::ClockSyncSource for World {
 impl crate::install::ContainerRuntime for World {
     fn services(&self) -> Result<Vec<RunningService>, String> {
         Ok(self.services.lock().expect("services").clone())
+    }
+
+    fn container(
+        &self,
+        _service: &str,
+    ) -> Result<Option<crate::install::ServiceContainer>, String> {
+        Ok(None)
     }
 
     fn quiesce(&self) -> Result<(), String> {
@@ -639,6 +648,31 @@ pub(crate) fn signed_with(manifest: &ReleaseManifest, key: &SigningKey) -> Vec<u
     sign_manifest(manifest, key)
 }
 
+pub(crate) fn os_manifest(version: &str) -> OsManifest {
+    let file = |name: &str| OsFile {
+        url: format!("https://example.com/{name}"),
+        sha256: "ab".repeat(32),
+        size: 1,
+    };
+    OsManifest {
+        os_version: OsVersion::parse(version).expect("OS version"),
+        build: "next-build".to_string(),
+        boards: [(
+            "pi5".to_string(),
+            OsBoardFiles {
+                bundle: file("bundle"),
+                image: file("image"),
+            },
+        )]
+        .into(),
+        min_platform_version: PlatformVersion::parse("0.2.0").expect("Platform version"),
+        withdrawn: Vec::new(),
+        served: Vec::new(),
+        urgent: false,
+        release_notes: Some("- Kernel fixes".to_string()),
+    }
+}
+
 pub(crate) fn seed_home(home: &Path) {
     fs::write(home.join("docker-compose.yml"), "services: {}\n").unwrap();
     fs::create_dir_all(home.join("mosquitto/data")).unwrap();
@@ -892,6 +926,10 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn clock_sync(&self) -> crate::ClockSync {
         crate::ClockSyncSource::clock_sync(self.world.as_ref())
+    }
+
+    fn zigbee_coordinator(&self) -> Option<crate::ZigbeeCoordinator> {
+        crate::zigbee_coordinator(&self.home, &self.home.join("dev/serial/by-id"))
     }
 
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {

@@ -1,0 +1,8 @@
+[Unit]
+Description=Root shell for vm.sh
+DefaultDependencies=no
+
+[Service]
+# A read ends at once while nothing is connected on the other side.
+ExecStart=:/bin/bash -c 'until exec 3<>/dev/virtio-ports/nemu-test; do sleep 1; done 2>/dev/null; while true; do read -r id script <&3 || { sleep 0.5; continue; }; output=$(base64 -d <<<"$script" | bash 2>&1; status=$?; echo; echo "$status"); echo "$id $(tail -n 1 <<<"$output") $(head -n -1 <<<"$output" | base64 -w0)" >&3; done'
+Restart=always

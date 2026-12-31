@@ -24,20 +24,29 @@ Promotion pull requests are merged with a merge commit, so `master` gets `canary
    Protects `master` (an explicit `refs/heads/master` condition rather than `~DEFAULT_BRANCH`, so it stays protected if the default branch ever changes): no deletion, no force-push, required signatures, one approving review, code-owner review, stale-review dismissal, resolved threads, and a merge commit as the only allowed merge method. It does not require linear history, which would forbid merge commits.
 
 2. **Branch ruleset** — `Protect canary`  
-   Same rules for `canary` as `master`, except that feature PRs may also be squash- or rebase-merged (org-admin and repository-admin bypass). The `engineering` org team may bypass too, for PR merges only (never direct pushes): it marks the people whose own `full-send` runs may merge their PR past the review rule, which an author cannot meet alone. Add someone to that team to trust them; the `full-send` skill checks membership before it merges. GitHub rejects listing the built-in Actions app as a bypass actor on this org, so a Hotfix Release opens a sync PR into `canary` instead of pushing the branch. That needs the Actions setting **Allow GitHub Actions to create and approve pull requests**. While it is off, the publish succeeds with a warning and a compare link, and a maintainer opens the PR by hand. Human changes still go through pull requests.
+   Same rules for `canary` as `master`, except that feature PRs may also be squash- or rebase-merged (org-admin and repository-admin bypass). The `engineering` org team may bypass too, for PR merges only (never direct pushes): it marks the people whose own `full-send` runs may merge their PR past the review rule, which an author cannot meet alone. Add someone to that team to trust them; the `full-send` skill checks membership before it merges. GitHub rejects listing the built-in Actions app as a bypass actor on this org, so a Hotfix Release opens a sync PR into `canary` instead of pushing the branch. That needs the Actions setting **Allow GitHub Actions to create and approve pull requests**, and so does the weekly [Nemu OS refresh](os-security-fixes.md#set-up-once). While it is off, the publish succeeds with a warning and a compare link, and a maintainer opens the PR by hand. Human changes still go through pull requests.
 
 ### Platform version tags
 
 1. **Tag ruleset** — `Protect platform release tags`  
    Blocks update/delete/force-push of `v0.*` tags, plain and `-canary.N`, for everyone except `@kzolt` (bypass). Creation stays open so the publish workflow can attach the signed manifest and create the tag with `GITHUB_TOKEN`.
 
+### OS version tags
+
+An OS release is published by [`.github/workflows/publish-os-release.yml`](../../.github/workflows/publish-os-release.yml), always by an explicit run, on the tag `os-v0.MINOR.PATCH`. See [Publishing an OS release](install.md#publishing-an-os-release-maintainers). The pattern `v0.*` doesn't match these tags, and neither planner reads the other's tags.
+
+1. **Tag ruleset**: `Protect OS release tags`  
+   Blocks update/delete/force-push of `os-v*` tags for everyone except `@kzolt` (bypass). Creation stays open, so that the workflow can create the tag with `GITHUB_TOKEN`. The file is [`protect-os-release-tags.json`](../../.github/rulesets/protect-os-release-tags.json). It is not applied yet: NEM-575 does that before the first OS release.
+
+The signed OS manifests are written to `releases/os/canary.json` and `releases/os/stable.json` in the same Blob store, with the same two secrets as the Release manifests.
+
 ### Immutable releases
 
-Immutable releases are enabled on this repository. Once a `v0.*` release is published, its `release-manifest.json` cannot be replaced or deleted, and no asset is replaced in place. That is why the channel pointers live on the install host rather than on a GitHub release.
+Immutable releases are enabled on this repository. Once a `v0.*` release is published, its `release-manifest.json` cannot be replaced or deleted, and no asset is replaced in place. That is why the channel pointers live on the install host rather than on a GitHub release. The same holds for the image, the bundle and `os-manifest.json` of an `os-v*` release.
 
 ### CODEOWNERS
 
-[`.github/CODEOWNERS`](../../.github/CODEOWNERS) marks release and install paths for `@kzolt` (enforce via branch ruleset “require code owner review”).
+[`.github/CODEOWNERS`](../../.github/CODEOWNERS) marks release and install paths, the image recipe and the OS release workflow for `@kzolt` (enforce via branch ruleset “require code owner review”).
 
 ### Historical image tags
 
@@ -85,6 +94,10 @@ gh api repos/Zed-Softworks-Official/nemu/rulesets \
 gh api repos/Zed-Softworks-Official/nemu/rulesets \
   --method POST \
   --input .github/rulesets/protect-platform-release-tags.json
+
+gh api repos/Zed-Softworks-Official/nemu/rulesets \
+  --method POST \
+  --input .github/rulesets/protect-os-release-tags.json
 
 gh api repos/Zed-Softworks-Official/nemu/rulesets \
   --method POST \

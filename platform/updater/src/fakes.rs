@@ -1,7 +1,9 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::install::{Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull, RunningService};
+use crate::install::{
+    Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull, RunningService, ServiceContainer,
+};
 
 type PauseHook = Box<dyn Fn(&str) + Send + Sync>;
 
@@ -12,6 +14,7 @@ pub struct FakeRuntime {
     stopped: Mutex<Vec<String>>,
     failing: Mutex<Vec<String>>,
     on_pause: Mutex<Option<PauseHook>>,
+    container: Mutex<Option<ServiceContainer>>,
 }
 
 impl FakeRuntime {
@@ -35,6 +38,10 @@ impl FakeRuntime {
         self.failing.lock().expect("failing").push(call.to_string());
     }
 
+    pub fn has_container(&self, container: Option<ServiceContainer>) {
+        *self.container.lock().expect("container") = container;
+    }
+
     pub fn on_pause(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
         *self.on_pause.lock().expect("hook") = Some(Box::new(hook));
     }
@@ -56,6 +63,10 @@ impl FakeRuntime {
 impl ContainerRuntime for FakeRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String> {
         Ok(Vec::new())
+    }
+
+    fn container(&self, _service: &str) -> Result<Option<ServiceContainer>, String> {
+        Ok(self.container.lock().expect("container").clone())
     }
 
     fn quiesce(&self) -> Result<(), String> {

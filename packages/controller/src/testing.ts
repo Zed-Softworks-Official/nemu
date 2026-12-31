@@ -2093,6 +2093,7 @@ export function healthySystemStatus(): SystemStatus {
             'matter',
             'relayLink',
         ].map((service) => fakeServiceReport({ service, since })),
+        zigbeeCoordinator: 'found',
         trustworthyTime: true,
         replaced: false,
     }

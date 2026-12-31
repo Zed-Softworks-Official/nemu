@@ -93,7 +93,7 @@ pub enum ManifestError {
     Pin,
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum ManifestHostError {
     #[error("{0}")]
     Unavailable(String),
@@ -130,15 +130,10 @@ pub fn verify_manifest(
 ) -> Result<ReleaseManifest, ManifestError> {
     let signed: SignedReleaseManifest =
         serde_json::from_slice(bytes).map_err(|_| ManifestError::Unreadable)?;
-    let signature_bytes = BASE64
-        .decode(signed.signature.trim())
-        .map_err(|_| ManifestError::Signature)?;
-    let signature =
-        Signature::from_slice(&signature_bytes).map_err(|_| ManifestError::Signature)?;
     let message = manifest_signing_bytes(&signed.manifest);
-    release_key
-        .verify(&message, &signature)
-        .map_err(|_| ManifestError::Signature)?;
+    if !signature_verifies(&message, &signed.signature, release_key) {
+        return Err(ManifestError::Signature);
+    }
     if let Some(pin) = &signed.manifest.next_pin {
         parse_next_pin(pin)?;
     }
@@ -149,6 +144,18 @@ pub fn verify_manifest(
         return Err(ManifestError::Incomplete);
     }
     Ok(signed.manifest)
+}
+
+pub(crate) fn signature_verifies(
+    message: &[u8],
+    encoded_signature: &str,
+    release_key: &VerifyingKey,
+) -> bool {
+    BASE64
+        .decode(encoded_signature.trim())
+        .ok()
+        .and_then(|bytes| Signature::from_slice(&bytes).ok())
+        .is_some_and(|signature| release_key.verify(message, &signature).is_ok())
 }
 
 pub(crate) fn parse_next_pin(encoded: &str) -> Result<VerifyingKey, ManifestError> {

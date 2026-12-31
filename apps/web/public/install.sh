@@ -5,7 +5,7 @@
 # (nemu-logs.service), and the Home's Release channel's signed Release, then
 # starts the stack. After that the Home updates through the Updater. Re-running
 # it on an existing Home installs the Updater and the Log reader, and keeps
-# .env, the Zigbee serial override, and Home data.
+# .env, docker-compose.override.yml, and Home data.
 #
 # Environment variables must be passed to `sh`, not `curl`. `sudo` resets the
 # environment, so prefix vars on the `sudo … sh` side (or pass flags after `--`).
@@ -30,7 +30,8 @@
 #   NEMU_CONVEX_SITE_URL  Convex HTTP site URL (https://….convex.site)
 #   CONVEX_URL            Alias; .convex.cloud is rewritten to .convex.site
 #   NEMU_CONTROLLER_NAME  Display name (default Home)
-#   NEMU_ZIGBEE_DEVICE    Host serial path
+#   NEMU_ZIGBEE_DEVICE    Host serial path of the Zigbee coordinator. Unset, the
+#                         Updater finds a USB coordinator whenever it is plugged in.
 #   NEMU_CHANNEL          Release channel for a new Home: stable (default) or canary.
 #                         An existing Home keeps its channel; switch it in Settings.
 #   NEMU_FORCE=1          Re-run on an existing /opt/nemu
@@ -322,30 +323,6 @@ ensure_passwords() {
   done
 }
 
-detect_zigbee_device() {
-  if [ -n "${ARG_ZIGBEE_DEVICE:-}" ]; then
-    printf '%s\n' "${ARG_ZIGBEE_DEVICE}"
-    return
-  fi
-  if [ -n "${NEMU_ZIGBEE_DEVICE:-}" ]; then
-    printf '%s\n' "${NEMU_ZIGBEE_DEVICE}"
-    return
-  fi
-  # A re-run keeps the adapter this Home was installed with.
-  stored="$(read_env NEMU_ZIGBEE_DEVICE || true)"
-  if [ -n "${stored}" ] && [ -e "${stored}" ]; then
-    printf '%s\n' "${stored}"
-    return
-  fi
-  for candidate in /dev/ttyACM0 /dev/ttyUSB0 /dev/ttyAMA0; do
-    if [ -e "$candidate" ]; then
-      printf '%s\n' "$candidate"
-      return
-    fi
-  done
-  printf '\n'
-}
-
 download_file() {
   src="$1"
   dest="$2"
@@ -432,26 +409,8 @@ write_files() {
     download_file "zigbee2mqtt/configuration.yaml" "${z2m_config}"
   fi
 
-  zigbee_dev="$(detect_zigbee_device)"
-  if [ -n "${zigbee_dev}" ]; then
-    log "Using Zigbee adapter ${zigbee_dev}"
-    # Keep container path stable; map host device into /dev/ttyACM0.
-    cat >"${INSTALL_DIR}/docker-compose.override.yml" <<EOF
-services:
-  zigbee2mqtt:
-    devices:
-      - "${zigbee_dev}:/dev/ttyACM0"
-EOF
-    # Ensure YAML serial port matches the in-container path.
-    if command -v sed >/dev/null 2>&1; then
-      sed -i 's#^\(  port:\).*#\1 /dev/ttyACM0#' "${INSTALL_DIR}/zigbee2mqtt/configuration.yaml" || true
-    fi
-  elif [ -f "${INSTALL_DIR}/docker-compose.override.yml" ]; then
-    warn "No Zigbee serial device is attached now; keeping the existing docker-compose.override.yml."
-  else
-    warn "No Zigbee serial device found. Stack will start; zigbee2mqtt may restart until a dongle is attached."
-    warn "Set NEMU_ZIGBEE_DEVICE=/dev/ttyACM0 (or similar) and re-run with NEMU_FORCE=1 after plugging in."
-  fi
+  # The Updater maps the coordinator into Zigbee2MQTT.
+  zigbee_dev="${ARG_ZIGBEE_DEVICE:-${NEMU_ZIGBEE_DEVICE:-}}"
 
   convex_site_url="$(resolve_convex_site_url)"
   clerk_issuer="$(resolve_clerk_issuer)"
@@ -466,7 +425,7 @@ POSTGRES_DB=nemu
 NEMU_CONVEX_SITE_URL=${convex_site_url}
 NEMU_CLERK_ISSUER=${clerk_issuer}
 NEMU_CONTROLLER_NAME=${controller_name}
-NEMU_ZIGBEE_DEVICE=${zigbee_dev:-/dev/ttyACM0}
+NEMU_ZIGBEE_DEVICE=${zigbee_dev}
 TZ=${TZ:-UTC}
 PRIMARY_INTERFACE=$(detect_primary_interface)
 EOF

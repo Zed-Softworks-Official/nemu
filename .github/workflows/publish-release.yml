@@ -436,6 +436,7 @@ jobs:
             }
             mosquitto=$(resolve eclipse-mosquitto:2)
             zigbee=$(resolve koenkk/zigbee2mqtt)
+            ./scripts/zigbee2mqtt-config.test.sh "koenkk/zigbee2mqtt@$zigbee"
             postgres=$(resolve postgres:16-alpine)
             valkey=$(resolve valkey/valkey:9-alpine)
             base64 -w0 updater-bins/updater-amd64/updater > "$work/amd64.b64"

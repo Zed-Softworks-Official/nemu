@@ -58,6 +58,7 @@ const status = {
             gaveUp: true,
         },
     ],
+    zigbeeCoordinator: 'notFound',
     trustworthyTime: false,
     replaced: true,
 }
@@ -83,6 +84,12 @@ describe('System status', () => {
         assert.equal(service?.restartable, false)
         assert.equal(service?.latestRestart, null)
         assert.equal(service?.gaveUp, false)
+    })
+
+    it('knows nothing of the coordinator from a Core that sends none', () => {
+        const { zigbeeCoordinator: _, ...older } = status
+
+        assert.equal(systemStatusSchema.parse(older).zigbeeCoordinator, null)
     })
 
     it('refuses a reading that is unavailable yet carries a value', () => {
