@@ -170,6 +170,31 @@ describe('System page', () => {
         ).toBeInTheDocument()
     })
 
+    it('tells a missing Zigbee coordinator from one whose service is down', async () => {
+        const controller = home()
+        controller.takeServiceDown('zigbee')
+        controller.systemStatus.zigbeeCoordinator = 'notFound'
+        const { unmount } = renderWithController(
+            <SystemDashboard />,
+            controller
+        )
+
+        expect(
+            await screen.findByText(/^No Zigbee coordinator found/)
+        ).toBeInTheDocument()
+
+        unmount()
+        controller.systemStatus.zigbeeCoordinator = 'found'
+        renderWithController(<SystemDashboard />, controller)
+
+        expect(
+            await screen.findByText(/^The Zigbee coordinator is plugged in/)
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByText(/^No Zigbee coordinator found/)
+        ).not.toBeInTheDocument()
+    })
+
     it('shows a missing sensor as unavailable, never as 0', async () => {
         const controller = home()
         controller.systemStatus.host.cpuTemperature = {
@@ -214,7 +239,7 @@ describe('System page', () => {
         )
         const rows = services.getAllByRole('listitem')
         expect(rows.map((row) => row.textContent)).toEqual([
-            'Zigbeefor 5 minDown',
+            'Zigbeefor 5 minDownThe Zigbee coordinator is plugged in, but the Zigbee service is down.',
             'Convex linkfor 2 h 5 minDegraded',
             'Solar inverterfor 2 d 3 hUp',
         ])

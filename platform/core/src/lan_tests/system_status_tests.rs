@@ -6,6 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use nemu_home::test_support::{FakeHost, HostScript};
 use nemu_home::updater_control::{
     ClockSync, ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
+    ZigbeeCoordinator,
 };
 use nemu_system::{Celsius, CpuTimes, FilesystemUsage, HostModel, Memory};
 use serde_json::{Value, json};
@@ -479,6 +480,68 @@ async fn the_restarter_is_up_while_it_answers() {
     let report = service(&status, "restarter");
     assert_eq!(report["status"], "up");
     assert_eq!(report["level"], "ok");
+}
+
+struct CoordinatorUpdater(Option<ZigbeeCoordinator>);
+
+impl UpdaterControl for CoordinatorUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Ok(ReleaseStatus {
+            platform_version: "0.5.0".into(),
+            channel: "stable".into(),
+            newer_release_available: false,
+            available_release: None,
+            maintenance_mode: false,
+            rollback_snapshot_available: false,
+            rollback_stuck: false,
+            update: None,
+            last_update_result: None,
+            canary_convex_site_url: None,
+        })
+    }
+    fn install(&self, _: Option<&str>) -> Result<(), String> {
+        Err("not under test".into())
+    }
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".into())
+    }
+    fn switch_channel(&self, _: &str) -> Result<SwitchChannelOutcome, String> {
+        Err("not under test".into())
+    }
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+    fn open_link(&self, _: &str, _: &str) -> Result<UpdaterLinkAnswer, String> {
+        Err("not under test".into())
+    }
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
+        self.0
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_missing_zigbee_coordinator_is_told_from_one_whose_service_is_down() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    assert_eq!(
+        household.status().await["zigbeeCoordinator"],
+        Value::Null,
+        "the Updater does not answer"
+    );
+
+    for (coordinator, wire) in [
+        (Some(ZigbeeCoordinator::NotFound), json!("notFound")),
+        (Some(ZigbeeCoordinator::Unclear), json!("unclear")),
+        (Some(ZigbeeCoordinator::Found), json!("found")),
+        (None, Value::Null),
+    ] {
+        household.home.state.updater = Arc::new(CoordinatorUpdater(coordinator));
+        household.home = household.home.rebuilt();
+        let status = household.status().await;
+        assert_eq!(status["zigbeeCoordinator"], wire, "{status}");
+        assert_eq!(service(&status, "zigbee")["status"], "down");
+    }
 }
 
 struct ClockUpdater(ClockSync);

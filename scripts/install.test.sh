@@ -66,6 +66,28 @@ grep -qx 'VALKEY_PASSWORD=chosen' "$env_file" || fail "an existing Valkey passwo
 grep -qx 'MQTT_CORE_PASSWORD=kept' "$env_file" || fail "an existing MQTT password was replaced: $(cat "$env_file")"
 [[ "$(wc -l <"$env_file")" == 4 ]] || fail "want the two missing MQTT passwords added: $(cat "$env_file")"
 
+# The Updater maps the Zigbee coordinator: the installer only records a path the
+# operator pins, and leaves an existing override alone.
+write_files() {
+  local home="$1"
+  shift
+  env -u NEMU_ZIGBEE_DEVICE "$@" NEMU_INSTALL_DIR="$home" NEMU_INSTALL_SOURCED=1 sh -c '. "$1"
+    download_file() { printf "serial:\n  port: /dev/seeded\n" >"$2"; }
+    detect_primary_interface() { printf "eth0\n"; }
+    write_files' sh "$root/scripts/install.sh" >/dev/null 2>&1 || fail "write_files failed in $home"
+}
+home="$stubs/home"
+write_files "$home"
+grep -qx 'NEMU_ZIGBEE_DEVICE=' "$home/.env" || fail "want no pinned coordinator: $(cat "$home/.env")"
+[[ ! -e "$home/docker-compose.override.yml" ]] || fail "the installer wrote docker-compose.override.yml"
+grep -qx '  port: /dev/seeded' "$home/zigbee2mqtt/configuration.yaml" || fail "the installer changed the seeded Zigbee configuration"
+write_files "$home" NEMU_ZIGBEE_DEVICE=/dev/ttyAMA0
+grep -qx 'NEMU_ZIGBEE_DEVICE=/dev/ttyAMA0' "$home/.env" || fail "a re-run did not pin the coordinator: $(cat "$home/.env")"
+echo mapped >"$home/docker-compose.override.yml"
+write_files "$home"
+grep -qx 'NEMU_ZIGBEE_DEVICE=/dev/ttyAMA0' "$home/.env" || fail "a re-run lost the pinned coordinator: $(cat "$home/.env")"
+[[ "$(cat "$home/docker-compose.override.yml")" == mapped ]] || fail "a re-run changed docker-compose.override.yml"
+
 # A Release from before the Restarter still installs; a broken Restarter doesn't.
 extract_restarter() {
   printf '%s' "$1" >"$stubs/signed.json"
@@ -87,4 +109,4 @@ fi
 if [[ "$failed" -ne 0 ]]; then
   exit 1
 fi
-echo "ok - install.sh prints a claim link with the Controller ID and keeps its Valkey and MQTT passwords"
+echo "ok - install.sh prints a claim link with the Controller ID and keeps its Valkey and MQTT passwords, and leaves the Zigbee coordinator to the Updater"

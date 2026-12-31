@@ -23,12 +23,14 @@ import {
     serviceLabel,
     serviceStatusLabel,
     trustworthyTimeFact,
+    zigbeeCoordinatorNote,
 } from '@nemu/controller/system'
 import type {
     Reading,
     ReadingLevel,
     ServiceReport,
     SystemStatus,
+    ZigbeeCoordinator,
 } from '@nemu/protocol'
 import {
     AlertDialog,
@@ -314,6 +316,7 @@ function SystemReadings({
                 onRestartAsked={onRestartAsked}
                 services={status.services}
                 stale={stale}
+                zigbeeCoordinator={status.zigbeeCoordinator}
             />
         </section>
     )
@@ -435,9 +438,11 @@ function ServicesCard({
     services,
     isOwner,
     stale,
+    zigbeeCoordinator,
     onRestartAsked,
 }: {
     services: ServiceReport[]
+    zigbeeCoordinator: ZigbeeCoordinator | null
     isOwner: boolean
     stale: boolean
     onRestartAsked: () => Promise<void>
@@ -458,6 +463,10 @@ function ServicesCard({
                         <ServiceRow
                             isOwner={isOwner}
                             key={report.service}
+                            note={zigbeeCoordinatorNote(
+                                report,
+                                zigbeeCoordinator
+                            )}
                             now={now}
                             onRestartAsked={onRestartAsked}
                             report={report}
@@ -472,12 +481,14 @@ function ServicesCard({
 
 function ServiceRow({
     report,
+    note,
     isOwner,
     stale,
     now,
     onRestartAsked,
 }: {
     report: ServiceReport
+    note: string | null
     isOwner: boolean
     stale: boolean
     now: number
@@ -530,6 +541,9 @@ function ServiceRow({
                     ) : null}
                 </span>
             </div>
+            {note ? (
+                <p className="text-muted-foreground text-sm">{note}</p>
+            ) : null}
             <LatestRestart isOwner={isOwner} now={now} report={report} />
             {refusal && report.status === 'down' ? (
                 <div className="text-destructive text-sm" role="alert">

@@ -9,6 +9,7 @@ test-support = []
 
 [dependencies]
 base64 = "0.23.0"
+chrono.workspace = true
 ed25519-dalek = "3.0.0"
 libc = "0.2"
 nemu-local-link.workspace = true

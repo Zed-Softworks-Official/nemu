@@ -48,6 +48,17 @@ pub fn renew_passwords(controller_dir: &Path, keys: &[&str]) -> io::Result<()> {
     fs::rename(&staged, &path)
 }
 
+pub(crate) fn value(controller_dir: &Path, key: &str) -> io::Result<Option<String>> {
+    let env = match fs::read_to_string(controller_dir.join(ENV_FILE)) {
+        Ok(env) => env,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(value_line(&env, key)
+        .map(|value| value.trim().trim_matches(['"', '\'']).to_string())
+        .filter(|value| !value.is_empty()))
+}
+
 fn value_line<'a>(env: &'a str, key: &str) -> Option<&'a str> {
     env.lines()
         .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))

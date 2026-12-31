@@ -212,6 +212,14 @@ pub enum ClockSync {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ZigbeeCoordinator {
+    Found,
+    NotFound,
+    Unclear,
+}
+
 pub trait UpdaterControl: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
     fn status_check(&self) -> Result<ReleaseStatus, String> {
@@ -229,6 +237,9 @@ pub trait UpdaterControl: Send + Sync {
     fn clock_sync(&self) -> ClockSync {
         ClockSync::Unknown
     }
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
+        None
+    }
 }
 
 pub(crate) async fn check_status(
@@ -239,6 +250,15 @@ pub(crate) async fn check_status(
         .await
         .map_err(|error| error.to_string())
         .and_then(|status| status)
+}
+
+pub(crate) async fn check_zigbee_coordinator(
+    updater: &Arc<dyn UpdaterControl>,
+) -> Option<ZigbeeCoordinator> {
+    let updater = Arc::clone(updater);
+    tokio::task::spawn_blocking(move || updater.zigbee_coordinator())
+        .await
+        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
 }
 
 pub(crate) async fn check_maintenance_mode(updater: &Arc<dyn UpdaterControl>) -> bool {
