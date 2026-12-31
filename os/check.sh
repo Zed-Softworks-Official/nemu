@@ -9,7 +9,7 @@ if [ "${1:-}" != --inside ]; then
     "$(jq -r .bakery lock.json)" --inside "$1"
 fi
 
-board=$2 out=$PWD/out/$2 name=nemu-os-$2 lock=$PWD/lock.json
+board=$2 project=$PWD out=$PWD/out/$2 name=nemu-os-$2 lock=$PWD/lock.json
 failed=0
 check() {
   local what=$1
@@ -33,6 +33,7 @@ case "$board" in
     ;;
 esac
 units=/usr/lib/systemd/system
+carried=/usr/share/nemu-os/first-start
 # debugfs can fail after printing the whole file.
 from_system() { debugfs -R "cat $1" system.img 2>/dev/null || true; }
 in_system() { debugfs -R "stat $1" system.img 2>&1 | grep -q '^Inode:'; }
@@ -42,6 +43,11 @@ empty() { [ -z "$(debugfs -R "ls -p $1" system.img 2>/dev/null | cut -s -d/ -f6 
 holds() { from_system "$1" | grep -xE "$2"; }
 # same PARTITION PAYLOAD: the image's partition starts with the bundle's.
 same() { cmp -n "$(stat -c %s "$2")" --ignore-initial="$(jq ".[$1 - 1].start * 512" partitions)":0 disk.img "$2"; }
+matter_roots() {
+  debugfs -R "rdump $carried/matter ." system.img 2>/dev/null
+  sed -nE 's#^([0-9a-f]{64}  )(paa|cd)/#\1matter/\2-roots/#p' "$project/matter-roots.sha256" >roots
+  sha256sum --check --quiet roots && [ "$(find matter -type f | wc -l)" -eq "$(wc -l <roots)" ]
+}
 locked_versions() {
   jq -r --arg board "$board" '.packages[] | select(.group | IN("engine", "docker", $board)) | "\(.name)\t\(.version)\t"' "$lock" |
     while IFS= read -r line; do grep -F "$line" "$out/$name.packages.tsv" || return 1; done
@@ -74,6 +80,12 @@ check "the trial guard waits 10 minutes" holds $units/nemu-trial-guard.service E
 for unit in getty@.service serial-getty@.service console-getty.service; do check "$unit is masked" masked $unit; done
 check "there is no SSH server" not in_system /usr/sbin/sshd
 check "root has no password" holds /etc/shadow 'root:[*!]+:.*'
+for unit in nemu-first-start nemu-screen; do
+  check "$unit is enabled" in_system $units/multi-user.target.wants/$unit.service
+done
+check "first start is the recipe's" cmp "$project"/recipes/nemu/files/usr/lib/nemu-os/first-start <(from_system /usr/lib/nemu-os/first-start)
+check "the release key is the recipe's" cmp "$project"/recipes/nemu/files$carried/release-public-key <(from_system $carried/release-public-key)
+check "the Matter roots are the listed ones" matter_roots
 check "nothing is in /opt/nemu" empty /opt/nemu
 check "nothing is in /etc/systemd/system" empty /etc/systemd/system
 if [ "$board" = pi5 ]; then

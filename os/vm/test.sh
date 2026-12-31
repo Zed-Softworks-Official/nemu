@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Starts the image in out/vm/ and checks what a Controller must do: the layout,
-# what survives a restart, what listens, and the trial guard.
+# Starts the image in out/vm/ and checks what a Controller must do: first start
+# with and without a network, the layout, what survives a restart, what
+# listens, and the trial guard. The Home it installs is the live Stable
+# Release, so this needs the internet.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Shorter than the image's, and long enough to start and confirm a slot.
 GUARD_S=${GUARD_S:-240}
 START_S=$((GUARD_S + 600))
+# From a network to a Home that can be claimed, on an emulated processor.
+FIRST_START_S=${FIRST_START_S:-1800}
 
 failed=0
 cleanup() {
@@ -60,11 +64,76 @@ still_running() {
 EOF
 }
 
+identify='curl -fsS --max-time 10 http://127.0.0.1:6368/api/identify'
+# ready WHAT: first start finishes with an open Claim window, with no input.
+ready() {
+  local since=$SECONDS
+  while [ $((SECONDS - since)) -lt "$FIRST_START_S" ]; do
+    if guest 20 >/dev/null 2>&1 <<<"[ -e /opt/nemu/.first-start/finished ] && $identify | jq -e .claimable"; then
+      echo "ok    $1: the Home answers and its Claim window is open after $((SECONDS - since))s"
+      return
+    fi
+    sleep 5
+  done
+  guest <<<'cat /run/nemu-os/first-start; journalctl -b -u nemu-first-start --no-pager | tail -n 40; docker ps -a' || true
+  die "$1: no open Claim window within ${FIRST_START_S}s"
+}
+answers() {
+  check "$1: the Home answers" 660 <<<"timeout 600 bash -c 'until $identify; do sleep 2; done'"
+}
+# screen WHAT LINE: the screen has shown this line since the disk was made.
+screen() {
+  local tries
+  for ((tries = 0; tries < 15; tries++)); do
+    if vm/vm.sh log | grep -aF "$2"$'\e[K' >/dev/null; then
+      echo "ok    $1: the screen says \"$2\""
+      return
+    fi
+    sleep 2
+  done
+  echo "FAIL  $1: the screen never said \"$2\""
+  failed=1
+}
+host_daemons() {
+  check "$1: Nemu's host services run" 120 <<'EOF'
+systemctl is-active nemu-updater nemu-logs nemu-archiver nemu-restarter &&
+  timeout 90 bash -c 'for name in updater logs archiver restarter; do
+    until [ -S /opt/nemu/run/$name.sock ]; do sleep 1; done
+  done'
+EOF
+}
+
 vm/vm.sh new
 vm/vm.sh on "$GUARD_S"
 
 echo "== fresh start"
 started "fresh start"
+ready "fresh start"
+screen "fresh start" "Setting up"
+screen "fresh start" "Ready to claim at app.nemu.sh"
+screen "fresh start" "Nemu Controller: Home"
+screen "fresh start" "Address: 10.0.2.15"
+host_daemons "fresh start"
+first_id=$(guest <<<"$identify | jq -r .controllerId")
+if vm/vm.sh convex | awk -v id="$first_id" \
+  '/^\/controllers\/register / && index($0, id) { registered = 1 }
+   registered && /^\/controllers\/claim-window .*"open":true/ { opened = 1 }
+   END { exit !opened }'; then
+  echo "ok    Convex heard that this Controller's Claim window is open"
+else
+  echo "FAIL  Convex heard of no open Claim window"
+  failed=1
+fi
+check "a new Home is on Stable" <<<'jq -e ".channel == \"stable\"" /opt/nemu/updater/installed-release.json'
+check "what first start made is on the data partition" <<'EOF'
+for path in /opt/nemu/.env /etc/systemd/system/nemu-updater.service /etc/avahi/services/nemu.service; do
+  [ -s "$path" ] && df --output=source "$path" | grep -x /dev/vda6 || { echo "$path is not"; exit 1; }
+done
+EOF
+check "Avahi announces the Home" <<EOF
+grep 'controllerId=$first_id' /etc/avahi/services/nemu.service &&
+  journalctl -b -u avahi-daemon --no-pager | grep 'Service "Nemu on .*successfully established'
+EOF
 slots "slot a runs and is confirmed" a a
 
 check "OS identity file is the build's" <<EOF
@@ -112,9 +181,11 @@ check "a kernel panic restarts the Controller" <<<'grep -E "panic=[1-9]" /proc/c
 
 check "nothing unexpected listens" <<'EOF'
 ss --no-header --numeric --processes --listening --tcp --udp --raw --sctp --vsock |
-  sed -E 's/^(\S+) .*:(\S+)\s+\S+:\*\s+users:\(\("([^"]+)".*/\1 \2 \3/' | sort -u | tee /tmp/listening
-# A DHCP client answers on 68 and 546, IPv6 router discovery needs icmp6.
-! grep -vxE 'udp 5353 avahi-daemon|udp (68|546) NetworkManager|icmp6 (58|ipv6-icmp) NetworkManager' /tmp/listening
+  sed -E 's/^(\S+)(\s+\S+){3}\s+(\S+)\s+\S+\s+users:\(\("([^"]+)".*/\1 \3 \4/' | sort -u | tee /tmp/listening
+# A DHCP client answers on 68 and 546, IPv6 router discovery needs icmp6. The
+# Matter adapter is node, and the Updater runs from memory under the name 1.
+! grep -vxE '(udp \S+:5353 avahi-daemon|udp \S+:(68|546) NetworkManager|icmp6 \S+:(58|ipv6-icmp) NetworkManager'\
+'|udp \S+:(5353|5540) node|(tcp|udp) \S+:6368 nemu-core|(tcp|udp) \S+:6369 1|tcp 127\.0\.0\.1:(1883|6370|6371) docker-proxy)' /tmp/listening
 EOF
 
 check "files written for the restart" <<'EOF'
@@ -139,6 +210,10 @@ survived() {
   check "$1: the machine ID is the same" <<<'cmp /etc/machine-id /opt/nemu/machine-id'
   check "$1: a unit installed on the Controller runs" <<<'systemctl is-active nemu-os-test.service'
   check "$1: Docker still has its image" <<<'docker image inspect nemu-os-test'
+  answers "$1"
+  host_daemons "$1"
+  check "$1: it is the same Controller" <<<"$identify | jq -e '.controllerId == \"$first_id\"'"
+  check "$1: first start doesn't run again" <<<'! systemctl is-active nemu-first-start && ! journalctl -b -u nemu-first-start --no-pager | grep "Setting up"'
 }
 
 echo "== restart"
@@ -171,5 +246,31 @@ restart
 started "restart"
 slots "slot b runs and is confirmed" b b
 survived "slot switch"
+
+echo "== a second Controller, with no network"
+vm/vm.sh new
+vm/vm.sh on "$GUARD_S"
+vm/vm.sh cable out
+started "no network"
+screen "no network" "Waiting for network"
+screen "no network" "Address: none yet"
+check "no network: first start waits" <<<'systemctl is-active nemu-first-start && [ ! -e /opt/nemu/.env ]'
+vm/vm.sh cable in
+check "first start goes on when the network comes" 1260 <<<"timeout 1200 bash -c 'until [ -e /opt/nemu/.first-start/data-incomplete ]; do sleep 1; done'"
+
+echo "== a power cut while the Home starts for the first time"
+vm/vm.sh cut
+vm/vm.sh on "$GUARD_S"
+started "power cut"
+ready "power cut"
+check "two Controllers have two IDs" <<<"$identify | tee /dev/stderr | jq -e '.controllerId != \"$first_id\"'"
+
+echo "== restart with no network"
+vm/vm.sh cable out
+restart
+started "restart with no network"
+check "there is no network" <<<'! ip -4 route | grep default'
+answers "restart with no network"
+host_daemons "restart with no network"
 
 exit $failed
