@@ -1,10 +1,11 @@
+use std::fs::File;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
 use crate::build_identity::build_is_declined;
+use crate::files::{create_parent, failed};
 use crate::host::DirectoryManifestHost;
 use crate::install::UpdaterArch;
 use crate::manifest::ManifestHost;
@@ -179,7 +180,20 @@ fn check(
     )
 }
 
-static ACCEPTING: Mutex<()> = Mutex::new(());
+const ACCEPTING_LOCK: &str = "updater/manifests/os/accepting.lock";
+
+fn lock_accepted(controller_dir: &Path) -> Result<File, String> {
+    let path = controller_dir.join(ACCEPTING_LOCK);
+    create_parent(&path)?;
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(failed("open", &path))?;
+    file.lock().map_err(failed("lock", &path))?;
+    Ok(file)
+}
 
 pub(crate) fn newest_os_manifest(
     controller_dir: &Path,
@@ -188,7 +202,7 @@ pub(crate) fn newest_os_manifest(
     release_key: &VerifyingKey,
 ) -> Result<Option<OsManifest>, String> {
     let served = manifests.fetch(channel);
-    let _accepting = ACCEPTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _accepting = lock_accepted(controller_dir)?;
     let store = DirectoryManifestHost::new(controller_dir).for_os_releases();
     let accepted = store
         .fetch(channel)
@@ -217,6 +231,8 @@ mod tests {
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
@@ -447,6 +463,29 @@ mod tests {
         assert_eq!(read(&home, stable, serve(&new)), Ok(Some(new.clone())));
         assert_eq!(read(&home, stable, Ok(None)), Ok(None));
         assert!(read(&home, stable, serve(&old)).is_err());
+    }
+
+    #[test]
+    fn a_manifest_is_compared_with_the_one_another_process_is_storing() {
+        let home = TempHome::new();
+        let stable = ReleaseChannel::Stable;
+        let (old, new) = (issued(10, "0.4.0"), issued(20, "0.5.0"));
+        let other_process = lock_accepted(home.path()).unwrap();
+        let (answer, answered) = mpsc::channel();
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| answer.send(read(&home, stable, serve(&old))).unwrap());
+            let early = answered.recv_timeout(Duration::from_millis(300));
+            assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+            DirectoryManifestHost::new(home.path())
+                .for_os_releases()
+                .keep(stable, &serve(&new).unwrap().unwrap())
+                .unwrap();
+            drop(other_process);
+            assert!(answered.recv().unwrap().is_err());
+        });
+
+        assert_eq!(read(&home, stable, offline()), Ok(Some(new)));
     }
 
     #[test]
