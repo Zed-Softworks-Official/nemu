@@ -1,0 +1,53 @@
+# Builds the Nemu OS image for each board from os/lock.json, and starts the
+# vm one. Nothing here is signed or published.
+name: Nemu OS
+
+on:
+  pull_request:
+    paths:
+      - os/**
+      - .github/workflows/nemu-os.yml
+  workflow_dispatch:
+
+concurrency:
+  group: nemu-os-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.board }}
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [pi5, vm]
+    # The packages are arm64, so the build runs on arm64.
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Lint the scripts
+        run: os/lint.sh
+
+      - name: Build the image and the bundle
+        run: os/build.sh ${{ matrix.board }}
+
+      - name: Check them
+        run: os/check.sh ${{ matrix.board }}
+
+      - name: Start the image and test it
+        if: matrix.board == 'vm'
+        run: os/vm/test.sh
+
+      - name: Upload the package list
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemu-os-${{ matrix.board }}-packages
+          path: os/out/${{ matrix.board }}/nemu-os-${{ matrix.board }}.packages.tsv
+          if-no-files-found: error
