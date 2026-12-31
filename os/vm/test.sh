@@ -130,9 +130,14 @@ for path in /opt/nemu/.env /etc/systemd/system/nemu-updater.service /etc/avahi/s
   [ -s "$path" ] && df --output=source "$path" | grep -x /dev/vda6 || { echo "$path is not"; exit 1; }
 done
 EOF
-check "Avahi announces the Home" <<EOF
-grep 'controllerId=$first_id' /etc/avahi/services/nemu.service &&
-  journalctl -b -u avahi-daemon --no-pager | grep 'Service "Nemu on .*successfully established'
+check "Avahi announces the Home" 120 <<EOF
+grep 'controllerId=$first_id' /etc/avahi/services/nemu.service || exit 1
+for try in {1..30}; do
+  journalctl -b -u avahi-daemon --no-pager | grep 'Service "Nemu on .*successfully established' && exit
+  sleep 2
+done
+journalctl -b -u avahi-daemon --no-pager | tail -n 40
+exit 1
 EOF
 slots "slot a runs and is confirmed" a a
 
