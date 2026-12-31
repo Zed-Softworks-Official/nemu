@@ -131,7 +131,10 @@ case "$url" in
     cp "/fake/${url##*/}" "$output"
     printf 200
     ;;
-  http://127.0.0.1:6368/api/health) core_up || exit 7 ;;
+  http://127.0.0.1:6368/api/health)
+    if [ -s /fake/booting ]; then sed -i 1d /fake/booting; exit 7; fi
+    core_up || exit 7
+    ;;
   http://127.0.0.1:6368/api/identify)
     core_up || exit 7
     if [ -s /fake/registering ]; then
@@ -239,7 +242,7 @@ exec 8<>/work/terminal
 new_controller() {
   rm -rf /opt/nemu /etc/systemd/system /etc/avahi/services
   mkdir -p /opt/nemu /etc/systemd/system /etc/avahi/services
-  rm -rf /fake/{postgres,core,mosquitto,setting-up,restarts,database-dies,drive,images,installs,bad-core,bad-pull,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
+  rm -rf /fake/{postgres,core,booting,mosquitto,setting-up,restarts,database-dies,drive,images,installs,bad-core,bad-pull,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
   echo stable >/fake/channel
   restart
 }
@@ -486,6 +489,19 @@ sign stable "$(release 0.1.1)" /work/key.pem
 next_start || true
 works || true
 same "a Home that answers keeps its Release" "stable 0.1.0" "$(installed)"
+sign stable "$(release)" /work/key.pem
+new_controller
+touch /fake/broken-core
+if first_start; then bad "Core did not answer"; fi
+rm /fake/broken-core
+sign stable "$(release 0.1.1)" /work/key.pem
+power_returns
+seq 20 >/fake/booting
+: >/fake/docker.log
+next_start || true
+works || true
+same "so does one that is still starting after a power cut" "stable 0.1.0, 0 taken down" \
+  "$(installed), $(grep -c ' down ' /fake/docker.log) taken down"
 sign stable "$(release)" /work/key.pem
 
 echo "== a key that was already there"

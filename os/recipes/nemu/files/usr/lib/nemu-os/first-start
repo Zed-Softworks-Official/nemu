@@ -173,10 +173,14 @@ take_down() {
 
 # The Updater installs nothing over a Release that is there. The channel stays.
 drop_unproven_release() {
-  local installed=updater/installed-release.json
+  local installed=updater/installed-release.json tries
   [ -e "$MARKS/release-unproven" ] && [ -e "$installed" ] || return 0
   [ "$(jq .platformVersion "$installed")" != "$(jq .platformVersion "$work/release.json")" ] || return 0
-  ! core_answers || return 0
+  # After a power cut, a Core that works needs a while to start.
+  for ((tries = 0; tries < 24; tries++)); do
+    ! core_answers || { unmark release-unproven; return 0; }
+    sleep 5
+  done
   # Docker keeps a running container when only a file it mounts has changed.
   take_down
   jq '{channel}' "$installed" >"$work/installed-release.json"
