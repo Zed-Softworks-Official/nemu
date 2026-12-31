@@ -155,8 +155,6 @@ pub enum OsPublishError {
         channel: ReleaseChannel,
         version: OsVersion,
     },
-    #[error("this run's clock is not later than the OS manifest that {} serves", .0.as_str())]
-    NotLater(ReleaseChannel),
     #[error("the publish facts changed since the build was decided")]
     Drifted,
     #[error("the built files are missing")]
@@ -296,6 +294,14 @@ impl OsFacts {
         )
     }
 
+    fn issue_at(&self) -> u64 {
+        let channels = [&self.channels.canary, &self.channels.stable];
+        let served = channels.into_iter().flatten();
+        served
+            .map(|manifest| manifest.offer.issued_at.saturating_add(1))
+            .fold(self.issued_at, u64::max)
+    }
+
     fn not_withdrawn(&self, version: OsVersion) -> Result<(), OsPublishError> {
         if self.withdrawn().contains(&version) {
             return Err(OsPublishError::Withdrawn(version));
@@ -334,19 +340,12 @@ pub fn decide_os(facts: &OsFacts) -> Result<OsDecision, OsPublishError> {
     }
     facts.check()?;
     facts.check_channels(&request)?;
-    let decision = match request {
+    match request {
         Request::Cut => decide_build(facts, false),
         Request::Urgent => decide_build(facts, true),
         Request::Promote(version) => decide_promotion(facts, version),
         Request::Withdraw(version) => decide_withdrawal(facts, version),
-    }?;
-    for moved in &decision.channels {
-        let served = facts.channel(moved.channel);
-        if served.is_some_and(|served| served.offer.issued_at >= facts.issued_at) {
-            return Err(OsPublishError::NotLater(moved.channel));
-        }
     }
-    Ok(decision)
 }
 
 fn decide_build(facts: &OsFacts, urgent: bool) -> Result<OsDecision, OsPublishError> {
@@ -478,7 +477,7 @@ pub fn plan_os_publish(
         let manifest = OsChannelManifest {
             offer: OsManifest {
                 channel: moved.channel,
-                issued_at: facts.issued_at,
+                issued_at: facts.issue_at(),
                 os_version,
                 build,
                 boards,
@@ -1033,14 +1032,16 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_is_issued_later_than_the_one_its_channel_serves() {
+    fn a_manifest_is_issued_later_than_both_channels_whatever_the_clock_says() {
         let cuts = [cut("0.1.0", "a", "recipe")];
         let mut facts = facts(OsRequestKind::Cut, "", &cuts);
         facts.channels.canary = serving(Canary, &cuts[0], &[]);
-        for (issued_at, accepted) in [(9, false), (10, false), (11, true)] {
-            facts.issued_at = issued_at;
-            let refused = decide_os(&facts) == Err(OsPublishError::NotLater(Canary));
-            assert_eq!(!refused, accepted, "{issued_at}");
+        facts.channels.stable = serving(Stable, &cuts[0], &[]);
+        facts.channels.stable.as_mut().unwrap().offer.issued_at = 30;
+        for (clock, issued_at) in [(5, 31), (30, 31), (31, 31), (32, 32)] {
+            facts.issued_at = clock;
+            let manifest = channel(&plan(&facts), Canary).unwrap();
+            assert_eq!(manifest.offer.issued_at, issued_at, "{clock}");
         }
     }
 
