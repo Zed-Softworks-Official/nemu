@@ -242,11 +242,11 @@ Postgres, Mosquitto, and Zigbee2MQTT are pinned by digest. They do not receive `
 
 Each `v0.*` GitHub release carries its own immutable `release-manifest.json`. The channel manifests are mutable pointers, so they are served from the install host instead: `https://get.nemu.sh/releases/canary.json` and `https://get.nemu.sh/releases/stable.json`. The workflow writes them to the `nemu-release-channels` Vercel Blob store on the `nemu-web` project, with a 60-second cache, so a promotion shows up within a few minutes. The host is not trusted. The installer and Updater verify the signature against the pinned release key, and the Updater refuses a Platform version older than the installed one.
 
-OS releases have their own signed OS manifest per channel, at `https://get.nemu.sh/releases/os/canary.json` and `https://get.nemu.sh/releases/os/stable.json`, in the same Blob store and signed with the same release key (ADR-0054). It names the OS version, the update bundle and flashable image for each board, the oldest Release that may install it (`minPlatformVersion`), and withdrawn OS versions. On Nemu OS the Updater reports the OS release its channel offers, and doesn't install it yet. The signature covers the manifest's bytes as served, so it must be published exactly as signed. The Updater ignores fields it doesn't know there. A Release manifest with an unknown field is rejected, so nothing about OS releases may go in `releases/<channel>.json`. Until an OS release is published, both paths answer 404, which the Updater reads as no OS release.
+OS releases have their own signed OS manifest per channel, at `https://get.nemu.sh/releases/os/canary.json` and `https://get.nemu.sh/releases/os/stable.json`, in the same Blob store and signed with the same release key (ADR-0054). It names its channel, when it was issued (`issuedAt`, in Unix seconds), the OS version, the update bundle and flashable image for each board, the oldest Release that may install it (`minPlatformVersion`), and withdrawn OS versions. On Nemu OS the Updater reports the OS release its channel offers, and doesn't install it yet. The signature covers the manifest's bytes as served, so it must be published exactly as signed. The Updater refuses a manifest of another channel, and one issued before the newest it accepted from that channel. If the host can't be reached, it uses the newest it accepted. It ignores fields it doesn't know there. A Release manifest with an unknown field is rejected, so nothing about OS releases may go in `releases/<channel>.json`. Until an OS release is published, both paths answer 404, which the Updater reads as no OS release.
 
 `core-v*` and `matter-v*` do not publish a platform Release.
 
-The private release-signing key is the `NEMU_RELEASE_SIGNING_KEY` repository secret. The Blob write token is the `NEMU_RELEASE_CHANNELS_BLOB_TOKEN` repository secret.
+The private release-signing key is the `NEMU_RELEASE_SIGNING_KEY` secret. The Blob write token is the `NEMU_RELEASE_CHANNELS_BLOB_TOKEN` secret. Only the `publish` job reads them, in the environment `release-signing`.
 
 See [`.github/workflows/publish-release.yml`](../../.github/workflows/publish-release.yml).
 
@@ -275,7 +275,9 @@ When to publish one, and how a security fix gets from upstream to Homes: [Securi
 
 **Before you cut.** Run the virtual machine test on the commit you are about to publish: **Actions → Nemu OS → Run workflow**, on the same branch, and wait for `vm`. It takes over an hour. A pull request doesn't run it, and **Publish OS release** doesn't check that it passed. Skip it only if `vm` already passed on the same `os/`. To run it on your computer, see [the image recipe](../../os/README.md#the-virtual-machine). An urgent fix needs it too.
 
-**Cut.** The run builds and checks the `pi5` image and update bundle from [`os/`](../../os/README.md). It takes the next patch after the newest OS version, starting at `0.1.0`. It creates the GitHub release `os-v0.MINOR.PATCH` with the image, the bundle, the package list and the signed `os-manifest.json`. Then it writes that manifest to `releases/os/canary.json`. The minimum Platform version is the oldest Release whose Updater can install this OS release. There is no default. Look it up in the Release that first shipped what the image needs.
+`get.nemu.sh` is deployed from `master`. Before the first cut, check that `master` has the `/releases/os/` rewrite in [`apps/web/vercel.json`](../../apps/web/vercel.json). Without it, no Controller can read the manifest and the run fails after it publishes.
+
+**Cut.** The run builds and checks the `pi5` image and update bundle from [`os/`](../../os/README.md). It takes the next patch after the newest OS version, starting at `0.1.0`. It creates the GitHub release `os-v0.MINOR.PATCH` with the image, the bundle, the package list and the signed `os-manifest.json`. Then it signs a manifest for Canary, writes it to `releases/os/canary.json`, and waits until `get.nemu.sh` serves it. The minimum Platform version is the oldest Release whose Updater can install this OS release. There is no default. Look it up in the Release that first shipped what the image needs.
 
 **Promote.** Merge the `canary` → `master` PR with a merge commit first. Stable then gets the same OS version, with the same files. Nothing is rebuilt. The run is refused unless Canary has served the version, `os/` on `master` is the tree it was built from, it is newer than what Stable serves, and it isn't withdrawn. Stable may skip versions.
 
@@ -285,13 +287,17 @@ When to publish one, and how a security fix gets from upstream to Homes: [Securi
 
 **Retry.** Re-run the interrupted run, or start it again with the same inputs on the same commit. It finishes the same OS version from the step that was interrupted, and never moves a channel backwards. A commit has one OS version. An old run that never published is refused once a later cut contains its commit. A refused request changes nothing.
 
+While Canary serves no manifest although an OS version was cut for it, only a retry of that cut can finish. Every other run is refused, because the versions that Canary served and the withdrawn ones would be lost. Stable has the same rule for urgent fixes. If the manifest was there before, restore it in the Blob store. A run also stops if it saw no manifest on a channel but the Blob store has one.
+
+**Several runs.** Only the `publish` jobs wait for each other, so a withdrawal doesn't wait for a build. If two cuts were prepared at once, the first to publish takes the OS version and the other stops. Start that one again.
+
 **Dry run.** Turn on the dry-run input. The run does everything up to publishing and works on any branch. It has no secret and no permission to write, and it signs with a key made for that run. The summary shows the OS version it would take and the size of each file. The files stay for 14 days as the artifacts `nemu-os-pi5` and `nemu-os-manifests`. A pull request that changes the workflow or its scripts makes a dry run of a cut. It doesn't show whether the two secrets are set.
 
 The run refuses an image or a bundle of 2 GiB or more, which GitHub doesn't accept as a release file. It also refuses to publish a draft whose files differ from the ones that were built, because a published release can't be corrected.
 
 The `build` in the manifest and in the image is the git tree hash of `os/` at the commit that was cut. The Updater never installs the build that it already runs, or one that failed its health gate, under a new OS version. A new cut of an unchanged recipe therefore reaches no Home that has the earlier one.
 
-Each manifest also has two fields for this workflow, which the Updater ignores: `served`, the OS versions its channel has offered, and `urgent`, for a version that was built for Stable only.
+A channel's manifest also has `served`, the OS versions the channel has offered. The Updater doesn't read it. The manifest on the GitHub release has the `kind` `os-cut`, belongs to no channel, and has `urgent` for a version that was built for Stable only.
 
 The workflow uses the same two secrets as **Publish Release**. The planner is `publish-os-release` in `platform/updater`. [`scripts/publish-os-release.sh`](../../scripts/publish-os-release.sh) carries out its decision, and [`scripts/os-recipe.sh`](../../scripts/os-recipe.sh) is the one place that knows the recipe's path, commands and file names.
 

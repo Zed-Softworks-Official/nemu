@@ -73,7 +73,7 @@ It doesn't undo anything on a Home that already runs the version. That Home keep
 
 ## Who can cut and sign one
 
-Anyone with write access to this repository can start **Publish OS release**. No second person has to approve a run. The workflow signs with the repository secret `NEMU_RELEASE_SIGNING_KEY`, so nobody needs the key itself. What goes into a cut is reviewed earlier: `canary` and `master` take changes only through pull requests, and `os/` needs a review by its code owner ([GitHub release protections](github-release-protections.md)).
+Anyone with write access to this repository can start **Publish OS release**. No second person has to approve a run. The workflow signs with the secret `NEMU_RELEASE_SIGNING_KEY`, so nobody needs the key itself. What goes into a cut is reviewed earlier: `canary` and `master` take changes only through pull requests, and `os/` needs a review by its code owner ([GitHub release protections](github-release-protections.md)).
 
 ## Set up once
 
