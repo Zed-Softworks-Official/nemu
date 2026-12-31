@@ -11,6 +11,7 @@ import {
     serviceLabel,
     serviceStatusLabel,
     trustworthyTimeFact,
+    zigbeeCoordinatorNote,
 } from './system.ts'
 
 const gib = 1024 ** 3
@@ -124,6 +125,37 @@ describe('Trustworthy time', () => {
             level: 'warning',
             note: 'Time-based Automations are paused until the Controller clock synchronizes.',
         })
+    })
+})
+
+describe('The Zigbee coordinator', () => {
+    const down = { service: 'zigbee', status: 'down' } as const
+
+    it('says why Zigbee is down', () => {
+        assert.equal(
+            zigbeeCoordinatorNote(down, 'notFound'),
+            'No Zigbee coordinator found. Plug it into the Controller and Nemu sets it up within a minute or two.'
+        )
+        assert.equal(
+            zigbeeCoordinatorNote(down, 'found'),
+            'The Zigbee coordinator is plugged in, but the Zigbee service is down.'
+        )
+        assert.equal(
+            zigbeeCoordinatorNote(down, 'unclear'),
+            'Nemu can’t tell which USB device is the Zigbee coordinator. Unplug them all, wait two minutes, then plug in only the coordinator.'
+        )
+    })
+
+    it('says nothing while Zigbee is up, of another service, or when it was set by hand', () => {
+        assert.equal(
+            zigbeeCoordinatorNote({ ...down, status: 'up' }, 'notFound'),
+            null
+        )
+        assert.equal(
+            zigbeeCoordinatorNote({ ...down, service: 'matter' }, 'notFound'),
+            null
+        )
+        assert.equal(zigbeeCoordinatorNote(down, null), null)
     })
 })
 

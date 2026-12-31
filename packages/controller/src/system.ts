@@ -5,8 +5,10 @@ import {
     type Reading,
     type ReadingLevel,
     type ReleaseChannel,
+    type ServiceReport,
     type ServiceStatus,
     serviceLogErrorCode,
+    type ZigbeeCoordinator,
 } from '@nemu/protocol'
 
 export const levelLabel: Record<ReadingLevel, string> = {
@@ -46,6 +48,23 @@ export function trustworthyTimeFact(trustworthy: boolean): TrustworthyTimeFact {
 export function replacedNotice(replaced: boolean): string | null {
     return replaced
         ? 'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+        : null
+}
+
+const ZIGBEE_COORDINATOR_NOTES: Record<ZigbeeCoordinator, string> = {
+    found: 'The Zigbee coordinator is plugged in, but the Zigbee service is down.',
+    notFound:
+        'No Zigbee coordinator found. Plug it into the Controller and Nemu sets it up within a minute or two.',
+    unclear:
+        'Nemu can’t tell which USB device is the Zigbee coordinator. Unplug them all, wait two minutes, then plug in only the coordinator.',
+}
+
+export function zigbeeCoordinatorNote(
+    { service, status }: Pick<ServiceReport, 'service' | 'status'>,
+    coordinator: ZigbeeCoordinator | null
+): string | null {
+    return service === 'zigbee' && status === 'down' && coordinator
+        ? ZIGBEE_COORDINATOR_NOTES[coordinator]
         : null
 }
 

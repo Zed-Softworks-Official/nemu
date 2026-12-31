@@ -5,7 +5,6 @@ mqtt:
   server: mqtt://mosquitto:1883
 serial:
   port: /dev/ttyACM0
-  adapter: auto
 frontend:
   enabled: false
 availability:

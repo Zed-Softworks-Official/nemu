@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
-use crate::{ReleaseChannel, ReleaseStatus};
+use crate::{ReleaseChannel, ReleaseStatus, SERIAL_BY_ID, ZigbeeCoordinator};
 
 pub const SOCKET_PATH: &str = "run/updater.sock";
 pub const EXIT_RESTART_FOR_BINARY: i32 = 75;
@@ -40,6 +40,7 @@ pub enum Request {
         channel: ReleaseChannel,
     },
     ClockSync,
+    ZigbeeCoordinator,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,6 +82,11 @@ pub enum Response {
         #[serde(rename = "clockSync")]
         clock_sync: ClockSync,
     },
+    ZigbeeCoordinator {
+        ok: bool,
+        #[serde(rename = "zigbeeCoordinator", deserialize_with = "Option::deserialize")]
+        zigbee_coordinator: Option<ZigbeeCoordinator>,
+    },
     CanaryConvex {
         ok: bool,
         #[serde(rename = "canaryConvexSiteUrl")]
@@ -107,6 +113,7 @@ pub trait UpdaterOps: Send + Sync {
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String>;
     fn clock_sync(&self) -> ClockSync;
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator>;
 }
 
 pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
@@ -151,6 +158,10 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
         Request::ClockSync => Ok(Response::ClockSync {
             ok: true,
             clock_sync: ops.clock_sync(),
+        }),
+        Request::ZigbeeCoordinator => Ok(Response::ZigbeeCoordinator {
+            ok: true,
+            zigbee_coordinator: ops.zigbee_coordinator(),
         }),
     };
     result.unwrap_or_else(Response::error)
@@ -262,6 +273,7 @@ impl HostOps {
         std::thread::spawn(move || {
             ops.install_missing_host_binaries();
             loop {
+                ops.follow_zigbee_coordinator();
                 ops.hourly_tick();
                 std::thread::sleep(Duration::from_secs(HOURLY_TICK_SECS));
             }
@@ -274,6 +286,17 @@ impl HostOps {
         });
         if let Err(error) = result {
             eprintln!("updater: could not install a missing host daemon: {error}");
+        }
+    }
+
+    fn follow_zigbee_coordinator(&self) {
+        let followed = crate::zigbee_coordinator::follow_zigbee_coordinator(
+            &self.controller_dir,
+            Path::new(SERIAL_BY_ID),
+            &crate::DockerComposeRuntime::new(&self.controller_dir),
+        );
+        if let Err(error) = followed {
+            eprintln!("updater: could not follow the Zigbee coordinator: {error}");
         }
     }
 
@@ -373,6 +396,10 @@ impl UpdaterOps for HostOps {
 
     fn clock_sync(&self) -> ClockSync {
         KernelClockSync.clock_sync()
+    }
+
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
+        crate::zigbee_coordinator(&self.controller_dir, Path::new(SERIAL_BY_ID))
     }
 }
 
@@ -485,6 +512,11 @@ mod tests {
             self.calls.lock().unwrap().push("clockSync".into());
             crate::ClockSync::Synchronized
         }
+
+        fn zigbee_coordinator(&self) -> Option<crate::ZigbeeCoordinator> {
+            self.calls.lock().unwrap().push("zigbeeCoordinator".into());
+            Some(crate::ZigbeeCoordinator::Unclear)
+        }
     }
 
     #[test]
@@ -547,6 +579,14 @@ mod tests {
             Response::ClockSync {
                 ok: true,
                 clock_sync: crate::ClockSync::NotSynchronized,
+            },
+            Response::ZigbeeCoordinator {
+                ok: true,
+                zigbee_coordinator: Some(crate::ZigbeeCoordinator::NotFound),
+            },
+            Response::ZigbeeCoordinator {
+                ok: true,
+                zigbee_coordinator: None,
             },
         ];
         for answer in answers {
@@ -731,6 +771,28 @@ mod tests {
             ] {
                 *daemon.world.clock_sync.lock().unwrap() = host;
                 assert_eq!(answer(), json!({"ok": true, "clockSync": wire}));
+            }
+        }
+
+        #[test]
+        fn the_zigbee_coordinator_request_answers_what_is_attached() {
+            let home = TempHome::new();
+            let daemon = FakeDaemon::reader(home.path());
+            let answer = || {
+                serde_json::to_value(handle_line(r#"{"op":"zigbeeCoordinator"}"#, &daemon)).unwrap()
+            };
+            let by_id = home.path().join("dev/serial/by-id");
+            std::fs::create_dir_all(&by_id).unwrap();
+
+            for (plugged_in, wire) in [
+                (None, "notFound"),
+                (Some("usb-stick"), "found"),
+                (Some("usb-console"), "unclear"),
+            ] {
+                if let Some(name) = plugged_in {
+                    std::fs::write(by_id.join(name), "").unwrap();
+                }
+                assert_eq!(answer(), json!({"ok": true, "zigbeeCoordinator": wire}));
             }
         }
     }

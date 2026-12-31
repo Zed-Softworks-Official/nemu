@@ -31,6 +31,7 @@ mod test_support;
 mod update;
 mod version;
 mod wrapper;
+mod zigbee_coordinator;
 
 pub use bootstrap::{BootstrapError, BootstrapOutcome, bootstrap};
 pub use channel::{
@@ -69,6 +70,8 @@ pub use publish::{
     PublishDecision, PublishError, PublishPlan, PublishRequest, PublishSource, ReleaseRequest,
     ResolvedService, decide, plan_publish, signing_key_from_base64,
 };
+
+pub use zigbee_coordinator::{SERIAL_BY_ID, ZigbeeCoordinator, zigbee_coordinator};
 
 use version::PlatformVersion;
 

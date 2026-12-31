@@ -50,7 +50,7 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 | `NEMU_CONVEX_SITE_URL` / `--convex-url`                    | Override Convex HTTP site URL (default: Nemu prod); relay derives `.convex.cloud` |
 | `CONVEX_URL`                                               | Alias for the Convex deployment URL (`.cloud` → `.site`)           |
 | `NEMU_CONTROLLER_NAME` / `--controller-name`               | Display name (default `Home`)                                      |
-| `NEMU_ZIGBEE_DEVICE` / `--zigbee-device`                   | Host serial path (default auto: `/dev/ttyACM0`, `/dev/ttyUSB0`, …) |
+| `NEMU_ZIGBEE_DEVICE` / `--zigbee-device`                   | Pins the Zigbee coordinator to one host serial path, such as `/dev/ttyAMA0` for a radio on the board's own serial port. Kept in `.env`. Unset, the Updater finds a USB coordinator (see [Zigbee coordinator](#zigbee-coordinator)) |
 | `NEMU_CHANNEL` / `--channel`                               | Release channel for a new Home: `stable` (default) or `canary`. An existing Home keeps its channel |
 | `NEMU_FORCE=1` / `--force`                                 | Re-run on an existing `/opt/nemu` (keeps `.env`, Home data, and the Release) |
 
@@ -62,7 +62,7 @@ Under `/opt/nemu`:
 - `.env` — Postgres, Valkey and MQTT passwords and Convex settings. The installer writes them
 - MQTT: Core, zigbee2mqtt and `nemu-matter` each log in to Mosquitto as their own user, and each adapter reaches only its own topics (ADR-0019). Anonymous connections are refused. The passwords are in `.env` (`MQTT_CORE_PASSWORD`, `MQTT_ZIGBEE2MQTT_PASSWORD`, `MQTT_MATTER_PASSWORD`) and never leave the Controller: backups leave them out, and restoring a Home gives every user a new password. The installer writes them when it installs a Home.
 - `zigbee2mqtt/configuration.yaml` — seeded on first install, then left alone
-- `docker-compose.override.yml` — USB serial mapping when an adapter is detected. A re-run keeps it when no adapter is attached at that moment
+- `docker-compose.override.yml` — maps the Zigbee coordinator into Zigbee2MQTT. The Updater writes it while a coordinator is attached and removes it when there is none
 - `volumes/postgres`, `volumes/matter`, `mosquitto/data` — Home data, as bind mounts so the Updater can snapshot them
 - `updater/` — the Updater wrapper, installed Updater binaries, the pinned release-signing key, and the installed Release (`installed-release.json`)
 - `log-reader/nemu-logs` — the Log reader binary from the Release
@@ -136,6 +136,17 @@ An install enters maintenance mode, snapshots Home data, replaces stack files, r
 systemctl status nemu-updater
 journalctl -u nemu-updater -f
 ```
+
+### Zigbee coordinator
+
+The Updater looks for a USB coordinator in `/dev/serial/by-id` every minute, so one can be plugged in before, during or after the install. It maps the coordinator into Zigbee2MQTT in `docker-compose.override.yml` and recreates that container only when the coordinator is new, has moved to another kernel name, or was plugged in again.
+
+- With no coordinator attached, the System page says so. That is different from an attached coordinator whose Zigbee service is down.
+- With two or more USB serial devices and no coordinator known yet, the Updater maps none, and the System page says it can't tell which one is the coordinator. Unplug them all, wait two minutes, then plug in only the coordinator. Devices plugged in after that never take its place.
+- To pin a path, set `NEMU_ZIGBEE_DEVICE` in `/opt/nemu/.env`. A radio on the board's own serial port, and a board that shows up as two serial devices, need this.
+- The Updater leaves a `docker-compose.override.yml` it did not write alone, and a coordinator that `zigbee2mqtt/configuration.yaml` reaches over the network. An older installer wrote both that file and `NEMU_ZIGBEE_DEVICE`: delete the file and the line to let the Updater find the coordinator.
+
+Zigbee2MQTT works out the coordinator's type from its USB name. For one it doesn't know, set `serial.adapter` in `zigbee2mqtt/configuration.yaml`.
 
 ### Log reader
 

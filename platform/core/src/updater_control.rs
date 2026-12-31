@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use nemu_home::updater_control::{
     AvailableRelease, ClockSync, ReleaseChannel, ReleaseStatus, SwitchChannelOutcome,
-    UPDATER_UNAVAILABLE, UpdaterControl, UpdaterLinkAnswer,
+    UPDATER_UNAVAILABLE, UpdaterControl, UpdaterLinkAnswer, ZigbeeCoordinator,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 const CLOCK_SYNC_TIMEOUT: Duration = Duration::from_secs(2);
+const ZIGBEE_COORDINATOR_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct SocketUpdater {
     socket: PathBuf,
@@ -181,6 +182,15 @@ impl UpdaterControl for SocketUpdater {
             .ok()
             .and_then(|value| readable(&value, "clockSync"))
             .unwrap_or(ClockSync::Unknown)
+    }
+
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
+        self.request(
+            json!({ "op": "zigbeeCoordinator" }),
+            ZIGBEE_COORDINATOR_TIMEOUT,
+        )
+        .ok()
+        .and_then(|value| readable(&value, "zigbeeCoordinator"))
     }
 }
 
@@ -501,6 +511,32 @@ mod tests {
         check(true, true);
         assert_eq!(server.join().unwrap(), [r#"{"op":"clockSync"}"#; 8]);
         check(false, true);
+    }
+
+    #[test]
+    fn the_zigbee_coordinator_is_what_the_updater_says_or_not_known() {
+        use nemu_home::updater_control::ZigbeeCoordinator;
+
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"zigbeeCoordinator":"found"}"#,
+            r#"{"ok":true,"zigbeeCoordinator":"notFound"}"#,
+            r#"{"ok":true,"zigbeeCoordinator":"unclear"}"#,
+            r#"{"ok":true,"zigbeeCoordinator":null}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        for expected in [
+            Some(ZigbeeCoordinator::Found),
+            Some(ZigbeeCoordinator::NotFound),
+            Some(ZigbeeCoordinator::Unclear),
+            None,
+            None,
+        ] {
+            assert_eq!(updater.zigbee_coordinator(), expected);
+        }
+        assert_eq!(server.join().unwrap(), [r#"{"op":"zigbeeCoordinator"}"#; 5]);
+        assert_eq!(updater.zigbee_coordinator(), None);
     }
 
     #[test]
