@@ -22,6 +22,9 @@ type RegisteredController = Extract<LanController, { kind: 'registered' }>
 
 const CONNECTING_POLL_MS = 3_000
 
+const NOT_CLAIMABLE =
+    'Already set up, or its Claim window has closed. If nobody has set it up, unplug it, wait ten seconds, plug it in again, then search again.'
+
 export function ClaimControllerScreen(props: { onBack: () => void }) {
     const { findControllers, joinHome } = useHomeSession()
     const [search, setSearch] = useState<Search>({ phase: 'searching' })
@@ -186,7 +189,11 @@ function Results({
                 ) : (
                     <Pressable
                         accessibilityHint="Sets up this Controller as your Home"
-                        accessibilityLabel={controller.name}
+                        accessibilityLabel={
+                            controller.claimable
+                                ? controller.name
+                                : `${controller.name}. ${NOT_CLAIMABLE}`
+                        }
                         accessibilityRole="button"
                         className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4 active:bg-muted"
                         key={controller.controllerId}
@@ -202,7 +209,7 @@ function Results({
                             <Text className="text-muted-foreground text-sm">
                                 {controller.claimable
                                     ? 'Ready to set up'
-                                    : 'Already set up, or its Claim window has closed. If nobody has set it up, unplug it, wait ten seconds, plug it in again, then search again.'}
+                                    : NOT_CLAIMABLE}
                             </Text>
                         </View>
                         <ChevronRight
