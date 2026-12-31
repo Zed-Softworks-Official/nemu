@@ -1,8 +1,8 @@
 # Nemu OS
 
 The recipe for the Nemu OS image ([ADR-0054](../docs/adr/0054-run-controllers-on-nemu-os-with-two-system-slots.md)):
-Debian 13 with two System slots, updated by [Rugix](https://rugix.org). Every input
-is pinned in [lock.json](lock.json).
+Debian 13 with two System slots, updated by [Rugix](https://rugix.org) (provisional).
+Every input is pinned in [lock.json](lock.json).
 
 No image from this recipe has run on a Raspberry Pi 5 yet. What is marked
 "provisional" here and in the recipe waits for the hardware proof (NEM-570), and the
@@ -43,7 +43,7 @@ between the old and the new package lists in the pull request.
 | `debianSnapshot` | Debian main, updates and security as they were at this moment on [snapshot.debian.org](https://snapshot.debian.org). Every package that isn't listed below comes from here, the `vm` kernel too | Any UTC time at least a day ago |
 | `bakery` | The Rugix Bakery container that builds the image and the bundle | Tag and digest from `docker buildx imagetools inspect ghcr.io/rugix/rugix-bakery:<tag>` |
 | `packages` with group `engine` | Rugix Ctrl, which writes and switches the slots on the Controller | [Rugix releases](https://github.com/rugix/rugix/releases) |
-| `packages` with group `docker` | Docker Engine, its CLI, containerd and the Compose plugin | `Packages` in [Docker's archive](https://download.docker.com/linux/debian/dists/trixie/stable/binary-arm64/). A new major version of the Engine gets an OS release of its own |
+| `packages` with group `docker` | Docker Engine, its CLI, containerd and the Compose plugin (provisional) | `Packages` in [Docker's archive](https://download.docker.com/linux/debian/dists/trixie/stable/binary-arm64/). A new major version of the Engine gets an OS release of its own |
 | `packages` with group `pi5` | Raspberry Pi's boot files, kernel, and Wi-Fi and Bluetooth firmware | `Packages` in [Raspberry Pi's archive](https://archive.raspberrypi.com/debian/dists/trixie/main/binary-arm64/). The names of the two `linux-` packages contain the kernel's version, so they change too |
 
 Each package has the `name` and `version` of its Debian control file, the `url` and the
