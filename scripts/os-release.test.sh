@@ -297,6 +297,11 @@ rm "$FAKE/public/releases/stable.json"
 
 canary="$FAKE/public/releases/os/canary.json"
 cp "$canary" "$tmp/canary.json"
+forget
+rm "$canary"
+FAIL_AT=first run cut && fail "a retry replaced a manifest that the store has"
+expect "a retry does not replace a manifest that only the store has" "This blob already exists," "$(tail -1 "$tmp/log"),$(writes)"
+cp "$tmp/canary.json" "$canary"
 
 commit two
 forget
@@ -370,8 +375,11 @@ expect "the run says that Stable was serving it" "- stable was serving 0.1.2. It
 git switch -q canary
 commit three
 forget
+FAIL_AT=public run cut && fail "a public address that serves something else was accepted"
+expect "a public address that differs from the store fails the run" \
+  "$RELEASE_BASE_URL/os/canary.json is not what was published after 120 seconds" "$(tail -1 "$tmp/log")"
 run cut
-expect "a later cut keeps the withdrawn version" "0.1.3 [\"0.1.2\"]" "$(served canary) $(jq -c .manifest.withdrawn "$canary")"
+expect "a retry finishes it" "0.1.3 [\"0.1.2\"]" "$(served canary) $(jq -c .manifest.withdrawn "$canary")"
 
 commit four
 prepare cut

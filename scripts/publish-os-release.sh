@@ -153,20 +153,30 @@ create_release() {
   fi
 }
 
-move_channel() {
-  local channel="$1" file="$work/os-$1.json" url attempt
-  url=$(node "$CHANNEL_PUBLISHER" "os/$channel" "$file")
-  # An overwrite may stay unreadable for the 60-second cache age. Each read uses
-  # a new URL, so a stale answer is not cached for the next one.
-  for attempt in {1..13}; do
+# Prints the manifest's address in the Blob store. When the planner saw no
+# manifest on the channel, the store must have none either.
+write_channel() {
+  local first=()
+  if [ "$(jq -r --arg channel "$1" '.channels[] | select(.channel == $channel) | .from' "$work/plan.json")" = null ]; then
+    first=(--first)
+  fi
+  node "$CHANNEL_PUBLISHER" "os/$1" "$work/os-$1.json" ${first[@]+"${first[@]}"}
+}
+
+# wait_until_served FILE URL READS. The Blob store and get.nemu.sh may each
+# answer from a cache for 60 seconds. Each read uses a new URL, so a stale answer
+# is not cached for the next one.
+wait_until_served() {
+  local attempt
+  for ((attempt = 1; attempt <= $3; attempt++)); do
     if curl -fsSL -H 'Cache-Control: no-cache' -o "$work/published.json" \
-      "$url?v=$EXPECTED_VERSION-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$attempt" &&
-      cmp "$file" "$work/published.json"; then
+      "$2?v=$EXPECTED_VERSION-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$attempt" &&
+      cmp "$1" "$work/published.json"; then
       return
     fi
-    [ "$attempt" = 13 ] || sleep 5
+    [ "$attempt" = "$3" ] || sleep 5
   done
-  echo "os/$channel.json is not what was published after 60 seconds" >&2
+  echo "$2 is not what was published after $((($3 - 1) * 5)) seconds" >&2
   exit 1
 }
 
@@ -238,8 +248,14 @@ case "$command" in
     if [ "$(jq -r .action "$work/plan.json")" = build ]; then
       create_release
     fi
-    for channel in $(jq -r '.channels[].channel' "$work/plan.json"); do
-      move_channel "$channel"
+    channels=$(jq -r '.channels[].channel' "$work/plan.json")
+    for channel in $channels; do
+      write_channel "$channel" >"$work/$channel.url"
+    done
+    for channel in $channels; do
+      wait_until_served "$work/os-$channel.json" "$(cat "$work/$channel.url")" 13
+      wait_until_served "$work/os-$channel.json" \
+        "${RELEASE_BASE_URL:-https://get.nemu.sh/releases}/os/$channel.json" 25
     done
     report "$(jq -r .action "$work/plan.json")"
     if [ "$(jq -r .mergeBackToCanary "$work/plan.json")" = true ]; then
