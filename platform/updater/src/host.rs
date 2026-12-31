@@ -466,7 +466,7 @@ impl ContainerRuntime for DockerComposeRuntime {
 
     fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
         let output = Command::new("docker")
-            .args(["images", "--digests", "--format", "{{.Digest}}", repository])
+            .args(image_digests_args(repository))
             .output()
             .map_err(|error| format!("container runtime is unavailable: {error}"))?;
         if !output.status.success() {
@@ -679,6 +679,17 @@ fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
     ]
 }
 
+fn image_digests_args(repository: &str) -> [&str; 6] {
+    [
+        "images",
+        "--all",
+        "--digests",
+        "--format",
+        "{{.Digest}}",
+        repository,
+    ]
+}
+
 fn superseded_digests<'a>(listing: &'a str, keep: &[&str]) -> Vec<&'a str> {
     listing
         .lines()
@@ -762,8 +773,9 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
-        parse_config_hashes, parse_container, parse_health, recreate_args, superseded_digests,
+        config_hash_label, digest_from_reference, image_digests_args, log_reader_answers,
+        mounted_stack_files, parse_config_hashes, parse_container, parse_health, recreate_args,
+        superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
@@ -885,6 +897,11 @@ services:
         );
         assert!(mounted_stack_files(compose, "postgres").is_empty());
         assert!(mounted_stack_files(compose, "nemu-matter").is_empty());
+    }
+
+    #[test]
+    fn images_pulled_by_digest_are_listed_on_the_overlay2_store_too() {
+        assert!(image_digests_args("example/nemu-core").contains(&"--all"));
     }
 
     #[test]
