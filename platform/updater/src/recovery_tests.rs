@@ -259,7 +259,11 @@ fn images_cut_off_before_they_are_flushed_are_downloaded_again() {
 #[test]
 fn an_unfinished_download_leaves_the_images_a_rollback_needs_unless_space_is_short() {
     const GIB: u64 = 1024 * 1024 * 1024;
-    for (free, kept) in [(20 * GIB, true), (2 * GIB, false)] {
+    for (free, old_snapshot, kept) in [
+        (20 * GIB, 0, true),
+        (2 * GIB, 0, false),
+        (GIB / 10, 10 * GIB, false),
+    ] {
         for cut_off in [false, true] {
             let home = Home::holding_an_older_snapshot();
             if cut_off {
@@ -270,6 +274,9 @@ fn an_unfinished_download_leaves_the_images_a_rollback_needs_unless_space_is_sho
                 .map(|n| ("example/nemu-matter".to_string(), digest(n), 1))
                 .to_vec();
             home.world.free.store(free, Ordering::SeqCst);
+            fs::File::create(home.path().join(SNAPSHOT_DIR).join("postgres/old-data"))
+                .and_then(|file| file.set_len(old_snapshot))
+                .unwrap();
 
             if cut_off {
                 home.world.kill("downloaded", 2, || home.install());
@@ -284,6 +291,20 @@ fn an_unfinished_download_leaves_the_images_a_rollback_needs_unless_space_is_sho
             assert_eq!(held(3), kept, "{free} bytes free, cut off: {cut_off}");
         }
     }
+}
+
+#[test]
+fn a_damaged_image_is_removed_even_when_a_rollback_needs_it() {
+    let mut home = Home::holding_an_older_snapshot();
+    home.host = published(&release("0.4.11", 3));
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    home.host = published(&release("0.4.12", 11));
+
+    home.world.kill("downloaded", 2, || home.install());
+
+    let images = home.world.images.lock().unwrap();
+    assert!(!images.iter().any(|(_, held, _)| *held == digest(3)));
 }
 
 #[test]

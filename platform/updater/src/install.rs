@@ -210,23 +210,39 @@ pub fn install(
     let host_binaries = decode_host_binaries(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
     let running = env.runtime.services().map_err(InstallError::Unavailable)?;
-    let rollback_images = crate::rollback::snapshot_digests(controller_dir);
+    let unflushed_images = unflushed_images(controller_dir);
+    let rollback_images: Vec<String> = crate::rollback::snapshot_digests(controller_dir)
+        .into_iter()
+        .filter(|digest| !unflushed_images.iter().flatten().any(|cut| cut == digest))
+        .collect();
     let snapshot_bytes = snapshot_size(controller_dir);
     let kept_snapshot_bytes = tree_size(&controller_dir.join(SNAPSHOT_DIR));
-    let has_room_for = |headroom: u64| {
+    let free_bytes = || {
         let space = env.space.report().map_err(InstallError::Unavailable)?;
-        Ok(space.free_bytes.saturating_add(kept_snapshot_bytes)
-            >= snapshot_bytes.saturating_add(headroom))
+        Ok(space.free_bytes)
+    };
+    let has_room_for = |free: u64, headroom: u64| {
+        free.saturating_add(kept_snapshot_bytes) >= snapshot_bytes.saturating_add(headroom)
     };
     remove_superseded_images(controller_dir, &manifest, &running, &rollback_images, env);
-    if !has_room_for(ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES)? {
+    let free = free_bytes()?;
+    if free < ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES
+        || !has_room_for(free, ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES)
+    {
         remove_superseded_images(controller_dir, &manifest, &running, &[], env);
-        if !has_room_for(UPDATE_HEADROOM_BYTES)? {
+        if !has_room_for(free_bytes()?, UPDATE_HEADROOM_BYTES) {
             return Err(InstallError::InsufficientSpace);
         }
     }
 
-    download_changed_images(controller_dir, &manifest, &running, &rollback_images, env)?;
+    download_changed_images(
+        controller_dir,
+        &manifest,
+        &running,
+        &rollback_images,
+        unflushed_images,
+        env,
+    )?;
 
     let before = env.health.before_install();
     let core_was_up = before.answered;
@@ -356,11 +372,23 @@ fn remove_superseded_images(
     }
 }
 
+fn unflushed_images(controller_dir: &Path) -> Option<Vec<String>> {
+    let mark = controller_dir.join(UNFLUSHED_IMAGES_FILE);
+    mark.is_file().then(|| {
+        std::fs::read_to_string(&mark)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    })
+}
+
 fn download_changed_images(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
     rollback_images: &[String],
+    unflushed_images: Option<Vec<String>>,
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     let changed: Vec<&ServiceImage> = manifest
@@ -373,10 +401,14 @@ fn download_changed_images(
         })
         .collect();
     let unflushed = controller_dir.join(UNFLUSHED_IMAGES_FILE);
-    if unflushed.is_file() {
+    if unflushed_images.is_some() {
         remove_damaged_images(&changed, running, rollback_images, env)?;
     }
-    files::write(&unflushed, b"1\n").map_err(InstallError::Unavailable)?;
+    let mut marked = unflushed_images.unwrap_or_default();
+    marked.extend(changed.iter().map(|service| service.digest.clone()));
+    marked.sort();
+    marked.dedup();
+    files::write(&unflushed, marked.join("\n").as_bytes()).map_err(InstallError::Unavailable)?;
     let pulled = pull_images(&changed, env);
     files::sync();
     std::fs::remove_file(&unflushed)
