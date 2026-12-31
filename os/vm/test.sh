@@ -256,7 +256,20 @@ screen "no network" "Waiting for network"
 screen "no network" "Address: none yet"
 check "no network: first start waits" <<<'systemctl is-active nemu-first-start && [ ! -e /opt/nemu/.env ]'
 vm/vm.sh cable in
-check "first start goes on when the network comes" 1260 <<<"timeout 1200 bash -c 'until [ -e /opt/nemu/.first-start/data-incomplete ]; do sleep 1; done'"
+# About a quarter of what the images unpack to.
+check "first start goes on when the network comes" 1260 <<'EOF'
+snapshots=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs
+timeout 1200 bash -c "until [ -e /opt/nemu/.first-start/images-incomplete ] && [ \$(du -sm $snapshots | cut -f1) -ge 300 ]; do sleep 1; done"
+EOF
+
+echo "== a power cut while the images download"
+vm/vm.sh cut
+vm/vm.sh on "$GUARD_S"
+started "power cut"
+check "the power was cut during the download, and it starts over" 660 <<'EOF'
+timeout 600 bash -c 'until journalctl -b -u nemu-first-start --no-pager | grep "Total reclaimed space"; do sleep 1; done'
+EOF
+check "PostgreSQL starts to make its database" 1260 <<<"timeout 1200 bash -c 'until [ -e /opt/nemu/.first-start/data-incomplete ]; do sleep 1; done'"
 
 echo "== a power cut while the Home starts for the first time"
 vm/vm.sh cut
