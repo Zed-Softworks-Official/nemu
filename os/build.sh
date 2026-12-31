@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 usage() {
   cat <<'EOF'
 Usage: os/build.sh BOARD [--os-version VERSION] [--build HASH] [--cache]
+       os/build.sh BOARD --packages
 
 BOARD is pi5 or vm. Writes to os/out/BOARD/.
 
@@ -14,25 +15,29 @@ BOARD is pi5 or vm. Writes to os/out/BOARD/.
                 on disk]
   --cache       start from the layers of the last --cache build and keep this
                 one's, several GB each time, in the volume nemu-os-bakery
+  --packages    write only dpkg-status, dpkg's own list of the packages in the
+                image. Makes no image and takes a minute or two
 EOF
 }
 die() { echo "error: $*" >&2; exit 1; }
 
-board='' os_version=0.0.0 build='' cache=''
+board='' os_version=0.0.0 build='' cache='' packages=''
 while [ $# -gt 0 ]; do
   case "$1" in
     pi5 | vm) board=$1; shift ;;
     --os-version) os_version=${2:-}; shift 2 ;;
     --build) build=${2:-}; shift 2 ;;
     --cache) cache=1; shift ;;
+    --packages) packages=1; shift ;;
     -h | --help) usage; exit ;;
     *) usage >&2; exit 2 ;;
   esac
 done
 [ -n "$board" ] || { usage >&2; exit 2; }
+[ -z "$cache" ] || [ -z "$packages" ] || die "--packages can't use --cache"
 [[ "$os_version" =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "'$os_version' is not an OS version, 0.MINOR.PATCH"
 
-if [ -z "$build" ]; then
+if [ -z "$build" ] && [ -z "$packages" ]; then
   index=$(mktemp -d)
   trap 'rm -rf "$index"' EXIT
   GIT_INDEX_FILE=$index/index git add --all .
@@ -63,12 +68,27 @@ bundle_args=()
 [ "$board" != vm ] || bundle_args=(--disable-compression)
 # The layers live in a volume. A directory shared from a Mac drops file
 # capabilities and ACLs.
-docker run --rm --privileged \
-  -v "$PWD:/project" \
-  -v "$PWD:/run/rugix/bakery/context:ro" \
-  -v nemu-os-bakery:/project/.rugix \
-  -e "RUGIX_HOST_PROJECT_DIR=$PWD" -e "RUGIX_BAKERY_IMAGE=$image" \
-  "$image" bake system "$board" --output "/project/$work" \
+bake() {
+  docker run --rm --privileged \
+    -v "$PWD:/project" \
+    -v "$PWD:/run/rugix/bakery/context:ro" \
+    -v nemu-os-bakery:/project/.rugix \
+    -e "RUGIX_HOST_PROJECT_DIR=$PWD" -e "RUGIX_BAKERY_IMAGE=$image" \
+    "$image" bake "$@"
+}
+
+if [ -n "$packages" ]; then
+  bake layer --arch arm64 "$board" --source-date "$source_date"
+  # The volume holds only this build's layers, and the board's is the last one.
+  docker run --rm -v nemu-os-bakery:/layers:ro --entrypoint bash "$image" -euo pipefail -c '
+    layer=$(ls -t /layers/rules/*/archive.tar | head -n 1)
+    tar -xOf "$layer" ./roots/system/var/lib/dpkg/status
+  ' >"$out/dpkg-status"
+  drop_cache
+  exit
+fi
+
+bake system "$board" --output "/project/$work" \
   --artifact system.img --artifact system.rugixb --source-date "$source_date" \
   ${bundle_args[@]+"${bundle_args[@]}"}
 
