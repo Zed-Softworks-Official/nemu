@@ -262,6 +262,8 @@ Security controls: [github-release-protections.md](github-release-protections.md
 
 An OS release is one publication of Nemu OS (ADR-0054). It ships separately from Releases, and every OS release is an explicit run of **Actions → Publish OS release**. A push never cuts one, because each one restarts every Home on its channel. The image has not run on a Raspberry Pi 5 yet. Publish nothing until the hardware proof (NEM-570) ends in a go. Dry runs are fine.
 
+When to publish one, and how a security fix gets from upstream to Homes: [Security fixes for Nemu OS](os-security-fixes.md).
+
 | Action | Branch | Inputs |
 | --- | --- | --- |
 | Cut an OS release for Canary | `canary` | action `cut`, minimum Platform version |
@@ -293,6 +295,7 @@ To offer a bundle to one test Controller without publishing it, use [a private t
 
 ## Related
 
+- [Security fixes for Nemu OS](os-security-fixes.md)
 - [Subdomain cutover](subdomain-cutover.md)
 - [GitHub release protections](github-release-protections.md)
 - [Architecture overview](../architecture/overview.md)

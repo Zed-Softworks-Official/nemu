@@ -35,8 +35,14 @@ is `git rev-parse HEAD:os`.
 
 ## Move the lock
 
-Edit [lock.json](lock.json), then build and check both boards. Put the difference
-between the old and the new package lists in the pull request.
+A weekly workflow does this and opens a pull request with the package changes and the
+security advisories they fix
+([Security fixes for Nemu OS](../docs/deployment/os-security-fixes.md)). It leaves new
+major versions to you.
+
+By hand, edit [lock.json](lock.json), then build and check both boards. Put the difference
+between the old and the new package lists in the pull request. `os/build.sh pi5 --packages`
+makes only the list, in a minute or two.
 
 | Part | What it means | How to move it |
 |---|---|---|
