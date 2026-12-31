@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use base64::Engine;
@@ -9,14 +9,21 @@ use serde::de::DeserializeOwned;
 
 use updater::{
     ImageTag, PublishDecision, PublishError, PublishRequest, ReleaseRequest, decide, plan_publish,
-    signing_key_from_base64,
+    public_key_from_base64, signing_key_from_base64, verified_release_body,
 };
 
 fn main() -> ExitCode {
-    let result = match std::env::args().nth(1).as_deref() {
-        Some("decide") => decision(),
-        Some("plan") => plan(),
-        _ => Err("usage: publish-release <decide|plan>".to_string()),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        ["decide"] => decision(),
+        ["plan"] => plan(),
+        ["verify", key] => verify(key, None),
+        ["verify", key, version] => verify(key, Some(version)),
+        _ => Err(
+            "usage: publish-release <decide | plan | verify PUBLIC_KEY [PLATFORM_VERSION]>"
+                .to_string(),
+        ),
     };
     if let Err(error) = result {
         eprintln!("{error}");
@@ -47,6 +54,18 @@ fn plan() -> Result<(), String> {
         version_tags: &plan.version_tags,
         pointer_tags: &plan.pointer_tags,
     })
+}
+
+fn verify(key: &str, expected_version: Option<&str>) -> Result<(), String> {
+    let key = public_key_from_base64(key)
+        .ok_or_else(|| "the public key is not a base64 ed25519 key".to_string())?;
+    let mut bytes = Vec::new();
+    io::stdin()
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let body =
+        verified_release_body(&bytes, &key, expected_version).map_err(|error| error.to_string())?;
+    writeln!(io::stdout(), "{body}").map_err(|error| error.to_string())
 }
 
 fn read<T: DeserializeOwned>() -> Result<T, String> {

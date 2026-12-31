@@ -21,6 +21,8 @@ on:
       - scripts/os-*
       - scripts/os-test-source/**
       - scripts/publish-os-release.sh
+      - scripts/release-facts.sh
+      - scripts/release-public-key.sh
       - platform/updater/src/os_manifest.rs
       - platform/updater/src/os_publish.rs
       - platform/updater/src/os_test_source.rs
@@ -97,6 +99,7 @@ jobs:
       - name: Test the publish scripts
         if: github.event_name == 'pull_request'
         run: |
+          cargo build --release --locked --bin publish-release --manifest-path platform/updater/Cargo.toml
           ./scripts/os-release.test.sh
           ./scripts/os-test-source.test.sh
 

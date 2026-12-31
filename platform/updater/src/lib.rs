@@ -66,7 +66,8 @@ pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult,
 pub use manifest::{
     ManifestError, ManifestHost, ManifestHostError, MissingManifestHost, RELEASE_SERVICES,
     ReleaseManifest, ServiceImage, SettingMigration, SignedReleaseManifest, StackFile,
-    UpdaterBinaries, manifest_signing_bytes, sign_manifest, verify_manifest,
+    UpdaterBinaries, manifest_signing_bytes, public_key_from_base64, sign_manifest,
+    verified_release_body, verify_manifest,
 };
 
 pub use os_manifest::{

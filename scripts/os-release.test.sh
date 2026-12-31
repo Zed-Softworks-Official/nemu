@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs scripts/publish-os-release.sh through whole cuts, promotions, urgent fixes
 # and withdrawals in a scratch repository, with stand-ins for the image recipe,
-# gh and the Blob store. Nothing leaves this computer.
+# gh and the Blob store. Also checks what scripts/release-facts.sh accepts.
+# Nothing leaves this computer.
 #
 # Usage: PLANNER=<publish-os-release binary> scripts/os-release.test.sh
+# The publish-release binary must be beside it.
 
 set -euo pipefail
 
@@ -90,6 +92,24 @@ copyFileSync(file, `${process.env.FAKE}/blob/releases/${name}.json`)
 appendFileSync(`${process.env.FAKE}/writes`, `channel ${name}\n`)
 console.log(`${process.env.RELEASE_BASE_URL}/${name}.json`)
 JS
+cat >"$tmp/keys.mjs" <<'JS'
+import { createPrivateKey, createPublicKey, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+const [command, seed] = process.argv.slice(2)
+const der = Buffer.concat([
+    Buffer.from('302e020100300506032b657004220420', 'hex'),
+    Buffer.from(seed, 'base64'),
+])
+const key = createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })
+if (command === 'public') {
+    const { x } = createPublicKey(key).export({ format: 'jwk' })
+    console.log(Buffer.from(x, 'base64url').toString('base64'))
+} else {
+    const manifest = readFileSync(0, 'utf8').trim()
+    const signature = sign(null, Buffer.from(manifest), key).toString('base64')
+    console.log(`{"manifest":${manifest},"signature":"${signature}"}`)
+}
+JS
 
 port=$(python3 -c 'import socket
 s = socket.socket()
@@ -107,6 +127,9 @@ git config --global user.email test@example.invalid
 git config --global init.defaultBranch canary
 git config --global advice.detachedHead false
 key=$(head -c 32 /dev/urandom | base64)
+other_key=$(head -c 32 /dev/urandom | base64)
+RELEASE_PUBLIC_KEY=$(node "$tmp/keys.mjs" public "$key")
+export RELEASE_PUBLIC_KEY
 
 git init -q --bare "$FAKE/origin.git"
 git clone -q "$FAKE/origin.git" "$tmp/repo" 2>/dev/null
@@ -157,6 +180,20 @@ run() {
 writes() { paste -sd, "$FAKE/writes"; }
 forget() { : >"$FAKE/writes"; }
 served() { jq -r .manifest.osVersion "$FAKE/blob/releases/os/$1.json"; }
+# signed KEY: signs the manifest on standard input.
+signed() { node "$tmp/keys.mjs" sign "$1"; }
+# release TAG COMMIT FILE: a published GitHub release with standard input as FILE.
+release() {
+  local dir="$FAKE/github/by-hand"
+  rm -rf "$dir"
+  mkdir -p "$dir/assets"
+  echo "$1" >"$dir/tag"
+  echo "$2" >"$dir/commit"
+  echo false >"$dir/draft"
+  cat >"$dir/assets/$3"
+  git tag -f "$1" "$2" >/dev/null
+}
+retract() { git tag -d "$1" >/dev/null; rm -r "$FAKE/github/by-hand"; }
 refused() {
   local what=$1 message=$2
   shift 2
@@ -201,8 +238,33 @@ run cut
 expect "a finished cut takes no second version" "channel os/canary" "$(writes)"
 git tag v0.1.0-canary.1
 expect "an OS release does not read v0.* tags" 1 "$(jq '.cuts | length' "$tmp/work/facts.json")"
-SOURCE=canary BRANCH=canary COMMIT=$(git rev-parse HEAD) "$here/release-facts.sh" "$tmp/release" >"$tmp/release.json"
+release_facts() {
+  SOURCE=canary BRANCH=canary COMMIT=$(git rev-parse HEAD) PLANNER="$(dirname "$PLANNER")/publish-release" \
+    "$here/release-facts.sh" "$tmp/release" >"$tmp/release.json" 2>"$tmp/log"
+}
+release_facts
 expect "a Release does not read os-v* tags" 0.1.0-canary.1 "$(jq -r '.cutReleases[].platformVersion' "$tmp/release.json")"
+
+hotfix='{"platformVersion":"0.1.4","hotfix":true}'
+signed "$key" <<<"$hotfix" | release v0.1.4 HEAD release-manifest.json
+signed "$key" <<<'{"platformVersion":"0.1.3"}' >"$FAKE/blob/releases/stable.json"
+release_facts || cat "$tmp/log" >&2
+expect "a Release reads the manifests that the release key signed" '["0.1.4",true,"0.1.3"]' \
+  "$(jq -c '[(.cutReleases[] | select(.hotfix) | .platformVersion, .hotfix), .channels.stable]' "$tmp/release.json")"
+release_refuses() {
+  if release_facts; then fail "$1 was accepted"; else expect "$1 is refused" "$2" "$(cat "$tmp/log")"; fi
+}
+signed "$other_key" <<<"$hotfix" | release v0.1.4 HEAD release-manifest.json
+release_refuses "a Release manifest that another key signed" \
+  "the release signature does not verify"$'\n'"Platform version v0.1.4's manifest was refused"
+signed "$key" <<<'{"platformVersion":"0.1.2"}' | release v0.1.4 HEAD release-manifest.json
+release_refuses "the Release manifest of another version" \
+  "the release manifest is for Platform version 0.1.2"$'\n'"Platform version v0.1.4's manifest was refused"
+retract v0.1.4
+signed "$other_key" <<<'{"platformVersion":"0.1.3"}' >"$FAKE/blob/releases/stable.json"
+release_refuses "a Release channel file that another key signed" \
+  "the release signature does not verify"$'\n'"the stable channel's manifest was refused"
+rm "$FAKE/blob/releases/stable.json"
 
 commit two
 forget
