@@ -1,6 +1,7 @@
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
-use crate::os_manifest::{OsManifest, OsVersion, sign_os_manifest};
+use crate::ReleaseChannel::{self, Canary, Stable};
+use crate::os_manifest::{OsChannelManifest, OsManifest, OsVersion, sign_os_manifest};
 use crate::os_publish::OsBuild;
 use crate::version::PlatformVersion;
 use crate::{ManifestError, ReleaseManifest, sign_manifest, verify_manifest};
@@ -23,25 +24,31 @@ fn refuse_the_real_key(
     Ok(())
 }
 
-pub fn test_os_manifest(
+pub fn test_os_manifests(
     build: &OsBuild,
-    withdrawn: Vec<OsVersion>,
+    withdrawn: &[OsVersion],
+    issued_at: u64,
     release_key: &VerifyingKey,
     throwaway: &SigningKey,
-) -> Result<Vec<u8>, TestSourceError> {
+) -> Result<[(ReleaseChannel, Vec<u8>); 2], TestSourceError> {
     refuse_the_real_key(release_key, throwaway)?;
     let identity = &build.identity;
-    let manifest = OsManifest {
-        os_version: identity.os_version,
-        build: identity.build.clone(),
-        boards: [(identity.board.clone(), build.files.clone())].into(),
-        min_platform_version: PlatformVersion::plain(0, 0),
-        withdrawn,
-        served: Vec::new(),
-        urgent: false,
-        release_notes: None,
-    };
-    Ok(sign_os_manifest(&manifest, throwaway))
+    Ok([Canary, Stable].map(|channel| {
+        let manifest = OsChannelManifest {
+            offer: OsManifest {
+                channel,
+                issued_at,
+                os_version: identity.os_version,
+                build: identity.build.clone(),
+                boards: [(identity.board.clone(), build.files.clone())].into(),
+                min_platform_version: PlatformVersion::plain(0, 0),
+                withdrawn: withdrawn.to_vec(),
+                release_notes: None,
+            },
+            served: Vec::new(),
+        };
+        (channel, sign_os_manifest(&manifest, throwaway))
+    }))
 }
 
 pub fn test_release_manifest(
@@ -84,13 +91,8 @@ mod tests {
         release.next_pin = Some(encoded_pin(&next_signing_key()));
         let withdrawn = vec![OsVersion::parse("0.4.0").unwrap()];
 
-        let os = test_os_manifest(
-            &build(),
-            withdrawn.clone(),
-            &real.verifying_key(),
-            &throwaway,
-        )
-        .unwrap();
+        let os =
+            test_os_manifests(&build(), &withdrawn, 1, &real.verifying_key(), &throwaway).unwrap();
         let resigned = test_release_manifest(
             &signed_with(&release, &real),
             &real.verifying_key(),
@@ -98,13 +100,15 @@ mod tests {
         )
         .unwrap();
 
-        let offered = verify_os_manifest(&os, &throwaway.verifying_key()).unwrap();
-        assert_eq!(offered.boards["pi5"], build().files);
-        assert_eq!(offered.withdrawn, withdrawn);
-        assert_eq!(
-            verify_os_manifest(&os, &real.verifying_key()),
-            Err(OsManifestError::Signature)
-        );
+        for (channel, os) in os {
+            let offered = verify_os_manifest(&os, &throwaway.verifying_key(), channel).unwrap();
+            assert_eq!(offered.boards["pi5"], build().files);
+            assert_eq!(offered.withdrawn, withdrawn);
+            assert_eq!(
+                verify_os_manifest(&os, &real.verifying_key(), channel),
+                Err(OsManifestError::Signature)
+            );
+        }
         release.next_pin = None;
         assert_eq!(
             verify_manifest(&resigned, &throwaway.verifying_key()),
@@ -122,7 +126,7 @@ mod tests {
         let release = signed_with(&release_manifest(pinned_services(3), false), &real);
 
         assert_eq!(
-            test_os_manifest(&build(), Vec::new(), &real.verifying_key(), &real),
+            test_os_manifests(&build(), &[], 1, &real.verifying_key(), &real),
             Err(TestSourceError::RealKey)
         );
         assert_eq!(

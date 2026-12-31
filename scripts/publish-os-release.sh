@@ -19,6 +19,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/os-recipe.sh
 source "$here/os-recipe.sh"
+# shellcheck source=scripts/release-public-key.sh
+source "$here/release-public-key.sh"
 
 command="${1:-}" work="${2:-}"
 [ -n "$work" ] || {
@@ -35,9 +37,9 @@ decide() {
   "$PLANNER" decide <"$work/facts.json" >"$work/decision.json"
 }
 
-# plan SIGNING_KEY
+# plan SIGNING_KEY [PUBLIC_KEY]: without PUBLIC_KEY, the signing key's own.
 plan() {
-  local builds='[]'
+  local builds='[]' public_key
   decide
   if [ "$(jq -r .action "$work/decision.json")" = build ]; then
     builds=$(jq -n --arg dir "$BUILD_DIR" --arg identity "$OS_IDENTITY" --arg bundle "$OS_BUNDLE" \
@@ -49,15 +51,17 @@ plan() {
     '{facts: $facts[0], expectedVersion: $version, expectedCommit: $commit, filesUrl: $url,
       builds: $builds}' |
     NEMU_RELEASE_SIGNING_KEY="$1" "$PLANNER" plan >"$work/plan.json"
+  public_key="${2:-$(jq -r .publicKey "$work/plan.json")}"
   rm -f "$work"/os-*.json
   local channel
   for channel in $(jq -r '.channelManifests | keys[]' "$work/plan.json"); do
     jq -r --arg channel "$channel" '.channelManifests[$channel]' "$work/plan.json" |
       base64 -d >"$work/os-$channel.json"
-    "$PLANNER" verify os "$(jq -r .publicKey "$work/plan.json")" <"$work/os-$channel.json"
+    "$PLANNER" verify "$public_key" os "$channel" <"$work/os-$channel.json" >/dev/null
   done
   if [ "$(jq -r .action "$work/plan.json")" = build ]; then
     jq -r .releaseManifest "$work/plan.json" | base64 -d >"$work/os-manifest.json"
+    "$PLANNER" verify "$public_key" os-cut "$EXPECTED_VERSION" <"$work/os-manifest.json" >/dev/null
   fi
 }
 
@@ -229,7 +233,7 @@ case "$command" in
       exit 1
     fi
     git fetch origin --tags --force
-    plan "$signing_key"
+    plan "$signing_key" "$RELEASE_PUBLIC_KEY"
     unset signing_key
     if [ "$(jq -r .action "$work/plan.json")" = build ]; then
       create_release

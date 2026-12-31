@@ -71,15 +71,15 @@ pub use manifest::{
 };
 
 pub use os_manifest::{
-    OsBoardFiles, OsFile, OsManifest, OsManifestError, OsVersion, sign_os_manifest,
-    verify_os_manifest,
+    OsBoardFiles, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsManifestError, OsVersion,
+    sign_os_cut, sign_os_manifest, verify_os_channel_manifest, verify_os_cut, verify_os_manifest,
 };
 pub use os_publish::{
     OsAction, OsBuild, OsChannelMove, OsChannels, OsCut, OsDecision, OsFacts, OsInputs, OsPlan,
     OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, plan_os_publish,
 };
 pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
-pub use os_test_source::{TestSourceError, test_os_manifest, test_release_manifest};
+pub use os_test_source::{TestSourceError, test_os_manifests, test_release_manifest};
 
 pub use publish::{
     BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,

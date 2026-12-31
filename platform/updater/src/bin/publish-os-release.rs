@@ -12,13 +12,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use updater::{
-    OsBoardFiles, OsBuild, OsDecision, OsFacts, OsFile, OsPlanRequest, OsVersion, decide_os,
-    describe_file, plan_os_publish, signing_key_from_base64, test_os_manifest,
-    test_release_manifest, verify_manifest, verify_os_manifest,
+    OsBoardFiles, OsBuild, OsDecision, OsFacts, OsFile, OsPlanRequest, OsVersion, ReleaseChannel,
+    decide_os, describe_file, plan_os_publish, public_key_from_base64, signing_key_from_base64,
+    test_os_manifests, test_release_manifest, verify_manifest, verify_os_channel_manifest,
+    verify_os_cut,
 };
 
-const USAGE: &str =
-    "usage: publish-os-release <decide | plan | test-source | verify os|release PUBLIC_KEY>";
+const USAGE: &str = "usage: publish-os-release <decide | plan | test-source | verify PUBLIC_KEY os CHANNEL | verify PUBLIC_KEY os-cut OS_VERSION | verify PUBLIC_KEY release>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,7 +27,7 @@ fn main() -> ExitCode {
         ["decide"] => decide(),
         ["plan"] => plan(),
         ["test-source"] => test_source(),
-        ["verify", kind, key] => verify(kind, key),
+        ["verify", key, ref wanted @ ..] => verify(key, wanted),
         _ => Err(USAGE.to_string()),
     };
     if let Err(error) = result {
@@ -71,6 +71,7 @@ struct TestSourceInput {
     release_key: String,
     files_url: String,
     build: BuiltFiles,
+    issued_at: u64,
     withdrawn: Vec<OsVersion>,
     releases: BTreeMap<String, PathBuf>,
 }
@@ -80,7 +81,7 @@ struct TestSourceInput {
 struct TestSourceOutput {
     public_key: String,
     os_version: OsVersion,
-    os_manifest: String,
+    os_manifests: BTreeMap<&'static str, String>,
     release_manifests: BTreeMap<String, String>,
 }
 
@@ -124,7 +125,14 @@ fn test_source() -> Result<(), String> {
     let input: TestSourceInput = read()?;
     let release_key = parse_public_key(&input.release_key)?;
     let build = read_build(&input.build, &input.files_url)?;
-    let os = test_os_manifest(&build, input.withdrawn, &release_key, &key).map_err(text)?;
+    let os = test_os_manifests(
+        &build,
+        &input.withdrawn,
+        input.issued_at,
+        &release_key,
+        &key,
+    )
+    .map_err(text)?;
     let mut release_manifests = BTreeMap::new();
     for (channel, path) in input.releases {
         let live = std::fs::read(&path).map_err(in_file(&path))?;
@@ -134,18 +142,28 @@ fn test_source() -> Result<(), String> {
     write(&TestSourceOutput {
         public_key: public_key(&key),
         os_version: build.identity.os_version,
-        os_manifest: BASE64.encode(os),
+        os_manifests: os
+            .iter()
+            .map(|(channel, bytes)| (channel.as_str(), BASE64.encode(bytes)))
+            .collect(),
         release_manifests,
     })
 }
 
-fn verify(kind: &str, key: &str) -> Result<(), String> {
+fn verify(key: &str, wanted: &[&str]) -> Result<(), String> {
     let key = parse_public_key(key)?;
     let mut bytes = Vec::new();
     io::stdin().read_to_end(&mut bytes).map_err(text)?;
-    match kind {
-        "os" => verify_os_manifest(&bytes, &key).map(drop).map_err(text),
-        "release" => verify_manifest(&bytes, &key).map(drop).map_err(text),
+    let for_channel =
+        |channel| write(&verify_os_channel_manifest(&bytes, &key, channel).map_err(text)?);
+    match *wanted {
+        ["os", "canary"] => for_channel(ReleaseChannel::Canary),
+        ["os", "stable"] => for_channel(ReleaseChannel::Stable),
+        ["os-cut", version] => {
+            let version = OsVersion::try_from(version.to_string())?;
+            write(&verify_os_cut(&bytes, &key, version).map_err(text)?)
+        }
+        ["release"] => write(&verify_manifest(&bytes, &key).map_err(text)?),
         _ => Err(USAGE.to_string()),
     }
 }
@@ -181,11 +199,7 @@ fn public_key(key: &SigningKey) -> String {
 }
 
 fn parse_public_key(encoded: &str) -> Result<VerifyingKey, String> {
-    BASE64
-        .decode(encoded.trim())
-        .ok()
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-        .and_then(|bytes| VerifyingKey::from_bytes(&bytes).ok())
+    public_key_from_base64(encoded)
         .ok_or_else(|| "the public key is not a base64 ed25519 key".to_string())
 }
 
