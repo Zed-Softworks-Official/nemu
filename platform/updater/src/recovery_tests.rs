@@ -294,6 +294,38 @@ fn an_unfinished_download_leaves_the_images_a_rollback_needs_unless_space_is_sho
 }
 
 #[test]
+fn a_damaged_image_that_could_not_be_removed_is_removed_by_a_later_check() {
+    let home = Home::new();
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    *home.world.unremovable_images.lock().unwrap() = vec![digest(9)];
+    home.install()
+        .expect_err("the damaged image is still there");
+    home.world.unremovable_images.lock().unwrap().clear();
+    home.an_interval_later();
+
+    assert_eq!(home.check(), Ok(true));
+
+    assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
+fn an_image_damaged_during_a_repair_is_not_kept_for_a_rollback() {
+    let mut home = Home::holding_an_older_snapshot();
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    home.host = published(&release("0.4.12", 3));
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    home.host = published(&release("0.4.13", 12));
+
+    home.world.kill("downloaded", 2, || home.install());
+
+    let images = home.world.images.lock().unwrap();
+    assert!(!images.iter().any(|(_, held, _)| *held == digest(3)));
+}
+
+#[test]
 fn a_damaged_image_is_removed_even_when_a_rollback_needs_it() {
     let mut home = Home::holding_an_older_snapshot();
     home.host = published(&release("0.4.11", 3));

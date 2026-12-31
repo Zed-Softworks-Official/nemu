@@ -220,8 +220,12 @@ mod tests {
             Ok(())
         }
 
-        fn remove_images_except(&self, _repository: &str, _keep: &[&str]) -> Result<(), String> {
-            Ok(())
+        fn remove_images_except(
+            &self,
+            _repository: &str,
+            _keep: &[&str],
+        ) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
         }
 
         fn recreate(

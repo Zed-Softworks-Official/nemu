@@ -81,8 +81,13 @@ impl ContainerRuntime for FakeRuntime {
         self.call(format!("pull {reference}"))
     }
 
-    fn remove_images_except(&self, repository: &str, _keep: &[&str]) -> Result<(), String> {
+    fn remove_images_except(
+        &self,
+        repository: &str,
+        _keep: &[&str],
+    ) -> Result<Vec<String>, String> {
         self.call(format!("remove-images {repository}"))
+            .map(|()| Vec::new())
     }
 
     fn recreate(&self, service: &str, _digest: &str, _pull: ImagePull) -> Result<(), String> {

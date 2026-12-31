@@ -120,6 +120,7 @@ pub(crate) struct World {
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
+    pub(crate) unremovable_images: Mutex<Vec<String>>,
     pub(crate) binary_restart_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) images: Mutex<Vec<(String, String, u64)>>,
@@ -151,6 +152,7 @@ impl World {
             resume_failures: AtomicU64::new(0),
             recreate_failures: AtomicU64::new(0),
             pull_failures: AtomicU64::new(0),
+            unremovable_images: Mutex::new(Vec::new()),
             binary_restart_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
             images: Mutex::new(Vec::new()),
@@ -368,14 +370,20 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String> {
         self.note(&format!("remove-images {repository}"));
         let mut freed = 0u64;
+        let mut left = Vec::new();
+        let unremovable = self.unremovable_images.lock().expect("unremovable images");
         self.images
             .lock()
             .expect("images")
             .retain(|(stored, digest, bytes)| {
-                let removed = stored == repository && !keep.contains(&digest.as_str());
+                let superseded = stored == repository && !keep.contains(&digest.as_str());
+                let removed = superseded && !unremovable.contains(digest);
+                if superseded && !removed {
+                    left.push(digest.clone());
+                }
                 if removed {
                     self.layers.lock().expect("layers").remove(digest);
                     freed = freed.saturating_add(*bytes);
@@ -383,7 +391,7 @@ impl crate::install::ContainerRuntime for World {
                 !removed
             });
         self.free.fetch_add(freed, Ordering::SeqCst);
-        Ok(())
+        Ok(left)
     }
 
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String> {

@@ -464,23 +464,25 @@ impl ContainerRuntime for DockerComposeRuntime {
         }
     }
 
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
-        let output = Command::new("docker")
-            .args(image_digests_args(repository))
-            .output()
-            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "container runtime is unavailable: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        for digest in superseded_digests(&String::from_utf8_lossy(&output.stdout), keep) {
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String> {
+        let superseded = || -> Result<Vec<String>, String> {
+            let listing = docker(&image_digests_args(repository))?;
+            Ok(superseded_digests(&listing, keep)
+                .into_iter()
+                .map(str::to_string)
+                .collect())
+        };
+        let mut all_removed = true;
+        for digest in superseded()? {
             if let Err(error) = docker(&["rmi", &format!("{repository}@{digest}")]) {
                 eprintln!("updater: could not remove an old image: {error}");
+                all_removed = false;
             }
         }
-        Ok(())
+        if all_removed {
+            return Ok(Vec::new());
+        }
+        superseded()
     }
 
     fn recreate(&self, service: &str, _digest: &str, pull: ImagePull) -> Result<(), String> {
