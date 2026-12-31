@@ -6,6 +6,10 @@ on:
   pull_request:
     paths:
       - os/**
+      # os/first-start.test.sh compares the image's copies with these.
+      - scripts/install.sh
+      - scripts/matter-roots.sha256
+      - infra/prod/zigbee2mqtt/configuration.yaml
       - .github/workflows/nemu-os.yml
   workflow_dispatch:
 
@@ -34,6 +38,9 @@ jobs:
 
       - name: Lint the scripts
         run: os/lint.sh
+
+      - name: Test first start
+        run: os/first-start.test.sh
 
       - name: Build the image and the bundle
         run: os/build.sh ${{ matrix.board }}
