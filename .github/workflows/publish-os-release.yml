@@ -1,0 +1,246 @@
+# Cuts, promotes and withdraws OS releases (ADR-0054). Each is an explicit run.
+# A push never cuts one, because each one restarts every Home on its channel.
+#
+# The planner (platform/updater, publish-os-release) makes every decision.
+# prepare asks it before anything is built, and publish asks it again, so a
+# refused request changes nothing. To retry an interrupted run, re-run it: it
+# finishes the same OS version. scripts/publish-os-release.sh carries it out.
+#
+# A dry run builds and signs with a key made for that run, has no secret and no
+# permission to write, and keeps its files as workflow artifacts. A pull request
+# that changes this workflow makes a dry run of a cut.
+#
+# docs/deployment/install.md, "Publishing an OS release", is the manual.
+
+name: Publish OS release
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/publish-os-release.yml
+      - scripts/os-*
+      - scripts/os-test-source/**
+      - scripts/publish-os-release.sh
+      - platform/updater/src/os_manifest.rs
+      - platform/updater/src/os_publish.rs
+      - platform/updater/src/os_test_source.rs
+      - platform/updater/src/bin/publish-os-release.rs
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "cut on canary; promote and urgent on master; withdraw on either"
+        required: true
+        type: choice
+        options:
+          - cut
+          - promote
+          - urgent
+          - withdraw
+        default: cut
+      os_version:
+        description: "promote, withdraw: the OS version, for example 0.1.4"
+        required: false
+        type: string
+        default: ""
+      min_platform_version:
+        description: "cut, urgent: the oldest Release whose Updater can install this OS release"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Publish nothing. Keep the built files as workflow artifacts"
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ (github.event_name == 'pull_request' || inputs.dry_run) && format('os-release-dry-run-{0}', github.ref) || 'publish-os-release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # What was asked for. Every job gives these to scripts/os-release-facts.sh.
+  ACTION: ${{ inputs.action || 'cut' }}
+  OS_VERSION: ${{ inputs.os_version || '' }}
+  # 0.0.0 is no minimum. A pull request's manifest is never published.
+  MIN_PLATFORM_VERSION: ${{ github.event_name == 'pull_request' && '0.0.0' || inputs.min_platform_version }}
+  DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
+  BRANCH: ${{ github.ref_type == 'branch' && github.ref_name || '' }}
+  COMMIT: ${{ github.sha }}
+  PLANNER: platform/target/release/publish-os-release
+
+jobs:
+  prepare:
+    runs-on: blacksmith
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      version: ${{ steps.decide.outputs.version }}
+      commit: ${{ steps.decide.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Build publish-os-release
+        run: cargo build --release --locked --bin publish-os-release --manifest-path platform/updater/Cargo.toml
+
+      - name: Test the publish scripts
+        if: github.event_name == 'pull_request'
+        run: |
+          ./scripts/os-release.test.sh
+          ./scripts/os-test-source.test.sh
+
+      - name: Decide the publish
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ./scripts/publish-os-release.sh decide "$RUNNER_TEMP/os-release" | tee "$RUNNER_TEMP/decision.json"
+          jq -r '"action=\(.action)", "version=\(.osVersion)", "commit=\(.commit)"' \
+            "$RUNNER_TEMP/decision.json" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.action == 'build'
+    # The packages are arm64, so the build runs on arm64.
+    runs-on: blacksmith-2vcpu-ubuntu-2204-arm
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build and check the image and the bundle
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          source scripts/os-recipe.sh
+          built=$(build_os "$OS_RECIPE" "$VERSION" "$(os_recipe_tree "$COMMIT")")
+          check_os "$OS_RECIPE"
+          mv "$built" os-build
+
+      - name: Upload the built files
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemu-os-pi5
+          path: os-build/
+          # Compressed already.
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  rehearse:
+    needs: [prepare, build]
+    if: >-
+      always() &&
+      (github.event_name == 'pull_request' || inputs.dry_run) &&
+      needs.prepare.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: blacksmith
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Download the built files
+        if: needs.prepare.outputs.action == 'build'
+        uses: actions/download-artifact@v4
+        with:
+          name: nemu-os-pi5
+          path: os-build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Build publish-os-release
+        run: cargo build --release --locked --bin publish-os-release --manifest-path platform/updater/Cargo.toml
+
+      - name: Plan and sign with a key made for this run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_DIR: os-build
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: ./scripts/publish-os-release.sh rehearse "$RUNNER_TEMP/os-release"
+
+      - name: Upload the manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemu-os-manifests
+          path: ${{ runner.temp }}/os-release/os-*.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  publish:
+    needs: [prepare, build]
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' && !inputs.dry_run &&
+      needs.prepare.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: blacksmith
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Download the built files
+        if: needs.prepare.outputs.action == 'build'
+        uses: actions/download-artifact@v4
+        with:
+          name: nemu-os-pi5
+          path: os-build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Build publish-os-release
+        run: cargo build --release --locked --bin publish-os-release --manifest-path platform/updater/Cargo.toml
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the channel manifest publisher
+        run: |
+          mkdir -p "$RUNNER_TEMP/channel-publisher"
+          cp scripts/publish-channel-manifest.mjs "$RUNNER_TEMP/channel-publisher/"
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/channel-publisher" @vercel/blob@2.8.2
+
+      - name: Plan and publish the OS release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEMU_RELEASE_SIGNING_KEY: ${{ secrets.NEMU_RELEASE_SIGNING_KEY }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.NEMU_RELEASE_CHANNELS_BLOB_TOKEN }}
+          BUILD_DIR: os-build
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          export CHANNEL_PUBLISHER="$RUNNER_TEMP/channel-publisher/publish-channel-manifest.mjs"
+          ./scripts/publish-os-release.sh publish "$RUNNER_TEMP/os-release"
