@@ -271,6 +271,8 @@ When to publish one, and how a security fix gets from upstream to Homes: [Securi
 | Publish an urgent fix to Stable | `master` | action `urgent`, minimum Platform version |
 | Withdraw an OS release | `canary` or `master` | action `withdraw`, OS version |
 
+**Before you cut.** Run the virtual machine test on the commit you are about to publish: **Actions → Nemu OS → Run workflow**, on the same branch, and wait for `vm`. It takes over an hour. A pull request doesn't run it, and **Publish OS release** doesn't check that it passed. Skip it only if `vm` already passed on the same `os/`. To run it on your computer, see [the image recipe](../../os/README.md#the-virtual-machine). An urgent fix needs it too.
+
 **Cut.** The run builds and checks the `pi5` image and update bundle from [`os/`](../../os/README.md). It takes the next patch after the newest OS version, starting at `0.1.0`. It creates the GitHub release `os-v0.MINOR.PATCH` with the image, the bundle, the package list and the signed `os-manifest.json`. Then it writes that manifest to `releases/os/canary.json`. The minimum Platform version is the oldest Release whose Updater can install this OS release. There is no default. Look it up in the Release that first shipped what the image needs.
 
 **Promote.** Merge the `canary` → `master` PR with a merge commit first. Stable then gets the same OS version, with the same files. Nothing is rebuilt. The run is refused unless Canary has served the version, `os/` on `master` is the tree it was built from, it is newer than what Stable serves, and it isn't withdrawn. Stable may skip versions.

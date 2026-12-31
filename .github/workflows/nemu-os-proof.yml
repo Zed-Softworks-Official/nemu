@@ -1,16 +1,9 @@
 # Builds the Raspberry Pi 5 images of the Nemu OS proof (NEM-569) from pinned
-# inputs and checks them without a board. Runs only for changes to the proof
-# and to the installer files it copies. Goes away with infra/nemu-os-proof.
+# inputs and checks them without a board. Runs only when started by hand. Goes
+# away with infra/nemu-os-proof (NEM-595).
 name: Nemu OS proof
 
 on:
-  pull_request:
-    paths:
-      - infra/nemu-os-proof/**
-      - scripts/install.sh
-      - scripts/fetch-matter-roots.sh
-      - scripts/matter-roots.sha256
-      - .github/workflows/nemu-os-proof.yml
   workflow_dispatch:
 
 concurrency:
