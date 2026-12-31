@@ -513,7 +513,10 @@ pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
     } else {
         Err(Error::forbidden(
             "claim_window_closed",
-            "Restore a Home works only on an unclaimed Controller while its Claim window is open.",
+            format!(
+                "Restore a Home works only on an unclaimed Controller while its Claim window is open. If nobody has claimed it yet: {}",
+                crate::pairing::claim::REOPEN_BY_RESTARTING
+            ),
         ))
     }
 }

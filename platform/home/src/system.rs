@@ -440,6 +440,13 @@ impl SystemMonitor {
         last.clone()
     }
 
+    pub fn boot_id(&self) -> Option<uuid::Uuid> {
+        self.host
+            .boot_id()
+            .inspect_err(|error| tracing::warn!(%error, "the host's boot ID could not be read"))
+            .ok()
+    }
+
     pub fn record_convex_success(&self) {
         *locked(&self.last_convex_success) = Some(self.now());
     }

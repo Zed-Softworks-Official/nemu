@@ -324,10 +324,15 @@ async fn an_unclaimed_controller_answers_anyone_only_while_its_claim_window_is_o
             .unwrap_err(),
         OfferRefused::NotForThisAccount
     ));
-    nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
-        .await
-        .unwrap()
-        .expect("the window opens");
+    nemu_home::pairing::claim::open_on_boot(
+        &home.state.db,
+        CONTROLLER_ID,
+        None,
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap()
+    .expect("the window opens");
     links
         .answer_offer(&offer_from("stranger-1", &browser))
         .await

@@ -299,7 +299,7 @@ describe('Claiming a new Controller', () => {
         expect(screen.getByText('Choose a Home')).toBeTruthy()
     })
 
-    it('names the host command when the Claim window has closed', async () => {
+    it('says to restart the Controller when the Claim window has closed', async () => {
         const network = new FakeHomeNetwork()
         const garden = network.controller('Garden Room', [GARDEN], {
             pairOutcome: { refuse: 'claim_window_closed' },
@@ -315,7 +315,11 @@ describe('Claiming a new Controller', () => {
         )
 
         await screen.findByText('Pairing failed')
-        expect(screen.getByText(/nemu-core claim open/)).toBeTruthy()
+        expect(
+            screen.getByText(
+                /Unplug the Controller, wait ten seconds, plug it in again/
+            )
+        ).toBeTruthy()
         expect(await keyStore.load(garden.controllerId)).toBeNull()
     })
 

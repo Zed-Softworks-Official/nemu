@@ -76,7 +76,7 @@ An Access Client receiving its Access grant from the Controller over a Local lin
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:
-The period after a new Controller first registers, or after an OS-level reset (on Nemu OS, a Factory reset), during which an unclaimed Controller accepts a First-Owner claim.
+The period after a new Controller first registers, after an OS-level reset (on Nemu OS, a Factory reset), or after an unclaimed Controller restarts, during which an unclaimed Controller accepts a First-Owner claim.
 
 **First-Owner claim**:
 A signed-in Account on the Home network taking ownership of an unclaimed Controller during its Claim window.

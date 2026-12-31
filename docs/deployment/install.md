@@ -104,9 +104,11 @@ commissioning.
 
 ## Claim the Controller
 
-A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link, `https://app.nemu.sh/setup?controller=<Controller ID>`, and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
+A new Controller has no Owner. For 30 minutes after it first registers it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link, `https://app.nemu.sh/setup?controller=<Controller ID>`, and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
 
-To reopen a window that closed before anyone claimed the Controller, or to check who claimed it:
+If the window closed before anyone claimed the Controller, unplug the Controller, wait ten seconds and plug it in again. An unclaimed Controller opens a fresh 30-minute window once after each restart of the whole machine, and the Audit log records it. A Service restart of Core, a crash or an Update doesn't open one, and neither does restarting a Controller that is already claimed.
+
+Developers can also open the window, or check who claimed the Controller, from the host:
 
 ```bash
 docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim open

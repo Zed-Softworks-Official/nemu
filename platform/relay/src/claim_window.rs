@@ -161,7 +161,7 @@ mod tests {
         let pool = test_pool();
         clear_memberships(&pool).await;
         let now = now();
-        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), now)
+        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), None, now)
             .await
             .unwrap()
             .expect("the first registration opens the window");
@@ -182,7 +182,7 @@ mod tests {
         clear_memberships(&pool).await;
         let controller_id = fresh_controller_id();
         let opened = now();
-        let closes_at = claim::record_registration(&pool, &controller_id, opened)
+        let closes_at = claim::record_registration(&pool, &controller_id, None, opened)
             .await
             .unwrap()
             .unwrap();
@@ -194,7 +194,7 @@ mod tests {
         reporter.check(&pool, &convex, later).await.unwrap();
         let claim::OpenOutcome::Opened {
             expires_at: reopened_until,
-        } = claim::open_from_host(&pool, &controller_id, later)
+        } = claim::open_from_host(&pool, &controller_id, None, later)
             .await
             .unwrap()
         else {
@@ -221,7 +221,7 @@ mod tests {
         let pool = test_pool();
         clear_memberships(&pool).await;
         let now = now();
-        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), now)
+        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), None, now)
             .await
             .unwrap()
             .unwrap();

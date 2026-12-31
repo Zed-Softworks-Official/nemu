@@ -242,8 +242,8 @@ function OnYourNetworkList(props: {
                 <p className="text-muted-foreground text-xs leading-relaxed">
                     Open the claim link the installer printed, on a device on
                     the same network as the controller. If its Claim window has
-                    closed, run <code>nemu-core claim open</code> on the
-                    controller’s host.
+                    closed, unplug the controller, wait ten seconds, plug it in
+                    again, then look again.
                 </p>
                 {lookAgain}
             </div>

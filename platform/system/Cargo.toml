@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 libc.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 
 [lints.rust]
 # Crate internals are crate-private; a `pub` must be reachable from the root.

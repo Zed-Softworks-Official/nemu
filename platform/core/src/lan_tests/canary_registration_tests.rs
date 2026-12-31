@@ -391,11 +391,15 @@ async fn a_relay_request_on_the_production_subscription_is_answered_through_prod
 }
 
 async fn open_claim_window(home: &Home) -> serde_json::Value {
-    let closes_at =
-        nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
-            .await
-            .unwrap()
-            .expect("an unclaimed Home's first boot opens the window");
+    let closes_at = nemu_home::pairing::claim::open_on_boot(
+        &home.state.db,
+        CONTROLLER_ID,
+        None,
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap()
+    .expect("an unclaimed Home's first boot opens the window");
     json!({ "open": true, "closesAt": closes_at.timestamp_millis() })
 }
 

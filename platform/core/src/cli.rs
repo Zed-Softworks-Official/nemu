@@ -3,6 +3,7 @@ use chrono::Utc;
 use nemu_home::DbPool;
 use nemu_home::identity;
 use nemu_home::pairing::claim::{self, OpenOutcome};
+use nemu_system::{Host, HostReader};
 
 const USAGE: &str = "usage: nemu-core [claim status | claim open]";
 
@@ -43,7 +44,10 @@ pub async fn run(pool: &DbPool, args: &[String]) -> i32 {
 
 async fn open_claim_window(pool: &DbPool) -> Result<OpenOutcome, String> {
     match identity::stored_controller_id(pool).await? {
-        Some(controller_id) => claim::open_from_host(pool, &controller_id, Utc::now()).await,
+        Some(controller_id) => {
+            let boot_id = HostReader::rooted_at("/").boot_id().ok();
+            claim::open_from_host(pool, &controller_id, boot_id, Utc::now()).await
+        }
         None => Ok(OpenOutcome::Unregistered),
     }
 }

@@ -90,7 +90,7 @@ const MESSAGES: Record<PairingFailureReason, string> = {
     controller_id_mismatch:
         'This isn’t your Home’s Controller. Something on this network is pretending to be it, so nothing was sent.',
     claim_window_closed:
-        'The Claim window for this Controller has closed. Run `nemu-core claim open` on the Controller’s host, then try again.',
+        'The Claim window for this Controller has closed. Unplug the Controller, wait ten seconds, plug it in again, then try again.',
     not_a_member:
         'This account is not a member of this Home. Ask an Owner to invite it, then try again.',
     approval_denied: 'This device was denied.',

@@ -49,6 +49,22 @@ fn raspberry_pi_5_reports_its_cpu_temperature() {
     assert_eq!(read("rpi5").temperature.unwrap(), Celsius(51.85));
 }
 
+#[test]
+fn the_boot_id_is_the_kernels_or_unavailable() {
+    assert_eq!(
+        fixture("rpi5").boot_id().unwrap().to_string(),
+        "3c0f5b0e-9d0b-4c53-8d8e-1f4a2b7c6d5e"
+    );
+    assert!(matches!(
+        fixture("malformed").boot_id(),
+        Err(Unavailable::Malformed { .. })
+    ));
+    assert!(matches!(
+        fixture("amd64-thermal").boot_id(),
+        Err(Unavailable::Missing { .. })
+    ));
+}
+
 fn cpu_percent(name: &str) -> f64 {
     let earlier = read(&format!("{name}-earlier")).cpu.unwrap();
     read(name)

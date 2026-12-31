@@ -94,7 +94,7 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
     assert_eq!(code(&closed), "claim_window_closed", "{closed}");
 
     let now = Utc::now();
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, now)
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, now)
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -168,7 +168,7 @@ async fn the_first_owner_claim_shows_a_recovery_key_once_and_it_recovers_the_own
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = routed_home().await;
     let convex = FakeConvex::for_home(&home);
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -649,6 +649,7 @@ async fn claiming_on_a_local_link_publishes_a_signed_active_projection_and_leavi
     claim::open_on_boot(
         &home.state.db,
         CONTROLLER_ID,
+        None,
         Utc::now() - Duration::minutes(1),
     )
     .await

@@ -443,7 +443,7 @@ describe('SetupPage', () => {
             ).toBeInTheDocument()
         })
 
-        it('names the host command when the Claim window has closed', async () => {
+        it('says to restart the Controller when the Claim window has closed', async () => {
             openClaimLink(HOME)
             refuse('claim_window_closed')
 
@@ -453,7 +453,9 @@ describe('SetupPage', () => {
             )
 
             expect(
-                await screen.findByText(/nemu-core claim open/)
+                await screen.findByText(
+                    /Unplug the Controller, wait ten seconds, plug it in again/
+                )
             ).toBeInTheDocument()
         })
 
