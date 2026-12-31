@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 
+use crate::files;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
@@ -79,6 +81,12 @@ pub(crate) type Observer = Box<dyn Fn() + Send>;
 
 struct Killed;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layers {
+    WrittenAfterSync(u64),
+    Damaged,
+}
+
 pub(crate) struct World {
     pub(crate) home: PathBuf,
     pub(crate) now: AtomicU64,
@@ -93,6 +101,7 @@ pub(crate) struct World {
     pub(crate) binary_restart_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) images: Mutex<Vec<(String, String, u64)>>,
+    layers: Mutex<HashMap<String, Layers>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
@@ -123,6 +132,7 @@ impl World {
             binary_restart_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
             images: Mutex::new(Vec::new()),
+            layers: Mutex::new(HashMap::new()),
             reran_trust_roots: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
@@ -163,8 +173,22 @@ impl World {
         }
     }
 
-    pub(crate) fn reboot(&self) {
+    pub(crate) fn power_cut(&self) {
+        for layers in self.layers.lock().expect("layers").values_mut() {
+            if *layers == Layers::WrittenAfterSync(files::SYNCS.get()) {
+                *layers = Layers::Damaged;
+            }
+        }
         self.paused.store(false, Ordering::SeqCst);
+    }
+
+    fn runs_a_damaged_image(&self) -> bool {
+        let layers = self.layers.lock().expect("layers");
+        self.services
+            .lock()
+            .expect("services")
+            .iter()
+            .any(|running| layers.get(&running.digest) == Some(&Layers::Damaged))
     }
 
     pub(crate) fn containers_run(&self) -> bool {
@@ -293,6 +317,13 @@ impl crate::install::ContainerRuntime for World {
     }
 
     fn pull(&self, reference: &str) -> Result<(), String> {
+        if let Some((_, digest)) = reference.split_once('@') {
+            self.layers
+                .lock()
+                .expect("layers")
+                .entry(digest.to_string())
+                .or_insert(Layers::WrittenAfterSync(files::SYNCS.get()));
+        }
         self.note(&format!("pull {reference}"));
         if self.pull_failures.load(Ordering::SeqCst) > 0 {
             self.pull_failures.fetch_sub(1, Ordering::SeqCst);
@@ -311,6 +342,7 @@ impl crate::install::ContainerRuntime for World {
                 images.push((repository.to_string(), digest.to_string(), 0));
             }
         }
+        self.note(&format!("downloaded {reference}"));
         Ok(())
     }
 
@@ -323,6 +355,7 @@ impl crate::install::ContainerRuntime for World {
             .retain(|(stored, digest, bytes)| {
                 let removed = stored == repository && !keep.contains(&digest.as_str());
                 if removed {
+                    self.layers.lock().expect("layers").remove(digest);
                     freed = freed.saturating_add(*bytes);
                 }
                 !removed
@@ -448,7 +481,7 @@ impl crate::install::CoreHealth for World {
         if let Some(hook) = self.during_hook.lock().expect("hook").as_ref() {
             hook(at_seconds);
         }
-        if !self.containers_run() {
+        if !self.containers_run() || self.runs_a_damaged_image() {
             return HealthView {
                 answered: false,
                 ..healthy()

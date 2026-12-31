@@ -166,7 +166,7 @@ fn an_install_cut_off_while_it_applies_the_release_is_rolled_back_by_the_first_c
             home.cut_off_install(phase);
             assert_eq!(status(home.path())["update"]["step"], step);
             if reboots {
-                home.world.reboot();
+                home.world.power_cut();
             }
 
             assert_eq!(home.check(), Ok(false), "{phase}");
@@ -214,6 +214,35 @@ fn a_release_whose_services_do_not_start_is_tried_again_after_the_next_interval(
     home.an_interval_later();
     assert_eq!(home.check(), Ok(true));
     assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
+fn a_release_whose_images_a_power_cut_damaged_is_downloaded_again_and_installed() {
+    for cuts in [
+        &["pull"][..],
+        &["downloaded"],
+        &["quiesce"],
+        &["downloaded", "pull"],
+        &["downloaded", "remove-images"],
+        &["pull", "downloaded", "downloaded"],
+    ] {
+        let home = Home::new();
+        for phase in cuts {
+            home.cut_off_install(phase);
+            home.world.power_cut();
+        }
+
+        home.check().expect("the check after the last cut");
+        home.an_interval_later();
+        home.check().expect("the next interval");
+
+        home.assert_out_of_maintenance();
+        assert_eq!(
+            home.release().platform_version.as_deref(),
+            Some("0.4.10"),
+            "{cuts:?}"
+        );
+    }
 }
 
 #[test]
@@ -326,7 +355,7 @@ fn sweep(name: &str, run: impl Fn(&Home) + Sync, settled: impl Fn(&Home, &Releas
             home.world.kill("", nth, || run(&home));
             home.world.recreate_failures.store(0, Ordering::SeqCst);
             if reboots {
-                home.world.reboot();
+                home.world.power_cut();
             }
             home.check().expect("recovery");
             home.assert_out_of_maintenance();
