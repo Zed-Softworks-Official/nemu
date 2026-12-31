@@ -139,6 +139,7 @@ describe('mobile layout', () => {
     it('report foreign lockfiles, native folders and non-route files', () => {
         const errors = checkMobileLayout([
             'apps/mobile/package-lock.json',
+            'scripts/channel-publisher/package-lock.json',
             'apps/mobile/ios/Podfile',
             'apps/mobile/src/app/use-thing.ts',
             'apps/mobile/src/app/home.test.tsx',

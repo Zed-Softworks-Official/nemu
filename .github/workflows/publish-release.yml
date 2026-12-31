@@ -113,7 +113,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-10
         with:
           toolchain: 1.100.1
 
@@ -189,7 +189,7 @@ jobs:
           tags: ${{ env.MATTER_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-10
         with:
           toolchain: 1.100.1
 
@@ -305,11 +305,12 @@ jobs:
   publish:
     needs: [prepare, build, merge-images]
     if: >-
-      always() &&
+      !cancelled() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.action != 'skip' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       (needs.merge-images.result == 'success' || needs.merge-images.result == 'skipped')
+    environment: release-signing
     permissions:
       contents: write
       packages: write
@@ -323,7 +324,7 @@ jobs:
           persist-credentials: true
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -358,7 +359,7 @@ jobs:
           path: restarter-bins
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-10
         with:
           toolchain: 1.100.1
 
@@ -371,10 +372,8 @@ jobs:
           node-version: 22
 
       - name: Install the channel manifest publisher
-        run: |
-          mkdir -p "$RUNNER_TEMP/channel-publisher"
-          cp scripts/publish-channel-manifest.mjs "$RUNNER_TEMP/channel-publisher/"
-          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/channel-publisher" @vercel/blob@2.8.2
+        working-directory: scripts/channel-publisher
+        run: npm ci --ignore-scripts
 
       - name: Plan and publish the Release
         env:
@@ -623,7 +622,7 @@ jobs:
             channel_manifest="$RUNNER_TEMP/channel-${channel}.json"
             jq -er --arg channel "$channel" '.channelManifests[$channel]' "$work/plan.json" |
               base64 -d > "$channel_manifest"
-            url=$(node "$RUNNER_TEMP/channel-publisher/publish-channel-manifest.mjs" \
+            url=$(node scripts/channel-publisher/publish-channel-manifest.mjs \
               "$channel" "$channel_manifest")
             echo "Published ${channel}.json to ${url}"
             # An overwrite may stay unreadable for the 60-second cache age, so the

@@ -6,6 +6,9 @@
 scripts/os-recipe.sh @kzolt
 scripts/os-release-facts.sh @kzolt
 scripts/publish-os-release.sh @kzolt
+scripts/release-facts.sh @kzolt
+scripts/release-public-key.sh @kzolt
+scripts/channel-publisher/ @kzolt
 scripts/install.sh @kzolt
 infra/prod/ @kzolt
 platform/core/Dockerfile @kzolt

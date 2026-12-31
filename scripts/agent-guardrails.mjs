@@ -25,6 +25,7 @@ export const CODING_STANDARDS_MAX_BYTES = 1024
 
 const SKILL_ROOTS = ['.', 'packages/cloud']
 const FOREIGN_LOCKFILES = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?)$/
+const PUBLISHER_LOCKFILE = 'scripts/channel-publisher/package-lock.json'
 
 function dirs(path) {
     if (!existsSync(path)) return []
@@ -183,7 +184,7 @@ export function checkDocLinks(root, tracked) {
 export function checkMobileLayout(tracked) {
     const errors = []
     for (const file of tracked) {
-        if (FOREIGN_LOCKFILES.test(file)) {
+        if (FOREIGN_LOCKFILES.test(file) && file !== PUBLISHER_LOCKFILE) {
             errors.push(
                 `${file}: this repo installs with pnpm only; delete it and run \`pnpm install\``
             )

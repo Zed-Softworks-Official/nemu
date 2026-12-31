@@ -12,7 +12,7 @@
 # publish-os-release binary. rehearse and publish also read EXPECTED_VERSION and
 # EXPECTED_COMMIT from the first decision, and BUILD_DIR, the built files.
 # publish needs NEMU_RELEASE_SIGNING_KEY, BLOB_READ_WRITE_TOKEN and
-# CHANNEL_PUBLISHER, scripts/publish-channel-manifest.mjs beside its packages.
+# CHANNEL_PUBLISHER, publish-channel-manifest.mjs in scripts/channel-publisher.
 
 set -euo pipefail
 
