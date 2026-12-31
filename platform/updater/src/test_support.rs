@@ -667,6 +667,8 @@ pub(crate) fn os_manifest(version: &str) -> OsManifest {
         .into(),
         min_platform_version: PlatformVersion::parse("0.2.0").expect("Platform version"),
         withdrawn: Vec::new(),
+        served: Vec::new(),
+        urgent: false,
         release_notes: Some("- Kernel fixes".to_string()),
     }
 }

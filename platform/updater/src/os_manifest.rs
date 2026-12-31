@@ -20,6 +20,14 @@ impl OsVersion {
             .filter(|version| !version.is_candidate())
             .map(Self)
     }
+
+    pub(crate) fn first() -> Self {
+        Self(PlatformVersion::plain(1, 0))
+    }
+
+    pub(crate) fn next_patch(self) -> Self {
+        Self(self.0.next_patch())
+    }
 }
 
 impl fmt::Display for OsVersion {
@@ -63,6 +71,10 @@ pub struct OsManifest {
     pub boards: BTreeMap<String, OsBoardFiles>,
     pub min_platform_version: PlatformVersion,
     pub withdrawn: Vec<OsVersion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub served: Vec<OsVersion>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes: Option<String>,
 }

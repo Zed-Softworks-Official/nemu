@@ -1,0 +1,1076 @@
+use std::collections::BTreeMap;
+use std::io::{self, Read};
+
+use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::ReleaseChannel;
+use crate::os_manifest::{
+    OsBoardFiles, OsFile, OsManifest, OsVersion, sign_os_manifest, verify_os_manifest,
+};
+use crate::os_release::OsIdentity;
+use crate::version::PlatformVersion;
+
+const FILE_SIZE_LIMIT: u64 = 2 << 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OsRequestKind {
+    Cut,
+    Urgent,
+    Promote,
+    Withdraw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OsInputs {
+    pub action: OsRequestKind,
+    pub os_version: String,
+    pub min_platform_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OsCut {
+    pub tag: String,
+    pub commit: String,
+    pub recipe_tree: String,
+    pub contains_commit: bool,
+    pub manifest: OsManifest,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OsChannels {
+    pub canary: Option<OsManifest>,
+    pub stable: Option<OsManifest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OsFacts {
+    pub inputs: OsInputs,
+    pub branch: String,
+    pub commit: String,
+    pub recipe_tree: String,
+    pub dry_run: bool,
+    pub cuts: Vec<OsCut>,
+    pub channels: OsChannels,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OsAction {
+    Build,
+    Finish,
+    Promote,
+    Withdraw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OsChannelMove {
+    pub channel: ReleaseChannel,
+    pub from: Option<OsVersion>,
+    pub to: OsVersion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OsDecision {
+    pub action: OsAction,
+    pub os_version: OsVersion,
+    pub commit: String,
+    pub channels: Vec<OsChannelMove>,
+    pub merge_back_to_canary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsBuild {
+    pub identity: OsIdentity,
+    pub files: OsBoardFiles,
+}
+
+#[derive(Debug, Clone)]
+pub struct OsPlanRequest {
+    pub facts: OsFacts,
+    pub expected_version: OsVersion,
+    pub expected_commit: String,
+    pub builds: Vec<OsBuild>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsPlan {
+    pub decision: OsDecision,
+    pub release_manifest: Option<Vec<u8>>,
+    pub channel_manifests: Vec<(ReleaseChannel, Vec<u8>)>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum OsPublishError {
+    #[error("the commit or its image recipe is missing")]
+    RecipeMissing,
+    #[error(
+        "a cut runs on canary, a promotion and an urgent fix on master, and a withdrawal on either"
+    )]
+    Branch,
+    #[error(
+        "a cut and an urgent fix take a minimum Platform version and no OS version; a promotion and a withdrawal take an OS version and nothing else"
+    )]
+    Options,
+    #[error("the OS version is not an exact 0.MINOR.PATCH version")]
+    VersionName,
+    #[error("the minimum Platform version is not a Platform version")]
+    MinPlatformVersion,
+    #[error("tag {0} does not match the OS manifest and recipe it was cut from")]
+    CutMismatch(String),
+    #[error("OS version {0} was cut twice")]
+    CutTwice(OsVersion),
+    #[error("a later OS release already contains this commit")]
+    StaleCommit,
+    #[error("this commit is already cut as OS version {0}")]
+    AlreadyCut(OsVersion),
+    #[error("OS version {0} was never cut")]
+    NeverCut(OsVersion),
+    #[error("OS version {0} was an urgent fix for Stable and was never on Canary")]
+    NeverOnCanary(OsVersion),
+    #[error("the cut of OS version {0} never reached Canary; re-run it first")]
+    CutUnfinished(OsVersion),
+    #[error("OS version {0} is withdrawn")]
+    Withdrawn(OsVersion),
+    #[error("the image recipe on master is not the one OS version {0} was built from")]
+    RecipeDiffers(OsVersion),
+    #[error("OS version {version} is not newer than {served}, which the channel serves")]
+    NotNewer {
+        version: OsVersion,
+        served: OsVersion,
+    },
+    #[error("no Release channel serves an OS release yet")]
+    NothingServed,
+    #[error("the publish facts changed since the build was decided")]
+    Drifted,
+    #[error("the built files are missing")]
+    BuildMissing,
+    #[error("a built image is not the {0} this run builds")]
+    WrongBuild(OsVersion),
+    #[error("{0} is 2 GiB or more, which a GitHub release does not take")]
+    TooLarge(String),
+    #[error("the signed OS manifest does not verify")]
+    Signature,
+}
+
+enum Request {
+    Cut,
+    Urgent,
+    Promote(OsVersion),
+    Withdraw(OsVersion),
+}
+
+impl Request {
+    fn parse(inputs: &OsInputs) -> Result<Self, OsPublishError> {
+        let version = inputs.os_version.trim();
+        let minimum = inputs.min_platform_version.trim();
+        match inputs.action {
+            OsRequestKind::Cut | OsRequestKind::Urgent => {
+                if !version.is_empty() || minimum.is_empty() {
+                    return Err(OsPublishError::Options);
+                }
+                min_platform_version(inputs)?;
+                Ok(if inputs.action == OsRequestKind::Cut {
+                    Self::Cut
+                } else {
+                    Self::Urgent
+                })
+            }
+            OsRequestKind::Promote | OsRequestKind::Withdraw => {
+                if version.is_empty() || !minimum.is_empty() {
+                    return Err(OsPublishError::Options);
+                }
+                let version = OsVersion::parse(version).ok_or(OsPublishError::VersionName)?;
+                Ok(if inputs.action == OsRequestKind::Promote {
+                    Self::Promote(version)
+                } else {
+                    Self::Withdraw(version)
+                })
+            }
+        }
+    }
+
+    fn runs_on(&self, branch: &str) -> bool {
+        match self {
+            Self::Cut => branch == "canary",
+            Self::Urgent | Self::Promote(_) => branch == "master",
+            Self::Withdraw(_) => branch == "canary" || branch == "master",
+        }
+    }
+}
+
+fn min_platform_version(inputs: &OsInputs) -> Result<PlatformVersion, OsPublishError> {
+    PlatformVersion::parse(inputs.min_platform_version.trim())
+        .ok_or(OsPublishError::MinPlatformVersion)
+}
+
+impl OsFacts {
+    fn check(&self) -> Result<(), OsPublishError> {
+        if self.commit.is_empty() || self.recipe_tree.is_empty() {
+            return Err(OsPublishError::RecipeMissing);
+        }
+        let mut versions = Vec::new();
+        for cut in &self.cuts {
+            let version = cut.manifest.os_version;
+            if cut.tag != format!("os-v{version}") || cut.recipe_tree != cut.manifest.build {
+                return Err(OsPublishError::CutMismatch(cut.tag.clone()));
+            }
+            if versions.contains(&version) {
+                return Err(OsPublishError::CutTwice(version));
+            }
+            versions.push(version);
+        }
+        Ok(())
+    }
+
+    fn cut(&self, version: OsVersion) -> Result<&OsCut, OsPublishError> {
+        self.cuts
+            .iter()
+            .find(|cut| cut.manifest.os_version == version)
+            .ok_or(OsPublishError::NeverCut(version))
+    }
+
+    fn channel(&self, channel: ReleaseChannel) -> Option<&OsManifest> {
+        match channel {
+            ReleaseChannel::Canary => self.channels.canary.as_ref(),
+            ReleaseChannel::Stable => self.channels.stable.as_ref(),
+        }
+    }
+
+    fn serves(&self, channel: ReleaseChannel) -> Option<OsVersion> {
+        self.channel(channel).map(|manifest| manifest.os_version)
+    }
+
+    fn offered(&self, channel: ReleaseChannel) -> Vec<OsVersion> {
+        sorted(
+            self.channel(channel)
+                .into_iter()
+                .flat_map(|manifest| manifest.served.iter().copied().chain([manifest.os_version])),
+        )
+    }
+
+    fn withdrawn(&self) -> Vec<OsVersion> {
+        let channels = [&self.channels.canary, &self.channels.stable];
+        sorted(
+            channels
+                .into_iter()
+                .flatten()
+                .flat_map(|manifest| manifest.withdrawn.iter().copied()),
+        )
+    }
+
+    fn not_withdrawn(&self, version: OsVersion) -> Result<(), OsPublishError> {
+        if self.withdrawn().contains(&version) {
+            return Err(OsPublishError::Withdrawn(version));
+        }
+        Ok(())
+    }
+
+    fn next_version(&self) -> OsVersion {
+        self.cuts
+            .iter()
+            .map(|cut| cut.manifest.os_version)
+            .max()
+            .map_or(OsVersion::first(), OsVersion::next_patch)
+    }
+
+    fn move_to(&self, channel: ReleaseChannel, to: OsVersion) -> OsChannelMove {
+        OsChannelMove {
+            channel,
+            from: self.serves(channel),
+            to,
+        }
+    }
+}
+
+fn sorted(versions: impl Iterator<Item = OsVersion>) -> Vec<OsVersion> {
+    let mut versions: Vec<_> = versions.collect();
+    versions.sort();
+    versions.dedup();
+    versions
+}
+
+pub fn decide_os(facts: &OsFacts) -> Result<OsDecision, OsPublishError> {
+    let request = Request::parse(&facts.inputs)?;
+    if !facts.dry_run && !request.runs_on(&facts.branch) {
+        return Err(OsPublishError::Branch);
+    }
+    facts.check()?;
+    match request {
+        Request::Cut => decide_build(facts, false),
+        Request::Urgent => decide_build(facts, true),
+        Request::Promote(version) => decide_promotion(facts, version),
+        Request::Withdraw(version) => decide_withdrawal(facts, version),
+    }
+}
+
+fn decide_build(facts: &OsFacts, urgent: bool) -> Result<OsDecision, OsPublishError> {
+    let channel = if urgent {
+        ReleaseChannel::Stable
+    } else {
+        ReleaseChannel::Canary
+    };
+    let serves = facts.serves(channel);
+    let decision = |action, version, moves| OsDecision {
+        action,
+        os_version: version,
+        commit: facts.commit.clone(),
+        channels: if moves {
+            vec![facts.move_to(channel, version)]
+        } else {
+            Vec::new()
+        },
+        merge_back_to_canary: urgent,
+    };
+    if let Some(cut) = facts.cuts.iter().find(|cut| cut.commit == facts.commit) {
+        let version = cut.manifest.os_version;
+        if cut.manifest.urgent != urgent {
+            return Err(OsPublishError::AlreadyCut(version));
+        }
+        facts.not_withdrawn(version)?;
+        let moves = serves.is_none_or(|served| served <= version);
+        return Ok(decision(OsAction::Finish, version, moves));
+    }
+    let on_channel = |cut: &OsCut| {
+        cut.manifest.urgent == urgent || (urgent && serves == Some(cut.manifest.os_version))
+    };
+    if facts
+        .cuts
+        .iter()
+        .any(|cut| cut.contains_commit && on_channel(cut))
+    {
+        return Err(OsPublishError::StaleCommit);
+    }
+    let version = facts.next_version();
+    if let Some(served) = serves.filter(|served| *served >= version) {
+        return Err(OsPublishError::NotNewer { version, served });
+    }
+    Ok(decision(OsAction::Build, version, true))
+}
+
+fn decide_promotion(facts: &OsFacts, version: OsVersion) -> Result<OsDecision, OsPublishError> {
+    let cut = facts.cut(version)?;
+    if cut.manifest.urgent {
+        return Err(OsPublishError::NeverOnCanary(version));
+    }
+    facts.not_withdrawn(version)?;
+    if !facts.offered(ReleaseChannel::Canary).contains(&version) {
+        return Err(OsPublishError::CutUnfinished(version));
+    }
+    let serves = facts.serves(ReleaseChannel::Stable);
+    if let Some(served) = serves.filter(|served| *served > version) {
+        return Err(OsPublishError::NotNewer { version, served });
+    }
+    if serves != Some(version) && cut.recipe_tree != facts.recipe_tree {
+        return Err(OsPublishError::RecipeDiffers(version));
+    }
+    Ok(OsDecision {
+        action: OsAction::Promote,
+        os_version: version,
+        commit: cut.commit.clone(),
+        channels: vec![facts.move_to(ReleaseChannel::Stable, version)],
+        merge_back_to_canary: false,
+    })
+}
+
+fn decide_withdrawal(facts: &OsFacts, version: OsVersion) -> Result<OsDecision, OsPublishError> {
+    let cut = facts.cut(version)?;
+    let mut withdrawn = facts.withdrawn();
+    withdrawn.push(version);
+    let channels: Vec<_> = [ReleaseChannel::Canary, ReleaseChannel::Stable]
+        .into_iter()
+        .filter_map(|channel| {
+            let current = facts.serves(channel)?;
+            let newest = facts
+                .offered(channel)
+                .into_iter()
+                .rfind(|offered| !withdrawn.contains(offered));
+            Some(facts.move_to(channel, newest.unwrap_or(current)))
+        })
+        .collect();
+    if channels.is_empty() {
+        return Err(OsPublishError::NothingServed);
+    }
+    Ok(OsDecision {
+        action: OsAction::Withdraw,
+        os_version: version,
+        commit: cut.commit.clone(),
+        channels,
+        merge_back_to_canary: false,
+    })
+}
+
+pub fn plan_os_publish(
+    request: &OsPlanRequest,
+    key: &SigningKey,
+) -> Result<OsPlan, OsPublishError> {
+    let facts = &request.facts;
+    let decision = decide_os(facts)?;
+    if decision.os_version != request.expected_version || decision.commit != request.expected_commit
+    {
+        return Err(OsPublishError::Drifted);
+    }
+    let built = match decision.action {
+        OsAction::Build => Some(built_manifest(request, &decision)?),
+        OsAction::Finish | OsAction::Promote | OsAction::Withdraw => None,
+    };
+    let mut withdrawn = facts.withdrawn();
+    if decision.action == OsAction::Withdraw {
+        withdrawn = sorted(withdrawn.into_iter().chain([decision.os_version]));
+    }
+    let mut channel_manifests = Vec::with_capacity(decision.channels.len());
+    for moved in &decision.channels {
+        let source = match &built {
+            Some(manifest) => manifest,
+            None => &facts.cut(moved.to)?.manifest,
+        };
+        let offered = facts.offered(moved.channel);
+        let manifest = OsManifest {
+            withdrawn: withdrawn.clone(),
+            served: sorted(offered.into_iter().chain([moved.to])),
+            ..source.clone()
+        };
+        let signed = sign_os_manifest(&manifest, key);
+        verify_os_manifest(&signed, &key.verifying_key()).map_err(|_| OsPublishError::Signature)?;
+        channel_manifests.push((moved.channel, signed));
+    }
+    let release_manifest = built.and_then(|_| {
+        let (_, signed) = channel_manifests.first()?;
+        Some(signed.clone())
+    });
+    Ok(OsPlan {
+        decision,
+        release_manifest,
+        channel_manifests,
+    })
+}
+
+fn built_manifest(
+    request: &OsPlanRequest,
+    decision: &OsDecision,
+) -> Result<OsManifest, OsPublishError> {
+    let facts = &request.facts;
+    let mut boards = BTreeMap::new();
+    for build in &request.builds {
+        let identity = &build.identity;
+        if identity.os_version != decision.os_version || identity.build != facts.recipe_tree {
+            return Err(OsPublishError::WrongBuild(decision.os_version));
+        }
+        for file in [&build.files.bundle, &build.files.image] {
+            if file.size >= FILE_SIZE_LIMIT {
+                return Err(OsPublishError::TooLarge(file.url.clone()));
+            }
+        }
+        boards.insert(identity.board.clone(), build.files.clone());
+    }
+    if boards.is_empty() {
+        return Err(OsPublishError::BuildMissing);
+    }
+    Ok(OsManifest {
+        os_version: decision.os_version,
+        build: facts.recipe_tree.clone(),
+        boards,
+        min_platform_version: min_platform_version(&facts.inputs)?,
+        withdrawn: Vec::new(),
+        served: Vec::new(),
+        urgent: facts.inputs.action == OsRequestKind::Urgent,
+        release_notes: None,
+    })
+}
+
+pub fn describe_file(mut file: impl Read, url: String) -> io::Result<OsFile> {
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    let mut size = 0;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+        size += read as u64;
+    }
+    let sha256 = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(OsFile { url, sha256, size })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ReleaseChannel::{Canary, Stable};
+    use crate::test_support::{os_manifest, other_signing_key, release_signing_key};
+
+    fn version(text: &str) -> OsVersion {
+        OsVersion::parse(text).unwrap()
+    }
+
+    fn versions(texts: &[&str]) -> Vec<OsVersion> {
+        texts.iter().map(|text| version(text)).collect()
+    }
+
+    fn cut(text: &str, commit: &str, recipe: &str) -> OsCut {
+        let file = |name: &str| OsFile {
+            url: format!("https://example.com/os-v{text}/{name}"),
+            sha256: format!("{name}-of-{text}"),
+            size: 7,
+        };
+        let mut manifest = os_manifest(text);
+        manifest.build = recipe.to_string();
+        manifest.boards = [(
+            "pi5".to_string(),
+            OsBoardFiles {
+                bundle: file("bundle"),
+                image: file("image"),
+            },
+        )]
+        .into();
+        OsCut {
+            tag: format!("os-v{text}"),
+            commit: commit.to_string(),
+            recipe_tree: recipe.to_string(),
+            contains_commit: false,
+            manifest,
+        }
+    }
+
+    fn urgent_cut(text: &str, commit: &str, recipe: &str) -> OsCut {
+        let mut cut = cut(text, commit, recipe);
+        cut.manifest.urgent = true;
+        cut
+    }
+
+    fn serving(cut: &OsCut, served: &[&str]) -> Option<OsManifest> {
+        Some(OsManifest {
+            served: versions(served),
+            ..cut.manifest.clone()
+        })
+    }
+
+    fn facts(action: OsRequestKind, os_version: &str, cuts: &[OsCut]) -> OsFacts {
+        let builds = matches!(action, OsRequestKind::Cut | OsRequestKind::Urgent);
+        let branch = if action == OsRequestKind::Cut {
+            "canary"
+        } else {
+            "master"
+        };
+        OsFacts {
+            inputs: OsInputs {
+                action,
+                os_version: os_version.to_string(),
+                min_platform_version: if builds { "0.2.0" } else { "" }.to_string(),
+            },
+            branch: branch.to_string(),
+            commit: "head".to_string(),
+            recipe_tree: "recipe".to_string(),
+            dry_run: false,
+            cuts: cuts.to_vec(),
+            channels: OsChannels::default(),
+        }
+    }
+
+    fn build(text: &str) -> OsBuild {
+        OsBuild {
+            identity: OsIdentity {
+                os_version: version(text),
+                board: "pi5".to_string(),
+                build: "recipe".to_string(),
+            },
+            files: cut(text, "", "").manifest.boards["pi5"].clone(),
+        }
+    }
+
+    fn try_plan(facts: &OsFacts, builds: Vec<OsBuild>) -> Result<OsPlan, OsPublishError> {
+        let decision = decide_os(facts)?;
+        plan_os_publish(
+            &OsPlanRequest {
+                facts: facts.clone(),
+                expected_version: decision.os_version,
+                expected_commit: decision.commit,
+                builds,
+            },
+            &release_signing_key(),
+        )
+    }
+
+    fn plan(facts: &OsFacts) -> OsPlan {
+        let decision = decide_os(facts).unwrap();
+        try_plan(facts, vec![build(&decision.os_version.to_string())]).unwrap()
+    }
+
+    fn channel(plan: &OsPlan, channel: ReleaseChannel) -> Option<OsManifest> {
+        plan.channel_manifests
+            .iter()
+            .find(|(other, _)| *other == channel)
+            .map(|(_, bytes)| {
+                verify_os_manifest(bytes, &release_signing_key().verifying_key()).unwrap()
+            })
+    }
+
+    fn after(mut facts: OsFacts, plan: &OsPlan) -> OsFacts {
+        if let Some(manifest) = channel(plan, Canary) {
+            facts.channels.canary = Some(manifest);
+        }
+        if let Some(manifest) = channel(plan, Stable) {
+            facts.channels.stable = Some(manifest);
+        }
+        facts
+    }
+
+    #[test]
+    fn the_first_cut_builds_the_first_version_for_canary_only() {
+        let facts = facts(OsRequestKind::Cut, "", &[]);
+
+        let plan = plan(&facts);
+
+        assert_eq!(plan.decision.action, OsAction::Build);
+        assert_eq!(plan.decision.os_version, version("0.1.0"));
+        assert_eq!(plan.decision.commit, "head");
+        assert!(!plan.decision.merge_back_to_canary);
+        let manifest = channel(&plan, Canary).unwrap();
+        assert_eq!(manifest.os_version, version("0.1.0"));
+        assert_eq!(manifest.build, "recipe");
+        assert_eq!(manifest.boards["pi5"], build("0.1.0").files);
+        assert_eq!(manifest.min_platform_version.to_string(), "0.2.0");
+        assert_eq!(channel(&plan, Stable), None);
+        assert_eq!(
+            plan.release_manifest.as_ref(),
+            Some(&plan.channel_manifests[0].1)
+        );
+    }
+
+    #[test]
+    fn a_cut_after_another_takes_the_next_patch_of_the_newest_version() {
+        let cuts = [
+            cut("0.1.9", "a", "old"),
+            cut("0.1.10", "b", "old"),
+            urgent_cut("0.1.11", "c", "old"),
+        ];
+        let mut facts = facts(OsRequestKind::Cut, "", &cuts);
+        facts.channels.canary = serving(&cuts[1], &["0.1.9"]);
+
+        let plan = plan(&facts);
+
+        assert_eq!(plan.decision.os_version, version("0.1.12"));
+        assert_eq!(
+            channel(&plan, Canary).unwrap().served,
+            versions(&["0.1.9", "0.1.10", "0.1.12"])
+        );
+    }
+
+    #[test]
+    fn a_retried_cut_finishes_the_same_version_without_building() {
+        let first = facts(OsRequestKind::Cut, "", &[]);
+        let cut_plan = plan(&first);
+        let mut tagged = cut("0.1.0", "head", "recipe");
+        tagged.manifest = channel(&cut_plan, Canary).unwrap();
+        let interrupted = facts(OsRequestKind::Cut, "", &[tagged]);
+
+        let retry = try_plan(&interrupted, Vec::new()).unwrap();
+
+        assert_eq!(retry.decision.action, OsAction::Finish);
+        assert_eq!(retry.decision.os_version, version("0.1.0"));
+        assert_eq!(retry.release_manifest, None);
+        assert_eq!(retry.channel_manifests, cut_plan.channel_manifests);
+        let finished = after(interrupted, &retry);
+        assert_eq!(
+            try_plan(&finished, Vec::new()).unwrap().channel_manifests,
+            cut_plan.channel_manifests
+        );
+    }
+
+    #[test]
+    fn a_retry_does_not_move_a_channel_backwards_or_revive_a_withdrawn_version() {
+        let cuts = [cut("0.1.0", "head", "recipe"), cut("0.1.1", "b", "recipe")];
+        let mut behind = facts(OsRequestKind::Cut, "", &cuts);
+        behind.channels.canary = serving(&cuts[1], &[]);
+        assert_eq!(decide_os(&behind).unwrap().channels, []);
+
+        let mut withdrawn = facts(OsRequestKind::Cut, "", &cuts[..1]);
+        withdrawn.channels.stable = Some(OsManifest {
+            withdrawn: versions(&["0.1.0"]),
+            ..cuts[0].manifest.clone()
+        });
+        assert_eq!(
+            decide_os(&withdrawn),
+            Err(OsPublishError::Withdrawn(version("0.1.0")))
+        );
+    }
+
+    #[test]
+    fn a_rerun_behind_a_later_cut_is_refused_before_it_allocates() {
+        let mut later = cut("0.1.0", "later", "recipe");
+        later.contains_commit = true;
+        assert_eq!(
+            decide_os(&facts(OsRequestKind::Cut, "", &[later.clone()])),
+            Err(OsPublishError::StaleCommit)
+        );
+
+        let mut urgent = facts(OsRequestKind::Urgent, "", &[later.clone()]);
+        assert_eq!(decide_os(&urgent).unwrap().os_version, version("0.1.1"));
+        urgent.channels.stable = serving(&later, &[]);
+        assert_eq!(decide_os(&urgent), Err(OsPublishError::StaleCommit));
+    }
+
+    #[test]
+    fn promotion_publishes_the_candidates_files_unchanged_on_stable_only() {
+        let cuts = [cut("0.1.0", "a", "old"), cut("0.1.1", "b", "recipe")];
+        let mut facts = facts(OsRequestKind::Promote, "0.1.1", &cuts);
+        facts.channels.canary = serving(&cuts[1], &["0.1.0", "0.1.1"]);
+        facts.channels.stable = serving(&cuts[0], &["0.1.0"]);
+
+        let plan = try_plan(&facts, Vec::new()).unwrap();
+
+        assert_eq!(plan.decision.action, OsAction::Promote);
+        assert_eq!(plan.decision.commit, "b");
+        assert_eq!(plan.release_manifest, None);
+        assert_eq!(channel(&plan, Canary), None);
+        let candidate = sign_os_manifest(&cuts[1].manifest, &release_signing_key());
+        let entries = |signed: &[u8]| {
+            let text = String::from_utf8(signed.to_vec()).unwrap();
+            let start = text.find(r#""boards":"#).unwrap();
+            let end = text.find(r#","minPlatformVersion""#).unwrap();
+            text[start..end].to_string()
+        };
+        assert_eq!(entries(&plan.channel_manifests[0].1), entries(&candidate));
+        let stable = channel(&plan, Stable).unwrap();
+        assert_eq!(stable.os_version, version("0.1.1"));
+        assert_eq!(stable.build, "recipe");
+        assert_eq!(stable.served, versions(&["0.1.0", "0.1.1"]));
+
+        let mut retried = after(facts, &plan);
+        retried.recipe_tree = "moved-on".to_string();
+        assert_eq!(
+            try_plan(&retried, Vec::new()).unwrap().channel_manifests,
+            plan.channel_manifests
+        );
+    }
+
+    #[test]
+    fn promotion_is_refused_unless_canary_ran_this_recipe_and_stable_is_older() {
+        let cuts = [
+            cut("0.1.0", "a", "recipe"),
+            cut("0.1.1", "b", "recipe"),
+            urgent_cut("0.1.2", "c", "recipe"),
+            cut("0.1.3", "d", "other"),
+            cut("0.1.4", "e", "recipe"),
+        ];
+        let refused = |name: &str, change: &dyn Fn(&mut OsFacts)| {
+            let mut facts = facts(OsRequestKind::Promote, name, &cuts);
+            facts.channels.canary = serving(&cuts[3], &["0.1.0", "0.1.1"]);
+            facts.channels.stable = serving(&cuts[0], &[]);
+            change(&mut facts);
+            decide_os(&facts).map(|decision| decision.os_version)
+        };
+        let unchanged = |_: &mut OsFacts| {};
+
+        assert_eq!(refused("0.1.1", &unchanged), Ok(version("0.1.1")));
+        assert_eq!(
+            refused("0.1.9", &unchanged),
+            Err(OsPublishError::NeverCut(version("0.1.9")))
+        );
+        assert_eq!(
+            refused("0.1.2", &unchanged),
+            Err(OsPublishError::NeverOnCanary(version("0.1.2")))
+        );
+        assert_eq!(
+            refused("0.1.3", &unchanged),
+            Err(OsPublishError::RecipeDiffers(version("0.1.3")))
+        );
+        assert_eq!(
+            refused("0.1.4", &unchanged),
+            Err(OsPublishError::CutUnfinished(version("0.1.4")))
+        );
+        assert_eq!(
+            refused("0.1.1", &|facts| {
+                facts.channels.stable = serving(&cuts[2], &[]);
+            }),
+            Err(OsPublishError::NotNewer {
+                version: version("0.1.1"),
+                served: version("0.1.2"),
+            })
+        );
+        assert_eq!(
+            refused("0.1.1", &|facts| {
+                let canary = facts.channels.canary.as_mut().unwrap();
+                canary.withdrawn = versions(&["0.1.1"]);
+            }),
+            Err(OsPublishError::Withdrawn(version("0.1.1")))
+        );
+    }
+
+    #[test]
+    fn an_urgent_fix_moves_stable_only_and_goes_back_to_canary() {
+        let cuts = [cut("0.1.0", "a", "old"), cut("0.1.1", "b", "old")];
+        let mut request = facts(OsRequestKind::Urgent, "", &cuts);
+        request.channels.canary = serving(&cuts[1], &["0.1.0"]);
+        request.channels.stable = serving(&cuts[0], &[]);
+
+        let urgent = plan(&request);
+
+        assert_eq!(urgent.decision.action, OsAction::Build);
+        assert_eq!(urgent.decision.os_version, version("0.1.2"));
+        assert!(urgent.decision.merge_back_to_canary);
+        assert_eq!(channel(&urgent, Canary), None);
+        let stable = channel(&urgent, Stable).unwrap();
+        assert!(stable.urgent);
+
+        let mut tagged = urgent_cut("0.1.2", "head", "recipe");
+        tagged.manifest = stable;
+        request.cuts.push(tagged);
+        let retry = try_plan(&request, Vec::new()).unwrap();
+        assert_eq!(retry.decision.action, OsAction::Finish);
+        assert!(retry.decision.merge_back_to_canary);
+        assert_eq!(retry.channel_manifests, urgent.channel_manifests);
+    }
+
+    #[test]
+    fn a_commit_is_not_cut_both_for_canary_and_as_an_urgent_fix() {
+        for (action, taken) in [
+            (OsRequestKind::Urgent, cut("0.1.0", "head", "recipe")),
+            (OsRequestKind::Cut, urgent_cut("0.1.0", "head", "recipe")),
+        ] {
+            assert_eq!(
+                decide_os(&facts(action, "", &[taken])),
+                Err(OsPublishError::AlreadyCut(version("0.1.0")))
+            );
+        }
+    }
+
+    #[test]
+    fn a_withdrawal_reaches_both_channels_and_falls_back_to_what_each_one_served() {
+        let cuts = [
+            cut("0.1.0", "a", "recipe"),
+            cut("0.1.1", "b", "recipe"),
+            cut("0.1.2", "c", "recipe"),
+        ];
+        let mut request = facts(OsRequestKind::Withdraw, "0.1.2", &cuts);
+        request.channels.canary = serving(&cuts[2], &["0.1.0", "0.1.1", "0.1.2"]);
+        request.channels.stable = serving(&cuts[2], &["0.1.0", "0.1.2"]);
+
+        let first = try_plan(&request, Vec::new()).unwrap();
+
+        let moved = |channel, from, to| OsChannelMove {
+            channel,
+            from: Some(version(from)),
+            to: version(to),
+        };
+        assert_eq!(first.decision.action, OsAction::Withdraw);
+        assert_eq!(
+            first.decision.channels,
+            [
+                moved(Canary, "0.1.2", "0.1.1"),
+                moved(Stable, "0.1.2", "0.1.0")
+            ]
+        );
+        for (name, falls_back_to) in [(Canary, &cuts[1]), (Stable, &cuts[0])] {
+            let manifest = channel(&first, name).unwrap();
+            assert_eq!(manifest.withdrawn, versions(&["0.1.2"]));
+            assert_eq!(manifest.boards, falls_back_to.manifest.boards);
+        }
+
+        let mut second = after(request, &first);
+        assert_eq!(
+            try_plan(&second, Vec::new()).unwrap().channel_manifests,
+            first.channel_manifests
+        );
+        second.inputs.os_version = "0.1.0".to_string();
+        let second = try_plan(&second, Vec::new()).unwrap();
+        assert_eq!(
+            second.decision.channels,
+            [
+                moved(Canary, "0.1.1", "0.1.1"),
+                moved(Stable, "0.1.0", "0.1.0")
+            ]
+        );
+        assert_eq!(
+            channel(&second, Stable).unwrap().withdrawn,
+            versions(&["0.1.0", "0.1.2"])
+        );
+    }
+
+    #[test]
+    fn a_withdrawal_needs_a_cut_and_a_channel() {
+        let cuts = [cut("0.1.0", "a", "recipe")];
+        assert_eq!(
+            decide_os(&facts(OsRequestKind::Withdraw, "0.1.7", &cuts)),
+            Err(OsPublishError::NeverCut(version("0.1.7")))
+        );
+        assert_eq!(
+            decide_os(&facts(OsRequestKind::Withdraw, "0.1.0", &cuts)),
+            Err(OsPublishError::NothingServed)
+        );
+    }
+
+    #[test]
+    fn a_later_publish_carries_every_withdrawn_version_of_either_channel() {
+        let cuts = [cut("0.1.0", "a", "recipe"), cut("0.1.1", "b", "recipe")];
+        let mut facts = facts(OsRequestKind::Promote, "0.1.1", &cuts);
+        facts.channels.canary = serving(&cuts[1], &["0.1.0", "0.1.1"]);
+        facts.channels.canary.as_mut().unwrap().withdrawn = versions(&["0.1.0"]);
+
+        let plan = try_plan(&facts, Vec::new()).unwrap();
+
+        assert_eq!(
+            channel(&plan, Stable).unwrap().withdrawn,
+            versions(&["0.1.0"])
+        );
+    }
+
+    #[test]
+    fn a_file_of_two_gibibytes_or_more_is_refused() {
+        let facts = facts(OsRequestKind::Cut, "", &[]);
+        for (size, taken) in [((2 << 30) - 1, true), (2 << 30, false)] {
+            let mut image = build("0.1.0");
+            image.files.image.size = size;
+            let mut bundle = build("0.1.0");
+            bundle.files.bundle.size = size;
+            for build in [image, bundle] {
+                match try_plan(&facts, vec![build]) {
+                    Ok(_) => assert!(taken, "{size}"),
+                    Err(error) => {
+                        assert!(!taken, "{size}");
+                        assert!(matches!(error, OsPublishError::TooLarge(_)));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_build_of_another_version_or_recipe_is_refused() {
+        let facts = facts(OsRequestKind::Cut, "", &[]);
+        let mut other_recipe = build("0.1.0");
+        other_recipe.identity.build = "other".to_string();
+        for build in [build("0.1.1"), other_recipe] {
+            assert_eq!(
+                try_plan(&facts, vec![build]),
+                Err(OsPublishError::WrongBuild(version("0.1.0")))
+            );
+        }
+        assert_eq!(
+            try_plan(&facts, Vec::new()),
+            Err(OsPublishError::BuildMissing)
+        );
+    }
+
+    #[test]
+    fn a_plan_that_differs_from_the_decision_is_refused() {
+        let request = OsPlanRequest {
+            facts: facts(OsRequestKind::Cut, "", &[]),
+            expected_version: version("0.1.1"),
+            expected_commit: "head".to_string(),
+            builds: vec![build("0.1.0")],
+        };
+        assert_eq!(
+            plan_os_publish(&request, &other_signing_key()),
+            Err(OsPublishError::Drifted)
+        );
+    }
+
+    #[test]
+    fn only_a_dry_run_may_use_another_branch() {
+        for (action, name, allowed) in [
+            (OsRequestKind::Cut, "", &["canary"][..]),
+            (OsRequestKind::Urgent, "", &["master"]),
+            (OsRequestKind::Promote, "0.1.0", &["master"]),
+            (OsRequestKind::Withdraw, "0.1.0", &["canary", "master"]),
+        ] {
+            for branch in ["canary", "master", "feature/x", ""] {
+                let mut facts = facts(action, name, &[]);
+                facts.branch = branch.to_string();
+                let refused = |facts: &OsFacts| decide_os(facts) == Err(OsPublishError::Branch);
+                assert_eq!(refused(&facts), !allowed.contains(&branch), "{branch}");
+                facts.dry_run = true;
+                assert!(!refused(&facts));
+            }
+        }
+    }
+
+    #[test]
+    fn inputs_of_another_action_or_of_the_wrong_form_are_refused() {
+        for (action, os_version, minimum, error) in [
+            (OsRequestKind::Cut, "", "", OsPublishError::Options),
+            (
+                OsRequestKind::Cut,
+                "0.1.0",
+                "0.2.0",
+                OsPublishError::Options,
+            ),
+            (
+                OsRequestKind::Urgent,
+                "",
+                "new",
+                OsPublishError::MinPlatformVersion,
+            ),
+            (OsRequestKind::Promote, "", "", OsPublishError::Options),
+            (
+                OsRequestKind::Promote,
+                "0.1.0",
+                "0.2.0",
+                OsPublishError::Options,
+            ),
+            (
+                OsRequestKind::Promote,
+                "0.1.0-canary.1",
+                "",
+                OsPublishError::VersionName,
+            ),
+            (
+                OsRequestKind::Withdraw,
+                "os-v0.1.0",
+                "",
+                OsPublishError::VersionName,
+            ),
+        ] {
+            let mut facts = facts(action, os_version, &[]);
+            facts.inputs.min_platform_version = minimum.to_string();
+            assert_eq!(decide_os(&facts), Err(error));
+        }
+    }
+
+    #[test]
+    fn facts_that_do_not_agree_are_refused() {
+        let mut missing = facts(OsRequestKind::Cut, "", &[]);
+        missing.recipe_tree = String::new();
+        assert_eq!(decide_os(&missing), Err(OsPublishError::RecipeMissing));
+
+        let mut renamed = cut("0.1.0", "a", "recipe");
+        renamed.tag = "os-v0.1.1".to_string();
+        let mut rebuilt = cut("0.1.0", "a", "recipe");
+        rebuilt.recipe_tree = "other".to_string();
+        for cut in [renamed, rebuilt] {
+            let tag = cut.tag.clone();
+            assert_eq!(
+                decide_os(&facts(OsRequestKind::Cut, "", &[cut])),
+                Err(OsPublishError::CutMismatch(tag))
+            );
+        }
+        let twice = [cut("0.1.0", "a", "recipe"), cut("0.1.0", "b", "recipe")];
+        assert_eq!(
+            decide_os(&facts(OsRequestKind::Cut, "", &twice)),
+            Err(OsPublishError::CutTwice(version("0.1.0")))
+        );
+    }
+
+    #[test]
+    fn a_described_file_has_its_hash_and_size() {
+        let file = describe_file(&b"abc"[..], "https://example.com/abc".to_string()).unwrap();
+
+        assert_eq!(file.size, 3);
+        assert_eq!(
+            file.sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}
