@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -10,7 +11,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 
-use crate::files;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
@@ -80,6 +80,28 @@ pub(crate) type DuringGateHook = Box<dyn Fn(u64) + Send>;
 pub(crate) type Observer = Box<dyn Fn() + Send>;
 
 struct Killed;
+
+thread_local! {
+    static SYNCS: Cell<u64> = const { Cell::new(0) };
+    static DIE_BEFORE_SYNC: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn syncing() {
+    if DIE_BEFORE_SYNC.take() {
+        resume_unwind(Box::new(Killed));
+    }
+    SYNCS.set(SYNCS.get() + 1);
+}
+
+pub(crate) fn kill_before_sync<T>(run: impl FnOnce() -> T) {
+    DIE_BEFORE_SYNC.set(true);
+    let Err(cause) = catch_unwind(AssertUnwindSafe(run)) else {
+        panic!("the Updater never synced");
+    };
+    if !cause.is::<Killed>() {
+        resume_unwind(cause);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layers {
@@ -175,7 +197,7 @@ impl World {
 
     pub(crate) fn power_cut(&self) {
         for layers in self.layers.lock().expect("layers").values_mut() {
-            if *layers == Layers::WrittenAfterSync(files::SYNCS.get()) {
+            if *layers == Layers::WrittenAfterSync(SYNCS.get()) {
                 *layers = Layers::Damaged;
             }
         }
@@ -322,7 +344,7 @@ impl crate::install::ContainerRuntime for World {
                 .lock()
                 .expect("layers")
                 .entry(digest.to_string())
-                .or_insert(Layers::WrittenAfterSync(files::SYNCS.get()));
+                .or_insert(Layers::WrittenAfterSync(SYNCS.get()));
         }
         self.note(&format!("pull {reference}"));
         if self.pull_failures.load(Ordering::SeqCst) > 0 {

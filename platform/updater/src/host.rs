@@ -476,7 +476,9 @@ impl ContainerRuntime for DockerComposeRuntime {
             ));
         }
         for digest in superseded_digests(&String::from_utf8_lossy(&output.stdout), keep) {
-            let _ = docker(&["rmi", &format!("{repository}@{digest}")]);
+            if let Err(error) = docker(&["rmi", &format!("{repository}@{digest}")]) {
+                eprintln!("updater: could not remove an old image: {error}");
+            }
         }
         Ok(())
     }

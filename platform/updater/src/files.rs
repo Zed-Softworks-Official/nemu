@@ -82,14 +82,9 @@ fn keep_owner(path: &Path, source: &Metadata) -> std::io::Result<()> {
     chown(path, Some(source.uid()), Some(source.gid()))
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
 pub(crate) fn sync() {
     #[cfg(test)]
-    SYNCS.set(SYNCS.get() + 1);
+    crate::test_support::syncing();
     if FLUSH {
         // SAFETY: `sync` takes no arguments and cannot fail.
         unsafe { libc::sync() }

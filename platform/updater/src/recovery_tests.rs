@@ -246,6 +246,47 @@ fn a_release_whose_images_a_power_cut_damaged_is_downloaded_again_and_installed(
 }
 
 #[test]
+fn images_cut_off_before_they_are_flushed_are_downloaded_again() {
+    let home = Home::new();
+    kill_before_sync(|| home.install());
+    home.world.power_cut();
+
+    assert_eq!(home.check(), Ok(true));
+
+    assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
+fn an_unfinished_download_leaves_the_images_a_rollback_needs_unless_space_is_short() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    for (free, kept) in [(20 * GIB, true), (2 * GIB, false)] {
+        for cut_off in [false, true] {
+            let home = Home::holding_an_older_snapshot();
+            if cut_off {
+                home.cut_off_install("downloaded");
+                home.world.power_cut();
+            }
+            *home.world.images.lock().unwrap() = [3, 9]
+                .map(|n| ("example/nemu-matter".to_string(), digest(n), 1))
+                .to_vec();
+            home.world.free.store(free, Ordering::SeqCst);
+
+            if cut_off {
+                home.world.kill("downloaded", 2, || home.install());
+            } else {
+                home.world.pull_failures.store(1, Ordering::SeqCst);
+                home.install().expect_err("the download fails");
+            }
+
+            let images = home.world.images.lock().unwrap();
+            let held = |n| images.iter().any(|(_, held, _)| *held == digest(n));
+            assert!(held(9), "the running image");
+            assert_eq!(held(3), kept, "{free} bytes free, cut off: {cut_off}");
+        }
+    }
+}
+
+#[test]
 fn an_install_cut_off_before_it_changed_the_home_resumes_it_without_restoring_a_snapshot() {
     let home = Home::holding_an_older_snapshot();
     let before = home.release();

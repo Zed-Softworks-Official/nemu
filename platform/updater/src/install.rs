@@ -25,6 +25,7 @@ pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
 const UPDATE_HEADROOM_BYTES: u64 = GIB;
+const ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES: u64 = 4 * GIB;
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 pub(crate) const MATTER_TRUST_ROOT_SCRIPT: &str = "fetch-matter-roots.sh";
@@ -209,17 +210,23 @@ pub fn install(
     let host_binaries = decode_host_binaries(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
     let running = env.runtime.services().map_err(InstallError::Unavailable)?;
-    remove_superseded_images(controller_dir, &manifest, &running, env);
-    let space = env.space.report().map_err(InstallError::Unavailable)?;
+    let rollback_images = crate::rollback::snapshot_digests(controller_dir);
     let snapshot_bytes = snapshot_size(controller_dir);
-    let available = space
-        .free_bytes
-        .saturating_add(tree_size(&controller_dir.join(SNAPSHOT_DIR)));
-    if available < snapshot_bytes.saturating_add(UPDATE_HEADROOM_BYTES) {
-        return Err(InstallError::InsufficientSpace);
+    let kept_snapshot_bytes = tree_size(&controller_dir.join(SNAPSHOT_DIR));
+    let has_room_for = |headroom: u64| {
+        let space = env.space.report().map_err(InstallError::Unavailable)?;
+        Ok(space.free_bytes.saturating_add(kept_snapshot_bytes)
+            >= snapshot_bytes.saturating_add(headroom))
+    };
+    remove_superseded_images(controller_dir, &manifest, &running, &rollback_images, env);
+    if !has_room_for(ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES)? {
+        remove_superseded_images(controller_dir, &manifest, &running, &[], env);
+        if !has_room_for(UPDATE_HEADROOM_BYTES)? {
+            return Err(InstallError::InsufficientSpace);
+        }
     }
 
-    download_changed_images(controller_dir, &manifest, &running, env)?;
+    download_changed_images(controller_dir, &manifest, &running, &rollback_images, env)?;
 
     let before = env.health.before_install();
     let core_was_up = before.answered;
@@ -319,11 +326,13 @@ fn remove_superseded_images(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
+    rollback_images: &[String],
     env: &InstallEnv<'_>,
 ) {
     let keep: Vec<&str> = running
         .iter()
         .map(|service| service.digest.as_str())
+        .chain(rollback_images.iter().map(String::as_str))
         .chain(
             manifest
                 .services
@@ -351,6 +360,7 @@ fn download_changed_images(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
+    rollback_images: &[String],
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     let changed: Vec<&ServiceImage> = manifest
@@ -364,7 +374,7 @@ fn download_changed_images(
         .collect();
     let unflushed = controller_dir.join(UNFLUSHED_IMAGES_FILE);
     if unflushed.is_file() {
-        remove_damaged_images(&changed, running, env)?;
+        remove_damaged_images(&changed, running, rollback_images, env)?;
     }
     files::write(&unflushed, b"1\n").map_err(InstallError::Unavailable)?;
     let pulled = pull_images(&changed, env);
@@ -378,12 +388,18 @@ fn download_changed_images(
 fn remove_damaged_images(
     changed: &[&ServiceImage],
     running: &[RunningService],
+    rollback_images: &[String],
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     pull_images(changed, env)?;
+    let already_flushed = rollback_images
+        .iter()
+        .map(String::as_str)
+        .filter(|digest| !changed.iter().any(|service| service.digest == *digest));
     let keep: Vec<&str> = running
         .iter()
         .map(|service| service.digest.as_str())
+        .chain(already_flushed)
         .collect();
     for service in changed {
         env.runtime
