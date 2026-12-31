@@ -6,6 +6,8 @@
 # Usage: PLANNER=<publish-os-release binary> scripts/os-release.test.sh
 
 set -euo pipefail
+# The workflow that runs this sets it for a pull request.
+unset DRY_RUN
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLANNER="$(cd "$(dirname "${PLANNER:?}")" && pwd)/$(basename "$PLANNER")"
