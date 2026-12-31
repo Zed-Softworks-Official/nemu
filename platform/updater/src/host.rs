@@ -16,27 +16,41 @@ use crate::install::{
 use crate::manifest::{ManifestHost, ManifestHostError};
 
 const MANIFEST_DIR: &str = "updater/manifests";
+const OS_FOLDER: &str = "os/";
 const LOG_READER_SOCKET: &str = "run/logs.sock";
 const UNIT_DIR: &str = "/etc/systemd/system";
 
 pub struct DirectoryManifestHost {
     controller_dir: PathBuf,
+    folder: &'static str,
 }
 
 impl DirectoryManifestHost {
     pub fn new(controller_dir: impl Into<PathBuf>) -> Self {
         Self {
             controller_dir: controller_dir.into(),
+            folder: "",
         }
+    }
+
+    pub fn for_os_releases(self) -> Self {
+        Self {
+            folder: OS_FOLDER,
+            ..self
+        }
+    }
+
+    fn path(&self, channel: ReleaseChannel) -> PathBuf {
+        self.controller_dir
+            .join(MANIFEST_DIR)
+            .join(self.folder)
+            .join(format!("{}.json", channel.as_str()))
     }
 }
 
 impl ManifestHost for DirectoryManifestHost {
     fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
-        let path = self
-            .controller_dir
-            .join(MANIFEST_DIR)
-            .join(format!("{}.json", channel.as_str()));
+        let path = self.path(channel);
         if !path.is_file() {
             return Ok(None);
         }
@@ -52,16 +66,13 @@ const MANIFEST_FETCH_SECS: &str = "20";
 pub struct RemoteManifestHost {
     base_url: String,
     cache: DirectoryManifestHost,
-    controller_dir: PathBuf,
 }
 
 impl RemoteManifestHost {
     pub fn new(controller_dir: impl Into<PathBuf>, base_url: impl Into<String>) -> Self {
-        let controller_dir = controller_dir.into();
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            cache: DirectoryManifestHost::new(controller_dir.clone()),
-            controller_dir,
+            cache: DirectoryManifestHost::new(controller_dir),
         }
     }
 
@@ -73,17 +84,23 @@ impl RemoteManifestHost {
         Self::new(controller_dir, base)
     }
 
-    fn cached_path(&self, channel: ReleaseChannel) -> PathBuf {
-        self.controller_dir
-            .join(MANIFEST_DIR)
-            .join(format!("{}.json", channel.as_str()))
+    pub fn for_os_releases(self) -> Self {
+        Self {
+            cache: self.cache.for_os_releases(),
+            ..self
+        }
     }
 }
 
 impl ManifestHost for RemoteManifestHost {
     fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
-        let url = format!("{}/releases/{}.json", self.base_url, channel.as_str());
-        let cached = self.cached_path(channel);
+        let url = format!(
+            "{}/releases/{}{}.json",
+            self.base_url,
+            self.cache.folder,
+            channel.as_str()
+        );
+        let cached = self.cache.path(channel);
         let download = cached.with_extension("json.download");
         if let Some(parent) = cached.parent() {
             std::fs::create_dir_all(parent)

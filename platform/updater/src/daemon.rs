@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
+use crate::os_release::{OS_IDENTITY_FILE, OsHost};
 use crate::{ReleaseChannel, ReleaseStatus};
 
 pub const SOCKET_PATH: &str = "run/updater.sock";
@@ -306,9 +307,15 @@ impl UpdaterOps for HostOps {
     fn status(&self) -> Result<ReleaseStatus, String> {
         let manifests = crate::host::RemoteManifestHost::from_env(&self.controller_dir);
         let key = crate::host::load_release_key(&self.controller_dir);
-        crate::status(
+        let os_manifests =
+            crate::host::RemoteManifestHost::from_env(&self.controller_dir).for_os_releases();
+        crate::os_release::status(
             &self.controller_dir,
             &manifests,
+            &OsHost {
+                identity_file: Path::new(OS_IDENTITY_FILE),
+                manifests: &os_manifests,
+            },
             key.as_ref(),
             crate::UpdaterArch::from_host(),
         )
@@ -316,7 +323,8 @@ impl UpdaterOps for HostOps {
     }
 
     fn local_status(&self) -> Result<ReleaseStatus, String> {
-        crate::local_status(&self.controller_dir).map_err(|error| error.to_string())
+        crate::os_release::local_status(&self.controller_dir, Path::new(OS_IDENTITY_FILE))
+            .map_err(|error| error.to_string())
     }
 
     fn maintenance_mode(&self) -> bool {
@@ -406,6 +414,7 @@ mod tests {
             update: None,
             last_update_result: None,
             canary_convex_site_url: None,
+            os: None,
         }
     }
 

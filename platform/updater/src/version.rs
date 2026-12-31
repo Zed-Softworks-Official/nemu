@@ -1,7 +1,10 @@
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PlatformVersion {
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PlatformVersion {
     pub(crate) minor: u64,
     pub(crate) patch: u64,
     stage: Stage,
@@ -14,7 +17,7 @@ enum Stage {
 }
 
 impl PlatformVersion {
-    pub(crate) fn parse(version: &str) -> Option<Self> {
+    pub fn parse(version: &str) -> Option<Self> {
         let (core, stage) = match version.split_once('-') {
             None => (version, Stage::Plain),
             Some((core, suffix)) => {
@@ -76,6 +79,20 @@ impl fmt::Display for PlatformVersion {
             Some(n) => write!(f, "-canary.{n}"),
             None => Ok(()),
         }
+    }
+}
+
+impl TryFrom<String> for PlatformVersion {
+    type Error = String;
+
+    fn try_from(version: String) -> Result<Self, String> {
+        Self::parse(&version).ok_or_else(|| format!("{version} is not a Platform version"))
+    }
+}
+
+impl From<PlatformVersion> for String {
+    fn from(version: PlatformVersion) -> Self {
+        version.to_string()
     }
 }
 
