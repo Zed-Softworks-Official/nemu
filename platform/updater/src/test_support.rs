@@ -18,7 +18,9 @@ use crate::manifest::{
     ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration, StackFile,
     UpdaterBinaries, sign_manifest,
 };
-use crate::os_manifest::{OsBoardFiles, OsFile, OsManifest, OsVersion};
+use crate::os_manifest::{
+    OsBoardFiles, OsChannelManifest, OsFile, OsManifest, OsVersion, sign_os_manifest,
+};
 use crate::version::PlatformVersion;
 use crate::{RELEASE_SERVICES, ReleaseChannel, installed_release_path};
 
@@ -655,6 +657,8 @@ pub(crate) fn os_manifest(version: &str) -> OsManifest {
         size: 1,
     };
     OsManifest {
+        channel: ReleaseChannel::Stable,
+        issued_at: 1,
         os_version: OsVersion::parse(version).expect("OS version"),
         build: "next-build".to_string(),
         boards: [(
@@ -667,10 +671,16 @@ pub(crate) fn os_manifest(version: &str) -> OsManifest {
         .into(),
         min_platform_version: PlatformVersion::parse("0.2.0").expect("Platform version"),
         withdrawn: Vec::new(),
-        served: Vec::new(),
-        urgent: false,
         release_notes: Some("- Kernel fixes".to_string()),
     }
+}
+
+pub(crate) fn signed_os(offer: &OsManifest, key: &SigningKey) -> Vec<u8> {
+    let manifest = OsChannelManifest {
+        offer: offer.clone(),
+        served: vec![offer.os_version],
+    };
+    sign_os_manifest(&manifest, key)
 }
 
 pub(crate) fn seed_home(home: &Path) {

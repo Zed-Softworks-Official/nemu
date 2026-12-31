@@ -85,11 +85,11 @@ pids+=($!)
 up "$url/" || { cat "$tmp/err" >&2; exit 1; }
 throwaway=$(sed -n 's/^Public key: *//p' "$tmp/out")
 
-# manifest PATH KIND
+# manifest PATH KIND [CHANNEL]
 manifest() {
   curl -fsS -o "$tmp/served.json" "$url/$1"
-  if "$PLANNER" verify "$2" "$throwaway" <"$tmp/served.json"; then ok "$1 verifies with the throwaway key"; else fail "$1 does not verify"; fi
-  if "$PLANNER" verify "$2" "$RELEASE_PUBLIC_KEY" <"$tmp/served.json" 2>/dev/null; then
+  if "$PLANNER" verify "$throwaway" "${@:2}" <"$tmp/served.json" >/dev/null; then ok "$1 verifies with the throwaway key"; else fail "$1 does not verify"; fi
+  if "$PLANNER" verify "$RELEASE_PUBLIC_KEY" "${@:2}" <"$tmp/served.json" >/dev/null 2>&1; then
     fail "$1 verifies with the real key"
   else
     ok "$1 does not verify with the real key"
@@ -98,8 +98,8 @@ manifest() {
 manifest releases/canary.json release
 expect "the Release manifest is the live one" "$(jq -c .manifest "$tmp/live/canary.json")" "$(jq -c .manifest "$tmp/served.json")"
 expect "a channel without a Release has none here" 404 "$(curl -s -o /dev/null -w '%{http_code}' "$url/releases/stable.json")"
-manifest releases/os/stable.json os
-manifest releases/os/canary.json os
+manifest releases/os/stable.json os stable
+manifest releases/os/canary.json os canary
 expect "the version can be withdrawn" '["0.4.0"]' "$(jq -c .manifest.withdrawn "$tmp/served.json")"
 curl -fsS -o "$tmp/bundle" "$(jq -r .manifest.boards.pi5.bundle.url "$tmp/served.json")"
 expect "the bundle has the manifest's hash" "$(jq -r .manifest.boards.pi5.bundle.sha256 "$tmp/served.json")" "$(sha256 "$tmp/bundle")"

@@ -40,6 +40,10 @@ impl DirectoryManifestHost {
         }
     }
 
+    pub(crate) fn keep(&self, channel: ReleaseChannel, bytes: &[u8]) -> Result<(), String> {
+        crate::files::write(&self.path(channel), bytes)
+    }
+
     fn path(&self, channel: ReleaseChannel) -> PathBuf {
         self.controller_dir
             .join(MANIFEST_DIR)
@@ -66,6 +70,7 @@ const MANIFEST_FETCH_SECS: &str = "20";
 pub struct RemoteManifestHost {
     base_url: String,
     cache: DirectoryManifestHost,
+    keeps_a_copy: bool,
 }
 
 impl RemoteManifestHost {
@@ -73,6 +78,7 @@ impl RemoteManifestHost {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             cache: DirectoryManifestHost::new(controller_dir),
+            keeps_a_copy: true,
         }
     }
 
@@ -87,6 +93,7 @@ impl RemoteManifestHost {
     pub fn for_os_releases(self) -> Self {
         Self {
             cache: self.cache.for_os_releases(),
+            keeps_a_copy: false,
             ..self
         }
     }
@@ -120,9 +127,14 @@ impl ManifestHost for RemoteManifestHost {
         };
         match code.as_str() {
             "200" => {
-                std::fs::rename(&download, &cached)
-                    .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
-                std::fs::read(&cached)
+                let served = if self.keeps_a_copy {
+                    std::fs::rename(&download, &cached)
+                        .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
+                    cached
+                } else {
+                    download
+                };
+                std::fs::read(&served)
                     .map(Some)
                     .map_err(|error| ManifestHostError::Unavailable(error.to_string()))
             }
@@ -132,7 +144,12 @@ impl ManifestHost for RemoteManifestHost {
             }
             _ => {
                 let _ = std::fs::remove_file(&download);
-                match self.cache.fetch(channel)? {
+                let copy = if self.keeps_a_copy {
+                    self.cache.fetch(channel)?
+                } else {
+                    None
+                };
+                match copy {
                     Some(bytes) => Ok(Some(bytes)),
                     None => Err(ManifestHostError::Unavailable(format!(
                         "could not fetch {url}"

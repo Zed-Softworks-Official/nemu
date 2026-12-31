@@ -1,9 +1,12 @@
+use std::fs::File;
 use std::path::Path;
 
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
 use crate::build_identity::build_is_declined;
+use crate::files::{create_parent, failed};
+use crate::host::DirectoryManifestHost;
 use crate::install::UpdaterArch;
 use crate::manifest::ManifestHost;
 use crate::os_manifest::{OsBoardFiles, OsManifest, OsVersion, verify_os_manifest};
@@ -162,13 +165,10 @@ fn check(
         .and_then(PlatformVersion::parse)
         .ok_or("the installed Platform version is not known")?;
     let channel = stored.channel.unwrap_or(ReleaseChannel::Stable);
-    let Some(bytes) = manifests
-        .fetch(channel)
-        .map_err(|error| error.to_string())?
+    let Some(manifest) = newest_os_manifest(controller_dir, channel, manifests, release_key)?
     else {
         return Ok(OsReleaseCheck::NoneToInstall);
     };
-    let manifest = verify_os_manifest(&bytes, release_key).map_err(|error| error.to_string())?;
     Ok(
         match eligible_os_release(controller_dir, &manifest, running, installed) {
             Ok(_) => OsReleaseCheck::Available {
@@ -180,12 +180,59 @@ fn check(
     )
 }
 
+const ACCEPTING_LOCK: &str = "updater/manifests/os/accepting.lock";
+
+fn lock_accepted(controller_dir: &Path) -> Result<File, String> {
+    let path = controller_dir.join(ACCEPTING_LOCK);
+    create_parent(&path)?;
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(failed("open", &path))?;
+    file.lock().map_err(failed("lock", &path))?;
+    Ok(file)
+}
+
+pub(crate) fn newest_os_manifest(
+    controller_dir: &Path,
+    channel: ReleaseChannel,
+    manifests: &dyn ManifestHost,
+    release_key: &VerifyingKey,
+) -> Result<Option<OsManifest>, String> {
+    let served = manifests.fetch(channel);
+    let _accepting = lock_accepted(controller_dir)?;
+    let store = DirectoryManifestHost::new(controller_dir).for_os_releases();
+    let accepted = store
+        .fetch(channel)
+        .map_err(|error| error.to_string())?
+        .and_then(|bytes| verify_os_manifest(&bytes, release_key, channel).ok());
+    let bytes = match served {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(error) => return accepted.map(Some).ok_or_else(|| error.to_string()),
+    };
+    let manifest =
+        verify_os_manifest(&bytes, release_key, channel).map_err(|error| error.to_string())?;
+    match accepted {
+        Some(accepted) if manifest.issued_at < accepted.issued_at => {
+            return Err("the OS manifest is older than the newest one accepted".to_string());
+        }
+        Some(accepted) if accepted == manifest => {}
+        _ => store.keep(channel, &bytes)?,
+    }
+    Ok(Some(manifest))
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
 
@@ -193,7 +240,6 @@ mod tests {
     use crate::build_identity::decline_build;
     use crate::host::{DirectoryManifestHost, RemoteManifestHost};
     use crate::manifest::ManifestHostError;
-    use crate::os_manifest::sign_os_manifest;
     use crate::test_support::*;
 
     fn running() -> OsIdentity {
@@ -364,7 +410,128 @@ mod tests {
     }
 
     fn signed(version: &str) -> Vec<u8> {
-        sign_os_manifest(&os_manifest(version), &release_signing_key())
+        signed_os(&os_manifest(version), &release_signing_key())
+    }
+
+    fn issued(issued_at: u64, version: &str) -> OsManifest {
+        OsManifest {
+            issued_at,
+            ..os_manifest(version)
+        }
+    }
+
+    fn read(
+        home: &TempHome,
+        channel: ReleaseChannel,
+        served: Result<Option<Vec<u8>>, ManifestHostError>,
+    ) -> Result<Option<OsManifest>, String> {
+        let host = NemuOs {
+            home: TempHome::new(),
+            fetched: Mutex::new(Vec::new()),
+            answer: served,
+        };
+        let key = release_signing_key().verifying_key();
+        newest_os_manifest(home.path(), channel, &host, &key)
+    }
+
+    fn serve(manifest: &OsManifest) -> Result<Option<Vec<u8>>, ManifestHostError> {
+        Ok(Some(signed_os(manifest, &release_signing_key())))
+    }
+
+    fn offline() -> Result<Option<Vec<u8>>, ManifestHostError> {
+        Err(ManifestHostError::Unavailable("offline".to_string()))
+    }
+
+    #[test]
+    fn an_older_os_manifest_is_refused_and_the_newest_accepted_one_is_kept() {
+        let home = TempHome::new();
+        let stable = ReleaseChannel::Stable;
+        let old = issued(10, "0.5.0");
+        let new = OsManifest {
+            withdrawn: vec![old.os_version],
+            ..issued(20, "0.4.0")
+        };
+        assert_eq!(read(&home, stable, serve(&old)), Ok(Some(old.clone())));
+        assert_eq!(read(&home, stable, serve(&new)), Ok(Some(new.clone())));
+
+        assert_eq!(
+            read(&home, stable, serve(&old)),
+            Err("the OS manifest is older than the newest one accepted".to_string())
+        );
+
+        assert_eq!(read(&home, stable, offline()), Ok(Some(new.clone())));
+        assert_eq!(read(&home, stable, serve(&new)), Ok(Some(new.clone())));
+        assert_eq!(read(&home, stable, Ok(None)), Ok(None));
+        assert!(read(&home, stable, serve(&old)).is_err());
+    }
+
+    #[test]
+    fn a_manifest_is_compared_with_the_one_another_process_is_storing() {
+        let home = TempHome::new();
+        let stable = ReleaseChannel::Stable;
+        let (old, new) = (issued(10, "0.4.0"), issued(20, "0.5.0"));
+        let other_process = lock_accepted(home.path()).unwrap();
+        let (answer, answered) = mpsc::channel();
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| answer.send(read(&home, stable, serve(&old))).unwrap());
+            let early = answered.recv_timeout(Duration::from_millis(300));
+            assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+            DirectoryManifestHost::new(home.path())
+                .for_os_releases()
+                .keep(stable, &serve(&new).unwrap().unwrap())
+                .unwrap();
+            drop(other_process);
+            assert!(answered.recv().unwrap().is_err());
+        });
+
+        assert_eq!(read(&home, stable, offline()), Ok(Some(new)));
+    }
+
+    #[test]
+    fn a_manifest_of_another_channel_is_refused_and_not_kept() {
+        let home = TempHome::new();
+        let stable = issued(10, "0.4.0");
+        let canary = OsManifest {
+            channel: ReleaseChannel::Canary,
+            ..issued(20, "0.5.0")
+        };
+        read(&home, ReleaseChannel::Stable, serve(&stable)).unwrap();
+
+        assert_eq!(
+            read(&home, ReleaseChannel::Stable, serve(&canary)),
+            Err("the OS manifest is for the canary channel".to_string())
+        );
+
+        assert_eq!(
+            read(&home, ReleaseChannel::Stable, offline()),
+            Ok(Some(stable.clone()))
+        );
+        assert_eq!(
+            read(&home, ReleaseChannel::Canary, serve(&canary)),
+            Ok(Some(canary))
+        );
+        assert_eq!(
+            read(&home, ReleaseChannel::Stable, serve(&stable)),
+            Ok(Some(stable))
+        );
+    }
+
+    #[test]
+    fn a_kept_manifest_that_another_key_signed_sets_no_age() {
+        let home = TempHome::new();
+        let stable = ReleaseChannel::Stable;
+        let kept = signed_os(&issued(20, "0.9.0"), &other_signing_key());
+        DirectoryManifestHost::new(home.path())
+            .for_os_releases()
+            .keep(stable, &kept)
+            .unwrap();
+
+        assert!(read(&home, stable, offline()).is_err());
+        assert_eq!(
+            read(&home, stable, serve(&issued(10, "0.4.0"))),
+            Ok(Some(issued(10, "0.4.0")))
+        );
     }
 
     #[test]
@@ -401,7 +568,7 @@ mod tests {
     #[test]
     fn a_failed_check_is_not_reported_as_no_os_release() {
         let unreachable = Err(ManifestHostError::Unavailable("offline".to_string()));
-        let forged = sign_os_manifest(&os_manifest("0.4.0"), &other_signing_key());
+        let forged = signed_os(&os_manifest("0.4.0"), &other_signing_key());
 
         for answer in [unreachable, Ok(Some(forged))] {
             let status = NemuOs::serving(answer).status();
@@ -440,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn os_manifests_are_fetched_from_their_own_path_and_kept_for_an_outage() {
+    fn os_manifests_are_fetched_from_their_own_path_and_not_kept_unread() {
         let home = TempHome::new();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
@@ -463,8 +630,10 @@ mod tests {
 
         let answers = [(); 3].map(|()| manifests.fetch(ReleaseChannel::Canary));
 
-        let served = Ok(Some(b"served".to_vec()));
-        assert_eq!(answers, [served.clone(), served, Ok(None)]);
+        let [served, outage, missing] = answers;
+        assert_eq!(served, Ok(Some(b"served".to_vec())));
+        assert!(matches!(outage, Err(ManifestHostError::Unavailable(_))));
+        assert_eq!(missing, Ok(None));
         assert_eq!(
             server.join().unwrap(),
             ["GET /releases/os/canary.json HTTP/1.1"; 3]

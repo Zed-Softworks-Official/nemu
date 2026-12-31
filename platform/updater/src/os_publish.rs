@@ -7,7 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::ReleaseChannel;
 use crate::os_manifest::{
-    OsBoardFiles, OsFile, OsManifest, OsVersion, sign_os_manifest, verify_os_manifest,
+    OsBoardFiles, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsVersion, sign_os_cut,
+    sign_os_manifest, verify_os_manifest,
 };
 use crate::os_release::OsIdentity;
 use crate::version::PlatformVersion;
@@ -38,14 +39,14 @@ pub struct OsCut {
     pub commit: String,
     pub recipe_tree: String,
     pub contains_commit: bool,
-    pub manifest: OsManifest,
+    pub manifest: OsCutManifest,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OsChannels {
-    pub canary: Option<OsManifest>,
-    pub stable: Option<OsManifest>,
+    pub canary: Option<OsChannelManifest>,
+    pub stable: Option<OsChannelManifest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +57,7 @@ pub struct OsFacts {
     pub commit: String,
     pub recipe_tree: String,
     pub dry_run: bool,
+    pub issued_at: u64,
     pub cuts: Vec<OsCut>,
     pub channels: OsChannels,
 }
@@ -146,8 +148,13 @@ pub enum OsPublishError {
         version: OsVersion,
         served: OsVersion,
     },
-    #[error("no Release channel serves an OS release yet")]
-    NothingServed,
+    #[error(
+        "{channel} serves no OS manifest, but OS version {version} was cut for it; if that cut was interrupted, re-run it first, and otherwise restore releases/os/{channel}.json", channel = channel.as_str()
+    )]
+    ChannelMissing {
+        channel: ReleaseChannel,
+        version: OsVersion,
+    },
     #[error("the publish facts changed since the build was decided")]
     Drifted,
     #[error("the built files are missing")]
@@ -237,7 +244,28 @@ impl OsFacts {
             .ok_or(OsPublishError::NeverCut(version))
     }
 
-    fn channel(&self, channel: ReleaseChannel) -> Option<&OsManifest> {
+    fn check_channels(&self, request: &Request) -> Result<(), OsPublishError> {
+        let builds = matches!(request, Request::Cut | Request::Urgent);
+        for (channel, urgent) in [
+            (ReleaseChannel::Canary, false),
+            (ReleaseChannel::Stable, true),
+        ] {
+            let may_be_first = |cut: &OsCut| builds && cut.commit == self.commit;
+            let earlier = self
+                .cuts
+                .iter()
+                .find(|cut| cut.manifest.urgent == urgent && !may_be_first(cut));
+            if let (Some(cut), None) = (earlier, self.channel(channel)) {
+                return Err(OsPublishError::ChannelMissing {
+                    channel,
+                    version: cut.manifest.os_version,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn channel(&self, channel: ReleaseChannel) -> Option<&OsChannelManifest> {
         match channel {
             ReleaseChannel::Canary => self.channels.canary.as_ref(),
             ReleaseChannel::Stable => self.channels.stable.as_ref(),
@@ -245,15 +273,15 @@ impl OsFacts {
     }
 
     fn serves(&self, channel: ReleaseChannel) -> Option<OsVersion> {
-        self.channel(channel).map(|manifest| manifest.os_version)
+        self.channel(channel)
+            .map(|manifest| manifest.offer.os_version)
     }
 
     fn offered(&self, channel: ReleaseChannel) -> Vec<OsVersion> {
-        sorted(
-            self.channel(channel)
-                .into_iter()
-                .flat_map(|manifest| manifest.served.iter().copied().chain([manifest.os_version])),
-        )
+        sorted(self.channel(channel).into_iter().flat_map(|manifest| {
+            let named = manifest.offer.os_version;
+            manifest.served.iter().copied().chain([named])
+        }))
     }
 
     fn withdrawn(&self) -> Vec<OsVersion> {
@@ -262,8 +290,16 @@ impl OsFacts {
             channels
                 .into_iter()
                 .flatten()
-                .flat_map(|manifest| manifest.withdrawn.iter().copied()),
+                .flat_map(|manifest| manifest.offer.withdrawn.iter().copied()),
         )
+    }
+
+    fn issue_at(&self) -> u64 {
+        let channels = [&self.channels.canary, &self.channels.stable];
+        let served = channels.into_iter().flatten();
+        served
+            .map(|manifest| manifest.offer.issued_at.saturating_add(1))
+            .fold(self.issued_at, u64::max)
     }
 
     fn not_withdrawn(&self, version: OsVersion) -> Result<(), OsPublishError> {
@@ -303,6 +339,7 @@ pub fn decide_os(facts: &OsFacts) -> Result<OsDecision, OsPublishError> {
         return Err(OsPublishError::Branch);
     }
     facts.check()?;
+    facts.check_channels(&request)?;
     match request {
         Request::Cut => decide_build(facts, false),
         Request::Urgent => decide_build(facts, true),
@@ -395,9 +432,6 @@ fn decide_withdrawal(facts: &OsFacts, version: OsVersion) -> Result<OsDecision, 
             Some(facts.move_to(channel, newest.unwrap_or(current)))
         })
         .collect();
-    if channels.is_empty() {
-        return Err(OsPublishError::NothingServed);
-    }
     Ok(OsDecision {
         action: OsAction::Withdraw,
         os_version: version,
@@ -431,23 +465,36 @@ pub fn plan_os_publish(
             Some(manifest) => manifest,
             None => &facts.cut(moved.to)?.manifest,
         };
+        let OsCutManifest {
+            os_version,
+            build,
+            boards,
+            min_platform_version,
+            urgent: _,
+            release_notes,
+        } = source.clone();
         let offered = facts.offered(moved.channel);
-        let manifest = OsManifest {
-            withdrawn: withdrawn.clone(),
+        let manifest = OsChannelManifest {
+            offer: OsManifest {
+                channel: moved.channel,
+                issued_at: facts.issue_at(),
+                os_version,
+                build,
+                boards,
+                min_platform_version,
+                withdrawn: withdrawn.clone(),
+                release_notes,
+            },
             served: sorted(offered.into_iter().chain([moved.to])),
-            ..source.clone()
         };
         let signed = sign_os_manifest(&manifest, key);
-        verify_os_manifest(&signed, &key.verifying_key()).map_err(|_| OsPublishError::Signature)?;
+        verify_os_manifest(&signed, &key.verifying_key(), moved.channel)
+            .map_err(|_| OsPublishError::Signature)?;
         channel_manifests.push((moved.channel, signed));
     }
-    let release_manifest = built.and_then(|_| {
-        let (_, signed) = channel_manifests.first()?;
-        Some(signed.clone())
-    });
     Ok(OsPlan {
         decision,
-        release_manifest,
+        release_manifest: built.map(|manifest| sign_os_cut(&manifest, key)),
         channel_manifests,
     })
 }
@@ -455,7 +502,7 @@ pub fn plan_os_publish(
 fn built_manifest(
     request: &OsPlanRequest,
     decision: &OsDecision,
-) -> Result<OsManifest, OsPublishError> {
+) -> Result<OsCutManifest, OsPublishError> {
     let facts = &request.facts;
     let mut boards = BTreeMap::new();
     for build in &request.builds {
@@ -473,13 +520,11 @@ fn built_manifest(
     if boards.is_empty() {
         return Err(OsPublishError::BuildMissing);
     }
-    Ok(OsManifest {
+    Ok(OsCutManifest {
         os_version: decision.os_version,
         build: facts.recipe_tree.clone(),
         boards,
         min_platform_version: min_platform_version(&facts.inputs)?,
-        withdrawn: Vec::new(),
-        served: Vec::new(),
         urgent: facts.inputs.action == OsRequestKind::Urgent,
         release_notes: None,
     })
@@ -509,7 +554,8 @@ pub fn describe_file(mut file: impl Read, url: String) -> io::Result<OsFile> {
 mod tests {
     use super::*;
     use crate::ReleaseChannel::{Canary, Stable};
-    use crate::test_support::{os_manifest, other_signing_key, release_signing_key};
+    use crate::os_manifest::{verify_os_channel_manifest, verify_os_cut};
+    use crate::test_support::{other_signing_key, release_signing_key};
 
     fn version(text: &str) -> OsVersion {
         OsVersion::parse(text).unwrap()
@@ -525,16 +571,18 @@ mod tests {
             sha256: format!("{name}-of-{text}"),
             size: 7,
         };
-        let mut manifest = os_manifest(text);
-        manifest.build = recipe.to_string();
-        manifest.boards = [(
-            "pi5".to_string(),
-            OsBoardFiles {
-                bundle: file("bundle"),
-                image: file("image"),
-            },
-        )]
-        .into();
+        let files = OsBoardFiles {
+            bundle: file("bundle"),
+            image: file("image"),
+        };
+        let manifest = OsCutManifest {
+            os_version: version(text),
+            build: recipe.to_string(),
+            boards: [("pi5".to_string(), files)].into(),
+            min_platform_version: PlatformVersion::parse("0.2.0").unwrap(),
+            urgent: false,
+            release_notes: Some("- Kernel fixes".to_string()),
+        };
         OsCut {
             tag: format!("os-v{text}"),
             commit: commit.to_string(),
@@ -550,10 +598,20 @@ mod tests {
         cut
     }
 
-    fn serving(cut: &OsCut, served: &[&str]) -> Option<OsManifest> {
-        Some(OsManifest {
+    fn serving(channel: ReleaseChannel, cut: &OsCut, served: &[&str]) -> Option<OsChannelManifest> {
+        let cut = cut.manifest.clone();
+        Some(OsChannelManifest {
+            offer: OsManifest {
+                channel,
+                issued_at: 10,
+                os_version: cut.os_version,
+                build: cut.build,
+                boards: cut.boards,
+                min_platform_version: cut.min_platform_version,
+                withdrawn: Vec::new(),
+                release_notes: cut.release_notes,
+            },
             served: versions(served),
-            ..cut.manifest.clone()
         })
     }
 
@@ -574,6 +632,7 @@ mod tests {
             commit: "head".to_string(),
             recipe_tree: "recipe".to_string(),
             dry_run: false,
+            issued_at: 20,
             cuts: cuts.to_vec(),
             channels: OsChannels::default(),
         }
@@ -608,12 +667,13 @@ mod tests {
         try_plan(facts, vec![build(&decision.os_version.to_string())]).unwrap()
     }
 
-    fn channel(plan: &OsPlan, channel: ReleaseChannel) -> Option<OsManifest> {
+    fn channel(plan: &OsPlan, channel: ReleaseChannel) -> Option<OsChannelManifest> {
         plan.channel_manifests
             .iter()
             .find(|(other, _)| *other == channel)
             .map(|(_, bytes)| {
-                verify_os_manifest(bytes, &release_signing_key().verifying_key()).unwrap()
+                let key = release_signing_key().verifying_key();
+                verify_os_channel_manifest(bytes, &key, channel).unwrap()
             })
     }
 
@@ -624,7 +684,23 @@ mod tests {
         if let Some(manifest) = channel(plan, Stable) {
             facts.channels.stable = Some(manifest);
         }
+        facts.issued_at += 1;
         facts
+    }
+
+    fn released(plan: &OsPlan) -> OsCutManifest {
+        let key = release_signing_key().verifying_key();
+        let signed = plan.release_manifest.as_ref().unwrap();
+        verify_os_cut(signed, &key, plan.decision.os_version).unwrap()
+    }
+
+    fn contents(plan: &OsPlan) -> Vec<(ReleaseChannel, OsChannelManifest)> {
+        let channels = plan.channel_manifests.iter().map(|(name, _)| {
+            let mut manifest = channel(plan, *name).unwrap();
+            manifest.offer.issued_at = 0;
+            (*name, manifest)
+        });
+        channels.collect()
     }
 
     #[test]
@@ -637,16 +713,14 @@ mod tests {
         assert_eq!(plan.decision.os_version, version("0.1.0"));
         assert_eq!(plan.decision.commit, "head");
         assert!(!plan.decision.merge_back_to_canary);
-        let manifest = channel(&plan, Canary).unwrap();
+        let manifest = channel(&plan, Canary).unwrap().offer;
+        assert_eq!(manifest.issued_at, 20);
         assert_eq!(manifest.os_version, version("0.1.0"));
         assert_eq!(manifest.build, "recipe");
         assert_eq!(manifest.boards["pi5"], build("0.1.0").files);
         assert_eq!(manifest.min_platform_version.to_string(), "0.2.0");
         assert_eq!(channel(&plan, Stable), None);
-        assert_eq!(
-            plan.release_manifest.as_ref(),
-            Some(&plan.channel_manifests[0].1)
-        );
+        assert_eq!(released(&plan).boards, manifest.boards);
     }
 
     #[test]
@@ -657,7 +731,8 @@ mod tests {
             urgent_cut("0.1.11", "c", "old"),
         ];
         let mut facts = facts(OsRequestKind::Cut, "", &cuts);
-        facts.channels.canary = serving(&cuts[1], &["0.1.9"]);
+        facts.channels.canary = serving(Canary, &cuts[1], &["0.1.9"]);
+        facts.channels.stable = serving(Stable, &cuts[2], &[]);
 
         let plan = plan(&facts);
 
@@ -673,7 +748,7 @@ mod tests {
         let first = facts(OsRequestKind::Cut, "", &[]);
         let cut_plan = plan(&first);
         let mut tagged = cut("0.1.0", "head", "recipe");
-        tagged.manifest = channel(&cut_plan, Canary).unwrap();
+        tagged.manifest = released(&cut_plan);
         let interrupted = facts(OsRequestKind::Cut, "", &[tagged]);
 
         let retry = try_plan(&interrupted, Vec::new()).unwrap();
@@ -684,8 +759,8 @@ mod tests {
         assert_eq!(retry.channel_manifests, cut_plan.channel_manifests);
         let finished = after(interrupted, &retry);
         assert_eq!(
-            try_plan(&finished, Vec::new()).unwrap().channel_manifests,
-            cut_plan.channel_manifests
+            contents(&try_plan(&finished, Vec::new()).unwrap()),
+            contents(&cut_plan)
         );
     }
 
@@ -693,14 +768,13 @@ mod tests {
     fn a_retry_does_not_move_a_channel_backwards_or_revive_a_withdrawn_version() {
         let cuts = [cut("0.1.0", "head", "recipe"), cut("0.1.1", "b", "recipe")];
         let mut behind = facts(OsRequestKind::Cut, "", &cuts);
-        behind.channels.canary = serving(&cuts[1], &[]);
+        behind.channels.canary = serving(Canary, &cuts[1], &[]);
         assert_eq!(decide_os(&behind).unwrap().channels, []);
 
         let mut withdrawn = facts(OsRequestKind::Cut, "", &cuts[..1]);
-        withdrawn.channels.stable = Some(OsManifest {
-            withdrawn: versions(&["0.1.0"]),
-            ..cuts[0].manifest.clone()
-        });
+        withdrawn.channels.stable = serving(Stable, &cuts[0], &[]);
+        let stable = withdrawn.channels.stable.as_mut().unwrap();
+        stable.offer.withdrawn = versions(&["0.1.0"]);
         assert_eq!(
             decide_os(&withdrawn),
             Err(OsPublishError::Withdrawn(version("0.1.0")))
@@ -711,14 +785,14 @@ mod tests {
     fn a_rerun_behind_a_later_cut_is_refused_before_it_allocates() {
         let mut later = cut("0.1.0", "later", "recipe");
         later.contains_commit = true;
-        assert_eq!(
-            decide_os(&facts(OsRequestKind::Cut, "", &[later.clone()])),
-            Err(OsPublishError::StaleCommit)
-        );
+        let mut behind = facts(OsRequestKind::Cut, "", &[later.clone()]);
+        behind.channels.canary = serving(Canary, &later, &[]);
+        assert_eq!(decide_os(&behind), Err(OsPublishError::StaleCommit));
 
         let mut urgent = facts(OsRequestKind::Urgent, "", &[later.clone()]);
+        urgent.channels.canary = serving(Canary, &later, &[]);
         assert_eq!(decide_os(&urgent).unwrap().os_version, version("0.1.1"));
-        urgent.channels.stable = serving(&later, &[]);
+        urgent.channels.stable = serving(Stable, &later, &[]);
         assert_eq!(decide_os(&urgent), Err(OsPublishError::StaleCommit));
     }
 
@@ -726,8 +800,8 @@ mod tests {
     fn promotion_publishes_the_candidates_files_unchanged_on_stable_only() {
         let cuts = [cut("0.1.0", "a", "old"), cut("0.1.1", "b", "recipe")];
         let mut facts = facts(OsRequestKind::Promote, "0.1.1", &cuts);
-        facts.channels.canary = serving(&cuts[1], &["0.1.0", "0.1.1"]);
-        facts.channels.stable = serving(&cuts[0], &["0.1.0"]);
+        facts.channels.canary = serving(Canary, &cuts[1], &["0.1.0", "0.1.1"]);
+        facts.channels.stable = serving(Stable, &cuts[0], &["0.1.0"]);
 
         let plan = try_plan(&facts, Vec::new()).unwrap();
 
@@ -735,7 +809,7 @@ mod tests {
         assert_eq!(plan.decision.commit, "b");
         assert_eq!(plan.release_manifest, None);
         assert_eq!(channel(&plan, Canary), None);
-        let candidate = sign_os_manifest(&cuts[1].manifest, &release_signing_key());
+        let candidate = sign_os_cut(&cuts[1].manifest, &release_signing_key());
         let entries = |signed: &[u8]| {
             let text = String::from_utf8(signed.to_vec()).unwrap();
             let start = text.find(r#""boards":"#).unwrap();
@@ -744,15 +818,15 @@ mod tests {
         };
         assert_eq!(entries(&plan.channel_manifests[0].1), entries(&candidate));
         let stable = channel(&plan, Stable).unwrap();
-        assert_eq!(stable.os_version, version("0.1.1"));
-        assert_eq!(stable.build, "recipe");
+        assert_eq!(stable.offer.os_version, version("0.1.1"));
+        assert_eq!(stable.offer.build, "recipe");
         assert_eq!(stable.served, versions(&["0.1.0", "0.1.1"]));
 
         let mut retried = after(facts, &plan);
         retried.recipe_tree = "moved-on".to_string();
         assert_eq!(
-            try_plan(&retried, Vec::new()).unwrap().channel_manifests,
-            plan.channel_manifests
+            contents(&try_plan(&retried, Vec::new()).unwrap()),
+            contents(&plan)
         );
     }
 
@@ -767,8 +841,8 @@ mod tests {
         ];
         let refused = |name: &str, change: &dyn Fn(&mut OsFacts)| {
             let mut facts = facts(OsRequestKind::Promote, name, &cuts);
-            facts.channels.canary = serving(&cuts[3], &["0.1.0", "0.1.1"]);
-            facts.channels.stable = serving(&cuts[0], &[]);
+            facts.channels.canary = serving(Canary, &cuts[3], &["0.1.0", "0.1.1"]);
+            facts.channels.stable = serving(Stable, &cuts[0], &[]);
             change(&mut facts);
             decide_os(&facts).map(|decision| decision.os_version)
         };
@@ -793,7 +867,7 @@ mod tests {
         );
         assert_eq!(
             refused("0.1.1", &|facts| {
-                facts.channels.stable = serving(&cuts[2], &[]);
+                facts.channels.stable = serving(Stable, &cuts[2], &[]);
             }),
             Err(OsPublishError::NotNewer {
                 version: version("0.1.1"),
@@ -803,7 +877,7 @@ mod tests {
         assert_eq!(
             refused("0.1.1", &|facts| {
                 let canary = facts.channels.canary.as_mut().unwrap();
-                canary.withdrawn = versions(&["0.1.1"]);
+                canary.offer.withdrawn = versions(&["0.1.1"]);
             }),
             Err(OsPublishError::Withdrawn(version("0.1.1")))
         );
@@ -813,8 +887,8 @@ mod tests {
     fn an_urgent_fix_moves_stable_only_and_goes_back_to_canary() {
         let cuts = [cut("0.1.0", "a", "old"), cut("0.1.1", "b", "old")];
         let mut request = facts(OsRequestKind::Urgent, "", &cuts);
-        request.channels.canary = serving(&cuts[1], &["0.1.0"]);
-        request.channels.stable = serving(&cuts[0], &[]);
+        request.channels.canary = serving(Canary, &cuts[1], &["0.1.0"]);
+        request.channels.stable = serving(Stable, &cuts[0], &[]);
 
         let urgent = plan(&request);
 
@@ -822,11 +896,10 @@ mod tests {
         assert_eq!(urgent.decision.os_version, version("0.1.2"));
         assert!(urgent.decision.merge_back_to_canary);
         assert_eq!(channel(&urgent, Canary), None);
-        let stable = channel(&urgent, Stable).unwrap();
-        assert!(stable.urgent);
+        assert!(released(&urgent).urgent);
 
         let mut tagged = urgent_cut("0.1.2", "head", "recipe");
-        tagged.manifest = stable;
+        tagged.manifest = released(&urgent);
         request.cuts.push(tagged);
         let retry = try_plan(&request, Vec::new()).unwrap();
         assert_eq!(retry.decision.action, OsAction::Finish);
@@ -855,8 +928,8 @@ mod tests {
             cut("0.1.2", "c", "recipe"),
         ];
         let mut request = facts(OsRequestKind::Withdraw, "0.1.2", &cuts);
-        request.channels.canary = serving(&cuts[2], &["0.1.0", "0.1.1", "0.1.2"]);
-        request.channels.stable = serving(&cuts[2], &["0.1.0", "0.1.2"]);
+        request.channels.canary = serving(Canary, &cuts[2], &["0.1.0", "0.1.1", "0.1.2"]);
+        request.channels.stable = serving(Stable, &cuts[2], &["0.1.0", "0.1.2"]);
 
         let first = try_plan(&request, Vec::new()).unwrap();
 
@@ -875,14 +948,14 @@ mod tests {
         );
         for (name, falls_back_to) in [(Canary, &cuts[1]), (Stable, &cuts[0])] {
             let manifest = channel(&first, name).unwrap();
-            assert_eq!(manifest.withdrawn, versions(&["0.1.2"]));
-            assert_eq!(manifest.boards, falls_back_to.manifest.boards);
+            assert_eq!(manifest.offer.withdrawn, versions(&["0.1.2"]));
+            assert_eq!(manifest.offer.boards, falls_back_to.manifest.boards);
         }
 
         let mut second = after(request, &first);
         assert_eq!(
-            try_plan(&second, Vec::new()).unwrap().channel_manifests,
-            first.channel_manifests
+            contents(&try_plan(&second, Vec::new()).unwrap()),
+            contents(&first)
         );
         second.inputs.os_version = "0.1.0".to_string();
         let second = try_plan(&second, Vec::new()).unwrap();
@@ -894,21 +967,19 @@ mod tests {
             ]
         );
         assert_eq!(
-            channel(&second, Stable).unwrap().withdrawn,
+            channel(&second, Stable).unwrap().offer.withdrawn,
             versions(&["0.1.0", "0.1.2"])
         );
     }
 
     #[test]
-    fn a_withdrawal_needs_a_cut_and_a_channel() {
+    fn a_withdrawal_needs_a_cut() {
         let cuts = [cut("0.1.0", "a", "recipe")];
+        let mut facts = facts(OsRequestKind::Withdraw, "0.1.7", &cuts);
+        facts.channels.canary = serving(Canary, &cuts[0], &[]);
         assert_eq!(
-            decide_os(&facts(OsRequestKind::Withdraw, "0.1.7", &cuts)),
+            decide_os(&facts),
             Err(OsPublishError::NeverCut(version("0.1.7")))
-        );
-        assert_eq!(
-            decide_os(&facts(OsRequestKind::Withdraw, "0.1.0", &cuts)),
-            Err(OsPublishError::NothingServed)
         );
     }
 
@@ -916,15 +987,62 @@ mod tests {
     fn a_later_publish_carries_every_withdrawn_version_of_either_channel() {
         let cuts = [cut("0.1.0", "a", "recipe"), cut("0.1.1", "b", "recipe")];
         let mut facts = facts(OsRequestKind::Promote, "0.1.1", &cuts);
-        facts.channels.canary = serving(&cuts[1], &["0.1.0", "0.1.1"]);
-        facts.channels.canary.as_mut().unwrap().withdrawn = versions(&["0.1.0"]);
+        facts.channels.canary = serving(Canary, &cuts[1], &["0.1.0", "0.1.1"]);
+        let canary = facts.channels.canary.as_mut().unwrap();
+        canary.offer.withdrawn = versions(&["0.1.0"]);
 
         let plan = try_plan(&facts, Vec::new()).unwrap();
 
         assert_eq!(
-            channel(&plan, Stable).unwrap().withdrawn,
+            channel(&plan, Stable).unwrap().offer.withdrawn,
             versions(&["0.1.0"])
         );
+    }
+
+    fn missing(channel: ReleaseChannel, text: &str) -> OsPublishError {
+        OsPublishError::ChannelMissing {
+            channel,
+            version: version(text),
+        }
+    }
+
+    #[test]
+    fn a_channel_that_had_an_earlier_cut_must_serve_a_manifest() {
+        let cuts = [
+            cut("0.1.0", "a", "recipe"),
+            urgent_cut("0.1.1", "b", "recipe"),
+        ];
+        for (action, name) in [
+            (OsRequestKind::Cut, ""),
+            (OsRequestKind::Urgent, ""),
+            (OsRequestKind::Promote, "0.1.0"),
+            (OsRequestKind::Withdraw, "0.1.0"),
+        ] {
+            let mut facts = facts(action, name, &cuts);
+            assert_eq!(decide_os(&facts), Err(missing(Canary, "0.1.0")));
+            facts.channels.canary = serving(Canary, &cuts[0], &[]);
+            assert_eq!(decide_os(&facts), Err(missing(Stable, "0.1.1")));
+        }
+
+        let first = [cut("0.1.0", "head", "recipe")];
+        let mut interrupted = facts(OsRequestKind::Cut, "", &first);
+        assert_eq!(decide_os(&interrupted).unwrap().action, OsAction::Finish);
+        interrupted.commit = "next".to_string();
+        assert_eq!(decide_os(&interrupted), Err(missing(Canary, "0.1.0")));
+    }
+
+    #[test]
+    fn a_manifest_is_issued_later_than_both_channels_whatever_the_clock_says() {
+        let cuts = [cut("0.1.0", "a", "recipe")];
+        let mut facts = facts(OsRequestKind::Cut, "", &cuts);
+        facts.channels.canary = serving(Canary, &cuts[0], &[]);
+        facts.channels.stable = serving(Stable, &cuts[0], &[]);
+        facts.channels.stable.as_mut().unwrap().offer.issued_at = 30;
+        for (clock, issued_at) in [(5, 31), (30, 31), (31, 31), (32, 32)] {
+            facts.issued_at = clock;
+            let manifest = channel(&plan(&facts), Canary).unwrap();
+            assert_eq!(manifest.offer.issued_at, issued_at, "{clock}");
+        }
     }
 
     #[test]

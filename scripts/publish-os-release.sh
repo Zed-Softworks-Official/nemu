@@ -12,13 +12,16 @@
 # publish-os-release binary. rehearse and publish also read EXPECTED_VERSION and
 # EXPECTED_COMMIT from the first decision, and BUILD_DIR, the built files.
 # publish needs NEMU_RELEASE_SIGNING_KEY, BLOB_READ_WRITE_TOKEN and
-# CHANNEL_PUBLISHER, scripts/publish-channel-manifest.mjs beside its packages.
+# CHANNEL_PUBLISHER, the scripts/channel-publisher directory with its packages.
+# A test shortens each wait with WAIT_SECONDS.
 
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/os-recipe.sh
 source "$here/os-recipe.sh"
+# shellcheck source=scripts/release-public-key.sh
+source "$here/release-public-key.sh"
 
 command="${1:-}" work="${2:-}"
 [ -n "$work" ] || {
@@ -35,9 +38,9 @@ decide() {
   "$PLANNER" decide <"$work/facts.json" >"$work/decision.json"
 }
 
-# plan SIGNING_KEY
+# plan SIGNING_KEY [PUBLIC_KEY]: without PUBLIC_KEY, the signing key's own.
 plan() {
-  local builds='[]'
+  local builds='[]' public_key
   decide
   if [ "$(jq -r .action "$work/decision.json")" = build ]; then
     builds=$(jq -n --arg dir "$BUILD_DIR" --arg identity "$OS_IDENTITY" --arg bundle "$OS_BUNDLE" \
@@ -49,15 +52,17 @@ plan() {
     '{facts: $facts[0], expectedVersion: $version, expectedCommit: $commit, filesUrl: $url,
       builds: $builds}' |
     NEMU_RELEASE_SIGNING_KEY="$1" "$PLANNER" plan >"$work/plan.json"
+  public_key="${2:-$(jq -r .publicKey "$work/plan.json")}"
   rm -f "$work"/os-*.json
   local channel
   for channel in $(jq -r '.channelManifests | keys[]' "$work/plan.json"); do
     jq -r --arg channel "$channel" '.channelManifests[$channel]' "$work/plan.json" |
       base64 -d >"$work/os-$channel.json"
-    "$PLANNER" verify os "$(jq -r .publicKey "$work/plan.json")" <"$work/os-$channel.json"
+    "$PLANNER" verify "$public_key" os "$channel" <"$work/os-$channel.json" >/dev/null
   done
   if [ "$(jq -r .action "$work/plan.json")" = build ]; then
     jq -r .releaseManifest "$work/plan.json" | base64 -d >"$work/os-manifest.json"
+    "$PLANNER" verify "$public_key" os-cut "$EXPECTED_VERSION" <"$work/os-manifest.json" >/dev/null
   fi
 }
 
@@ -74,6 +79,9 @@ report() {
           else "\(.channel) was serving \($version). It serves \(.to) instead." end
         elif .from == .to then "\(.channel) still serves \(.to)."
         else "\(.channel) moves from \(.from // "nothing") to \(.to)." end | "- " + .),
+      if .action == "withdraw" then
+        ["canary", "stable"] - [.channels[].channel] | .[] | "- \(.) serves no OS version."
+      else empty end,
       if .channels == [] then "No channel moves: a later OS version is already out." else empty end
     ' "$work/plan.json"
     if [ -s "$work/os-manifest.json" ]; then
@@ -149,21 +157,58 @@ create_release() {
   fi
 }
 
-move_channel() {
-  local channel="$1" file="$work/os-$1.json" url attempt
-  url=$(node "$CHANNEL_PUBLISHER" "os/$channel" "$file")
-  # An overwrite may stay unreadable for the 60-second cache age. Each read uses
-  # a new URL, so a stale answer is not cached for the next one.
-  for attempt in {1..13}; do
-    if curl -fsSL -H 'Cache-Control: no-cache' -o "$work/published.json" \
-      "$url?v=$EXPECTED_VERSION-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$attempt" &&
-      cmp "$file" "$work/published.json"; then
-      return
-    fi
-    [ "$attempt" = 13 ] || sleep 5
+# within SECONDS COMMAND...: repeats COMMAND until it succeeds or the time is up.
+within() {
+  deadline=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    [ $((deadline - SECONDS)) -gt 5 ] || return 1
+    sleep 5
   done
-  echo "os/$channel.json is not what was published after 60 seconds" >&2
-  exit 1
+}
+time_left() { echo $((deadline > SECONDS ? deadline - SECONDS : 1)); }
+
+# serves URL FILE: whether URL has what FILE has, and nothing if there is no FILE.
+serves() {
+  local status
+  status=$(curl -sSL --max-time "$(time_left)" -H 'Cache-Control: no-cache' \
+    -o "$work/published.json" -w '%{http_code}' "$1") || return 1
+  if [ -f "$2" ]; then
+    [ "$status" = 200 ] && cmp "$2" "$work/published.json"
+  else
+    [ "$status" = 404 ]
+  fi
+}
+
+public_url() { echo "${RELEASE_BASE_URL:-https://get.nemu.sh/releases}/os/$1.json"; }
+
+serves_what_is_stored() {
+  rm -f "$STORED_CHANNELS/$1.json"
+  node "$CHANNEL_PUBLISHER/read-channel-manifest.mjs" "os/$1" "$STORED_CHANNELS/$1.json" "$(time_left)" &&
+    serves "$(public_url "$1")" "$STORED_CHANNELS/$1.json"
+}
+
+# Reads what the Blob store holds, to plan from. get.nemu.sh may still answer
+# with an earlier manifest from its cache.
+read_stored_channels() {
+  local channel seconds="${WAIT_SECONDS:-120}"
+  export STORED_CHANNELS="$work/stored"
+  mkdir -p "$STORED_CHANNELS"
+  for channel in canary stable; do
+    within "$seconds" serves_what_is_stored "$channel" || {
+      echo "$(public_url "$channel") is not what the Blob store holds, after $seconds seconds. Nothing was changed. If a run published just now, wait a few minutes and re-run this one" >&2
+      exit 1
+    }
+  done
+}
+
+# wait_until_served FILE URL SECONDS
+wait_until_served() {
+  local seconds="${WAIT_SECONDS:-$3}"
+  within "$seconds" serves "$2" "$1" || {
+    echo "$2 is not what was published after $seconds seconds" >&2
+    exit 1
+  }
 }
 
 # Canary takes changes through pull requests only. A retry leaves a merged or
@@ -229,13 +274,19 @@ case "$command" in
       exit 1
     fi
     git fetch origin --tags --force
-    plan "$signing_key"
+    read_stored_channels
+    plan "$signing_key" "$RELEASE_PUBLIC_KEY"
     unset signing_key
     if [ "$(jq -r .action "$work/plan.json")" = build ]; then
       create_release
     fi
-    for channel in $(jq -r '.channels[].channel' "$work/plan.json"); do
-      move_channel "$channel"
+    channels=$(jq -r '.channels[].channel' "$work/plan.json")
+    for channel in $channels; do
+      node "$CHANNEL_PUBLISHER/publish-channel-manifest.mjs" "os/$channel" "$work/os-$channel.json" >"$work/$channel.url"
+    done
+    for channel in $channels; do
+      wait_until_served "$work/os-$channel.json" "$(cat "$work/$channel.url")" 60
+      wait_until_served "$work/os-$channel.json" "$(public_url "$channel")" 120
     done
     report "$(jq -r .action "$work/plan.json")"
     if [ "$(jq -r .mergeBackToCanary "$work/plan.json")" = true ]; then

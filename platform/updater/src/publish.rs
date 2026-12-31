@@ -840,6 +840,7 @@ fn publish_error(error: ManifestError) -> PublishError {
         ManifestError::Signature => PublishError::SigningKey,
         ManifestError::Unreadable | ManifestError::Incomplete => PublishError::Incomplete,
         ManifestError::Pin => PublishError::Pin,
+        ManifestError::OtherVersion(_) => PublishError::CutVersion,
     }
 }
 
