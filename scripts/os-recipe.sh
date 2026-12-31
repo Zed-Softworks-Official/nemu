@@ -3,7 +3,7 @@
 # Sourced by the scripts that cut an OS release and by the private test source,
 # so a change to the recipe's interface is a change to this file only.
 
-OS_RECIPE=nemu-os
+OS_RECIPE=os
 OS_BOARD=pi5
 OS_IDENTITY=release.json
 OS_BUNDLE=nemu-os-$OS_BOARD.rugixb

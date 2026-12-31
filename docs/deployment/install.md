@@ -269,9 +269,9 @@ An OS release is one publication of Nemu OS (ADR-0054). It ships separately from
 | Publish an urgent fix to Stable | `master` | action `urgent`, minimum Platform version |
 | Withdraw an OS release | `canary` or `master` | action `withdraw`, OS version |
 
-**Cut.** The run builds and checks the `pi5` image and update bundle from [`nemu-os/`](../../nemu-os/README.md). It takes the next patch after the newest OS version, starting at `0.1.0`. It creates the GitHub release `os-v0.MINOR.PATCH` with the image, the bundle, the package list and the signed `os-manifest.json`. Then it writes that manifest to `releases/os/canary.json`. The minimum Platform version is the oldest Release whose Updater can install this OS release. There is no default. Look it up in the Release that first shipped what the image needs.
+**Cut.** The run builds and checks the `pi5` image and update bundle from [`os/`](../../os/README.md). It takes the next patch after the newest OS version, starting at `0.1.0`. It creates the GitHub release `os-v0.MINOR.PATCH` with the image, the bundle, the package list and the signed `os-manifest.json`. Then it writes that manifest to `releases/os/canary.json`. The minimum Platform version is the oldest Release whose Updater can install this OS release. There is no default. Look it up in the Release that first shipped what the image needs.
 
-**Promote.** Merge the `canary` → `master` PR with a merge commit first. Stable then gets the same OS version, with the same files. Nothing is rebuilt. The run is refused unless Canary has served the version, `nemu-os/` on `master` is the tree it was built from, it is newer than what Stable serves, and it isn't withdrawn. Stable may skip versions.
+**Promote.** Merge the `canary` → `master` PR with a merge commit first. Stable then gets the same OS version, with the same files. Nothing is rebuilt. The run is refused unless Canary has served the version, `os/` on `master` is the tree it was built from, it is newer than what Stable serves, and it isn't withdrawn. Stable may skip versions.
 
 **Urgent fix.** For a fix that can't wait for Canary. The run builds `master`, takes the next OS version, and publishes it to Stable only. It opens a sync PR into `canary` that carries the fix. Merge that PR. If Actions may not open pull requests, the run still succeeds and its summary says how to open the PR by hand. Versions that were cut before the urgent fix can no longer be promoted.
 
@@ -283,7 +283,7 @@ An OS release is one publication of Nemu OS (ADR-0054). It ships separately from
 
 The run refuses an image or a bundle of 2 GiB or more, which GitHub doesn't accept as a release file. It also refuses to publish a draft whose files differ from the ones that were built, because a published release can't be corrected.
 
-The `build` in the manifest and in the image is the git tree hash of `nemu-os/` at the commit that was cut. The Updater never installs the build that it already runs, or one that failed its health gate, under a new OS version. A new cut of an unchanged recipe therefore reaches no Home that has the earlier one.
+The `build` in the manifest and in the image is the git tree hash of `os/` at the commit that was cut. The Updater never installs the build that it already runs, or one that failed its health gate, under a new OS version. A new cut of an unchanged recipe therefore reaches no Home that has the earlier one.
 
 Each manifest also has two fields for this workflow, which the Updater ignores: `served`, the OS versions its channel has offered, and `urgent`, for a version that was built for Stable only.
 

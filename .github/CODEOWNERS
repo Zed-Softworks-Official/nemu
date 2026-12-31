@@ -2,7 +2,7 @@
 .github/ @kzolt
 .github/workflows/publish-release.yml @kzolt
 .github/workflows/publish-os-release.yml @kzolt
-nemu-os/ @kzolt
+/os/ @kzolt
 scripts/os-recipe.sh @kzolt
 scripts/os-release-facts.sh @kzolt
 scripts/publish-os-release.sh @kzolt

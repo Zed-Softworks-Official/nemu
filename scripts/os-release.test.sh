@@ -193,7 +193,7 @@ fi
 expect "the manifest links to the release's files" \
   "https://github.com/example/nemu/releases/download/os-v0.1.0/nemu-os-pi5.rugixb" \
   "$(jq -r .manifest.boards.pi5.bundle.url "$assets/os-manifest.json")"
-expect "the manifest's build is the recipe's tree" "$(git rev-parse HEAD:nemu-os)" "$(jq -r .manifest.build "$assets/os-manifest.json")"
+expect "the manifest's build is the recipe's tree" "$(git rev-parse HEAD:os)" "$(jq -r .manifest.build "$assets/os-manifest.json")"
 if grep -rqF "$key" "$tmp/work" "$tmp/log" "$tmp/summary.md"; then fail "the signing key was written down"; else ok "the signing key is not written down"; fi
 
 forget

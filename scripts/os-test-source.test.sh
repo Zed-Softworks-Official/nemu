@@ -25,7 +25,7 @@ print(s.getsockname()[1])'
 }
 up() { curl -s --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "$1"; }
 
-mkdir -p "$tmp/live" "$tmp/repo/platform" "$tmp/repo/nemu-os"
+mkdir -p "$tmp/live" "$tmp/repo/platform" "$tmp/repo/os"
 node -e '
 const { generateKeyPairSync, sign } = require("node:crypto")
 const { publicKey, privateKey } = generateKeyPairSync("ed25519")
@@ -49,7 +49,7 @@ up "http://127.0.0.1:$live/"
 
 # A checkout with a stand-in recipe, and this one's scripts.
 cp -R "$here" "$tmp/repo/scripts"
-cat >"$tmp/repo/nemu-os/build.sh" <<'BUILD'
+cat >"$tmp/repo/os/build.sh" <<'BUILD'
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -58,9 +58,9 @@ printf '{"osVersion":"%s","board":"pi5","build":"%s"}' "$3" "$5" >out/pi5/releas
 for kind in img.xz rugixb packages.tsv; do echo "$kind" >"out/pi5/nemu-os-pi5.$kind"; done
 { cat rugix-bakery.toml; find mixins recipes -type f | sort; } >out/pi5/recipe.txt 2>/dev/null || true
 BUILD
-printf '#!/bin/sh\ntouch "$(dirname "$0")/out/pi5/checked"\n' >"$tmp/repo/nemu-os/check.sh"
-chmod +x "$tmp"/repo/nemu-os/*.sh
-printf '[systems.pi5]\nlayer = "pi5"\n\n[systems.vm]\nlayer = "vm"\n' >"$tmp/repo/nemu-os/rugix-bakery.toml"
+printf '#!/bin/sh\ntouch "$(dirname "$0")/out/pi5/checked"\n' >"$tmp/repo/os/check.sh"
+chmod +x "$tmp"/repo/os/*.sh
+printf '[systems.pi5]\nlayer = "pi5"\n\n[systems.vm]\nlayer = "vm"\n' >"$tmp/repo/os/rugix-bakery.toml"
 git -C "$tmp/repo" init -q
 
 export PLANNER OS_TEST_SOURCE_DIR="$tmp/state" RELEASE_BASE_URL="http://127.0.0.1:$live" RELEASE_PUBLIC_KEY
@@ -76,7 +76,7 @@ for fault in no-docker no-start; do
     "$(head -6 "$broken/recipe.txt" | paste -sd' ' -)"
   expect "$fault has its recipe" 1 "$(grep -c recipes/fault/steps/00-install.sh "$broken/recipe.txt")"
 done
-expect "the recipe itself is unchanged" '' "$(find "$tmp/repo/nemu-os" -name mixins -o -name out)"
+expect "the recipe itself is unchanged" '' "$(find "$tmp/repo/os" -name mixins -o -name out)"
 
 port=$(free_port)
 url="http://127.0.0.1:$port"

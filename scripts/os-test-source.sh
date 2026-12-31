@@ -10,7 +10,7 @@ Usage: scripts/os-test-source.sh serve DIRECTORY [--withdraw VERSION]... [--url 
        scripts/os-test-source.sh build VERSION good|no-docker|no-start
 
 serve offers the pi5 bundle in DIRECTORY on both Release channels until you stop
-it. DIRECTORY is what `build` prints, nemu-os/out/pi5, or an unpacked artifact of
+it. DIRECTORY is what `build` prints, os/out/pi5, or an unpacked artifact of
 a dry run of Publish OS release.
   --withdraw  list an OS version as withdrawn
   --url       how the Controller reaches this computer [http://<LAN address>:PORT]

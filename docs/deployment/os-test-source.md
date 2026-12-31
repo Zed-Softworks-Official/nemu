@@ -10,7 +10,7 @@ Nothing on this page has run on a Raspberry Pi 5 yet.
 
 - The test Controller must run Nemu OS, and you need a root shell on it.
 - Your computer and the Controller must be on the same network. Your computer must accept connections on port 8574.
-- Your computer needs Rust, `jq` and Python 3. To build a bundle, it also needs what [the image recipe](../../nemu-os/README.md) needs.
+- Your computer needs Rust, `jq` and Python 3. To build a bundle, it also needs what [the image recipe](../../os/README.md) needs.
 
 ## 1. Get a bundle
 
