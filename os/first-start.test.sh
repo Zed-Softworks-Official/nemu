@@ -91,6 +91,8 @@ cmp -s "$NEMU_DIR/updater/manifests/$3.json" "/fake/$3.json" || exit 3
 version=$(jq -r .manifest.platformVersion "/fake/$3.json")
 echo "$version" >>/fake/installs
 echo "# $version" >"$NEMU_DIR/docker-compose.yml"
+mkdir -p "$NEMU_DIR/mosquitto"
+echo "# $version" >"$NEMU_DIR/mosquitto/mosquitto.conf"
 printf '{"channel":"%s","platformVersion":"%s"}\n' "$3" "$version" >"$installed"
 STUB
 
@@ -145,19 +147,28 @@ case "$url" in
 esac
 STUB
 
-# PostgreSQL: a database that was only half made never works again, and one
-# made with another password refuses Core.
+# PostgreSQL: it takes a while to make its database. One that was only half made
+# never works again, and one made with another password refuses Core.
 cat >/stubs/database <<'STUB'
 #!/bin/bash
 cd /opt/nemu/volumes/postgres 2>/dev/null || exit 1
 case "$1" in
   start)
-    [ -n "$(ls -A)" ] || {
+    if [ -z "$(ls -A)" ]; then
       echo 16 >PG_VERSION
       [ ! -e /fake/cut-database ] || { mv /fake/cut-database /fake/was-cut; kill -9 0; }
-      { sed -n 's/^POSTGRES_PASSWORD=//p' ../../.env; openssl rand -hex 8; } >data
-    }
+      touch /fake/setting-up
+    elif [ -e /fake/setting-up ]; then
+      rm /fake/setting-up
+      if [ -e /fake/database-dies ]; then
+        rm /fake/database-dies
+        echo 1 >/fake/restarts
+      else
+        { sed -n 's/^POSTGRES_PASSWORD=//p' ../../.env; openssl rand -hex 8; } >data
+      fi
+    fi
     ;;
+  listens) [ -e PG_VERSION ] && [ ! -e /fake/setting-up ] ;;
   works) [ "$(head -n 1 data 2>/dev/null)" = "$(sed -n 's/^POSTGRES_PASSWORD=//p' ../../.env)" ] ;;
 esac
 STUB
@@ -165,6 +176,8 @@ STUB
 cat >/stubs/docker <<'STUB'
 #!/bin/bash
 echo "$*" >>/fake/docker.log
+down() { rm -f /fake/{postgres,core,mosquitto,restarts}; }
+case "$PWD $*" in "/ compose -p nemu down --remove-orphans" | "/ compose -p nemu down --remove-orphans --volumes") down; exit ;; esac
 [ "$PWD" = /opt/nemu ] && [ -s .env ] && [ -s docker-compose.yml ] || exit 1
 start() { touch /fake/postgres; [ "$(cat /fake/images)" = damaged ] || /stubs/database start; }
 case "$*" in
@@ -176,16 +189,28 @@ case "$*" in
     ;;
   "image prune --all --force") rm -f /fake/images ;;
   "compose up -d postgres") start ;;
-  "compose up -d --remove-orphans") start; cp docker-compose.yml /fake/core ;;
-  "compose exec -T postgres pg_isready "*"-h 127.0.0.1"*) [ -e /fake/postgres ] && /stubs/database works ;;
-  "compose down --volumes") rm -f /fake/postgres /fake/core ;;
+  # It keeps a container whose settings file is another now.
+  "compose up -d --remove-orphans")
+    start
+    cp docker-compose.yml /fake/core
+    [ -e /fake/mosquitto ] || cp mosquitto/mosquitto.conf /fake/mosquitto
+    ;;
+  "compose exec -T postgres pg_isready "*"-h 127.0.0.1"*) [ -e /fake/postgres ] && /stubs/database listens ;;
+  "compose exec -T postgres psql -h 127.0.0.1 -U nemu -d nemu "*) [ -e /fake/postgres ] && /stubs/database works ;;
+  "compose ps --all --quiet postgres") [ ! -e /fake/postgres ] || echo postgres-1 ;;
+  "inspect --format {{.RestartCount}} postgres-1") cat /fake/restarts 2>/dev/null || echo 0 ;;
+  "compose down"*) ! cmp -s docker-compose.yml /fake/bad-pull && down ;;
   *) echo "unexpected: docker $*" >>/fake/unexpected; exit 1 ;;
 esac
 STUB
 
 cat >/stubs/sync <<'STUB'
 #!/bin/bash
-[ $# -gt 0 ] || [ "$(cat /fake/images 2>/dev/null)" != unwritten ] || echo written >/fake/images
+if [ $# -eq 0 ]; then
+  [ "$(cat /fake/images 2>/dev/null)" != unwritten ] || echo written >/fake/images
+  rm -rf /fake/drive
+  cp -a /opt/nemu/.first-start /fake/drive
+fi
 exec /usr/bin/sync "$@"
 STUB
 
@@ -214,13 +239,15 @@ exec 8<>/work/terminal
 new_controller() {
   rm -rf /opt/nemu /etc/systemd/system /etc/avahi/services
   mkdir -p /opt/nemu /etc/systemd/system /etc/avahi/services
-  rm -f /fake/{postgres,core,images,installs,bad-core,bad-pull,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
+  rm -rf /fake/{postgres,core,mosquitto,setting-up,restarts,database-dies,drive,images,installs,bad-core,bad-pull,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
   echo stable >/fake/channel
   restart
 }
 restart() { rm -rf /run/nemu-os; }
 # What wasn't written yet is lost, and Docker starts the containers again by itself.
 power_returns() {
+  rm -rf /opt/nemu/.first-start /fake/setting-up
+  [ ! -e /fake/drive ] || cp -a /fake/drive /opt/nemu/.first-start
   [ "$(cat /fake/images 2>/dev/null)" != unwritten ] || echo damaged >/fake/images
   [ ! -e /fake/postgres ] || [ "$(cat /fake/images)" = damaged ] || database start
 }
@@ -282,6 +309,7 @@ same "the files are in their places" "$(sort <<'LIST'
 /opt/nemu/archiver/nemu-archiver
 /opt/nemu/docker-compose.yml
 /opt/nemu/log-reader/nemu-logs
+/opt/nemu/mosquitto/mosquitto.conf
 /opt/nemu/restarter/nemu-restarter
 /opt/nemu/updater/host.lock
 /opt/nemu/updater/installed-release.json
@@ -406,6 +434,11 @@ new_controller
 touch /fake/broken-systemctl
 fails "systemd refuses" "Setting up failed"
 
+echo "== PostgreSQL's container dies before it makes the database"
+new_controller
+touch /fake/database-dies
+fails "first start makes the Home data again" "PostgreSQL could not make its database"
+
 echo "== a failed download, with the power on"
 new_controller
 touch /fake/broken-pull
@@ -415,11 +448,12 @@ next_start || true
 if works && ! grep -q prune /fake/docker.log; then ok "it goes on with what it has"; else bad "it goes on with what it has" "$(cat /fake/docker.log)"; fi
 
 echo "== a bad Release, then a fixed one"
-# fixed WHAT CHANNEL: the next run after a bad 0.1.0 installs 0.1.1.
+# fixed WHAT CHANNEL: the next run after a bad 0.1.0 installs 0.1.1, and
+# Mosquitto runs on its settings.
 fixed() {
   sign "$2" "$(release 0.1.1)" /work/key.pem
   next_start || true
-  if works; then same "$1" "$2 0.1.1" "$(installed)"; else bad "$1" "$(tail -n 5 /work/log)"; fi
+  if works; then same "$1" "$2 0.1.1, # 0.1.1" "$(installed), $(cat /fake/mosquitto)"; else bad "$1" "$(tail -n 5 /work/log)"; fi
   sign "$2" "$(release)" /work/key.pem
 }
 new_controller
@@ -495,6 +529,7 @@ new_controller
 touch /fake/cut-database
 if first_start; then bad "the power was cut while PostgreSQL made its database"; fi
 if [ ! -e /fake/was-cut ] || database works; then bad "the database is half made"; fi
+power_returns
 restart
 if first_start && works && [ "$(home)" = "$expected" ]; then
   ok "while PostgreSQL makes its database"
