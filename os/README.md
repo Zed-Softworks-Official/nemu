@@ -2,7 +2,8 @@
 
 The recipe for the Nemu OS image ([ADR-0054](../docs/adr/0054-run-controllers-on-nemu-os-with-two-system-slots.md)):
 Debian 13 with two System slots, updated by [Rugix](https://rugix.org) (provisional).
-Every input is pinned in [lock.json](lock.json).
+Every input is pinned in [lock.json](lock.json), except the Matter roots, which
+[matter-roots.sha256](matter-roots.sha256) pins.
 
 No image from this recipe has run on a Raspberry Pi 5 yet. What is marked
 "provisional" here and in the recipe waits for the hardware proof (NEM-570), and the
@@ -51,11 +52,49 @@ Each package has the `name` and `version` of its Debian control file, the `url` 
 of Raspberry Pi and Docker keep no promise about old versions, so an old lock can stop
 building. The build never takes another version instead.
 
+The build fetches the Matter roots from GitHub at the commit in the first line of
+[matter-roots.sha256](matter-roots.sha256), and stops when one differs from its hash.
+Until the installer goes, `scripts/matter-roots.sha256` must be the same file.
+
+## First start
+
+[nemu-first-start.service](recipes/nemu/files/usr/lib/systemd/system/nemu-first-start.service)
+runs [first-start](recipes/nemu/files/usr/lib/nemu-os/first-start) at every start until it
+has finished once. It waits for a network, downloads and verifies the channel's Release,
+makes the Home's secrets, starts the Home, installs the units of the host daemons, and
+announces the Home on the local network. It asks for nothing. It doesn't open the Claim
+window: Core does, once it has registered with Nemu. First start needs Ethernet.
+
+After a failure it runs again from the top, 30 seconds later. After a power cut it runs
+again at the next start. Until Core has answered for the first time, a new run erases the
+half-made Home data and makes it again. After that, nothing here erases Home data.
+
+| What | Where |
+|---|---|
+| What the image carries for it: the release key, the Matter roots, Zigbee settings and units | [/usr/share/nemu-os/first-start](recipes/nemu/files/usr/share/nemu-os/first-start) |
+| How far it is | `/opt/nemu/.first-start/`. With the file `finished` in it, first start never runs again |
+| Its line for the screen | `/run/nemu-os/first-start` |
+| The Release channel for a new Home | `/run/nemu-os/channel`, written before first start by whatever wants another than Stable: one word, `stable` or `canary` |
+
+A key that is already in `/opt/nemu/updater/release-public-key` stays, so an OS update
+that carries an older key can't undo a change of key.
+
+[nemu-screen.service](recipes/nemu/files/usr/lib/systemd/system/nemu-screen.service)
+keeps the Controller's name, its address and one line of state on the screen. There is no
+login prompt. No screen has been connected to a Raspberry Pi 5 to see it.
+
+```sh
+os/first-start.test.sh    # in a container, with Docker and systemd replaced, about a minute
+```
+
+It cuts the power before every command of first start in turn, and checks that the next
+start ends with the same Home.
+
 ## Change the image
 
 | Where | What |
 |---|---|
-| [recipes/nemu/files](recipes/nemu/files) | Nemu's own scripts and units. Every unit in it is enabled. First start (NEM-577) and local recovery (NEM-589) go here |
+| [recipes/nemu/files](recipes/nemu/files) | Nemu's own scripts and units. Every unit in it is enabled. Local recovery (NEM-589) goes here too |
 | [recipes/system](recipes/system) | Host services, users and settings |
 | [state.toml](recipes/system/files/etc/rugix/state.toml) | What survives a restart. Everything else is thrown away |
 | [recipes/board](recipes/board) | What differs between the boards. The other half is `target` in [rugix-bakery.toml](rugix-bakery.toml) |
@@ -81,6 +120,12 @@ echo 'systemctl --failed' | os/vm/vm.sh run 300
 os/vm/vm.sh down
 ```
 
-It boots through GRUB and emulates every instruction. It proves what is in the image, the
-slots and the trial guard, and nothing about the Raspberry Pi's firmware, kernel, radios
-or timing.
+Its Home is the live Stable Release from get.nemu.sh, verified with the real key, so the
+test needs the internet and no secret. [vm/convex.py](vm/convex.py) answers in place of
+Nemu's Convex and accepts every Controller, so no test registers a Controller with the real
+one.
+
+It boots through GRUB and emulates every instruction. It proves what is in the image, first
+start, the slots and the trial guard. It proves nothing about the Raspberry Pi's firmware,
+kernel, radios, screen or timing, about a Release that isn't on Stable yet, or about
+claiming a Home.
