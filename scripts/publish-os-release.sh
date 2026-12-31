@@ -12,7 +12,8 @@
 # publish-os-release binary. rehearse and publish also read EXPECTED_VERSION and
 # EXPECTED_COMMIT from the first decision, and BUILD_DIR, the built files.
 # publish needs NEMU_RELEASE_SIGNING_KEY, BLOB_READ_WRITE_TOKEN and
-# CHANNEL_PUBLISHER, publish-channel-manifest.mjs in scripts/channel-publisher.
+# CHANNEL_PUBLISHER, the scripts/channel-publisher directory with its packages.
+# A test shortens each wait with WAIT_SECONDS.
 
 set -euo pipefail
 
@@ -78,6 +79,9 @@ report() {
           else "\(.channel) was serving \($version). It serves \(.to) instead." end
         elif .from == .to then "\(.channel) still serves \(.to)."
         else "\(.channel) moves from \(.from // "nothing") to \(.to)." end | "- " + .),
+      if .action == "withdraw" then
+        ["canary", "stable"] - [.channels[].channel] | .[] | "- \(.) serves no OS version."
+      else empty end,
       if .channels == [] then "No channel moves: a later OS version is already out." else empty end
     ' "$work/plan.json"
     if [ -s "$work/os-manifest.json" ]; then
@@ -153,31 +157,58 @@ create_release() {
   fi
 }
 
-# Prints the manifest's address in the Blob store. When the planner saw no
-# manifest on the channel, the store must have none either.
-write_channel() {
-  local first=()
-  if [ "$(jq -r --arg channel "$1" '.channels[] | select(.channel == $channel) | .from' "$work/plan.json")" = null ]; then
-    first=(--first)
+# within SECONDS COMMAND...: repeats COMMAND until it succeeds or the time is up.
+within() {
+  deadline=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    [ $((deadline - SECONDS)) -gt 5 ] || return 1
+    sleep 5
+  done
+}
+time_left() { echo $((deadline > SECONDS ? deadline - SECONDS : 1)); }
+
+# serves URL FILE: whether URL has what FILE has, and nothing if there is no FILE.
+serves() {
+  local status
+  status=$(curl -sSL --max-time "$(time_left)" -H 'Cache-Control: no-cache' \
+    -o "$work/published.json" -w '%{http_code}' "$1") || return 1
+  if [ -f "$2" ]; then
+    [ "$status" = 200 ] && cmp "$2" "$work/published.json"
+  else
+    [ "$status" = 404 ]
   fi
-  node "$CHANNEL_PUBLISHER" "os/$1" "$work/os-$1.json" ${first[@]+"${first[@]}"}
 }
 
-# wait_until_served FILE URL READS. The Blob store and get.nemu.sh may each
-# answer from a cache for 60 seconds. Each read uses a new URL, so a stale answer
-# is not cached for the next one.
-wait_until_served() {
-  local attempt
-  for ((attempt = 1; attempt <= $3; attempt++)); do
-    if curl -fsSL -H 'Cache-Control: no-cache' -o "$work/published.json" \
-      "$2?v=$EXPECTED_VERSION-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$attempt" &&
-      cmp "$1" "$work/published.json"; then
-      return
-    fi
-    [ "$attempt" = "$3" ] || sleep 5
+public_url() { echo "${RELEASE_BASE_URL:-https://get.nemu.sh/releases}/os/$1.json"; }
+
+serves_what_is_stored() {
+  rm -f "$STORED_CHANNELS/$1.json"
+  node "$CHANNEL_PUBLISHER/read-channel-manifest.mjs" "os/$1" "$STORED_CHANNELS/$1.json" "$(time_left)" &&
+    serves "$(public_url "$1")" "$STORED_CHANNELS/$1.json"
+}
+
+# Reads what the Blob store holds, to plan from. get.nemu.sh may still answer
+# with an earlier manifest from its cache.
+read_stored_channels() {
+  local channel seconds="${WAIT_SECONDS:-120}"
+  export STORED_CHANNELS="$work/stored"
+  mkdir -p "$STORED_CHANNELS"
+  for channel in canary stable; do
+    within "$seconds" serves_what_is_stored "$channel" || {
+      echo "$(public_url "$channel") is not what the Blob store holds, after $seconds seconds. Nothing was changed. If a run published just now, wait a few minutes and re-run this one" >&2
+      exit 1
+    }
   done
-  echo "$2 is not what was published after $((($3 - 1) * 5)) seconds" >&2
-  exit 1
+}
+
+# wait_until_served FILE URL SECONDS
+wait_until_served() {
+  local seconds="${WAIT_SECONDS:-$3}"
+  within "$seconds" serves "$2" "$1" || {
+    echo "$2 is not what was published after $seconds seconds" >&2
+    exit 1
+  }
 }
 
 # Canary takes changes through pull requests only. A retry leaves a merged or
@@ -243,6 +274,7 @@ case "$command" in
       exit 1
     fi
     git fetch origin --tags --force
+    read_stored_channels
     plan "$signing_key" "$RELEASE_PUBLIC_KEY"
     unset signing_key
     if [ "$(jq -r .action "$work/plan.json")" = build ]; then
@@ -250,12 +282,11 @@ case "$command" in
     fi
     channels=$(jq -r '.channels[].channel' "$work/plan.json")
     for channel in $channels; do
-      write_channel "$channel" >"$work/$channel.url"
+      node "$CHANNEL_PUBLISHER/publish-channel-manifest.mjs" "os/$channel" "$work/os-$channel.json" >"$work/$channel.url"
     done
     for channel in $channels; do
-      wait_until_served "$work/os-$channel.json" "$(cat "$work/$channel.url")" 13
-      wait_until_served "$work/os-$channel.json" \
-        "${RELEASE_BASE_URL:-https://get.nemu.sh/releases}/os/$channel.json" 25
+      wait_until_served "$work/os-$channel.json" "$(cat "$work/$channel.url")" 60
+      wait_until_served "$work/os-$channel.json" "$(public_url "$channel")" 120
     done
     report "$(jq -r .action "$work/plan.json")"
     if [ "$(jq -r .mergeBackToCanary "$work/plan.json")" = true ]; then

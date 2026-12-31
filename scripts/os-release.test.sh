@@ -91,22 +91,29 @@ cat >"$tmp/bin/date" <<'DATE'
 echo $(($(cat "$FAKE/clock") + 1)) >"$FAKE/clock"
 cat "$FAKE/clock"
 DATE
-printf '#!/bin/sh\n' >"$tmp/bin/sleep"
+# A public address whose cache expires during a wait.
+cat >"$tmp/bin/sleep" <<'SLEEP'
+#!/bin/sh
+[ -z "${CACHE_EXPIRES:-}" ] || cp "$FAKE"/blob/releases/os/*.json "$FAKE/public/releases/os/"
+SLEEP
 chmod +x "$tmp"/bin/*
-cat >"$tmp/publisher.mjs" <<'JS'
-import { appendFileSync, copyFileSync, existsSync } from 'node:fs'
-const [name, file, first] = process.argv.slice(2)
+mkdir "$tmp/publisher"
+cat >"$tmp/publisher/publish-channel-manifest.mjs" <<'JS'
+import { appendFileSync, copyFileSync, writeFileSync } from 'node:fs'
+const [name, file] = process.argv.slice(2)
 const { FAIL_AT, FAKE, BLOB_URL } = process.env
 if (FAIL_AT === 'channel') process.exit(1)
-const stored = `${FAKE}/blob/releases/${name}.json`
-if (first === '--first' && existsSync(stored)) {
-    console.error('This blob already exists')
-    process.exit(1)
-}
-copyFileSync(file, stored)
+copyFileSync(file, `${FAKE}/blob/releases/${name}.json`)
 if (FAIL_AT !== 'public') copyFileSync(file, `${FAKE}/public/releases/${name}.json`)
+if (FAIL_AT === 'stall') writeFileSync(`${FAKE}/stalled`, '')
 appendFileSync(`${FAKE}/writes`, `channel ${name}\n`)
 console.log(`${BLOB_URL}/${name}.json`)
+JS
+cat >"$tmp/publisher/read-channel-manifest.mjs" <<'JS'
+import { copyFileSync, existsSync } from 'node:fs'
+const [name, file] = process.argv.slice(2)
+const stored = `${process.env.FAKE}/blob/releases/${name}.json`
+if (existsSync(stored)) copyFileSync(stored, file)
 JS
 cat >"$tmp/keys.mjs" <<'JS'
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto'
@@ -131,13 +138,25 @@ port=$(python3 -c 'import socket
 s = socket.socket()
 s.bind(("127.0.0.1", 0))
 print(s.getsockname()[1])')
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$FAKE" >/dev/null 2>&1 &
+cat >"$tmp/serve.py" <<'PY'
+import functools, http.server, os, sys, time
+port, root = int(sys.argv[1]), sys.argv[2]
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        end = time.monotonic() + 8
+        while self.path.startswith("/public/") and os.path.exists(root + "/stalled") and time.monotonic() < end:
+            time.sleep(0.1)
+        super().do_GET()
+http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=root)).serve_forever()
+PY
+python3 "$tmp/serve.py" "$port" "$FAKE" >/dev/null 2>&1 &
 server=$!
 curl -s --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "http://127.0.0.1:$port/"
 
 export PATH="$tmp/bin:$PATH" RELEASE_BASE_URL="http://127.0.0.1:$port/public/releases"
 export BLOB_URL="http://127.0.0.1:$port/blob/releases"
-export GITHUB_REPOSITORY=example/nemu CHANNEL_PUBLISHER="$tmp/publisher.mjs" BLOB_READ_WRITE_TOKEN=token
+export GITHUB_REPOSITORY=example/nemu CHANNEL_PUBLISHER="$tmp/publisher" BLOB_READ_WRITE_TOKEN=token
+export WAIT_SECONDS=2
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
 git config --global user.name test
 git config --global user.email test@example.invalid
@@ -199,6 +218,7 @@ carry_out() {
 }
 writes() { paste -sd, "$FAKE/writes"; }
 forget() { : >"$FAKE/writes"; }
+expire_cache() { cp "$FAKE"/blob/releases/os/*.json "$FAKE/public/releases/os/"; }
 served() { jq -r .manifest.osVersion "$FAKE/public/releases/os/$1.json"; }
 # signed KEY: signs the manifest on standard input.
 signed() { node "$tmp/keys.mjs" sign "$1"; }
@@ -214,6 +234,9 @@ release() {
   git tag -f "$1" "$2" >/dev/null
 }
 retract() { git tag -d "$1" >/dev/null; rm -r "$FAKE/github/by-hand"; }
+differs() {
+  echo "$RELEASE_BASE_URL/os/$1.json is not what the Blob store holds, after 2 seconds. Nothing was changed. If a run published just now, wait a few minutes and re-run this one"
+}
 refused() {
   local what=$1 message=$2
   shift 2
@@ -299,8 +322,8 @@ canary="$FAKE/public/releases/os/canary.json"
 cp "$canary" "$tmp/canary.json"
 forget
 rm "$canary"
-FAIL_AT=first run cut && fail "a retry replaced a manifest that the store has"
-expect "a retry does not replace a manifest that only the store has" "This blob already exists," "$(tail -1 "$tmp/log"),$(writes)"
+FAIL_AT=cache run cut && fail "a manifest that only the store has was ignored"
+expect "a manifest that only the store has stops the run" "$(differs canary)," "$(tail -1 "$tmp/log"),$(writes)"
 cp "$tmp/canary.json" "$canary"
 
 commit two
@@ -342,11 +365,20 @@ git push -q origin master
 forget
 refused "a promotion of a version that was never cut" "OS version 0.1.9 was never cut" promote 0.1.9
 refused "a promotion when master's recipe differs" "the image recipe on master is not the one OS version 0.1.0 was built from" promote 0.1.0
+REHEARSE=true run withdraw 0.1.1
+expect "a withdrawal names a channel that serves nothing" "- stable serves no OS version." "$(grep '^- stable' "$tmp/summary.md")"
 run promote 0.1.1
 expect "a promotion moves Stable and builds nothing" "channel os/stable" "$(writes)"
 expect "a promotion keeps the candidate's files" \
   "$(jq -c '.manifest | [.osVersion, .build, .boards]' "$FAKE/public/releases/os/canary.json")" \
   "$(jq -c '.manifest | [.osVersion, .build, .boards]' "$FAKE/public/releases/os/stable.json")"
+
+stable="$FAKE/public/releases/os/stable.json"
+rm "$stable"
+forget
+FAIL_AT=cache run withdraw 0.1.1 && fail "a withdrawal passed over Stable"
+expect "a withdrawal does not pass over a Stable that only the store has" "$(differs stable)," "$(tail -1 "$tmp/log"),$(writes)"
+expire_cache
 
 commit fix
 forget
@@ -374,12 +406,24 @@ expect "the run says that Stable was serving it" "- stable was serving 0.1.2. It
 
 git switch -q canary
 commit three
-forget
-FAIL_AT=public run cut && fail "a public address that serves something else was accepted"
+FAIL_AT=public run withdraw 0.1.0 && fail "a public address that serves something else was accepted"
 expect "a public address that differs from the store fails the run" \
-  "$RELEASE_BASE_URL/os/canary.json is not what was published after 120 seconds" "$(tail -1 "$tmp/log")"
+  "$RELEASE_BASE_URL/os/canary.json is not what was published after 2 seconds" "$(tail -1 "$tmp/log")"
+forget
+FAIL_AT=cache run cut && fail "a cut did not see the withdrawal in the store"
+expect "a cut waits until the withdrawal is served" "$(differs canary)," "$(tail -1 "$tmp/log"),$(writes)"
+WAIT_SECONDS=60 CACHE_EXPIRES=1 run cut
+expect "a cut goes on once the withdrawal is served" '0.1.3 ["0.1.0","0.1.2"]' \
+  "$(served canary) $(jq -c .manifest.withdrawn "$canary")"
+
+commit stalled
+forget
+FAIL_AT=stall run cut && fail "a stalled public address was waited for without a limit"
+rm "$FAKE/stalled"
+expect "a stalled public address fails the run in time" \
+  "$RELEASE_BASE_URL/os/canary.json is not what was published after 2 seconds" "$(tail -1 "$tmp/log")"
 run cut
-expect "a retry finishes it" "0.1.3 [\"0.1.2\"]" "$(served canary) $(jq -c .manifest.withdrawn "$canary")"
+expect "a retry finishes it" "draft os-v0.1.4,release os-v0.1.4,channel os/canary,channel os/canary" "$(writes)"
 
 commit four
 prepare cut
@@ -388,12 +432,12 @@ mv "$BUILD_DIR" "$tmp/first-build"
 commit five
 prepare cut
 two=("$COMMIT" "$EXPECTED_VERSION")
-expect "two cuts prepared at once expect the same version" "0.1.4 0.1.4" "${one[1]} ${two[1]}"
+expect "two cuts prepared at once expect the same version" "0.1.5 0.1.5" "${one[1]} ${two[1]}"
 forget
 COMMIT=${one[0]} EXPECTED_COMMIT=${one[0]} BUILD_DIR="$tmp/first-build" carry_out
 COMMIT=${two[0]} EXPECTED_COMMIT=${two[0]} BUILD_DIR=$build FAIL_AT=drift carry_out && fail "the second cut was published"
 expect "only the first of them is published" \
-  "draft os-v0.1.4,release os-v0.1.4,channel os/canary the publish facts changed since the build was decided" \
+  "draft os-v0.1.5,release os-v0.1.5,channel os/canary the publish facts changed since the build was decided" \
   "$(writes) $(cat "$tmp/log")"
 
 exit "$failed"

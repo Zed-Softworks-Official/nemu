@@ -5,7 +5,9 @@
 # manifest, for the tag or the channel it was read from, before it is used.
 #
 # Needs the tags fetched, gh, jq and curl. Reads PLANNER, ACTION, OS_VERSION,
-# MIN_PLATFORM_VERSION, DRY_RUN, BRANCH and COMMIT from the environment.
+# MIN_PLATFORM_VERSION, DRY_RUN, BRANCH and COMMIT from the environment. With
+# STORED_CHANNELS, the channels' manifests come from that directory instead of
+# get.nemu.sh.
 #
 # Usage: os-release-facts.sh WORK_DIRECTORY
 
@@ -22,8 +24,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/release-public-key.sh"
 # The manifest a channel serves, or null when it serves none.
 channel_manifest() {
   local file="$work/$1.json" status
-  status=$(curl -sSL --retry 3 -o "$file" -w '%{http_code}' -H 'Cache-Control: no-cache' \
-    "${RELEASE_BASE_URL:-https://get.nemu.sh/releases}/os/$1.json?v=${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$RANDOM")
+  if [ -z "${STORED_CHANNELS:-}" ]; then
+    status=$(curl -sSL --retry 3 -o "$file" -w '%{http_code}' -H 'Cache-Control: no-cache' \
+      "${RELEASE_BASE_URL:-https://get.nemu.sh/releases}/os/$1.json?v=${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$RANDOM")
+  elif [ -f "$STORED_CHANNELS/$1.json" ]; then
+    file="$STORED_CHANNELS/$1.json" status=200
+  else
+    status=404
+  fi
   case "$status" in
     200)
       "$PLANNER" verify "$RELEASE_PUBLIC_KEY" os "$1" <"$file" || {

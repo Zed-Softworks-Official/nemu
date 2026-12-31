@@ -27,6 +27,7 @@ on:
       - scripts/publish-os-release.sh
       - scripts/release-facts.sh
       - scripts/release-public-key.sh
+      - scripts/channel-publisher/**
       - platform/updater/src/os_manifest.rs
       - platform/updater/src/os_publish.rs
       - platform/updater/src/os_test_source.rs
@@ -250,5 +251,16 @@ jobs:
           BUILD_DIR: os-build
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
           EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
-          CHANNEL_PUBLISHER: scripts/channel-publisher/publish-channel-manifest.mjs
+          CHANNEL_PUBLISHER: scripts/channel-publisher
         run: ./scripts/publish-os-release.sh publish "$RUNNER_TEMP/os-release"
+
+      - name: Keep the signed channel manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemu-os-channels-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/os-release/os-canary.json
+            ${{ runner.temp }}/os-release/os-stable.json
+          retention-days: 90
+          if-no-files-found: ignore
