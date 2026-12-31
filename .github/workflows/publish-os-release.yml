@@ -114,7 +114,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.action == 'build'
     # The packages are arm64, so the build runs on arm64.
-    runs-on: blacksmith-2vcpu-ubuntu-2204-arm
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     timeout-minutes: 120
     steps:
       - name: Checkout

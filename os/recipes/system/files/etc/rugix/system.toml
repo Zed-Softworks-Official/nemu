@@ -1,0 +1,4 @@
+# Without this, a data partition that does not mount is replaced by an empty
+# in-memory one, and first start would install a second Home over nothing.
+[data-partition]
+fail-on-mount-error = true

@@ -1,0 +1,5 @@
+description = "What differs between the boards, and the OS identity file."
+priority = 60
+
+[parameters.board]
+description = "pi5 or vm."
