@@ -19,6 +19,10 @@
         {
             "source": "/releases/:channel(canary|stable).json",
             "destination": "https://qvztei2juwyf4zjk.public.blob.vercel-storage.com/releases/:channel.json"
+        },
+        {
+            "source": "/releases/os/:channel(canary|stable).json",
+            "destination": "https://qvztei2juwyf4zjk.public.blob.vercel-storage.com/releases/os/:channel.json"
         }
     ],
     "headers": [

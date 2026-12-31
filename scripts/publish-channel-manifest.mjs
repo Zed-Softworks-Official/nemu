@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { put } from '@vercel/blob'
 
-const [channel, file] = process.argv.slice(2)
-if (channel !== 'canary' && channel !== 'stable') {
-    console.error(`unknown Release channel: ${channel}`)
+const [name, file] = process.argv.slice(2)
+if (!['canary', 'stable', 'os/canary', 'os/stable'].includes(name)) {
+    console.error(`unknown channel manifest: ${name}`)
     process.exit(1)
 }
 if (!file) {
@@ -18,7 +18,7 @@ if (!process.env.BLOB_READ_WRITE_TOKEN) {
 const body = await readFile(file)
 JSON.parse(body.toString('utf8'))
 
-const blob = await put(`releases/${channel}.json`, body, {
+const blob = await put(`releases/${name}.json`, body, {
     access: 'public',
     addRandomSuffix: false,
     allowOverwrite: true,
