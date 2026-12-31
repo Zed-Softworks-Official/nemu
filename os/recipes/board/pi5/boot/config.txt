@@ -1,0 +1,12 @@
+# Raspberry Pi 5 only. Each System slot has its own copy of this file.
+#
+# No initramfs: the kernel has the SD, NVMe and USB drivers built in. Rugix
+# writes root=PARTUUID= in capitals, which the kernel accepts and an initramfs
+# from Debian does not.
+arm_64bit=1
+kernel=kernel_2712.img
+
+# The firmware starts the watchdog before it hands over to the kernel, so a
+# kernel that never reaches systemd is restarted too. systemd feeds it after
+# that (RuntimeWatchdogSec).
+kernel_watchdog_timeout=60

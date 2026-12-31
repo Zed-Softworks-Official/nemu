@@ -1,0 +1,24 @@
+#!/bin/bash
+# Restarts the Controller when a Trial start isn't confirmed in time. The boot
+# loader then starts the previous System slot.
+set -euo pipefail
+
+# "trial", "confirmed", or nothing while Rugix Ctrl can't say.
+start_state() {
+  timeout 30 rugix-ctrl system info --json 2>/dev/null | jq -r '.boot
+    | select(.activeGroup and .defaultGroup)
+    | if .activeGroup == .defaultGroup then "confirmed" else "trial" end' || true
+}
+
+while true; do
+  state=$(start_state)
+  [ "$state" != confirmed ] || exit 0
+  [ "$state" != trial ] || [ "$(cut -d. -f1 /proc/uptime)" -lt "$GUARD_S" ] || break
+  sleep 5
+done
+
+echo "Trial start not confirmed after ${GUARD_S}s: restarting the Controller"
+timeout 10 journalctl --sync || true
+timeout 10 sync || true
+# Twice --force, so a unit that hangs can't hold up the restart.
+systemctl reboot --force --force || echo b >/proc/sysrq-trigger

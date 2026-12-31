@@ -1,0 +1,9 @@
+[systems.pi5]
+layer = "pi5"
+architecture = "arm64"
+target = "rpi-tryboot"
+
+[systems.vm]
+layer = "vm"
+architecture = "arm64"
+target = "generic-grub-efi"

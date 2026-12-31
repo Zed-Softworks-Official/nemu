@@ -1,0 +1,5 @@
+parent = "common"
+recipes = ["board", "finish"]
+
+[parameters.board]
+board = "pi5"
