@@ -1,5 +1,6 @@
-# Builds the Nemu OS image for each board from os/lock.json, and starts the
-# vm one. Nothing here is signed or published.
+# Builds the Nemu OS image from os/lock.json. A pull request builds pi5 only.
+# A run started by hand, or by the weekly refresh, also builds vm and starts it,
+# which takes over an hour. Nothing here is signed or published.
 name: Nemu OS
 
 on:
@@ -29,9 +30,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [pi5, vm]
-    # The packages are arm64, so the build runs on arm64.
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["pi5", "vm"]' || '["pi5"]') }}
+    # The packages are arm64, so the build runs on arm64. Only the virtual
+    # machine needs the bigger runner.
+    runs-on: ${{ matrix.board == 'vm' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-2vcpu-ubuntu-2404-arm' }}
     timeout-minutes: 120
     steps:
       - name: Checkout

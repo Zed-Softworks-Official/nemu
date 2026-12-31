@@ -39,7 +39,7 @@ scripts/os-refresh/refresh.mjs /tmp/refresh --from-snapshot 20261101T000000Z
 Once a month, when at least one refresh has been merged since the last cut:
 
 1. Merge the open refresh pull request.
-2. [Cut an OS release](install.md#publishing-an-os-release-maintainers) on `canary`. Every Canary Home installs it and restarts.
+2. [Run the virtual machine test, then cut an OS release](install.md#publishing-an-os-release-maintainers) on `canary`. Every Canary Home installs it and restarts.
 3. Watch the Canary Homes. No minimum time is set.
 4. Merge `canary` into `master` and promote that OS version. `os/` on `master` must be what was cut, so do this before the next refresh is merged into `canary`.
 
@@ -47,7 +47,7 @@ Once a month, when at least one refresh has been merged since the last cut:
 
 Start with the refresh pull request that has the fix.
 
-**When `canary` can go to Stable:** do the monthly release now. Cut, watch, promote.
+**When `canary` can go to Stable:** do the monthly release now. Test, cut, watch, promote.
 
 **When it can't:** build the fix from `master`.
 
@@ -61,7 +61,7 @@ Start with the refresh pull request that has the fix.
    ```
 
    If the refresh is merged already, take the file from `origin/canary`.
-2. Open a pull request into `master`, wait for `pi5` and `vm`, and merge it with a merge commit.
+2. Open a pull request into `master`. It builds `pi5` only, so also start **Actions → Nemu OS** by hand on your branch. Wait for `pi5` and `vm`, and merge it with a merge commit.
 3. Run **Publish OS release** on `master` with the action `urgent`. It goes to Stable without having run on a Canary Home.
 4. Merge the sync pull request into `canary` that the run opens. OS versions that were cut earlier can't be promoted any more, so cut a new one from `canary`.
 

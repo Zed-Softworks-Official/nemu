@@ -114,8 +114,12 @@ own links to `/usr/lib/systemd/system`.
 ## The virtual machine
 
 ```sh
-os/vm/test.sh    # what CI runs: starts out/vm/ and tests it
+os/build.sh vm && os/check.sh vm
+os/vm/test.sh    # starts out/vm/ and tests it
 ```
+
+It takes over an hour on CI, so a pull request doesn't run it. The weekly refresh does, and
+so does **Actions → Nemu OS** when you start it by hand. Run it before you cut an OS release.
 
 [vm/vm.sh](vm/vm.sh) starts, stops and cuts the power of the same machine by hand, and
 `vm.sh run` runs a script in it as root:
