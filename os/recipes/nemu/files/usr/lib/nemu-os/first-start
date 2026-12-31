@@ -47,6 +47,8 @@ mark() {
   touch "$MARKS/$1"
   sync
 }
+# Without the last sync, a power cut could bring data-incomplete back after Core
+# has run.
 unmark() {
   sync
   rm -f "$MARKS/$1"
@@ -153,9 +155,15 @@ write_home_data() {
 }
 
 core_answers() { curl -fsS --max-time 10 http://127.0.0.1:6368/api/health >/dev/null 2>&1; }
-# PostgreSQL listens on no address while it makes its database.
+# PostgreSQL listens on no address while it makes its database. If its container
+# dies before that is done, Docker starts it again and it never makes the rest.
 database_answers() {
-  docker compose exec -T postgres pg_isready -q -h 127.0.0.1 -U nemu -d nemu >/dev/null 2>&1
+  local container restarts
+  ! docker compose exec -T postgres psql -h 127.0.0.1 -U nemu -d nemu -Atc 'select 1' >/dev/null 2>&1 || return 0
+  container=$(docker compose ps --all --quiet postgres)
+  restarts=$(docker inspect --format '{{.RestartCount}}' "$container" 2>/dev/null)
+  [ "${restarts:-0}" -eq 0 ] || fail "PostgreSQL could not make its database"
+  return 1
 }
 
 # The Updater installs nothing over a Release that is there. The channel stays.
