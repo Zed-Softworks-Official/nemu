@@ -72,8 +72,13 @@ announces the Home on the local network. It asks for nothing. It doesn't open th
 window: Core does, once it has registered with Nemu. First start needs Ethernet.
 
 After a failure it runs again from the top, 30 seconds later. After a power cut it runs
-again at the next start. Until Core has answered for the first time, a new run erases the
-half-made Home data and makes it again. After that, nothing here erases Home data.
+again at the next start. A new run:
+
+- downloads the images again if the power went before they were all on the drive.
+- replaces the Release with a newer one on the channel, until Core has answered once. A
+  Core that is still starting gets two minutes to answer first.
+- erases the Home data and makes it again, until PostgreSQL has made its database. Core
+  starts only after that, so nothing here erases a Home that somebody could have claimed.
 
 | What | Where |
 |---|---|

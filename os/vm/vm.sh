@@ -70,7 +70,7 @@ case "${1:-}" in
       echo "set_link net $1" >&3
       read -r -t 10 -d ")" <&3 && read -r -t 10 -d ")" <&3' "$link"
     ;;
-  cut) in_vm 'pkill -9 qemu-system' ;;
+  cut) in_vm 'pkill -9 qemu-system; while pgrep qemu-system >/dev/null; do sleep 0.1; done' ;;
   log) in_vm 'cat /vm/serial.log' ;;
   convex) in_vm 'cat /convex/calls.log' ;;
   down)

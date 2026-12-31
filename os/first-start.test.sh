@@ -84,9 +84,16 @@ cat >/work/updater <<'STUB'
 [ "$*" = "bootstrap --channel $(cat /fake/channel)" ] || { echo "asked: $*" >&2; exit 2; }
 [ "$NEMU_DIR $NEMU_RELEASE_BASE_URL" = "/opt/nemu https://get.nemu.sh" ] || exit 2
 [ ! -e /fake/broken-bootstrap ] || exit 1
+installed=$NEMU_DIR/updater/installed-release.json
+# The real one leaves a Home that has a Platform version alone.
+[ -z "$(jq -r '.platformVersion // empty' "$installed" 2>/dev/null)" ] || exit 0
 cmp -s "$NEMU_DIR/updater/manifests/$3.json" "/fake/$3.json" || exit 3
-echo "services: {}" >"$NEMU_DIR/docker-compose.yml"
-printf '{"channel":"%s","platformVersion":"0.1.0"}\n' "$3" >"$NEMU_DIR/updater/installed-release.json"
+version=$(jq -r .manifest.platformVersion "/fake/$3.json")
+echo "$version" >>/fake/installs
+echo "# $version" >"$NEMU_DIR/docker-compose.yml"
+mkdir -p "$NEMU_DIR/mosquitto"
+echo "# $version" >"$NEMU_DIR/mosquitto/mosquitto.conf"
+printf '{"channel":"%s","platformVersion":"%s"}\n' "$3" "$version" >"$installed"
 STUB
 
 sign() {
@@ -95,8 +102,8 @@ sign() {
   printf '{"manifest":%s,"signature":"%s"}' "$2" "$(base64 -w0 /work/signature)" >"/fake/$1.json"
 }
 release() {
-  jq -nc --arg updater "$(base64 -w0 /work/updater)" \
-    '{platformVersion: "0.1.0", updater: {arm64: $updater}, stackFiles: [
+  jq -nc --arg updater "$(base64 -w0 /work/updater)" --arg version "${1:-0.1.0}" \
+    '{platformVersion: $version, updater: {arm64: $updater}, stackFiles: [
       ("log-reader", "archiver", "restarter") | {path: "\(.)/arm64.base64", contents: (. | @base64)}]}'
 }
 sign stable "$(release)" /work/key.pem
@@ -107,7 +114,10 @@ cat >/stubs/curl <<'STUB'
 for argument in "$@"; do
   case "$argument" in http*) url=$argument ;; -o) output=next ;; *) [ "${output:-}" != next ] || output=$argument ;; esac
 done
-core_up() { [ -e /fake/containers ] && /stubs/database works && [ ! -e /fake/broken-core ]; }
+core_up() {
+  [ -e /fake/core ] && [ "$(cat /fake/images)" != damaged ] && /stubs/database works &&
+    [ ! -e /fake/broken-core ] && ! cmp -s /fake/core /fake/bad-core
+}
 case "$url" in
   https://get.nemu.sh/releases/*.json)
     if [ -s /fake/answers ]; then
@@ -116,10 +126,15 @@ case "$url" in
       printf '%s' "$code"
       exit "$status"
     fi
+    # A slow Core answers now, and somebody claims it.
+    [ ! -e /fake/slow-core ] || { rm -f /fake/slow-core /fake/broken-core; touch /fake/claimed; }
     cp "/fake/${url##*/}" "$output"
     printf 200
     ;;
-  http://127.0.0.1:6368/api/health) core_up || exit 7 ;;
+  http://127.0.0.1:6368/api/health)
+    if [ -s /fake/booting ]; then sed -i 1d /fake/booting; exit 7; fi
+    core_up || exit 7
+    ;;
   http://127.0.0.1:6368/api/identify)
     core_up || exit 7
     if [ -s /fake/registering ]; then
@@ -135,19 +150,28 @@ case "$url" in
 esac
 STUB
 
-# PostgreSQL: a database that was only half made never works again, and one
-# made with another password refuses Core.
+# PostgreSQL: it takes a while to make its database. One that was only half made
+# never works again, and one made with another password refuses Core.
 cat >/stubs/database <<'STUB'
 #!/bin/bash
 cd /opt/nemu/volumes/postgres 2>/dev/null || exit 1
 case "$1" in
   start)
-    [ -n "$(ls -A)" ] || {
+    if [ -z "$(ls -A)" ]; then
       echo 16 >PG_VERSION
       [ ! -e /fake/cut-database ] || { mv /fake/cut-database /fake/was-cut; kill -9 0; }
-      { sed -n 's/^POSTGRES_PASSWORD=//p' ../../.env; openssl rand -hex 8; } >data
-    }
+      touch /fake/setting-up
+    elif [ -e /fake/setting-up ]; then
+      rm /fake/setting-up
+      if [ -e /fake/database-dies ]; then
+        rm /fake/database-dies
+        echo 1 >/fake/restarts
+      else
+        { sed -n 's/^POSTGRES_PASSWORD=//p' ../../.env; openssl rand -hex 8; } >data
+      fi
+    fi
     ;;
+  listens) [ -e PG_VERSION ] && [ ! -e /fake/setting-up ] ;;
   works) [ "$(head -n 1 data 2>/dev/null)" = "$(sed -n 's/^POSTGRES_PASSWORD=//p' ../../.env)" ] ;;
 esac
 STUB
@@ -155,13 +179,42 @@ STUB
 cat >/stubs/docker <<'STUB'
 #!/bin/bash
 echo "$*" >>/fake/docker.log
+down() { rm -f /fake/{postgres,core,mosquitto,restarts}; }
+case "$PWD $*" in "/ compose -p nemu down --remove-orphans" | "/ compose -p nemu down --remove-orphans --volumes") down; exit ;; esac
 [ "$PWD" = /opt/nemu ] && [ -s .env ] && [ -s docker-compose.yml ] || exit 1
+start() { touch /fake/postgres; [ "$(cat /fake/images)" = damaged ] || /stubs/database start; }
 case "$*" in
-  "compose pull") [ ! -e /fake/broken-pull ] ;;
-  "compose up"*) touch /fake/containers; /stubs/database start ;;
-  "compose down --volumes") rm -f /fake/containers ;;
+  # Docker takes an image it knows for complete, and pulls nothing.
+  "compose pull")
+    [ ! -e /fake/broken-pull ] && ! cmp -s docker-compose.yml /fake/bad-pull || exit 1
+    [ -e /fake/images ] || echo unwritten >/fake/images
+    [ ! -e /fake/cut-pull ] || { mv /fake/cut-pull /fake/was-cut; kill -9 0; }
+    ;;
+  "image prune --all --force") rm -f /fake/images ;;
+  "compose up -d postgres") start ;;
+  # It keeps a container whose settings file is another now.
+  "compose up -d --remove-orphans")
+    start
+    cp docker-compose.yml /fake/core
+    [ -e /fake/mosquitto ] || cp mosquitto/mosquitto.conf /fake/mosquitto
+    ;;
+  "compose exec -T postgres pg_isready "*"-h 127.0.0.1"*) [ -e /fake/postgres ] && /stubs/database listens ;;
+  "compose exec -T postgres psql -h 127.0.0.1 -U nemu -d nemu "*) [ -e /fake/postgres ] && /stubs/database works ;;
+  "compose ps --all --quiet postgres") [ ! -e /fake/postgres ] || echo postgres-1 ;;
+  "inspect --format {{.RestartCount}} postgres-1") cat /fake/restarts 2>/dev/null || echo 0 ;;
+  "compose down"*) ! cmp -s docker-compose.yml /fake/bad-pull && down ;;
   *) echo "unexpected: docker $*" >>/fake/unexpected; exit 1 ;;
 esac
+STUB
+
+cat >/stubs/sync <<'STUB'
+#!/bin/bash
+if [ $# -eq 0 ]; then
+  [ "$(cat /fake/images 2>/dev/null)" != unwritten ] || echo written >/fake/images
+  rm -rf /fake/drive
+  cp -a /opt/nemu/.first-start /fake/drive
+fi
+exec /usr/bin/sync "$@"
 STUB
 
 for command in apt apt-get dpkg snap pip; do
@@ -189,11 +242,18 @@ exec 8<>/work/terminal
 new_controller() {
   rm -rf /opt/nemu /etc/systemd/system /etc/avahi/services
   mkdir -p /opt/nemu /etc/systemd/system /etc/avahi/services
-  rm -f /fake/{containers,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
+  rm -rf /fake/{postgres,core,booting,mosquitto,setting-up,restarts,database-dies,drive,images,installs,bad-core,bad-pull,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
   echo stable >/fake/channel
   restart
 }
 restart() { rm -rf /run/nemu-os; }
+# What wasn't written yet is lost, and Docker starts the containers again by itself.
+power_returns() {
+  rm -rf /opt/nemu/.first-start /fake/setting-up
+  [ ! -e /fake/drive ] || cp -a /fake/drive /opt/nemu/.first-start
+  [ "$(cat /fake/images 2>/dev/null)" != unwritten ] || echo damaged >/fake/images
+  [ ! -e /fake/postgres ] || [ "$(cat /fake/images)" = damaged ] || database start
+}
 # Nothing ever answers what the script reads from its input.
 first_start() { { timeout 60 setsid --wait /usr/lib/nemu-os/first-start <&8 >>/work/log 2>&1; } 2>/dev/null; }
 state() { cat /run/nemu-os/first-start 2>/dev/null; }
@@ -207,7 +267,9 @@ home() {
     case "$file" in *.env | */nemu.service | */volumes/postgres/*) ;; *) [ ! -f "$file" ] || cksum <"$file" ;; esac
   done
 }
-works() { core_id=$(curl -s http://127.0.0.1:6368/api/identify | jq -er .controllerId) && [ -e /fake/daemons ] && finished; }
+id() { curl -s http://127.0.0.1:6368/api/identify | jq -er .controllerId; }
+works() { core_id=$(id) && [ -e /fake/daemons ] && finished; }
+installed() { jq -r '"\(.channel) \(.platformVersion)"' /opt/nemu/updater/installed-release.json; }
 
 echo "== first start"
 new_controller
@@ -222,10 +284,12 @@ case "$2" in cuts:*)
   for ((cut = 1 + ${2#*:}; cut <= commands; cut += 4)); do
     new_controller
     if CUT=$cut first_start; then bad "cut before command $cut: it was cut"; fi
-    # Docker starts the containers again by itself.
-    [ ! -e /fake/containers ] || database start
+    power_returns
+    claimed=$(id || true)
     if ! next_start || ! works; then
       bad "cut before command $cut: the next start works" "$(tail -n 20 /work/log)"
+    elif [ -n "$claimed" ] && [ "$claimed" != "$core_id" ]; then
+      bad "cut before command $cut: the Home that already answered is never erased"
     elif [ "$(home)" != "$expected" ]; then
       bad "cut before command $cut: the next start leaves the same Home" "$(diff <(echo "$expected") <(home))"
     fi
@@ -248,6 +312,7 @@ same "the files are in their places" "$(sort <<'LIST'
 /opt/nemu/archiver/nemu-archiver
 /opt/nemu/docker-compose.yml
 /opt/nemu/log-reader/nemu-logs
+/opt/nemu/mosquitto/mosquitto.conf
 /opt/nemu/restarter/nemu-restarter
 /opt/nemu/updater/host.lock
 /opt/nemu/updater/installed-release.json
@@ -372,6 +437,73 @@ new_controller
 touch /fake/broken-systemctl
 fails "systemd refuses" "Setting up failed"
 
+echo "== PostgreSQL's container dies before it makes the database"
+new_controller
+touch /fake/database-dies
+fails "first start makes the Home data again" "PostgreSQL could not make its database"
+
+echo "== a failed download, with the power on"
+new_controller
+touch /fake/broken-pull
+first_start || true
+rm -f /fake/broken-pull
+next_start || true
+if works && ! grep -q prune /fake/docker.log; then ok "it goes on with what it has"; else bad "it goes on with what it has" "$(cat /fake/docker.log)"; fi
+
+echo "== a bad Release, then a fixed one"
+# fixed WHAT CHANNEL: the next run after a bad 0.1.0 installs 0.1.1, and
+# Mosquitto runs on its settings.
+fixed() {
+  sign "$2" "$(release 0.1.1)" /work/key.pem
+  next_start || true
+  if works; then same "$1" "$2 0.1.1, # 0.1.1" "$(installed), $(cat /fake/mosquitto)"; else bad "$1" "$(tail -n 5 /work/log)"; fi
+  sign "$2" "$(release)" /work/key.pem
+}
+new_controller
+echo "# 0.1.0" >/fake/bad-pull
+if first_start; then bad "its images can't be downloaded: it fails"; fi
+fixed "its images can't be downloaded" stable
+new_controller
+mkdir -p /run/nemu-os
+echo canary | tee /run/nemu-os/channel >/fake/channel
+echo "# 0.1.0" >/fake/bad-core
+if first_start || next_start; then bad "its Core never answers: it fails"; fi
+same "it is installed once, however often it fails" "0.1.0" "$(cat /fake/installs)"
+fixed "its Core never answers, on Canary" canary
+
+echo "== a slow Core that is claimed after first start gave up"
+new_controller
+touch /fake/broken-core
+if first_start; then bad "Core did not answer"; fi
+rm /fake/broken-core
+kept=$(id)
+touch /fake/broken-core /fake/slow-core
+next_start || true
+works || true
+same "its Home is never erased" "$kept" "$core_id"
+new_controller
+touch /fake/broken-core
+if first_start; then bad "Core did not answer"; fi
+rm /fake/broken-core
+sign stable "$(release 0.1.1)" /work/key.pem
+next_start || true
+works || true
+same "a Home that answers keeps its Release" "stable 0.1.0" "$(installed)"
+sign stable "$(release)" /work/key.pem
+new_controller
+touch /fake/broken-core
+if first_start; then bad "Core did not answer"; fi
+rm /fake/broken-core
+sign stable "$(release 0.1.1)" /work/key.pem
+power_returns
+seq 20 >/fake/booting
+: >/fake/docker.log
+next_start || true
+works || true
+same "so does one that is still starting after a power cut" "stable 0.1.0, 0 taken down" \
+  "$(installed), $(grep -c ' down ' /fake/docker.log) taken down"
+sign stable "$(release)" /work/key.pem
+
 echo "== a key that was already there"
 new_controller
 mkdir -p /opt/nemu/updater
@@ -387,18 +519,33 @@ works || true
 kept=$core_id
 rm -f /opt/nemu/.first-start/installed /opt/nemu/.first-start/finished
 touch /fake/broken-core
+sign stable "$(release 0.1.1)" /work/key.pem
 restart
 if first_start; then bad "Core did not answer"; fi
 rm -f /fake/broken-core
 next_start || true
 works || true
 same "it is never erased" "$kept" "$core_id"
+same "its Release stays" "stable 0.1.0" "$(installed)"
+sign stable "$(release)" /work/key.pem
 
 echo "== a power cut"
+new_controller
+touch /fake/cut-pull
+if first_start; then bad "the power was cut while the images downloaded"; fi
+[ -e /fake/was-cut ] || bad "the power was cut while the images downloaded"
+power_returns
+restart
+if first_start && works && [ "$(home)" = "$expected" ]; then
+  ok "while the images download"
+else
+  bad "while the images download" "$(tail -n 5 /work/log)"
+fi
 new_controller
 touch /fake/cut-database
 if first_start; then bad "the power was cut while PostgreSQL made its database"; fi
 if [ ! -e /fake/was-cut ] || database works; then bad "the database is half made"; fi
+power_returns
 restart
 if first_start && works && [ "$(home)" = "$expected" ]; then
   ok "while PostgreSQL makes its database"
@@ -430,7 +577,7 @@ screen "Nemu Controller: Home" "none yet" "Waiting for network"
 touch /fake/address
 touch /fake/claimed
 screen "Nemu Controller: Home" "192.0.2.7" "Running"
-rm -f /fake/containers
+rm -f /fake/core
 stub cut 'echo 30'
 screen "Nemu Controller" "192.0.2.7" "Starting"
 stub cut 'echo 900'
