@@ -9,6 +9,7 @@ Planning and architecture direction live in this repo (`docs/adr/`, `CONTEXT.md`
 | File | Purpose |
 |------|---------|
 | [deployment/install.md](deployment/install.md) | Ubuntu Server installer (`get.nemu.sh`) |
+| [deployment/os-test-source.md](deployment/os-test-source.md) | Try an OS release on one test Controller without publishing it |
 | [deployment/subdomain-cutover.md](deployment/subdomain-cutover.md) | `nemu.sh` / `app.nemu.sh` / `get.nemu.sh` |
 | [deployment/github-release-protections.md](deployment/github-release-protections.md) | GHCR tag and environment protections |
 | [security/crypto-review-packet.md](security/crypto-review-packet.md) | Scope, threat model, code map and evidence for the external crypto review (NEM-124) |
