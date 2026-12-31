@@ -15,9 +15,13 @@ CARRIED=/usr/share/nemu-os/first-start
 RUN=/run/nemu-os
 
 # On the data partition:
-#   data-incomplete  Core has not answered yet on the Home data that is there
-#   installed        only the announcement is left
-#   finished         first start never runs again
+#   release-unproven   Core has never answered, so a newer Release may replace
+#                      this one
+#   images-incomplete  the images may not be on the drive in full
+#   data-incomplete    PostgreSQL has not made its database. Core has never run
+#                      on this Home data, so nobody can have claimed it
+#   installed          only the announcement is left
+#   finished           first start never runs again
 MARKS=$HOME_DIR/.first-start
 
 work=$(mktemp -d)
@@ -41,6 +45,11 @@ fail() { failure=$1; exit 1; }
 mark() {
   sync
   touch "$MARKS/$1"
+  sync
+}
+unmark() {
+  sync
+  rm -f "$MARKS/$1"
   sync
 }
 
@@ -144,18 +153,54 @@ write_home_data() {
 }
 
 core_answers() { curl -fsS --max-time 10 http://127.0.0.1:6368/api/health >/dev/null 2>&1; }
+# PostgreSQL listens on no address while it makes its database.
+database_answers() {
+  docker compose exec -T postgres pg_isready -q -h 127.0.0.1 -U nemu -d nemu >/dev/null 2>&1
+}
 
-start_home() {
+# The Updater installs nothing over a Release that is there. The channel stays.
+drop_unproven_release() {
+  local installed=updater/installed-release.json
+  [ -e "$MARKS/release-unproven" ] && [ -e "$installed" ] || return 0
+  [ "$(jq .platformVersion "$installed")" != "$(jq .platformVersion "$work/release.json")" ] || return 0
+  ! core_answers || return 0
+  jq '{channel}' "$installed" >"$work/installed-release.json"
+  place 0644 "$work/installed-release.json" "$HOME_DIR/$installed"
+}
+
+# Docker calls an image complete before its files are on the drive, and never
+# looks at them again.
+download_images() {
+  local status=0
+  if [ -e "$MARKS/images-incomplete" ]; then
+    docker image prune --all --force || fail "Docker did not answer"
+  fi
+  mark images-incomplete
+  docker compose pull || status=$?
+  unmark images-incomplete
+  [ "$status" -eq 0 ] || fail "Could not download Nemu's services"
+}
+
+# start_until ANSWERS ARGUMENT...: Compose gives up when PostgreSQL is slow.
+start_until() {
   local tries
-  docker compose pull || fail "Could not download Nemu's services"
-  [ -n "$(ls -A volumes/postgres)" ] || mark data-incomplete
-  # Compose gives up when PostgreSQL is slow to make its database.
   for ((tries = 0; tries < 120; tries++)); do
-    docker compose up -d --remove-orphans || true
-    ! core_answers || return 0
+    docker compose up -d "${@:2}" || true
+    ! "$1" || return 0
     sleep 5
   done
   fail "Nemu's services did not start"
+}
+
+start_home() {
+  download_images
+  [ -n "$(ls -A volumes/postgres)" ] || mark data-incomplete
+  if [ -e "$MARKS/data-incomplete" ]; then
+    start_until database_answers postgres
+    unmark data-incomplete
+  fi
+  start_until core_answers --remove-orphans
+  unmark release-unproven
 }
 
 install_home() {
@@ -177,6 +222,8 @@ install_home() {
   fi
   [ -e .env ] || write_env
   write_home_data
+  [ -n "$(ls -A volumes/postgres)" ] || mark release-unproven
+  drop_unproven_release
 
   # The Updater downloads the manifest again, gives that 20 seconds, and then
   # takes the last one it kept here.
@@ -189,8 +236,6 @@ install_home() {
   place 0755 "$work/restarter" "$HOME_DIR/restarter/nemu-restarter"
 
   start_home
-  sync
-  rm -f "$MARKS/data-incomplete"
 
   for unit in "$CARRIED"/units/*; do
     place 0644 "$unit" "/etc/systemd/system/${unit##*/}"
