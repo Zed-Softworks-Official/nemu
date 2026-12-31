@@ -145,13 +145,13 @@ describe('The trigger editor', () => {
         const trigger = part('Trigger 1')
         const date = within(trigger).getByLabelText('Date')
         await user.clear(date)
-        await user.type(date, '2026-12-24')
+        await user.type(date, '2099-12-24')
         const time = within(trigger).getByLabelText('Time')
         await user.clear(time)
         await user.type(time, '18:30')
 
         expect((await save(user, controller)).triggers).toMatchObject([
-            { kind: 'oneOff', date: '2026-12-24', time: '18:30' },
+            { kind: 'oneOff', date: '2099-12-24', time: '18:30' },
         ])
     })
 
