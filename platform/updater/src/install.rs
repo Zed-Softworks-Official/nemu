@@ -15,6 +15,7 @@ use crate::{
 
 pub(crate) const MAINTENANCE_FILE: &str = "updater/maintenance";
 pub(crate) const SNAPSHOT_DIR: &str = "updater/rollback-snapshot";
+const UNFLUSHED_IMAGES_FILE: &str = "updater/unflushed-images";
 pub(crate) const GENERATION_FILE: &str = "updater/wrapper-generation";
 pub(crate) const BINARY_DIR: &str = "updater/bin";
 #[cfg(test)]
@@ -24,6 +25,7 @@ pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
 const UPDATE_HEADROOM_BYTES: u64 = GIB;
+const ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES: u64 = 4 * GIB;
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 pub(crate) const MATTER_TRUST_ROOT_SCRIPT: &str = "fetch-matter-roots.sh";
@@ -121,7 +123,7 @@ pub trait ContainerRuntime {
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
     fn pull(&self, reference: &str) -> Result<(), String>;
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String>;
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String>;
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
@@ -208,17 +210,39 @@ pub fn install(
     let host_binaries = decode_host_binaries(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
     let running = env.runtime.services().map_err(InstallError::Unavailable)?;
-    remove_superseded_images(controller_dir, &manifest, &running, env);
-    let space = env.space.report().map_err(InstallError::Unavailable)?;
+    let unflushed_images = unflushed_images(controller_dir);
+    let rollback_images: Vec<String> = crate::rollback::snapshot_digests(controller_dir)
+        .into_iter()
+        .filter(|digest| !unflushed_images.iter().flatten().any(|cut| cut == digest))
+        .collect();
     let snapshot_bytes = snapshot_size(controller_dir);
-    let available = space
-        .free_bytes
-        .saturating_add(tree_size(&controller_dir.join(SNAPSHOT_DIR)));
-    if available < snapshot_bytes.saturating_add(UPDATE_HEADROOM_BYTES) {
-        return Err(InstallError::InsufficientSpace);
+    let kept_snapshot_bytes = tree_size(&controller_dir.join(SNAPSHOT_DIR));
+    let free_bytes = || {
+        let space = env.space.report().map_err(InstallError::Unavailable)?;
+        Ok(space.free_bytes)
+    };
+    let has_room_for = |free: u64, headroom: u64| {
+        free.saturating_add(kept_snapshot_bytes) >= snapshot_bytes.saturating_add(headroom)
+    };
+    remove_superseded_images(controller_dir, &manifest, &running, &rollback_images, env);
+    let free = free_bytes()?;
+    if free < ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES
+        || !has_room_for(free, ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES)
+    {
+        remove_superseded_images(controller_dir, &manifest, &running, &[], env);
+        if !has_room_for(free_bytes()?, UPDATE_HEADROOM_BYTES) {
+            return Err(InstallError::InsufficientSpace);
+        }
     }
 
-    pull_changed_images(&manifest, &running, env)?;
+    download_changed_images(
+        controller_dir,
+        &manifest,
+        &running,
+        &rollback_images,
+        unflushed_images,
+        env,
+    )?;
 
     let before = env.health.before_install();
     let core_was_up = before.answered;
@@ -318,11 +342,13 @@ fn remove_superseded_images(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
+    rollback_images: &[String],
     env: &InstallEnv<'_>,
 ) {
     let keep: Vec<&str> = running
         .iter()
         .map(|service| service.digest.as_str())
+        .chain(rollback_images.iter().map(String::as_str))
         .chain(
             manifest
                 .services
@@ -346,17 +372,87 @@ fn remove_superseded_images(
     }
 }
 
-fn pull_changed_images(
+fn unflushed_images(controller_dir: &Path) -> Option<Vec<String>> {
+    let mark = controller_dir.join(UNFLUSHED_IMAGES_FILE);
+    mark.is_file().then(|| {
+        std::fs::read_to_string(&mark)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+fn download_changed_images(
+    controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
+    rollback_images: &[String],
+    unflushed_images: Option<Vec<String>>,
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
-    let changed = manifest.services.iter().filter(|service| {
-        !running
-            .iter()
-            .any(|running| running.service == service.service && running.digest == service.digest)
-    });
-    for service in changed {
+    let changed: Vec<&ServiceImage> = manifest
+        .services
+        .iter()
+        .filter(|service| {
+            !running.iter().any(|running| {
+                running.service == service.service && running.digest == service.digest
+            })
+        })
+        .collect();
+    let unflushed = controller_dir.join(UNFLUSHED_IMAGES_FILE);
+    let repairing = unflushed_images.is_some();
+    let mut marked = unflushed_images.unwrap_or_default();
+    marked.extend(changed.iter().map(|service| service.digest.clone()));
+    marked.sort();
+    marked.dedup();
+    files::write(&unflushed, marked.join("\n").as_bytes()).map_err(InstallError::Unavailable)?;
+    let repaired = if repairing {
+        let left = remove_damaged_images(manifest, &changed, running, rollback_images, env)?;
+        !left.iter().any(|digest| marked.contains(digest))
+    } else {
+        true
+    };
+    let pulled = pull_images(&changed, env);
+    files::sync();
+    if repaired {
+        std::fs::remove_file(&unflushed)
+            .map_err(failed("remove", &unflushed))
+            .map_err(InstallError::Unavailable)?;
+    }
+    pulled
+}
+
+fn remove_damaged_images(
+    manifest: &ReleaseManifest,
+    changed: &[&ServiceImage],
+    running: &[RunningService],
+    rollback_images: &[String],
+    env: &InstallEnv<'_>,
+) -> Result<Vec<String>, InstallError> {
+    pull_images(changed, env)?;
+    let already_flushed = rollback_images
+        .iter()
+        .map(String::as_str)
+        .filter(|digest| !changed.iter().any(|service| service.digest == *digest));
+    let keep: Vec<&str> = running
+        .iter()
+        .map(|service| service.digest.as_str())
+        .chain(already_flushed)
+        .collect();
+    let mut left = Vec::new();
+    for service in &manifest.services {
+        left.extend(
+            env.runtime
+                .remove_images_except(&service.image, &keep)
+                .map_err(InstallError::Unavailable)?,
+        );
+    }
+    Ok(left)
+}
+
+fn pull_images(images: &[&ServiceImage], env: &InstallEnv<'_>) -> Result<(), InstallError> {
+    for service in images {
         env.runtime
             .pull(&format!("{}@{}", service.image, service.digest))
             .map_err(InstallError::PullFailed)?;

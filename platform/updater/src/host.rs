@@ -481,21 +481,25 @@ impl ContainerRuntime for DockerComposeRuntime {
         }
     }
 
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
-        let output = Command::new("docker")
-            .args(["images", "--digests", "--format", "{{.Digest}}", repository])
-            .output()
-            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "container runtime is unavailable: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String> {
+        let superseded = || -> Result<Vec<String>, String> {
+            let listing = docker(&image_digests_args(repository))?;
+            Ok(superseded_digests(&listing, keep)
+                .into_iter()
+                .map(str::to_string)
+                .collect())
+        };
+        let mut all_removed = true;
+        for digest in superseded()? {
+            if let Err(error) = docker(&["rmi", &format!("{repository}@{digest}")]) {
+                eprintln!("updater: could not remove an old image: {error}");
+                all_removed = false;
+            }
         }
-        for digest in superseded_digests(&String::from_utf8_lossy(&output.stdout), keep) {
-            let _ = docker(&["rmi", &format!("{repository}@{digest}")]);
+        if all_removed {
+            return Ok(Vec::new());
         }
-        Ok(())
+        superseded()
     }
 
     fn recreate(&self, service: &str, _digest: &str, pull: ImagePull) -> Result<(), String> {
@@ -696,6 +700,17 @@ fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
     ]
 }
 
+fn image_digests_args(repository: &str) -> [&str; 6] {
+    [
+        "images",
+        "--all",
+        "--digests",
+        "--format",
+        "{{.Digest}}",
+        repository,
+    ]
+}
+
 fn superseded_digests<'a>(listing: &'a str, keep: &[&str]) -> Vec<&'a str> {
     listing
         .lines()
@@ -779,8 +794,9 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
-        parse_config_hashes, parse_container, parse_health, recreate_args, superseded_digests,
+        config_hash_label, digest_from_reference, image_digests_args, log_reader_answers,
+        mounted_stack_files, parse_config_hashes, parse_container, parse_health, recreate_args,
+        superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
@@ -902,6 +918,11 @@ services:
         );
         assert!(mounted_stack_files(compose, "postgres").is_empty());
         assert!(mounted_stack_files(compose, "nemu-matter").is_empty());
+    }
+
+    #[test]
+    fn images_pulled_by_digest_are_listed_on_the_overlay2_store_too() {
+        assert!(image_digests_args("example/nemu-core").contains(&"--all"));
     }
 
     #[test]

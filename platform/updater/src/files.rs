@@ -83,6 +83,8 @@ fn keep_owner(path: &Path, source: &Metadata) -> std::io::Result<()> {
 }
 
 pub(crate) fn sync() {
+    #[cfg(test)]
+    crate::test_support::syncing();
     if FLUSH {
         // SAFETY: `sync` takes no arguments and cannot fail.
         unsafe { libc::sync() }

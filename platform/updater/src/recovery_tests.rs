@@ -166,7 +166,7 @@ fn an_install_cut_off_while_it_applies_the_release_is_rolled_back_by_the_first_c
             home.cut_off_install(phase);
             assert_eq!(status(home.path())["update"]["step"], step);
             if reboots {
-                home.world.reboot();
+                home.world.power_cut();
             }
 
             assert_eq!(home.check(), Ok(false), "{phase}");
@@ -214,6 +214,129 @@ fn a_release_whose_services_do_not_start_is_tried_again_after_the_next_interval(
     home.an_interval_later();
     assert_eq!(home.check(), Ok(true));
     assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
+fn a_release_whose_images_a_power_cut_damaged_is_downloaded_again_and_installed() {
+    for cuts in [
+        &["pull"][..],
+        &["downloaded"],
+        &["quiesce"],
+        &["downloaded", "pull"],
+        &["downloaded", "remove-images"],
+        &["pull", "downloaded", "downloaded"],
+    ] {
+        let home = Home::new();
+        for phase in cuts {
+            home.cut_off_install(phase);
+            home.world.power_cut();
+        }
+
+        home.check().expect("the check after the last cut");
+        home.an_interval_later();
+        home.check().expect("the next interval");
+
+        home.assert_out_of_maintenance();
+        assert_eq!(
+            home.release().platform_version.as_deref(),
+            Some("0.4.10"),
+            "{cuts:?}"
+        );
+    }
+}
+
+#[test]
+fn images_cut_off_before_they_are_flushed_are_downloaded_again() {
+    let home = Home::new();
+    kill_before_sync(|| home.install());
+    home.world.power_cut();
+
+    assert_eq!(home.check(), Ok(true));
+
+    assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
+fn an_unfinished_download_leaves_the_images_a_rollback_needs_unless_space_is_short() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    for (free, old_snapshot, kept) in [
+        (20 * GIB, 0, true),
+        (2 * GIB, 0, false),
+        (GIB / 10, 10 * GIB, false),
+    ] {
+        for cut_off in [false, true] {
+            let home = Home::holding_an_older_snapshot();
+            if cut_off {
+                home.cut_off_install("downloaded");
+                home.world.power_cut();
+            }
+            *home.world.images.lock().unwrap() = [3, 9]
+                .map(|n| ("example/nemu-matter".to_string(), digest(n), 1))
+                .to_vec();
+            home.world.free.store(free, Ordering::SeqCst);
+            fs::File::create(home.path().join(SNAPSHOT_DIR).join("postgres/old-data"))
+                .and_then(|file| file.set_len(old_snapshot))
+                .unwrap();
+
+            if cut_off {
+                home.world.kill("downloaded", 2, || home.install());
+            } else {
+                home.world.pull_failures.store(1, Ordering::SeqCst);
+                home.install().expect_err("the download fails");
+            }
+
+            let images = home.world.images.lock().unwrap();
+            let held = |n| images.iter().any(|(_, held, _)| *held == digest(n));
+            assert!(held(9), "the running image");
+            assert_eq!(held(3), kept, "{free} bytes free, cut off: {cut_off}");
+        }
+    }
+}
+
+#[test]
+fn a_damaged_image_that_could_not_be_removed_is_removed_by_a_later_check() {
+    let home = Home::new();
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    *home.world.unremovable_images.lock().unwrap() = vec![digest(9)];
+    home.install()
+        .expect_err("the damaged image is still there");
+    home.world.unremovable_images.lock().unwrap().clear();
+    home.an_interval_later();
+
+    assert_eq!(home.check(), Ok(true));
+
+    assert_eq!(home.release().platform_version.as_deref(), Some("0.4.10"));
+}
+
+#[test]
+fn an_image_damaged_during_a_repair_is_not_kept_for_a_rollback() {
+    let mut home = Home::holding_an_older_snapshot();
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    home.host = published(&release("0.4.12", 3));
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    home.host = published(&release("0.4.13", 12));
+
+    home.world.kill("downloaded", 2, || home.install());
+
+    let images = home.world.images.lock().unwrap();
+    assert!(!images.iter().any(|(_, held, _)| *held == digest(3)));
+}
+
+#[test]
+fn a_damaged_image_is_removed_even_when_a_rollback_needs_it() {
+    let mut home = Home::holding_an_older_snapshot();
+    home.host = published(&release("0.4.11", 3));
+    home.cut_off_install("downloaded");
+    home.world.power_cut();
+    home.host = published(&release("0.4.12", 11));
+
+    home.world.kill("downloaded", 2, || home.install());
+
+    let images = home.world.images.lock().unwrap();
+    assert!(!images.iter().any(|(_, held, _)| *held == digest(3)));
 }
 
 #[test]
@@ -326,7 +449,7 @@ fn sweep(name: &str, run: impl Fn(&Home) + Sync, settled: impl Fn(&Home, &Releas
             home.world.kill("", nth, || run(&home));
             home.world.recreate_failures.store(0, Ordering::SeqCst);
             if reboots {
-                home.world.reboot();
+                home.world.power_cut();
             }
             home.check().expect("recovery");
             home.assert_out_of_maintenance();

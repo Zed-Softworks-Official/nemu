@@ -366,6 +366,13 @@ fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<
     Ok(())
 }
 
+pub(crate) fn snapshot_digests(controller_dir: &Path) -> Vec<String> {
+    read_json::<SnapshotRuntime>(&controller_dir.join(SNAPSHOT_DIR).join(RUNTIME_FILE))
+        .map(|runtime| runtime.services.into_iter().map(|service| service.digest))
+        .map(Iterator::collect)
+        .unwrap_or_default()
+}
+
 fn snapshot_consumed(controller_dir: &Path) -> bool {
     controller_dir
         .join(SNAPSHOT_DIR)

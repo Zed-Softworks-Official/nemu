@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
@@ -81,6 +83,34 @@ pub(crate) type Observer = Box<dyn Fn() + Send>;
 
 struct Killed;
 
+thread_local! {
+    static SYNCS: Cell<u64> = const { Cell::new(0) };
+    static DIE_BEFORE_SYNC: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn syncing() {
+    if DIE_BEFORE_SYNC.take() {
+        resume_unwind(Box::new(Killed));
+    }
+    SYNCS.set(SYNCS.get() + 1);
+}
+
+pub(crate) fn kill_before_sync<T>(run: impl FnOnce() -> T) {
+    DIE_BEFORE_SYNC.set(true);
+    let Err(cause) = catch_unwind(AssertUnwindSafe(run)) else {
+        panic!("the Updater never synced");
+    };
+    if !cause.is::<Killed>() {
+        resume_unwind(cause);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layers {
+    WrittenAfterSync(u64),
+    Damaged,
+}
+
 pub(crate) struct World {
     pub(crate) home: PathBuf,
     pub(crate) now: AtomicU64,
@@ -92,9 +122,11 @@ pub(crate) struct World {
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
+    pub(crate) unremovable_images: Mutex<Vec<String>>,
     pub(crate) binary_restart_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) images: Mutex<Vec<(String, String, u64)>>,
+    layers: Mutex<HashMap<String, Layers>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
@@ -122,9 +154,11 @@ impl World {
             resume_failures: AtomicU64::new(0),
             recreate_failures: AtomicU64::new(0),
             pull_failures: AtomicU64::new(0),
+            unremovable_images: Mutex::new(Vec::new()),
             binary_restart_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
             images: Mutex::new(Vec::new()),
+            layers: Mutex::new(HashMap::new()),
             reran_trust_roots: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
@@ -165,8 +199,22 @@ impl World {
         }
     }
 
-    pub(crate) fn reboot(&self) {
+    pub(crate) fn power_cut(&self) {
+        for layers in self.layers.lock().expect("layers").values_mut() {
+            if *layers == Layers::WrittenAfterSync(SYNCS.get()) {
+                *layers = Layers::Damaged;
+            }
+        }
         self.paused.store(false, Ordering::SeqCst);
+    }
+
+    fn runs_a_damaged_image(&self) -> bool {
+        let layers = self.layers.lock().expect("layers");
+        self.services
+            .lock()
+            .expect("services")
+            .iter()
+            .any(|running| layers.get(&running.digest) == Some(&Layers::Damaged))
     }
 
     pub(crate) fn containers_run(&self) -> bool {
@@ -295,6 +343,13 @@ impl crate::install::ContainerRuntime for World {
     }
 
     fn pull(&self, reference: &str) -> Result<(), String> {
+        if let Some((_, digest)) = reference.split_once('@') {
+            self.layers
+                .lock()
+                .expect("layers")
+                .entry(digest.to_string())
+                .or_insert(Layers::WrittenAfterSync(SYNCS.get()));
+        }
         self.note(&format!("pull {reference}"));
         if self.pull_failures.load(Ordering::SeqCst) > 0 {
             self.pull_failures.fetch_sub(1, Ordering::SeqCst);
@@ -313,24 +368,32 @@ impl crate::install::ContainerRuntime for World {
                 images.push((repository.to_string(), digest.to_string(), 0));
             }
         }
+        self.note(&format!("downloaded {reference}"));
         Ok(())
     }
 
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String> {
         self.note(&format!("remove-images {repository}"));
         let mut freed = 0u64;
+        let mut left = Vec::new();
+        let unremovable = self.unremovable_images.lock().expect("unremovable images");
         self.images
             .lock()
             .expect("images")
             .retain(|(stored, digest, bytes)| {
-                let removed = stored == repository && !keep.contains(&digest.as_str());
+                let superseded = stored == repository && !keep.contains(&digest.as_str());
+                let removed = superseded && !unremovable.contains(digest);
+                if superseded && !removed {
+                    left.push(digest.clone());
+                }
                 if removed {
+                    self.layers.lock().expect("layers").remove(digest);
                     freed = freed.saturating_add(*bytes);
                 }
                 !removed
             });
         self.free.fetch_add(freed, Ordering::SeqCst);
-        Ok(())
+        Ok(left)
     }
 
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String> {
@@ -450,7 +513,7 @@ impl crate::install::CoreHealth for World {
         if let Some(hook) = self.during_hook.lock().expect("hook").as_ref() {
             hook(at_seconds);
         }
-        if !self.containers_run() {
+        if !self.containers_run() || self.runs_a_damaged_image() {
             return HealthView {
                 answered: false,
                 ..healthy()
