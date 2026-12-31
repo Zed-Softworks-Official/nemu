@@ -18,6 +18,7 @@ import {
     serviceLabel,
     serviceStatusLabel,
     trustworthyTimeFact,
+    zigbeeCoordinatorNote,
 } from '@nemu/controller/system'
 import type {
     LoggedService,
@@ -239,6 +240,10 @@ function Readings({
                         at={last.readAt}
                         isOwner={isOwner}
                         key={report.service}
+                        note={zigbeeCoordinatorNote(
+                            report,
+                            last.status.zigbeeCoordinator
+                        )}
                         now={at}
                         onOpenServiceLog={onOpenServiceLog}
                         onRestartAsked={onRestartAsked}
@@ -327,6 +332,7 @@ function ReadingRow({
 
 function ServiceRow({
     report,
+    note,
     at,
     now,
     isOwner,
@@ -335,6 +341,7 @@ function ServiceRow({
     onRestartAsked,
 }: {
     report: ServiceReport
+    note: string | null
     at: Date
     now: Date
     isOwner: boolean
@@ -378,6 +385,9 @@ function ServiceRow({
                 tone={report.level}
                 value={`${status} for ${duration}`}
             />
+            {note ? (
+                <Text className="text-muted-foreground text-sm">{note}</Text>
+            ) : null}
             <LatestRestart at={now} onOpenLog={open?.onPress} report={report} />
             {refusal && report.status === 'down' ? (
                 <Refusal label={label} refusal={refusal} />

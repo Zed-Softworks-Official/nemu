@@ -11,7 +11,7 @@ use crate::HostBinary;
 use crate::ReleaseChannel;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
-    InstallEnv, InstallError, RunningService, SpaceReport, UpdaterArch, install,
+    InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
 
@@ -365,13 +365,13 @@ impl DockerComposeRuntime {
     }
 }
 
-fn docker(args: &[&str]) -> Result<(), String> {
+fn docker(args: &[&str]) -> Result<String, String> {
     let output = Command::new("docker")
         .args(args)
         .output()
         .map_err(|error| format!("container runtime is unavailable: {error}"))?;
     if output.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(format!(
             "container runtime is unavailable: {}",
@@ -411,6 +411,14 @@ impl ContainerRuntime for DockerComposeRuntime {
             });
         }
         Ok(services)
+    }
+
+    fn container(&self, service: &str) -> Result<Option<ServiceContainer>, String> {
+        let listed = self.compose(&["ps", "--all", "--quiet", service])?;
+        let Some(id) = listed.split_whitespace().next() else {
+            return Ok(None);
+        };
+        parse_container(&docker(&["inspect", "--type", "container", id])?).map(Some)
     }
 
     fn quiesce(&self) -> Result<(), String> {
@@ -592,6 +600,52 @@ fn parse_config_hashes(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedContainer {
+    state: InspectedState,
+    host_config: InspectedHostConfig,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedState {
+    started_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedHostConfig {
+    devices: Option<Vec<InspectedDevice>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedDevice {
+    path_on_host: PathBuf,
+    path_in_container: PathBuf,
+}
+
+fn parse_container(inspect: &str) -> Result<ServiceContainer, String> {
+    let [container]: [InspectedContainer; 1] = serde_json::from_str(inspect)
+        .map_err(|error| format!("unreadable docker inspect output: {error}"))?;
+    Ok(ServiceContainer {
+        devices: container
+            .host_config
+            .devices
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| (device.path_on_host, device.path_in_container))
+            .collect(),
+        started_at_nanos: container
+            .state
+            .started_at
+            .timestamp_nanos_opt()
+            .and_then(|nanos| u64::try_from(nanos).ok())
+            .unwrap_or(0),
+    })
+}
+
 fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
     let policy = match pull {
         ImagePull::Never => "never",
@@ -692,10 +746,34 @@ mod tests {
 
     use super::{
         config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
-        parse_config_hashes, parse_health, recreate_args, superseded_digests,
+        parse_config_hashes, parse_container, parse_health, recreate_args, superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
+
+    #[test]
+    fn a_container_reads_its_devices_and_when_it_last_started() {
+        let inspected = |started_at: &str, devices: &str| {
+            parse_container(&format!(
+                r#"[{{"State":{{"StartedAt":"{started_at}"}},"HostConfig":{{"Devices":{devices}}}}}]"#
+            ))
+            .unwrap()
+        };
+
+        let given = inspected(
+            "2026-12-28T09:14:03.51820733Z",
+            r#"[{"PathOnHost":"/dev/serial/by-id/usb-stick","PathInContainer":"/dev/ttyACM1","CgroupPermissions":"rwm"}]"#,
+        );
+        assert_eq!(
+            given.devices,
+            [("/dev/serial/by-id/usb-stick".into(), "/dev/ttyACM1".into())]
+        );
+        assert_eq!(given.started_at_nanos, 1_798_449_243_518_207_330);
+
+        let never_started = inspected("0001-01-01T00:00:00Z", "null");
+        assert!(never_started.devices.is_empty());
+        assert_eq!(never_started.started_at_nanos, 0);
+    }
 
     fn installer_unit(binary: HostBinary, controller_dir: &str) -> String {
         let (unit_file, bin) = match binary {

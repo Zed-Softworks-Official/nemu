@@ -79,8 +79,8 @@ services:
         max-file: "3"
     volumes:
       - ./zigbee2mqtt:/app/data
-    # USB serial is attached via docker-compose.override.yml written by the installer
-    # when NEMU_ZIGBEE_DEVICE (or an auto-detected adapter) is present.
+    # The Updater maps the USB coordinator in docker-compose.override.yml, and
+    # changes that file as the coordinator is plugged in, moved or replaced.
     environment:
       TZ: ${TZ:-UTC}
       # Override mqtt.user and mqtt.password in configuration.yaml. zigbee2mqtt

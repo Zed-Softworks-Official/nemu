@@ -201,6 +201,13 @@ mod tests {
             Ok(Vec::new())
         }
 
+        fn container(
+            &self,
+            _service: &str,
+        ) -> Result<Option<crate::install::ServiceContainer>, String> {
+            Ok(None)
+        }
+
         fn quiesce(&self) -> Result<(), String> {
             Ok(())
         }

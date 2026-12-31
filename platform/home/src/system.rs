@@ -18,7 +18,7 @@ use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::restarter_control::{self, LatestRestart, RestartOutcome, ServiceRestarts};
 use crate::state::Home;
-use crate::updater_control::{self, ReleaseStatus};
+use crate::updater_control::{self, ReleaseStatus, ZigbeeCoordinator};
 
 const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
@@ -288,6 +288,7 @@ pub struct SystemStatus {
     pub host: HostStatus,
     pub storage: Storage,
     pub services: Vec<ServiceReport>,
+    pub zigbee_coordinator: Option<ZigbeeCoordinator>,
     pub trustworthy_time: bool,
     pub replaced: bool,
 }
@@ -669,6 +670,10 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
     if let Ok(status) = &release {
         home.canary_convex.follow(Ok(status)).await;
     }
+    let zigbee_coordinator = match &release {
+        Ok(_) => updater_control::check_zigbee_coordinator(&home.updater).await,
+        Err(_) => None,
+    };
     let statuses = service_statuses(home, &release).await;
     let mut restarts = if statuses.contains(&(Service::Restarter, ServiceStatus::Up)) {
         restarter_control::service_restarts(&home.restarter).await
@@ -730,6 +735,7 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
             history.map(|view| view.budget_bytes),
         ),
         services,
+        zigbee_coordinator,
         trustworthy_time: home.trustworthy_time.is_trustworthy(),
         replaced: monitor.controller_replaced(),
     })

@@ -265,6 +265,13 @@ impl crate::install::ContainerRuntime for World {
         Ok(self.services.lock().expect("services").clone())
     }
 
+    fn container(
+        &self,
+        _service: &str,
+    ) -> Result<Option<crate::install::ServiceContainer>, String> {
+        Ok(None)
+    }
+
     fn quiesce(&self) -> Result<(), String> {
         self.note("quiesce");
         if self.paused.swap(true, Ordering::SeqCst) {
@@ -892,6 +899,10 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn clock_sync(&self) -> crate::ClockSync {
         crate::ClockSyncSource::clock_sync(self.world.as_ref())
+    }
+
+    fn zigbee_coordinator(&self) -> Option<crate::ZigbeeCoordinator> {
+        crate::zigbee_coordinator(&self.home, &self.home.join("dev/serial/by-id"))
     }
 
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -28,7 +28,7 @@ const UPDATE_HEADROOM_BYTES: u64 = GIB;
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 pub(crate) const MATTER_TRUST_ROOT_SCRIPT: &str = "fetch-matter-roots.sh";
 const MIGRATION_KEYS: [&str; 4] = ["mqtt", "homeassistant", "frontend", "availability"];
-const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
+pub(crate) const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
 
 pub(crate) const SNAPSHOT_TREES: &[(&str, &str)] = &[
     ("volumes/postgres", "postgres"),
@@ -79,6 +79,12 @@ pub struct RunningService {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceContainer {
+    pub devices: Vec<(PathBuf, PathBuf)>,
+    pub started_at_nanos: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthView {
     pub answered: bool,
     pub postgres_ok: bool,
@@ -111,6 +117,7 @@ pub enum ImagePull {
 
 pub trait ContainerRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String>;
+    fn container(&self, service: &str) -> Result<Option<ServiceContainer>, String>;
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
     fn pull(&self, reference: &str) -> Result<(), String>;
@@ -761,7 +768,7 @@ fn apply_migrations(
     Ok(text)
 }
 
-fn split_top_level(yaml: &str) -> Vec<(String, String)> {
+pub(crate) fn split_top_level(yaml: &str) -> Vec<(String, String)> {
     let mut blocks: Vec<(String, String)> = Vec::new();
     for line in yaml.split_inclusive('\n') {
         if is_top_level_key(line) {
