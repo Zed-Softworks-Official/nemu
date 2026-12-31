@@ -6,8 +6,6 @@
 # Usage: PLANNER=<publish-os-release binary> scripts/os-release.test.sh
 
 set -euo pipefail
-# The workflow that runs this sets it for a pull request.
-unset DRY_RUN
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLANNER="$(cd "$(dirname "${PLANNER:?}")" && pwd)/$(basename "$PLANNER")"
@@ -137,7 +135,7 @@ commit() {
 # run ACTION [OS_VERSION]: what the workflow does, on the checked-out commit.
 run() {
   export ACTION=$1 OS_VERSION=${2:-} MIN_PLATFORM_VERSION='' COMMIT BRANCH
-  export DRY_RUN=${DRY_RUN:-false} BUILD_DIR="$tmp/os-build" GITHUB_STEP_SUMMARY="$tmp/summary.md"
+  export DRY_RUN=${REHEARSE:-false} BUILD_DIR="$tmp/os-build" GITHUB_STEP_SUMMARY="$tmp/summary.md"
   COMMIT=$(git rev-parse HEAD)
   BRANCH=$(git branch --show-current)
   case "$1" in cut | urgent) MIN_PLATFORM_VERSION=0.1.0 ;; esac
@@ -168,7 +166,7 @@ refused() {
 
 git switch -q -c feature
 commit one
-DRY_RUN=true run cut
+REHEARSE=true run cut
 expect "a dry run writes no tag, release or channel" '' "$(writes)"
 expect "a dry run names the version it would take" 0.1.0 "$(jq -r .manifest.osVersion "$tmp/work/os-manifest.json")"
 expect "a dry run reports the sizes" 2 "$(grep -c '^| nemu-os-pi5' "$tmp/summary.md")"
