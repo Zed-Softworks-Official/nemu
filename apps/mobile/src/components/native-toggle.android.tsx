@@ -4,6 +4,13 @@ import { useState } from 'react'
 import { View } from 'react-native'
 
 import type { NativeToggleProps } from '~/components/native-toggle'
+import { colors } from '~/constants/colors'
+
+const SWITCH_COLORS = {
+    checkedThumbColor: colors.primaryForeground,
+    checkedTrackColor: colors.primary,
+    checkedBorderColor: colors.primary,
+} as const
 
 export function NativeToggle({
     label,
@@ -16,6 +23,7 @@ export function NativeToggle({
         <View onStartShouldSetResponder={() => true}>
             <Host key={generation} matchContents>
                 <Switch
+                    colors={SWITCH_COLORS}
                     enabled={!disabled}
                     modifiers={[semantics({ contentDescription: label })]}
                     onCheckedChange={(next) => {

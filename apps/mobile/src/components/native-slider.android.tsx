@@ -4,8 +4,15 @@ import { useRef } from 'react'
 import { View } from 'react-native'
 
 import type { NativeSliderProps } from '~/components/native-slider'
+import { colors } from '~/constants/colors'
+
+const PRIMARY = {
+    thumbColor: colors.primary,
+    activeTrackColor: colors.primary,
+} as const
 
 const CLEAR = {
+    thumbColor: colors.primary,
     activeTrackColor: 'transparent',
     inactiveTrackColor: 'transparent',
     disabledActiveTrackColor: 'transparent',
@@ -28,7 +35,7 @@ export function NativeSlider({
         <View>
             <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
                 <Slider
-                    colors={clearTrack ? CLEAR : undefined}
+                    colors={clearTrack ? CLEAR : PRIMARY}
                     enabled={!disabled}
                     max={max}
                     min={min}

@@ -1,12 +1,13 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { Pressable, type PressableProps } from 'react-native'
+import type { LucideIcon } from 'lucide-react-native'
+import { ActivityIndicator, Pressable, type PressableProps } from 'react-native'
 
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 
 const buttonVariants = cva(
-    'items-center justify-center rounded-sm border border-transparent px-5',
+    'flex-row items-center justify-center gap-2 rounded-sm border border-transparent px-4',
     {
         variants: {
             variant: {
@@ -15,12 +16,12 @@ const buttonVariants = cva(
                     'border-border bg-transparent active:border-primary/40 active:bg-primary/5',
                 secondary: 'bg-secondary active:opacity-90',
                 ghost: 'bg-transparent active:bg-muted',
-                destructive: 'bg-destructive/10 active:bg-destructive/20',
+                destructive: 'bg-destructive/20 active:bg-destructive/30',
             },
             size: {
-                default: 'h-9',
-                sm: 'h-8',
-                lg: 'h-10',
+                default: 'h-11',
+                sm: 'h-9 px-3',
+                lg: 'h-12',
             },
         },
         defaultVariants: {
@@ -30,24 +31,10 @@ const buttonVariants = cva(
     }
 )
 
-const buttonTextVariants = cva('text-center font-sans-medium text-sm', {
-    variants: {
-        variant: {
-            default: 'text-primary-foreground',
-            outline: 'text-foreground',
-            secondary: 'text-secondary-foreground',
-            ghost: 'text-foreground',
-            destructive: 'text-destructive',
-        },
-    },
-    defaultVariants: {
-        variant: 'default',
-    },
-})
-
 type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>['variant']>
+type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>['size']>
 
-const buttonTextFallback: Record<ButtonVariant, string> = {
+const LABEL_COLOR: Record<ButtonVariant, string> = {
     default: colors.primaryForeground,
     outline: colors.foreground,
     secondary: colors.secondaryForeground,
@@ -55,37 +42,52 @@ const buttonTextFallback: Record<ButtonVariant, string> = {
     destructive: colors.destructive,
 }
 
-type ButtonProps = PressableProps &
+const HIT_SLOP: Record<ButtonSize, number> = { default: 2, sm: 6, lg: 0 }
+
+type ButtonProps = Omit<PressableProps, 'children'> &
     VariantProps<typeof buttonVariants> & {
         title: string
+        icon?: LucideIcon
+        busy?: boolean
         className?: string
     }
 
 export function Button({
     title,
-    variant = 'default',
-    size = 'default',
+    icon: Icon,
+    busy = false,
+    variant,
+    size,
     className,
     disabled,
+    accessibilityState,
     ...props
 }: ButtonProps) {
-    const resolvedVariant = variant ?? 'default'
+    const color = LABEL_COLOR[variant ?? 'default']
 
     return (
         <Pressable
             accessibilityRole="button"
+            accessibilityState={{
+                ...accessibilityState,
+                busy,
+                disabled: Boolean(disabled),
+            }}
             className={cn(
                 buttonVariants({ variant, size }),
                 disabled && 'opacity-50',
                 className
             )}
             disabled={disabled}
+            hitSlop={HIT_SLOP[size ?? 'default']}
             {...props}
         >
-            <Text
-                className={buttonTextVariants({ variant })}
-                style={{ color: buttonTextFallback[resolvedVariant] }}
-            >
+            {busy ? (
+                <ActivityIndicator color={color} size="small" />
+            ) : Icon ? (
+                <Icon color={color} size={16} />
+            ) : null}
+            <Text className="text-center font-medium text-sm" style={{ color }}>
                 {title}
             </Text>
         </Pressable>

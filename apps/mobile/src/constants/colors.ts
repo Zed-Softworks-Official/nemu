@@ -7,4 +7,6 @@ export const colors = {
     secondaryForeground: '#e9ebee',
     destructive: '#ff6467',
     warning: '#f3b94c',
+    card: '#1d1e1f',
+    accent: '#262c34',
 } as const

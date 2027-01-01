@@ -3,11 +3,13 @@ import {
     accessibilityLabel,
     disabled as disabledModifier,
     labelsHidden,
+    tint,
 } from '@expo/ui/swift-ui/modifiers'
 import { View } from 'react-native'
 
 import type { NativeTimeFieldProps } from '~/components/native-time-field'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
@@ -45,6 +47,7 @@ export function NativeTimeField({
                         labelsHidden(),
                         accessibilityLabel(label),
                         disabledModifier(disabled),
+                        tint(colors.primary),
                     ]}
                     onDateChange={(date) => {
                         if (!disabled) onChange(fromDate(mode, date))
