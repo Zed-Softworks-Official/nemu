@@ -15,10 +15,23 @@ import * as SplashScreen from 'expo-splash-screen'
 import { useEffect } from 'react'
 import { AppRoute } from '~/components/app-route'
 import { NemuProvider } from '~/components/nemu-provider'
+import { colors } from '~/constants/colors'
 import { env } from '~/env'
 import { applyManropeDefaults } from '~/lib/manrope'
 
 SplashScreen.preventAutoHideAsync()
+
+const NEMU_THEME = {
+    ...DarkTheme,
+    colors: {
+        ...DarkTheme.colors,
+        background: colors.background,
+        card: colors.card,
+        notification: colors.destructive,
+        primary: colors.primary,
+        text: colors.foreground,
+    },
+}
 
 export default function RootLayout() {
     const [fontsLoaded, fontError] = useFonts({
@@ -47,7 +60,7 @@ export default function RootLayout() {
             tokenCache={tokenCache}
         >
             <NemuProvider>
-                <ThemeProvider value={DarkTheme}>
+                <ThemeProvider value={NEMU_THEME}>
                     <AppRoute />
                 </ThemeProvider>
             </NemuProvider>

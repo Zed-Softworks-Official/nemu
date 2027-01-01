@@ -1,7 +1,8 @@
-import { useController, useControllerFeature } from '@nemu/controller'
+import { useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Reconnect } from '~/test/reconnect'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
@@ -37,20 +38,77 @@ function FeaturesRead() {
     )
 }
 
-function Reconnect() {
-    const { status, reprobe } = useController()
-    return (
-        <>
-            <p>via {status.mode}</p>
-            <button onClick={() => void reprobe()} type="button">
-                Reconnect
-            </button>
-        </>
-    )
-}
-
 afterEach(() => {
     vi.restoreAllMocks()
+})
+
+describe('Home time and place that can’t be read', () => {
+    it('offers Try again, and shows the values once the read works', async () => {
+        const controller = home({ lanReachable: true })
+        controller.automations.timezone = 'Europe/London'
+        const read = vi
+            .spyOn(controller.automations, 'homeTimezone')
+            .mockImplementation(() => {
+                throw new Error('The Controller didn’t answer.')
+            })
+        renderWithController(<HomeTimeAndPlace />, controller)
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            /Couldn’t load the Home time and place/
+        )
+        expect(screen.queryByLabelText('Home timezone')).toBeNull()
+
+        read.mockRestore()
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+        expect(await screen.findByLabelText('Home timezone')).toHaveValue(
+            'Europe/London'
+        )
+        expect(screen.queryByRole('alert')).toBeNull()
+    })
+})
+
+describe('Home time and place while the Controller can’t be reached', () => {
+    it('keeps an Owner’s values and edits, with saving off until it is back', async () => {
+        const controller = home({ lanReachable: true })
+        controller.automations.timezone = 'Europe/London'
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        renderWithController(
+            <>
+                <Reconnect />
+                <HomeTimeAndPlace />
+            </>,
+            controller
+        )
+        fireEvent.change(await screen.findByLabelText('Latitude'), {
+            target: { value: '52' },
+        })
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+        await screen.findByRole('button', { name: 'Reconnect via offline' })
+
+        expect(screen.getByLabelText('Home timezone')).toHaveValue(
+            'Europe/London'
+        )
+        for (const name of [
+            'Save timezone',
+            'Save location',
+            'Clear location',
+        ]) {
+            expect(screen.getByRole('button', { name })).toBeDisabled()
+        }
+
+        controller.lanReachable = true
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+
+        await waitFor(() =>
+            expect(
+                screen.getByRole('button', { name: 'Save location' })
+            ).toBeEnabled()
+        )
+        expect(screen.getByLabelText('Latitude')).toHaveValue('52')
+    })
 })
 
 describe.each([
@@ -187,6 +245,11 @@ describe.each([
         ).toBe('51.51')
 
         fireEvent.click(screen.getByRole('button', { name: 'Clear location' }))
+        const dialog = await screen.findByRole('alertdialog', {
+            name: 'Clear the Home location?',
+        })
+        expect(controller.automations.location).not.toBeNull()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }))
         await waitFor(() => expect(controller.automations.location).toBeNull())
         expect(
             (screen.getByLabelText('Latitude') as HTMLInputElement).value
@@ -208,7 +271,7 @@ describe.each([
 
         fireEvent.click(
             await screen.findByRole('button', {
-                name: "Use this browser's location",
+                name: 'Use this browser’s location',
             })
         )
 
@@ -311,14 +374,17 @@ describe.each([
         expect(await screen.findByText('Europe/London')).toBeTruthy()
 
         controller.goOffline()
-        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
-        await screen.findByText('via offline')
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+        await screen.findByRole('button', { name: 'Reconnect via offline' })
+        expect(screen.getByText('Europe/London')).toHaveClass(
+            'text-muted-foreground'
+        )
 
         controller.automations.timezone = 'Asia/Tokyo'
         controller.automations.location = { latitude: 35.68, longitude: 139.69 }
         controller.lanReachable = lanReachable
         controller.relayReachable = true
-        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
 
         expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
         expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
@@ -338,7 +404,7 @@ describe.each([
         const requests = controller.automations.requests.length
 
         controller.automations.timezone = 'Asia/Tokyo'
-        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
 
         expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
         expect(controller.automations.requests.length).toBeGreaterThan(requests)

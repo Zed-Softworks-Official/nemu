@@ -1,145 +1,149 @@
+import {
+    type ColorControl,
+    capabilitiesForDevice,
+    commandStatus,
+    connectionCopy,
+    DEVICES_NOT_RETURNED,
+    type DeviceChange,
+    type DeviceControl,
+    type DeviceReading,
+    deviceBattery,
+    deviceKind,
+    deviceStatus,
+    EMPTY_ROOM,
+    failureTitle,
+    isInFlight,
+    isLit,
+    type LevelControl,
+    NO_ROOM,
+    noDevicesCopy,
+    powerControl,
+    powerInStatus,
+    ROOMS_MISSING_DETAIL,
+    readingText,
+    STALE_CONTROLS,
+    STALE_VALUES,
+    type ToggleControl,
+    type TrackedCommand,
+} from '@nemu/controller'
 import type { Device, Room } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
 import { useRouter, useSegments } from 'expo-router'
-import { ChevronRight } from 'lucide-react-native'
-import { useState } from 'react'
+import {
+    BatteryLow,
+    BatteryMedium,
+    ChevronRight,
+    CircleCheck,
+    House,
+    Lamp,
+    Plus,
+    Wifi,
+} from 'lucide-react-native'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 
 import { AutomationBanners } from '~/components/automation-banners'
+import { ConnectionNotice } from '~/components/connection-notice'
 import { useControllerSheet } from '~/components/controller-sheet'
+import { DeviceIconTile } from '~/components/device-icon'
+import { StatusLine } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
-import { LevelSlider } from '~/components/level-slider'
+import { ColorSlider, LevelSlider } from '~/components/level-slider'
 import { NativeToggle } from '~/components/native-toggle'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
-import type { TrackedCommand } from '~/components/use-command-tracker'
 import { colors } from '~/constants/colors'
+import { isConnected } from '~/lib/connection'
 import {
-    capabilitiesForDevice,
-    controlsForDevice,
-    type DeviceControl,
-} from '~/lib/device-control'
-import { sortRooms } from '~/lib/room-presentation'
-import {
+    addDeviceHref,
     createRoomSheetHref,
     deviceSheetHref,
     roomSheetHref,
 } from '~/lib/tab-routes'
 
-const UNASSIGNED = 'Not in a Room'
-
-export function ConnectionBanner() {
-    const { status, stale, reconnect } = useHomeControl()
-
-    switch (status.mode) {
-        case 'lan':
-            return (
-                <Banner
-                    detail="Connected directly on the Home network."
-                    title="At home"
-                />
-            )
-        case 'relay':
-            return (
-                <Banner
-                    detail="Connected through the encrypted Relay."
-                    title="Away from home"
-                />
-            )
-        case 'probing':
-            return (
-                <Banner
-                    detail={
-                        stale
-                            ? 'Showing the last state this phone saw. Controls are off until it reconnects.'
-                            : 'Looking for the Controller on this network, then through the Relay.'
-                    }
-                    title="Connecting…"
-                />
-            )
-        default:
-            return (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-3 rounded-sm border border-warning/40 bg-warning/10 p-4"
-                >
-                    <View className="gap-1">
-                        <Text className="font-medium text-foreground">
-                            Can’t reach the Controller
-                        </Text>
-                        <Text className="text-muted-foreground text-sm leading-relaxed">
-                            {stale
-                                ? 'What you see is the last state this phone saw and may be out of date. '
-                                : ''}
-                            Controls are off. Nothing is saved to send later.
-                        </Text>
-                    </View>
-                    <View className="flex-row">
-                        <Button
-                            onPress={reconnect}
-                            title="Try again"
-                            variant="outline"
-                        />
-                    </View>
-                </View>
-            )
+export function ConnectionBanner({
+    missing,
+    readOnly,
+}: {
+    missing?: string
+    readOnly?: boolean
+}) {
+    const { status } = useHomeControl()
+    if (!isConnected(status)) {
+        return <ConnectionNotice missing={missing} readOnly={readOnly} />
     }
-}
-
-export function LoadErrorBanner() {
-    const { devices, loadError, refreshInventory } = useHomeControl()
-    const [retrying, setRetrying] = useState(false)
-    if (loadError === null) return null
-
-    async function retry() {
-        setRetrying(true)
-        await refreshInventory()
-        setRetrying(false)
-    }
-
+    const { label, detail } = connectionCopy[status.mode]
     return (
-        <View
-            accessibilityRole="alert"
-            className="gap-3 rounded-sm bg-destructive/10 p-4"
-        >
-            <View className="gap-1">
-                <Text className="font-medium text-foreground">
-                    {devices === undefined
-                        ? 'Devices couldn’t be loaded'
-                        : 'Devices couldn’t be refreshed'}
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {devices === undefined
-                        ? 'Connected, but the Controller did not return its Devices.'
-                        : 'What you see may be out of date.'}
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {loadError}
-                </Text>
-            </View>
-            <View className="flex-row">
-                <Button
-                    disabled={retrying}
-                    onPress={retry}
-                    title="Try again"
-                    variant="outline"
-                />
-            </View>
-        </View>
+        <Notice
+            description={detail}
+            icon={status.mode === 'lan' ? House : Wifi}
+            title={label}
+        />
     )
 }
 
-function Banner({ title, detail }: { title: string; detail: string }) {
+export function LoadErrorBanner({
+    withRooms = false,
+}: {
+    withRooms?: boolean
+}) {
+    const { devices, live, loadError, refreshInventory, rooms, roomsFailed } =
+        useHomeControl()
+    const roomsToo = withRooms && live && roomsFailed
+    const roomsTitle =
+        rooms === undefined ? failureTitle.loadRooms : failureTitle.refreshRooms
+    const roomsDetail =
+        rooms === undefined ? ROOMS_MISSING_DETAIL : STALE_VALUES
+
+    if (loadError === null) {
+        return roomsToo ? (
+            <Notice
+                description={roomsDetail}
+                title={roomsTitle}
+                tone="destructive"
+            >
+                <RetryButton onRetry={refreshInventory} />
+            </Notice>
+        ) : null
+    }
+    if (devices === undefined) {
+        return (
+            <Empty
+                description={sentences(
+                    DEVICES_NOT_RETURNED,
+                    loadError,
+                    roomsToo && `${roomsTitle} either.`
+                )}
+                failed
+                title={failureTitle.loadDevices}
+            >
+                <RetryButton onRetry={refreshInventory} />
+            </Empty>
+        )
+    }
     return (
-        <View
-            accessibilityLiveRegion="polite"
-            className="gap-1 rounded-sm border border-border p-4"
+        <Notice
+            description={sentences(
+                STALE_CONTROLS,
+                loadError,
+                roomsToo &&
+                    (rooms === undefined
+                        ? `${roomsTitle} either. ${roomsDetail}`
+                        : `${roomsTitle} either.`)
+            )}
+            title={failureTitle.refreshDevices}
+            tone="destructive"
         >
-            <Text className="font-medium text-foreground">{title}</Text>
-            <Text className="text-muted-foreground text-sm leading-relaxed">
-                {detail}
-            </Text>
-        </View>
+            <RetryButton onRetry={refreshInventory} />
+        </Notice>
     )
+}
+
+function sentences(...parts: (string | false)[]): string {
+    return parts.filter(Boolean).join(' ')
 }
 
 type Section = {
@@ -149,13 +153,12 @@ type Section = {
     room?: Room
 }
 
-export function groupDevicesByRoom(
+function groupDevicesByRoom(
     devices: readonly Device[],
     rooms: readonly Room[]
 ): Section[] {
-    const sorted = sortRooms(rooms)
-    const roomIds = new Set(sorted.map((room) => room.id))
-    const sections: Section[] = sorted.map((room) => ({
+    const roomIds = new Set(rooms.map((room) => room.id))
+    const sections: Section[] = rooms.map((room) => ({
         id: room.id,
         title: room.name,
         room,
@@ -167,7 +170,7 @@ export function groupDevicesByRoom(
     if (unassigned.length > 0) {
         sections.push({
             id: 'unassigned',
-            title: UNASSIGNED,
+            title: NO_ROOM,
             devices: unassigned,
         })
     }
@@ -177,15 +180,10 @@ export function groupDevicesByRoom(
 export function RoomsView() {
     const router = useRouter()
     const segments = useSegments()
-    const { devices, live, rooms, roomsFailed } = useHomeControl()
+    const { devices, live, rooms } = useHomeControl()
     if (rooms === undefined) {
         return (
-            <SurfaceBody>
-                {live && roomsFailed ? (
-                    <Text className="text-muted-foreground text-sm">
-                        Rooms couldn’t be loaded from the Controller.
-                    </Text>
-                ) : null}
+            <SurfaceBody withRooms>
                 {(devices ?? []).map((device) => (
                     <DeviceCard device={device} key={device.id} />
                 ))}
@@ -193,11 +191,13 @@ export function RoomsView() {
         )
     }
     return (
-        <SurfaceBody>
+        <SurfaceBody withRooms>
             <View className="flex-row">
                 <Button
+                    disabled={!live}
+                    icon={Plus}
                     onPress={() => router.push(createRoomSheetHref(segments))}
-                    title="New room"
+                    title="New Room"
                     variant="outline"
                 />
             </View>
@@ -215,7 +215,7 @@ function RoomSection({ section }: { section: Section }) {
     const title = (
         <Text
             accessibilityRole="header"
-            className="min-w-0 flex-1 font-semibold text-foreground text-lg"
+            className="min-w-0 flex-1 font-medium text-foreground text-lg"
         >
             {section.title}
         </Text>
@@ -230,20 +230,20 @@ function RoomSection({ section }: { section: Section }) {
                     accessibilityHint="Opens the Room’s Devices and settings"
                     accessibilityLabel={room.name}
                     accessibilityRole="button"
-                    className="min-h-11 flex-row items-center gap-3 active:opacity-70"
+                    className="min-h-12 flex-row items-center gap-3 rounded-sm active:bg-muted"
                     onPress={() =>
                         router.push(roomSheetHref(segments, room.id))
                     }
                 >
                     {title}
-                    <ChevronRight color={colors.mutedForeground} size={18} />
+                    <ChevronRight color={colors.mutedForeground} size={16} />
                 </Pressable>
             ) : (
                 title
             )}
             {section.devices.length === 0 ? (
                 <Text className="text-muted-foreground text-sm">
-                    No Devices in this Room.
+                    {EMPTY_ROOM}
                 </Text>
             ) : (
                 section.devices.map((device) => (
@@ -265,42 +265,54 @@ export function DevicesView() {
     )
 }
 
-function SurfaceBody({ children }: { children: React.ReactNode }) {
+function SurfaceBody({
+    withRooms,
+    children,
+}: {
+    withRooms?: boolean
+    children: React.ReactNode
+}) {
     const { devices, live, loadFailed, notice, dismissNotice, status } =
         useHomeControl()
+    const router = useRouter()
+    const segments = useSegments()
     return (
         <ScrollView
             contentContainerClassName="gap-6 pb-8"
             keyboardShouldPersistTaps="handled"
         >
-            <ConnectionBanner />
+            <ConnectionBanner
+                missing={devices === undefined ? 'Your Devices' : undefined}
+            />
             <AutomationBanners />
             {notice ? (
-                <View
-                    accessibilityLiveRegion="polite"
-                    className="flex-row items-center justify-between gap-3 rounded-sm border border-border p-3"
-                >
-                    <Text className="min-w-0 flex-1 text-foreground text-sm">
-                        {notice}
-                    </Text>
+                <Notice description={notice} icon={CircleCheck}>
                     <Button
                         onPress={dismissNotice}
                         size="sm"
                         title="Dismiss"
-                        variant="ghost"
+                        variant="outline"
                     />
-                </View>
+                </Notice>
             ) : null}
-            <LoadErrorBanner />
+            <LoadErrorBanner withRooms={withRooms} />
             {devices === undefined &&
             !loadFailed &&
             status.mode !== 'offline' ? (
                 <ActivityIndicator color={colors.primary} />
             ) : null}
             {live && devices?.length === 0 ? (
-                <Text className="text-muted-foreground text-sm">
-                    This Home has no Devices yet. Add one from the Devices tab.
-                </Text>
+                <Empty
+                    description={noDevicesCopy.description}
+                    icon={Lamp}
+                    title={noDevicesCopy.title}
+                >
+                    <Button
+                        icon={Plus}
+                        onPress={() => router.push(addDeviceHref(segments))}
+                        title="Add Device"
+                    />
+                </Empty>
             ) : null}
             {children}
         </ScrollView>
@@ -308,57 +320,58 @@ function SurfaceBody({ children }: { children: React.ReactNode }) {
 }
 
 export function DeviceCard({ device }: { device: Device }) {
-    const { capabilities, capabilitiesCurrent, commandFor, stale } =
-        useHomeControl()
+    const { capabilities, capabilitiesCurrent, commandFor } = useHomeControl()
+    const lastKnown = useLastKnown()
     const router = useRouter()
     const segments = useSegments()
-    const controls = controlsForDevice(device)
-    const power = controls.find(
-        (control): control is ControlOf<'toggle'> =>
-            control.kind === 'toggle' && control.key === 'power'
+    const power = powerControl(device)
+    const shown = powerInStatus(device, capabilities)?.capabilityId
+    const readings = capabilitiesForDevice(device, capabilities).filter(
+        ({ id }) => id !== shown
     )
-    const levels = controls.filter((control) => control.kind === 'level')
-    const presented = capabilitiesForDevice(device, capabilities)
+    const current = device.online && !lastKnown
+    const status = useDeviceStatus()(device)
+    const lit = isLit(device, lastKnown)
 
     return (
-        <View className="rounded-sm border border-border">
+        <Card className={cn('p-0', lit && 'border-primary/25 bg-primary/10')}>
             <View className="flex-row items-center">
                 <Pressable
                     accessibilityHint="Opens its controls and settings"
                     accessibilityLabel={device.name}
                     accessibilityRole="button"
-                    className="min-w-0 flex-1 gap-3 p-4 active:opacity-70"
+                    accessibilityValue={{ text: status }}
+                    className="min-w-0 flex-1 gap-3 rounded-sm p-4 active:bg-muted"
                     onPress={() =>
                         router.push(deviceSheetHref(segments, device.id))
                     }
                 >
-                    <View className="flex-row items-center justify-between gap-3">
-                        <Text
-                            className="min-w-0 flex-1 font-medium text-foreground"
-                            numberOfLines={1}
-                        >
-                            {device.name}
-                        </Text>
-                        <Text className="text-muted-foreground text-xs">
-                            {availabilityLabel(device, stale)}
-                        </Text>
-                    </View>
-                    {levels.map((level) => (
-                        <View
-                            className="flex-row items-center justify-between gap-3"
-                            key={level.key}
-                        >
-                            <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
-                                {level.label}
+                    <View className="flex-row items-center gap-3">
+                        <DeviceIconTile kind={deviceKind(device)} lit={lit} />
+                        <View className="min-w-0 flex-1 gap-1">
+                            <Text
+                                className={cn(
+                                    'font-medium text-base',
+                                    !current && 'text-muted-foreground'
+                                )}
+                                numberOfLines={1}
+                            >
+                                {device.name}
                             </Text>
-                            <Text className="text-foreground text-sm">
-                                {level.format(level.value)}
-                            </Text>
+                            <View className="flex-row flex-wrap items-center gap-x-2">
+                                {device.online || lastKnown ? null : (
+                                    <View className="size-1.5 rounded-full bg-warning" />
+                                )}
+                                <Text className="shrink text-muted-foreground text-xs tabular-nums">
+                                    {status}
+                                </Text>
+                                <DeviceBattery device={device} />
+                            </View>
                         </View>
-                    ))}
-                    <CapabilityReadings
-                        capabilities={presented}
+                    </View>
+                    <Readings
                         current={capabilitiesCurrent}
+                        readings={readings}
                     />
                 </Pressable>
                 {power ? (
@@ -367,41 +380,85 @@ export function DeviceCard({ device }: { device: Device }) {
                     </View>
                 ) : null}
             </View>
-            {power && commandFor(device.id, power.key) ? (
+            {power && commandFor(device, power) ? (
                 <View className="px-4 pb-4">
                     <ControlStatus control={power} device={device} />
                 </View>
             ) : null}
+        </Card>
+    )
+}
+
+function DeviceBattery({ device }: { device: Device }) {
+    const battery = deviceBattery(device)
+    if (!battery) return null
+    const Icon = battery.low ? BatteryLow : BatteryMedium
+    return (
+        <View className="flex-row items-center gap-1">
+            <Icon
+                color={battery.low ? colors.warning : colors.mutedForeground}
+                size={16}
+            />
+            <Text className="text-muted-foreground text-xs tabular-nums">
+                {battery.text}
+            </Text>
         </View>
     )
 }
 
-export function availabilityLabel(device: Device, stale: boolean): string {
-    if (stale) return 'Last known'
-    return device.online ? 'Online' : 'Device offline'
+export function useLastKnown(): boolean {
+    const { loadError, stale } = useHomeControl()
+    return stale || loadError !== null
 }
 
-export function CapabilityReadings({
-    capabilities,
+export function useDeviceStatus(): (device: Device) => string {
+    const { capabilities } = useHomeControl()
+    const lastKnown = useLastKnown()
+    return (device) => deviceStatus(device, { capabilities, lastKnown })
+}
+
+export function Readings({
+    readings,
     current,
 }: {
-    capabilities: ReturnType<typeof capabilitiesForDevice>
+    readings: readonly DeviceReading[]
     current: boolean
 }) {
-    return capabilities.map((capability) => (
-        <View
-            className="flex-row items-center justify-between gap-3"
-            key={capability.id}
+    return readings.map((reading) => (
+        <ReadingRow
+            current={current && reading.reading !== null}
+            key={reading.id}
+            label={reading.label}
         >
+            {readingText(reading, current)}
+        </ReadingRow>
+    ))
+}
+
+export function ReadingRow({
+    label,
+    current,
+    children,
+}: {
+    label: string
+    current: boolean
+    children: string
+}) {
+    return (
+        <View className="flex-row items-center justify-between gap-3">
             <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
-                {capability.label}
+                {label}
             </Text>
-            <Text className="text-foreground text-sm">
-                {capability.reading ?? 'Unavailable'}
-                {capability.reading && !current ? ' (last known)' : ''}
+            <Text
+                className={cn(
+                    'shrink text-right text-sm tabular-nums',
+                    !current && 'text-muted-foreground'
+                )}
+            >
+                {children}
             </Text>
         </View>
-    ))
+    )
 }
 
 export function ControlRow({
@@ -411,8 +468,8 @@ export function ControlRow({
     device: Device
     control: DeviceControl
 }) {
-    if (control.kind === 'level') {
-        return <LevelRow control={control} device={device} />
+    if (control.kind !== 'toggle') {
+        return <SliderRow control={control} device={device} />
     }
     return (
         <View className="gap-2">
@@ -428,72 +485,66 @@ export function ControlRow({
 }
 
 function useControl(device: Device, control: DeviceControl) {
-    const { commandFor, sendControl, dismissCommand } = useHomeControl()
+    const { commandFor, sendChange, dismissCommand } = useHomeControl()
     const { reachable } = useControllerSheet()
-    const command = commandFor(device.id, control.key)
-    const inFlight =
-        command?.phase === 'sending' || command?.phase === 'pending'
-    const canSend = reachable && device.online
+    const lastKnown = useLastKnown()
+    const command = commandFor(device, control)
+    const canSend = reachable && device.online && !lastKnown
     return {
-        command,
+        command: command?.desired.control === control.key ? command : undefined,
         canSend,
-        inFlight,
-        enabled: canSend && !inFlight,
+        current: device.online && !lastKnown,
+        enabled: canSend && !isInFlight(command),
         name: `${device.name} ${control.label}`,
-        send: (desired: boolean | number) => {
-            if (canSend) sendControl(device.id, control, desired)
+        send: (change: DeviceChange) => {
+            if (canSend) sendChange(device, change)
         },
-        dismiss: () => dismissCommand(device.id, control.key),
+        dismiss: () => dismissCommand(device, control),
     }
 }
-
-type ControlOf<Kind extends DeviceControl['kind']> = Extract<
-    DeviceControl,
-    { kind: Kind }
->
 
 function ToggleInput({
     device,
     control,
 }: {
     device: Device
-    control: ControlOf<'toggle'>
+    control: ToggleControl
 }) {
     const { enabled, name, send } = useControl(device, control)
     return (
         <NativeToggle
             disabled={!enabled}
             label={name}
-            onValueChange={send}
+            onValueChange={(next) => send(control.change(next))}
             value={control.on}
         />
     )
 }
 
-function LevelRow({
+function SliderRow({
     device,
     control,
 }: {
     device: Device
-    control: ControlOf<'level'>
+    control: LevelControl | ColorControl
 }) {
-    const { command, enabled, inFlight, name, send } = useControl(
-        device,
-        control
-    )
+    const { current, enabled, name, send } = useControl(device, control)
+    const slider = { current, enabled, name }
     return (
         <View className="gap-2">
-            <LevelSlider
-                control={control}
-                enabled={enabled}
-                name={name}
-                onRelease={send}
-                value={
-                    inFlight && command
-                        ? (command.desired as number)
-                        : control.value
-                }
-            />
+            {control.kind === 'level' ? (
+                <LevelSlider
+                    {...slider}
+                    control={control}
+                    onRelease={(value) => send(control.change(value))}
+                />
+            ) : (
+                <ColorSlider
+                    {...slider}
+                    control={control}
+                    onRelease={(hex) => send(control.change(hex))}
+                />
+            )}
             <ControlStatus control={control} device={device} />
         </View>
     )
@@ -512,86 +563,33 @@ function ControlStatus({
         <CommandStatus
             canRetry={canSend}
             command={command}
-            control={control}
             onDismiss={dismiss}
             onRetry={() => send(command.desired)}
         />
     )
 }
 
-function desiredLabel(control: DeviceControl, command: TrackedCommand): string {
-    if (control.kind === 'toggle') return command.desired ? 'on' : 'off'
-    return control.format(command.desired as number)
-}
-
-const FINAL_TITLES = {
-    rejected: 'Rejected',
-    failed: 'Failed',
-    unconfirmed: 'Not confirmed',
-} as const
-
 function CommandStatus({
     command,
-    control,
     canRetry,
     onRetry,
     onDismiss,
 }: {
-    command: TrackedCommand
-    control: DeviceControl
+    command: TrackedCommand<DeviceChange>
     canRetry: boolean
     onRetry: () => void
     onDismiss: () => void
 }) {
-    const desired = desiredLabel(control, command)
-    switch (command.phase) {
-        case 'sending':
-            return <StatusLine>Sending {desired}…</StatusLine>
-        case 'pending':
-            return (
-                <StatusLine>
-                    Accepted. Waiting for the Device to report {desired}…
-                </StatusLine>
-            )
-        case 'confirmed':
-            return <StatusLine>Confirmed: {desired}</StatusLine>
-        default:
-            return (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-2 rounded-sm bg-destructive/10 p-3"
-                >
-                    <Text className="font-medium text-foreground text-sm">
-                        {FINAL_TITLES[command.phase]}: {desired}
-                    </Text>
-                    <Text className="text-muted-foreground text-sm leading-relaxed">
-                        {command.message}
-                    </Text>
-                    <View className="flex-row gap-2">
-                        <Button
-                            disabled={!canRetry}
-                            onPress={onRetry}
-                            title="Try again"
-                            variant="outline"
-                        />
-                        <Button
-                            onPress={onDismiss}
-                            title="Dismiss"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
-            )
-    }
-}
-
-function StatusLine({ children }: { children: React.ReactNode }) {
+    const status = commandStatus(command, command.desired.label)
+    if (status.kind === 'line') return <StatusLine>{status.text}</StatusLine>
     return (
-        <Text
-            accessibilityLiveRegion="polite"
-            className="text-muted-foreground text-xs"
+        <Notice
+            description={status.description}
+            title={status.title}
+            tone={status.tone}
         >
-            {children}
-        </Text>
+            <RetryButton disabled={!canRetry} onRetry={onRetry} />
+            <Button onPress={onDismiss} title="Dismiss" variant="ghost" />
+        </Notice>
     )
 }

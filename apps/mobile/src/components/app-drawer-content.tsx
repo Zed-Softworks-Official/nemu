@@ -1,13 +1,13 @@
-import { useControllerFeature } from '@nemu/controller'
+import nemuLogo from '@nemu/assets/logos/logo-dark.png'
 import { cn } from '@nemu/ui/lib/utils'
+import { Image } from 'expo-image'
 import { router, useSegments } from 'expo-router'
 import type { DrawerContentComponentProps } from 'expo-router/drawer'
 import { DrawerContentScrollView } from 'expo-router/drawer'
 import {
-    Activity,
-    Bolt,
+    DoorOpen,
     Home,
-    LayoutGrid,
+    Server,
     Settings,
     User,
     Workflow,
@@ -21,12 +21,13 @@ import { HomeSwitcher } from '~/components/home-switcher'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { activeTab, type Tab } from '~/lib/tab-routes'
+import { useAutomationsSupported } from '~/lib/use-automations-supported'
 
 type DrawerLink = {
     name: 'home' | StackScreen
     label: string
     description: string
-    icon: ComponentType<{ color: string; size: number; strokeWidth?: number }>
+    icon: ComponentType<{ color: string; size: number }>
 }
 
 type StackScreen = 'rooms' | 'automations' | 'system' | 'settings' | 'account'
@@ -49,7 +50,7 @@ const links: DrawerLink[] = [
         name: 'rooms',
         label: 'Rooms',
         description: 'Devices by Room',
-        icon: LayoutGrid,
+        icon: DoorOpen,
     },
     {
         name: 'automations',
@@ -61,7 +62,7 @@ const links: DrawerLink[] = [
         name: 'system',
         label: 'System',
         description: 'Controller health',
-        icon: Activity,
+        icon: Server,
     },
     {
         name: 'settings',
@@ -82,7 +83,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     const segments = useSegments() as string[]
     const leaf = segments.at(-1)
     const focused = links.some((link) => link.name === leaf) ? leaf : 'home'
-    const automations = useControllerFeature('automations') === true
+    const automations = useAutomationsSupported() === true
     const shown = links.filter(
         (link) => link.name !== 'automations' || automations
     )
@@ -103,16 +104,12 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                 <View className="gap-4 border-border border-b px-5 pb-5">
                     <View className="flex-row items-start justify-between gap-3">
                         <View className="min-w-0 flex-1 gap-1">
-                            <View className="flex-row items-center gap-2">
-                                <Bolt
-                                    color={colors.primary}
-                                    size={18}
-                                    strokeWidth={2.25}
-                                />
-                                <Text className="font-sans-semibold text-foreground text-lg">
-                                    Nemu
-                                </Text>
-                            </View>
+                            <Image
+                                accessibilityLabel="Nemu"
+                                contentFit="contain"
+                                source={nemuLogo}
+                                style={{ width: 102, height: 40 }}
+                            />
                             <Text className="text-muted-foreground text-sm">
                                 More views and settings
                             </Text>
@@ -120,15 +117,10 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                         <Pressable
                             accessibilityLabel="Close menu"
                             accessibilityRole="button"
-                            className="size-10 items-center justify-center rounded-sm active:bg-muted"
-                            hitSlop={8}
+                            className="-mt-1 -mr-3 size-12 items-center justify-center rounded-sm active:bg-muted"
                             onPress={closeDrawer}
                         >
-                            <X
-                                color={colors.foreground}
-                                size={20}
-                                strokeWidth={2}
-                            />
+                            <X color={colors.foreground} size={20} />
                         </Pressable>
                     </View>
                     <HomeSwitcher onDone={closeDrawer} />
@@ -155,7 +147,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                             >
                                 <View
                                     className={cn(
-                                        'size-10 items-center justify-center rounded-sm bg-secondary',
+                                        'size-10 items-center justify-center rounded-sm bg-muted',
                                         active && 'bg-accent'
                                     )}
                                 >
@@ -165,12 +157,11 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                                                 ? colors.primary
                                                 : colors.mutedForeground
                                         }
-                                        size={18}
-                                        strokeWidth={2}
+                                        size={20}
                                     />
                                 </View>
-                                <View className="min-w-0 flex-1 gap-0.5">
-                                    <Text className="font-sans-medium text-base text-foreground">
+                                <View className="min-w-0 flex-1 gap-1">
+                                    <Text className="font-medium text-base text-foreground">
                                         {link.label}
                                     </Text>
                                     <Text className="text-muted-foreground text-xs">

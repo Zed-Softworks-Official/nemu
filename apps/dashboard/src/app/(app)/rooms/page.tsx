@@ -9,7 +9,7 @@ export default async function RoomsPage() {
     return (
         <Page>
             <PageHeader
-                description="Create, rename, and remove rooms used to organize your devices."
+                description="Create, rename and delete the Rooms that group your Devices."
                 title="Rooms"
             />
             <RoomsManager />

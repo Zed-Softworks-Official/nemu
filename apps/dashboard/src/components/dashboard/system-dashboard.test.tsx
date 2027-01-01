@@ -128,7 +128,7 @@ describe('System page', () => {
 
             const disk = reading('Disk used')
             expect(disk).toHaveAttribute('data-level', 'unavailable')
-            expect(within(disk).getByText('Unavailable')).toBeInTheDocument()
+            expect(within(disk).getByText('Unknown')).toBeInTheDocument()
         })
     }
 
@@ -207,7 +207,7 @@ describe('System page', () => {
         await screen.findByText('12.5%')
         const temperature = reading('CPU temperature')
         expect(temperature).toHaveAttribute('data-level', 'unavailable')
-        expect(within(temperature).getByText('Unavailable')).toBeInTheDocument()
+        expect(within(temperature).getByText('Unknown')).toBeInTheDocument()
         expect(within(temperature).queryByText(/0/)).not.toBeInTheDocument()
     })
 
@@ -591,7 +591,7 @@ describe('System page', () => {
         })
     })
 
-    it('keeps the last-known readings greyed out while the Controller is unreachable', async () => {
+    it('keeps the last-known readings, marked stale, while the Controller is unreachable', async () => {
         vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
         const controller = home()
         controller.clientNetwork.relay = false
@@ -605,14 +605,16 @@ describe('System page', () => {
         await act(async () => {
             vi.advanceTimersByTime(SYSTEM_STATUS_POLL_MS)
         })
-        const title = await screen.findByText('Controller unreachable')
-        const banner = title.closest('[role="alert"]')
+        const title = await screen.findByText('Can’t reach the Controller')
+        const banner = title.closest('[role="status"]')
         if (!(banner instanceof HTMLElement)) throw new Error('No banner')
         expect(
-            within(banner).getByText('Home network: reachable from this device')
+            within(banner).getByText(
+                'Home network: reachable from this browser'
+            )
         ).toBeInTheDocument()
         expect(
-            within(banner).getByText('Relay: not reachable from this device')
+            within(banner).getByText('Relay: not reachable from this browser')
         ).toBeInTheDocument()
 
         await act(async () => {
@@ -628,7 +630,7 @@ describe('System page', () => {
         expect(within(readings).getByText('12.5%')).toBeInTheDocument()
     })
 
-    it('greys the last-known readings once disconnected, even without an unreachable report', async () => {
+    it('marks the last-known readings stale once disconnected, even without an unreachable report', async () => {
         const controller = home()
         renderWithController(
             <>
@@ -647,23 +649,26 @@ describe('System page', () => {
                 screen.getByRole('region', { name: 'System readings' })
             ).toHaveAttribute('data-stale', 'true')
         )
-        expect(screen.queryByText('Controller unreachable')).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
+        expect(
+            screen.getByText('Last updated less than a minute ago.')
+        ).toBeInTheDocument()
     })
 
-    it("shows Home-network reach as unknown when this device can't tell", async () => {
+    it('shows Home-network reach as unknown when this browser can’t tell', async () => {
         const controller = home()
         controller.lanReachable = false
         controller.relayReachable = false
         controller.clientNetwork.homeNetworkSignal = false
         renderWithController(<SystemDashboard />, controller)
-        const title = await screen.findByText('Controller unreachable')
-        const banner = title.closest('[role="alert"]')
+        const title = await screen.findByText('Can’t reach the Controller')
+        const banner = title.closest('[role="status"]')
         if (!(banner instanceof HTMLElement)) throw new Error('No banner')
         expect(
-            within(banner).getByText('Home network: unknown from this device')
+            within(banner).getByText('Home network: unknown from this browser')
         ).toBeInTheDocument()
         expect(
-            within(banner).getByText('Relay: reachable from this device')
+            within(banner).getByText('Relay: reachable from this browser')
         ).toBeInTheDocument()
     })
 
@@ -697,20 +702,34 @@ describe('System page', () => {
         expect(controller.systemStatusRequests).toHaveLength(2)
     })
 
+    it('shows a placeholder while it connects, rather than an empty page', async () => {
+        const { container } = renderWithController(<SystemDashboard />, home())
+        expect(
+            container.querySelector('[data-slot="skeleton"]')
+        ).toBeInTheDocument()
+        expect(await screen.findByText('12.5%')).toBeInTheDocument()
+    })
+
     it('retries a failed read on request', async () => {
         const controller = home()
         controller.membershipActive = false
         renderWithController(<SystemDashboard />, controller)
         expect(
-            await screen.findByText('System status could not be refreshed')
+            await screen.findByText('Couldn’t load the System status')
         ).toBeInTheDocument()
 
         controller.membershipActive = true
-        fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+        fireEvent.click(
+            within(
+                screen
+                    .getByText('Couldn’t load the System status')
+                    .closest<HTMLElement>('[role="alert"]') ?? document.body
+            ).getByRole('button', { name: 'Try again' })
+        )
         expect(await screen.findByText('12.5%')).toBeInTheDocument()
         await waitFor(() =>
             expect(
-                screen.queryByText('System status could not be refreshed')
+                screen.queryByText('Couldn’t load the System status')
             ).not.toBeInTheDocument()
         )
     })
@@ -758,7 +777,7 @@ describe('System page', () => {
             ).toBeInTheDocument()
             expect(
                 within(trendFigure('CPU temperature trend')).getByText(
-                    'Latest Unavailable'
+                    'Latest Unknown'
                 )
             ).toBeInTheDocument()
             expect(
@@ -841,9 +860,7 @@ describe('System page', () => {
                 name: 'Health trend',
             })
             expect(
-                await within(trend).findByText(
-                    'The Health trend could not be read'
-                )
+                await within(trend).findByText('Couldn’t load the Health trend')
             ).toBeInTheDocument()
             expect(within(trend).queryByRole('figure')).not.toBeInTheDocument()
 
@@ -856,8 +873,77 @@ describe('System page', () => {
                 await within(trendFigure('CPU trend')).findByText('Latest 30%')
             ).toBeInTheDocument()
             expect(
-                within(trend).queryByText('The Health trend could not be read')
+                within(trend).queryByText('Couldn’t load the Health trend')
             ).not.toBeInTheDocument()
+        })
+
+        it('keeps the last Health trend and says so when a later poll fails', async () => {
+            vi.useFakeTimers({
+                toFake: ['Date', 'setInterval', 'clearInterval'],
+            })
+            vi.setSystemTime(new Date('2026-11-30T14:04:30Z'))
+            const controller = home()
+            controller.healthTrend = {
+                samples: [sample('2026-11-30T14:04:00Z', { cpuPercent: 30 })],
+                events: [],
+            }
+            renderWithController(<SystemDashboard />, controller)
+            await within(
+                await screen.findByRole('figure', { name: 'CPU trend' })
+            ).findByText('Latest 30%')
+            const trend = screen.getByRole('region', { name: 'Health trend' })
+
+            const read = vi
+                .spyOn(controller, 'readHealthTrend')
+                .mockImplementation(() => {
+                    throw new Error('The Controller didn’t answer.')
+                })
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+            expect(
+                await within(trend).findByText(
+                    'Couldn’t refresh the Health trend'
+                )
+            ).toBeInTheDocument()
+            expect(
+                within(trendFigure('CPU trend')).getByText('Last known 30%')
+            ).toBeInTheDocument()
+
+            read.mockRestore()
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+            await waitFor(() =>
+                expect(
+                    within(trend).queryByText(
+                        'Couldn’t refresh the Health trend'
+                    )
+                ).toBeNull()
+            )
+        })
+
+        it('reads the Health trend again on request', async () => {
+            const controller = home()
+            controller.healthTrend = {
+                samples: [sample(new Date().toISOString())],
+                events: [],
+            }
+            controller.membershipActive = false
+            renderWithController(<SystemDashboard />, controller)
+            const trend = await screen.findByRole('region', {
+                name: 'Health trend',
+            })
+            const again = await within(trend).findByRole('button', {
+                name: 'Try again',
+            })
+
+            controller.membershipActive = true
+            fireEvent.click(again)
+
+            expect(
+                await within(trend).findByRole('figure', { name: 'CPU trend' })
+            ).toBeInTheDocument()
         })
 
         it('shows an empty Health trend, as after a restore, as an empty state', async () => {

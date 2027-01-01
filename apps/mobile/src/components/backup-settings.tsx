@@ -1,25 +1,31 @@
 import {
+    BACKUP_KEY_CHANGED,
     backupKeyChangedSinceSeen,
-    OLD_FILES_KEEP_OLD_KEY,
+    failureTitle,
+    lastBackupSummary,
+    noCloudBackupTitle,
+    STALE_VALUES,
     saveLocalBackup,
+    unreachableDetail,
     useController,
 } from '@nemu/controller'
 import type { CloudBackupStatus } from '@nemu/protocol'
-import { useCallback, useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { cn } from '@nemu/ui/lib/utils'
+import { KeyRound } from 'lucide-react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, View } from 'react-native'
 
 import { useHomeSession } from '~/components/home-session'
-import { OwnerOnly } from '~/components/membership-role'
+import { useLastKnownRole } from '~/components/membership-role'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { shareBackupFile } from '~/lib/backup-file'
 import { phoneBackupKeySeenStore } from '~/lib/backup-key-seen'
 import { errorMessage, isConnected } from '~/lib/connection'
-
-type Read =
-    | { kind: 'reading' }
-    | { kind: 'read'; status: CloudBackupStatus }
-    | { kind: 'error'; message: string }
 
 type Save =
     | { kind: 'idle' }
@@ -28,11 +34,7 @@ type Save =
     | { kind: 'error'; message: string }
 
 export function BackupSettings() {
-    return (
-        <OwnerOnly>
-            <OwnerBackups />
-        </OwnerOnly>
-    )
+    return useLastKnownRole() === 'owner' ? <OwnerBackups /> : null
 }
 
 function OwnerBackups() {
@@ -40,7 +42,9 @@ function OwnerBackups() {
     const { connection, status } = useController()
     const live = isConnected(status)
     const home = activeHome?.name ?? 'this Home'
-    const [read, setRead] = useState<Read>({ kind: 'reading' })
+    const [cloud, setCloud] = useState<CloudBackupStatus | null>(null)
+    const [readError, setReadError] = useState<string | null>(null)
+    const latestRead = useRef(0)
     const [busy, setBusy] = useState(false)
     const [actionError, setActionError] = useState<string | null>(null)
     const [save, setSave] = useState<Save>({ kind: 'idle' })
@@ -62,36 +66,43 @@ function OwnerBackups() {
         }
     }, [connection, controllerId, live])
 
+    const readBackups = useCallback(async () => {
+        latestRead.current += 1
+        const own = latestRead.current
+        try {
+            const next = await connection.getCloudBackupStatus()
+            if (own !== latestRead.current) return
+            setCloud(next)
+            setReadError(null)
+        } catch (cause) {
+            if (own !== latestRead.current) return
+            setReadError(
+                errorMessage(
+                    cause,
+                    'The Controller did not say how its backups are.'
+                )
+            )
+        }
+    }, [connection])
+
     useEffect(() => {
         if (!live) return
         void status.mode
-        let current = true
-        connection.getCloudBackupStatus().then(
-            (next) => {
-                if (current) setRead({ kind: 'read', status: next })
-            },
-            (cause) => {
-                if (current) {
-                    setRead({
-                        kind: 'error',
-                        message: errorMessage(
-                            cause,
-                            'The Controller did not say how its backups are.'
-                        ),
-                    })
-                }
-            }
-        )
+        setReadError(null)
+        void readBackups()
         return () => {
-            current = false
+            latestRead.current += 1
         }
-    }, [connection, live, status.mode])
+    }, [live, readBackups, status.mode])
 
     const backUpNow = useCallback(async () => {
         setBusy(true)
         setActionError(null)
         try {
-            setRead({ kind: 'read', status: await connection.backUpNow() })
+            const next = await connection.backUpNow()
+            latestRead.current += 1
+            setCloud(next)
+            setReadError(null)
         } catch (cause) {
             setActionError(
                 errorMessage(cause, 'The Controller did not take a backup.')
@@ -111,55 +122,78 @@ function OwnerBackups() {
         } catch (cause) {
             setSave({
                 kind: 'error',
-                message: errorMessage(cause, 'The backup was not saved.'),
+                message: errorMessage(cause, ''),
             })
         }
     }, [connection, home])
 
     return (
         <View className="gap-3">
-            <Text className="font-semibold text-foreground text-lg">
+            <Text
+                accessibilityRole="header"
+                className="font-medium text-foreground text-lg"
+            >
                 Backups
             </Text>
             {keyChanged ? (
-                <View className="gap-1 rounded-sm border border-border p-3">
-                    <Text className="font-medium">The Backup key changed.</Text>
-                    <Text className="text-muted-foreground text-sm">
-                        {OLD_FILES_KEEP_OLD_KEY}
-                    </Text>
-                </View>
+                <Notice
+                    description={BACKUP_KEY_CHANGED.description}
+                    icon={KeyRound}
+                    title={BACKUP_KEY_CHANGED.title}
+                />
             ) : null}
-            {!live ? (
-                <Text className="text-muted-foreground text-sm">
-                    Connect to {home} to see its backups.
-                </Text>
-            ) : read.kind === 'reading' ? (
-                <Text className="text-muted-foreground text-sm">
-                    Reading the Last backup…
-                </Text>
-            ) : read.kind === 'error' ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {read.message}
-                </Text>
-            ) : (
+            {cloud && live && readError !== null ? (
+                <Notice
+                    description={`${STALE_VALUES} ${readError}`}
+                    title={failureTitle.refreshBackups}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={readBackups} />
+                </Notice>
+            ) : null}
+            {cloud ? (
                 <CloudBackup
                     busy={busy}
-                    home={home}
+                    current={live && readError === null}
                     onBackUpNow={backUpNow}
-                    status={read.status}
+                    status={cloud}
+                />
+            ) : !live ? (
+                <Text className="text-muted-foreground text-sm">
+                    {unreachableDetail.nothingLoaded('Backups')}
+                </Text>
+            ) : readError !== null ? (
+                <Empty
+                    description={readError}
+                    failed
+                    title={failureTitle.loadBackups}
+                >
+                    <RetryButton onRetry={readBackups} />
+                </Empty>
+            ) : (
+                <ActivityIndicator
+                    accessibilityLabel="Reading the Last backup…"
+                    color={colors.primary}
                 />
             )}
             {actionError ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {actionError}
-                </Text>
+                <Notice
+                    description={actionError}
+                    title={failureTitle.takeCloudBackup}
+                    tone="destructive"
+                />
             ) : null}
             {status.mode === 'lan' ? (
                 <View className="flex-row">
                     <Button
+                        busy={save.kind === 'saving'}
                         disabled={save.kind === 'saving'}
                         onPress={saveToPhone}
-                        title="Save a backup to this phone"
+                        title={
+                            save.kind === 'saving'
+                                ? 'Saving…'
+                                : 'Save a backup to this phone'
+                        }
                         variant="outline"
                     />
                 </View>
@@ -175,9 +209,11 @@ function OwnerBackups() {
             ) : save.kind === 'saved' ? (
                 <Text className="text-sm">Backup saved.</Text>
             ) : save.kind === 'error' ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {save.message}
-                </Text>
+                <Notice
+                    description={save.message}
+                    title={failureTitle.saveBackup}
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )
@@ -185,41 +221,28 @@ function OwnerBackups() {
 
 function CloudBackup({
     status,
-    home,
+    current,
     busy,
     onBackUpNow,
 }: {
     status: CloudBackupStatus
-    home: string
+    current: boolean
     busy: boolean
     onBackUpNow: () => void
 }) {
-    const last = status.lastBackup
     return (
         <View className="gap-2">
             {status.banner ? (
-                <View className="gap-1 rounded-sm border border-destructive p-3">
-                    <Text accessibilityRole="alert" className="font-medium">
-                        {home} has gone {status.nightsWithoutSuccess} nights
-                        without a Cloud backup.
-                    </Text>
-                </View>
+                <Notice
+                    title={noCloudBackupTitle(status.nightsWithoutSuccess)}
+                    tone="destructive"
+                />
             ) : null}
-            {last === null ? (
-                <Text className="text-sm">No Cloud backup yet.</Text>
-            ) : (
-                <View className="gap-0.5">
-                    <Text className="text-sm">
-                        Last backup {LAST_STATE[last.state]}{' '}
-                        {formatWhen(last.at)}
-                    </Text>
-                    {last.state !== 'succeeded' && last.reason ? (
-                        <Text className="text-muted-foreground text-sm">
-                            {last.reason}
-                        </Text>
-                    ) : null}
-                </View>
-            )}
+            <Text
+                className={cn('text-sm', !current && 'text-muted-foreground')}
+            >
+                Last backup: {lastBackupSummary(status.lastBackup)}
+            </Text>
             {status.running ? (
                 <Text className="text-muted-foreground text-sm">
                     A Cloud backup is running now.
@@ -228,9 +251,11 @@ function CloudBackup({
             {status.enabled ? (
                 <View className="flex-row">
                     <Button
-                        disabled={busy || status.running}
+                        busy={busy}
+                        disabled={!current || busy || status.running}
                         onPress={onBackUpNow}
-                        title="Back up now"
+                        title={busy ? 'Backing up…' : 'Back up now'}
+                        variant="outline"
                     />
                 </View>
             ) : (
@@ -242,18 +267,4 @@ function CloudBackup({
             )}
         </View>
     )
-}
-
-const LAST_STATE: Record<
-    NonNullable<CloudBackupStatus['lastBackup']>['state'],
-    string
-> = {
-    succeeded: 'succeeded',
-    failed: 'failed',
-    skipped: 'was skipped',
-}
-
-function formatWhen(at: string): string {
-    const date = new Date(at)
-    return Number.isNaN(date.getTime()) ? at : date.toLocaleString()
 }

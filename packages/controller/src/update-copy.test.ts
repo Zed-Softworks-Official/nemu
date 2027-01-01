@@ -66,7 +66,7 @@ const waiting = (
 describe('What waits to be installed', () => {
     it('is nothing once both checks found nothing', () => {
         const status = home()
-        assert.equal(waiting(status).title, 'Your Controller is up to date.')
+        assert.equal(waiting(status).title, 'Your Controller is up to date')
         assert.equal(waiting(status).install, null)
         assert.equal(
             waitingUpdates(status, null, NOW).title,
@@ -81,7 +81,7 @@ describe('What waits to be installed', () => {
 
     it('says when the Controller restarts, in the Home timezone', () => {
         const { title, detail, install } = waiting(home(READY))
-        assert.equal(title, 'An update is waiting.')
+        assert.equal(title, 'An update is waiting')
         assert.match(detail ?? '', /Jan 2/)
         assert.match(detail ?? '', /3:00/)
         assert.doesNotMatch(detail ?? '', /Home time/)
@@ -97,7 +97,7 @@ describe('What waits to be installed', () => {
 
     it('is known before the check for a newer Release ends, but not offered yet', () => {
         const { title, install } = waitingUpdates(home(READY), null, NOW)
-        assert.equal(title, 'An update is waiting.')
+        assert.equal(title, 'An update is waiting')
         assert.equal(install, null)
     })
 
@@ -113,7 +113,7 @@ describe('What waits to be installed', () => {
 
     it('is one state for a Release and an OS release, and the Release goes first', () => {
         const both = waiting(home(READY, true))
-        assert.equal(both.title, 'Updates are waiting.')
+        assert.equal(both.title, 'Updates are waiting')
         assert.match(both.detail ?? '', /Jan 2/)
         assert.equal(both.install, 'release')
     })
@@ -196,14 +196,18 @@ describe('The Update window', () => {
         assert.equal(updateWindowRefusalCopy(new Error('offline')), null)
     })
 
-    it('says when this device is in another timezone', () => {
+    it('says when this phone or browser is in another timezone', () => {
         assert.equal(
-            homeTimezoneCopy('Europe/Berlin', 'Europe/Berlin'),
+            homeTimezoneCopy('Europe/Berlin', 'phone', 'Europe/Berlin'),
             'Times are in the Home timezone, Europe/Berlin.'
         )
         assert.match(
-            homeTimezoneCopy('Europe/Berlin', 'America/New_York'),
-            /This device is set to America\/New_York/
+            homeTimezoneCopy('Europe/Berlin', 'phone', 'America/New_York'),
+            /This phone is set to America\/New_York/
+        )
+        assert.match(
+            homeTimezoneCopy('Europe/Berlin', 'browser', 'America/New_York'),
+            /This browser is set to America\/New_York/
         )
     })
 })

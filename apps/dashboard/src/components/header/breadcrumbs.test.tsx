@@ -66,4 +66,27 @@ describe('Breadcrumbs', () => {
 
         expect(await screen.findByText('Weekday light')).toBeTruthy()
     })
+
+    it('names the service on a Service log and links only to pages that exist', async () => {
+        pathname = '/system/services/mqttBroker/log'
+        renderWithController(<DashboardBreadcrumbs />, automationHome())
+
+        expect(await screen.findByText('MQTT broker')).toBeTruthy()
+        expect(screen.getByText('Log')).toBeTruthy()
+        expect(screen.queryByText('Services')).toBeNull()
+        expect(
+            screen
+                .getAllByRole('link')
+                .map((link) => link.getAttribute('href'))
+                .filter(Boolean)
+        ).toEqual(['/', '/system'])
+    })
+
+    it('never shows a Device’s id', async () => {
+        pathname = '/devices/00000000-0000-4000-8000-000000000001'
+        renderWithController(<DashboardBreadcrumbs />, automationHome())
+
+        expect(await screen.findByText('Device')).toBeTruthy()
+        expect(screen.queryByText(/0000-4000/)).toBeNull()
+    })
 })

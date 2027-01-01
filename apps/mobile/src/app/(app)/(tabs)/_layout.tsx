@@ -1,8 +1,14 @@
 import { NativeTabs } from 'expo-router/native-tabs'
 
+import { colors } from '~/constants/colors'
+
 export default function TabsLayout() {
     return (
-        <NativeTabs>
+        <NativeTabs
+            backgroundColor={colors.background}
+            indicatorColor={colors.accent}
+            tintColor={colors.primary}
+        >
             <NativeTabs.Trigger name="(home)">
                 <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
                 <NativeTabs.Trigger.Icon
@@ -15,16 +21,16 @@ export default function TabsLayout() {
             <NativeTabs.Trigger name="(devices)">
                 <NativeTabs.Trigger.Label>Devices</NativeTabs.Trigger.Label>
                 <NativeTabs.Trigger.Icon
-                    md="devices"
+                    md="table_lamp"
                     renderingMode="template"
-                    sf="laptopcomputer.and.iphone"
+                    sf="lamp.table.fill"
                 />
             </NativeTabs.Trigger>
 
             <NativeTabs.Trigger name="(energy)">
                 <NativeTabs.Trigger.Label>Energy</NativeTabs.Trigger.Label>
                 <NativeTabs.Trigger.Icon
-                    md="energy"
+                    md="bolt"
                     renderingMode="template"
                     sf="bolt.fill"
                 />

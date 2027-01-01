@@ -43,7 +43,7 @@ describe('No Homes', () => {
 
         expect(
             screen.getByRole('heading', {
-                name: "Couldn't find any paired homes",
+                name: 'Couldn’t find any paired Homes',
             })
         ).toBeInTheDocument()
         expect(screen.queryByRole('link')).not.toBeInTheDocument()

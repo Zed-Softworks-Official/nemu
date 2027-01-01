@@ -3,14 +3,17 @@
 import {
     attentionBannerText,
     attentionItemKey,
+    dismissAutomationNoticeConfirmation,
     useAutomationAttention,
     webAttentionDismissalStore,
 } from '@nemu/controller'
 import type { AttentionItem } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import { ClockAlertIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { Notice } from '@nemu/ui/components/notice'
+import { ClockAlertIcon } from 'lucide-react'
 import Link from 'next/link'
-import { useId, useState } from 'react'
+import { useState } from 'react'
+import { ConfirmButton } from '~/components/confirm-button'
 
 export function AutomationBanners() {
     const [store] = useState(webAttentionDismissalStore)
@@ -39,41 +42,38 @@ function Banner({
     timezone: string | null
     onDismiss: () => void
 }) {
-    const titleId = useId()
     const { title, detail } = attentionBannerText(item, timezone)
     const automationId = 'automationId' in item ? item.automationId : null
-    const Icon =
-        item.kind === 'schedulesPaused' ? ClockAlertIcon : TriangleAlertIcon
     return (
-        <div
-            aria-labelledby={titleId}
-            className="flex flex-col gap-3 rounded-sm border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
-            role="alert"
-        >
-            <Icon className="size-5 shrink-0 text-destructive" />
-            <div className="min-w-0 flex-1">
-                <p className="font-medium text-sm" id={titleId}>
-                    {title}
-                </p>
-                <p className="text-muted-foreground text-sm">{detail}</p>
-            </div>
-            {automationId ? (
-                <div className="flex items-center gap-2">
-                    <Button asChild size="sm" variant="outline">
-                        <Link href={`/automations/${automationId}`}>
-                            View Automation
-                        </Link>
-                    </Button>
-                    <Button
-                        aria-label={`Dismiss: ${title}`}
-                        onClick={onDismiss}
-                        size="icon-sm"
-                        variant="ghost"
-                    >
-                        <XIcon />
-                    </Button>
-                </div>
-            ) : null}
-        </div>
+        <Notice
+            action={
+                automationId ? (
+                    <>
+                        <Button asChild size="sm" variant="outline">
+                            <Link href={`/automations/${automationId}`}>
+                                View Automation
+                            </Link>
+                        </Button>
+                        <ConfirmButton
+                            actionVariant="default"
+                            aria-label={`Dismiss: ${title}`}
+                            confirmation={dismissAutomationNoticeConfirmation(
+                                title,
+                                'browser'
+                            )}
+                            onConfirm={onDismiss}
+                            variant="ghost"
+                        >
+                            Dismiss
+                        </ConfirmButton>
+                    </>
+                ) : undefined
+            }
+            aria-label={title}
+            description={detail}
+            icon={item.kind === 'schedulesPaused' ? ClockAlertIcon : undefined}
+            title={title}
+            tone="warning"
+        />
     )
 }

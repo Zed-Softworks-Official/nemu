@@ -4,6 +4,8 @@ import { AppDrawerContent } from '~/components/app-drawer-content'
 import { HomeControlProvider } from '~/components/home-control'
 import { UpdatingGate } from '~/components/updating-page'
 
+const DRAWER_SCRIM = 'rgba(0, 0, 0, 0.45)'
+
 export default function AppDrawerLayout() {
     return (
         <HomeControlProvider>
@@ -21,7 +23,7 @@ export default function AppDrawerLayout() {
                         sceneStyle: {
                             backgroundColor: 'transparent',
                         },
-                        overlayColor: 'rgba(0, 0, 0, 0.45)',
+                        overlayColor: DRAWER_SCRIM,
                     }}
                 >
                     <Drawer.Screen name="(tabs)" />

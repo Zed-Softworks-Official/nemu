@@ -14,6 +14,7 @@ import {
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Switch } from '@nemu/ui/components/switch'
+import { cn } from '@nemu/ui/lib/utils'
 import { CloudIcon } from 'lucide-react'
 
 export function CloudBackupCard({
@@ -25,7 +26,8 @@ export function CloudBackupCard({
     backupTime,
     setBackupTime,
     busy,
-    restoring,
+    disabled,
+    stale,
     onTurnOn,
     onTurnOff,
     onSaveTime,
@@ -39,7 +41,8 @@ export function CloudBackupCard({
     backupTime: string
     setBackupTime: (time: string) => void
     busy: string | null
-    restoring: boolean
+    disabled: boolean
+    stale: boolean
     onTurnOn: () => void
     onTurnOff: () => void
     onSaveTime: () => void
@@ -67,7 +70,7 @@ export function CloudBackupCard({
                         disabled={
                             !status_ ||
                             busy !== null ||
-                            restoring ||
+                            disabled ||
                             (!cloudOn && !canTurnOn)
                         }
                         id="cloud-backup"
@@ -92,7 +95,15 @@ export function CloudBackupCard({
                         listed: {cloudError}
                     </p>
                 ) : null}
-                <dl className="grid gap-3 sm:grid-cols-3">
+                {stale ? (
+                    <p className="text-muted-foreground text-xs">Last known</p>
+                ) : null}
+                <dl
+                    className={cn(
+                        'grid gap-3 sm:grid-cols-3',
+                        stale && 'text-muted-foreground'
+                    )}
+                >
                     <div>
                         <dt className="text-muted-foreground text-xs">
                             Last backup
@@ -119,7 +130,7 @@ export function CloudBackupCard({
                             <Input
                                 aria-label="Backup time"
                                 className="w-28"
-                                disabled={!status_ || restoring}
+                                disabled={!status_ || disabled}
                                 id="backup-time"
                                 onChange={(event) =>
                                     setBackupTime(event.target.value)
@@ -128,10 +139,11 @@ export function CloudBackupCard({
                                 value={backupTime}
                             />
                             <Button
+                                busy={busy === 'time'}
                                 disabled={
                                     !status_ ||
                                     busy !== null ||
-                                    restoring ||
+                                    disabled ||
                                     !backupTime ||
                                     backupTime === status_.backupTime
                                 }
@@ -140,7 +152,7 @@ export function CloudBackupCard({
                                 type="button"
                                 variant="outline"
                             >
-                                Save time
+                                {busy === 'time' ? 'Saving…' : 'Save time'}
                             </Button>
                         </dd>
                         {status_?.timezone ? (
@@ -151,18 +163,19 @@ export function CloudBackupCard({
                     </div>
                 </dl>
                 <Button
+                    busy={status_?.running === true || busy === 'now'}
                     disabled={
                         !cloudOn ||
                         (planState !== null && planState.kind !== 'entitled') ||
                         busy !== null ||
-                        restoring ||
+                        disabled ||
                         status_?.running === true
                     }
                     onClick={onBackUpNow}
                     type="button"
                     variant="outline"
                 >
-                    <CloudIcon className="size-4" />
+                    <CloudIcon data-icon="inline-start" />
                     {status_?.running || busy === 'now'
                         ? 'Backing up…'
                         : 'Back up now'}

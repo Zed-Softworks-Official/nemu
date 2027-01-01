@@ -1,5 +1,6 @@
 import { ControllerConnection } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
+import { UPDATE_NOTICE_MS } from '@nemu/controller/update-copy'
 import type {
     OsStatus,
     SessionRole,
@@ -41,7 +42,8 @@ const NOW = Date.parse('2026-01-01T12:00:00Z')
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
-const UP_TO_DATE = 'Your Controller is up to date.'
+const UP_TO_DATE = 'Your Controller is up to date'
+const INSTALLED = 'Your Controller is up to date.'
 const WENT_BACK = /went back to the version it had\. Nothing was lost/
 const REASON = 'Zigbee didn’t work on the new version.'
 const RESTARTING = 'Step 3 of 4: Restarting'
@@ -86,7 +88,7 @@ async function passWithoutUnreachable(ms: number) {
     for (let passed = 0; passed < ms; passed += 1_000) {
         await pass(1_000)
         expect(screen.queryByText(DID_NOT_COME_BACK)).toBeNull()
-        expect(screen.queryByText('Controller unreachable')).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
     }
 }
 
@@ -176,7 +178,7 @@ describe.each([
 
     it('says when the Controller restarts, in the Home timezone', async () => {
         await openApp(lake({ os: READY }), '/settings')
-        expect(screen.getByText('An update is waiting.')).toBeTruthy()
+        expect(screen.getByText('An update is waiting')).toBeTruthy()
         expect(screen.getByText(/Fri, Jan 2.*3:00/)).toBeTruthy()
         expect(screen.getByText(/Home timezone, Europe\/Berlin/)).toBeTruthy()
         expect(button('Install now')).toBeTruthy()
@@ -192,7 +194,7 @@ describe.each([
             },
         })
         await openApp(controller, '/settings')
-        expect(screen.getByText('Updates are waiting.')).toBeTruthy()
+        expect(screen.getByText('Updates are waiting')).toBeTruthy()
         expect(screen.getAllByText('Install now')).toHaveLength(1)
         await press('Install now')
         expect(screen.getByText('What’s new in Release 0.4.10')).toBeTruthy()
@@ -242,9 +244,24 @@ describe.each([
 
         await pass(2 * MINUTE + 5_000)
         expect(screen.getByText('Home screen')).toBeTruthy()
-        expect(screen.getByText(UP_TO_DATE)).toBeTruthy()
-        await pass(8_000)
-        expect(screen.queryByText(UP_TO_DATE)).toBeNull()
+        expect(screen.getByText(INSTALLED)).toBeTruthy()
+        await pass(UPDATE_NOTICE_MS)
+        expect(screen.queryByText(INSTALLED)).toBeNull()
+    })
+
+    it('closes the installed notice when it is dismissed', async () => {
+        const controller = lake({ os: READY })
+        await openApp(controller)
+        controller.playOsUpdate('installed')
+        await pass(11_000)
+        await comeBackAfter(0)
+        await pass(9_000)
+        await pass(2 * MINUTE + 5_000)
+        expect(screen.getByText(INSTALLED)).toBeTruthy()
+        await act(async () => {
+            fireEvent.press(screen.getByText('Dismiss'))
+        })
+        expect(screen.queryByText(INSTALLED)).toBeNull()
     })
 
     it('says the update starts later while the Controller is busy', async () => {
@@ -289,6 +306,7 @@ describe.each([
         await press('Details')
         expect(screen.getByText(REASON)).toBeTruthy()
         await press('Dismiss')
+        await press('Dismiss')
         expect(screen.queryByText(WENT_BACK)).toBeNull()
     })
 
@@ -304,6 +322,7 @@ describe.each([
         await openApp(controller)
         expect(screen.getByText(WENT_BACK)).toBeTruthy()
         await press('Dismiss')
+        await press('Dismiss')
         expect(screen.queryByText(WENT_BACK)).toBeNull()
 
         for (const url of ['/', '/settings']) {
@@ -312,6 +331,21 @@ describe.each([
             await pass()
             expect(screen.queryByText(WENT_BACK)).toBeNull()
         }
+    })
+
+    it('asks before it dismisses the fallback for good', async () => {
+        await openApp(
+            lake({ os: { lastUpdateResult: FELL_BACK } }),
+            '/settings'
+        )
+        await press('Dismiss')
+        expect(screen.getByText('Dismiss this notice?')).toBeTruthy()
+        expect(
+            screen.getByText('This notice won’t come back on this phone.')
+        ).toBeTruthy()
+
+        await press('Cancel')
+        expect(screen.getByText(WENT_BACK)).toBeTruthy()
     })
 
     it('shows the fallback once on the Settings screen', async () => {
@@ -366,10 +400,8 @@ describe.each([
         await pass(MINUTE)
         expect(screen.queryByText(DID_NOT_COME_BACK)).toBeNull()
         expect(rendered.getSegments().at(-1)).toBe('settings')
-        expect(
-            screen.getByText('Connect to Lake House to see its updates.')
-        ).toBeTruthy()
-        expect(screen.queryByText('An update is waiting.')).toBeNull()
+        expect(screen.getByText('Can’t reach the Controller')).toBeTruthy()
+        expect(screen.queryByText('An update is waiting')).toBeNull()
 
         controller.finishOsUpdate({ outcome: 'installed' })
         await pass(30_000)
@@ -429,7 +461,7 @@ describe.each([
                 'Downloading an update (25%). Your Home keeps working.'
             )
         ).toBeTruthy()
-        expect(screen.queryByText('An update is waiting.')).toBeNull()
+        expect(screen.queryByText('An update is waiting')).toBeNull()
     })
 
     it('shows a Member the same states with nothing to press', async () => {
@@ -449,7 +481,7 @@ describe.each([
             'Dismiss',
             'Update window',
             'Roll back',
-            'Channel',
+            'Release channel',
         ]) {
             expect(screen.queryByText(control)).toBeNull()
         }
@@ -471,10 +503,11 @@ describe.each([
     })
 
     const HOURS_LATER = [
-        ['installed', { outcome: 'installed' }, UP_TO_DATE],
+        ['installed', { outcome: 'installed' }, UP_TO_DATE, INSTALLED],
         [
             'fell back',
             { outcome: 'fellBack', reason: FELL_BACK.reason },
+            WENT_BACK,
             WENT_BACK,
         ],
     ] as const
@@ -499,7 +532,7 @@ describe.each([
 
     it.each(
         HOURS_LATER
-    )('shows the result when the app starts again hours later: %s', async (_ended, ended, words) => {
+    )('shows the result when the app starts again hours later: %s', async (_ended, ended, _inSettings, words) => {
         const controller = lake()
         await leaveDuringTheRestart(controller)
         await cleanup()

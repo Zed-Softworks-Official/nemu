@@ -2,6 +2,7 @@ import { createMemoryBackupKeyStore } from '@nemu/controller'
 import {
     FakeCloud,
     FakeController,
+    FakeTransport,
     fakeBackupFile,
 } from '@nemu/controller/testing'
 import type { LocalBackupRecord } from '@nemu/protocol'
@@ -13,6 +14,7 @@ import {
     within,
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Reconnect } from '~/test/reconnect'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
@@ -152,7 +154,7 @@ describe('Backups page', () => {
             screen.getByRole('button', { name: 'Replace the Recovery Key' })
         ).toBeDisabled()
         expect(
-            screen.getByRole('button', { name: /Restore onto this controller/ })
+            screen.getByRole('button', { name: /Restore onto this Controller/ })
         ).toBeDisabled()
         expect(
             screen.getAllByText(/need the Home network/).length
@@ -309,7 +311,7 @@ describe('Backups page', () => {
 
         expect(
             await screen.findByText(
-                /before this device was paired/,
+                /before this phone or browser was paired/,
                 undefined,
                 RESTORED
             )
@@ -323,7 +325,7 @@ describe('Backups page', () => {
 
         await backupRows()
         fireEvent.click(
-            screen.getByRole('button', { name: /Restore onto this controller/ })
+            screen.getByRole('button', { name: /Restore onto this Controller/ })
         )
         const dialog = await screen.findByRole('alertdialog')
         fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }))
@@ -340,6 +342,133 @@ describe('Backups page', () => {
     }, 15_000)
 })
 
+describe('When something fails', () => {
+    it('says why a file couldn’t be read instead of doing nothing', async () => {
+        const { controller, cloud } = home()
+        show(controller, cloud)
+        const file = backupFile(HOME)
+        file.arrayBuffer = () =>
+            Promise.reject(new Error('The file is no longer there'))
+
+        fireEvent.change(
+            await screen.findByLabelText('Backup file to restore'),
+            { target: { files: [file] } }
+        )
+
+        const notice = await screen.findByRole('alert')
+        expect(notice).toHaveTextContent(/Couldn’t read lake\.nemubackup/)
+        expect(notice).toHaveTextContent(/The file is no longer there/)
+        expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+
+    it('refuses a file that isn’t a Home backup before asking to restore it', async () => {
+        const { controller, cloud } = home()
+        show(controller, cloud)
+
+        fireEvent.change(
+            await screen.findByLabelText('Backup file to restore'),
+            { target: { files: [new File(['holiday'], 'holiday.jpg')] } }
+        )
+
+        expect(
+            await screen.findByText('That file isn’t a Nemu Home backup')
+        ).toBeInTheDocument()
+        expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+
+    it('asks for the Recovery Key when this browser’s key can’t be looked up', async () => {
+        const { controller, cloud } = home()
+        const backupKeyStore = createMemoryBackupKeyStore()
+        backupKeyStore.load = () =>
+            Promise.reject(new Error('The database is locked'))
+        renderWithController(
+            <BackupsManager
+                backupKeyStore={backupKeyStore}
+                cloud={{ convex: cloud.convex, api: cloud.api }}
+            />,
+            controller
+        )
+
+        fireEvent.change(
+            await screen.findByLabelText('Backup file to restore'),
+            { target: { files: [backupFile('old-home')] } }
+        )
+
+        const dialog = await screen.findByRole('alertdialog')
+        expect(dialog).toHaveTextContent(
+            /Couldn’t look up this browser’s key for the backup/
+        )
+        expect(within(dialog).getByLabelText('Recovery Key')).toBeEnabled()
+    })
+
+    it('keeps the last known backups with their controls off while the Controller can’t be reached', async () => {
+        const { controller, cloud } = home()
+        controller.localBackups = [record('local-a', '2026-01-01T00:00:00Z')]
+        renderWithController(
+            <>
+                <Reconnect />
+                <BackupsManager
+                    cloud={{ convex: cloud.convex, api: cloud.api }}
+                />
+            </>,
+            controller
+        )
+        await backupRows()
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeInTheDocument()
+        expect(await backupRows()).toHaveLength(1)
+        expect(
+            screen.getByRole('button', { name: 'Delete record' })
+        ).toBeDisabled()
+    })
+
+    it('turns the controls of stale backups off until a failed refresh works', async () => {
+        const { controller, cloud } = home()
+        controller.localBackups = [
+            record('local-a', '2026-01-01T00:00:00Z'),
+            record('local-b', '2026-01-02T00:00:00Z'),
+        ]
+        show(controller, cloud)
+        await backupRows()
+
+        const read = vi
+            .spyOn(FakeTransport.prototype, 'listBackups')
+            .mockRejectedValue(new Error('The Controller didn’t answer.'))
+        const [first] = screen.getAllByRole('button', { name: 'Delete record' })
+        if (!first) throw new Error('no Delete record button')
+        fireEvent.click(first)
+        fireEvent.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+                name: 'Delete record',
+            })
+        )
+        expect(
+            await screen.findByText('Couldn’t refresh the backups')
+        ).toBeInTheDocument()
+        for (const button of screen.getAllByRole('button', {
+            name: 'Delete record',
+        })) {
+            expect(button).toBeDisabled()
+        }
+        expect(
+            screen.getByRole('button', { name: 'Save a backup file' })
+        ).toBeEnabled()
+
+        read.mockRestore()
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+        await waitFor(() =>
+            expect(
+                screen.getByRole('button', { name: 'Delete record' })
+            ).toBeEnabled()
+        )
+    })
+})
+
 describe('Restoring under an older Backup key', () => {
     function oldCloudBackup() {
         const { controller, cloud } = home()
@@ -351,7 +480,7 @@ describe('Restoring under an older Backup key', () => {
     async function openRestore() {
         await backupRows()
         fireEvent.click(
-            screen.getByRole('button', { name: /Restore onto this controller/ })
+            screen.getByRole('button', { name: /Restore onto this Controller/ })
         )
         return await screen.findByRole('alertdialog')
     }
@@ -484,6 +613,32 @@ describe('Cloud backup settings', () => {
         )
     })
 
+    it('keeps a backup time that isn’t saved yet when the backups reload', async () => {
+        const { controller, cloud } = home()
+        controller.cloudBackup.enabled = true
+        show(controller, cloud)
+
+        const time = await screen.findByLabelText('Backup time')
+        await waitFor(() => expect(time).toHaveValue('03:30'))
+        fireEvent.change(time, { target: { value: '02:15' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Back up now' }))
+        expect(await screen.findByText('1 of 2 kept')).toBeVisible()
+        expect(time).toHaveValue('02:15')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Save time' }))
+        await waitFor(() =>
+            expect(controller.cloudBackup.backupTime).toBe('02:15')
+        )
+        controller.cloudBackup.backupTime = '05:00'
+        await waitFor(() =>
+            expect(
+                screen.getByRole('button', { name: 'Back up now' })
+            ).toBeEnabled()
+        )
+        fireEvent.click(screen.getByRole('button', { name: 'Back up now' }))
+        await waitFor(() => expect(time).toHaveValue('05:00'))
+    })
+
     it('explains that Cloud backup needs Supporter on the Community Plan', async () => {
         const { controller, cloud } = home({ plan: 'community' })
         show(controller, cloud)
@@ -545,7 +700,11 @@ describe('Recovery Key', () => {
 
         expect(await screen.findByText(/NEW0-KEY0-0001/)).toBeVisible()
         expect(screen.getByText(/still open with the old key/)).toBeVisible()
-        fireEvent.click(screen.getByRole('button', { name: 'I saved it' }))
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'I’ve stored my Recovery Key',
+            })
+        )
         expect(screen.queryByText(/NEW0-KEY0-0001/)).toBeNull()
     })
 })

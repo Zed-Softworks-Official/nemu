@@ -105,7 +105,7 @@ describe('PairingGate', () => {
 
         expect(await screen.findByText('Home')).toBeInTheDocument()
         expect(
-            screen.queryByText('Checking controller pairing…')
+            screen.queryByText('Checking this browser’s access…')
         ).not.toBeInTheDocument()
     })
 

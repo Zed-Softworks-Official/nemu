@@ -555,6 +555,8 @@ describe('RelayTransport writes while disconnected', () => {
             assignRoom: (relay) =>
                 relay.assignRoom({ deviceId: 'lamp', roomId: null }),
             removeDevice: (relay) => relay.removeDevice('lamp'),
+            patchOutlet: (relay) =>
+                relay.patchOutlet('strip', '1', { name: 'Kettle' }),
             createRoom: (relay) => relay.createRoom({ name: 'Den' }),
             updateRoom: (relay) =>
                 relay.renameRoom({ roomId: 'den', name: 'Den' }),
@@ -1089,6 +1091,7 @@ describe('RelayTransport outcomes, as on LAN', () => {
                     }
                     if (
                         message.type === 'removeDevice' ||
+                        message.type === 'patchOutlet' ||
                         message.type === 'deleteRoom'
                     ) {
                         return { type: 'commandResult', ok: true }
@@ -1112,6 +1115,7 @@ describe('RelayTransport outcomes, as on LAN', () => {
                     roomId: null,
                 })
                 await relay.removeDevice('lamp')
+                await relay.patchOutlet('strip', '1', { name: 'Kettle' })
                 assert.deepEqual(await relay.createRoom({ name: 'Den' }), {
                     id: 'den',
                     name: 'Den',
@@ -1132,6 +1136,12 @@ describe('RelayTransport outcomes, as on LAN', () => {
                         roomId: null,
                     },
                     { type: 'removeDevice', deviceId: 'lamp' },
+                    {
+                        type: 'patchOutlet',
+                        deviceId: 'strip',
+                        outletId: '1',
+                        name: 'Kettle',
+                    },
                     { type: 'createRoom', name: 'Den' },
                     { type: 'updateRoom', roomId: 'den', name: 'Den' },
                     {

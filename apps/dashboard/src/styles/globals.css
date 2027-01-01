@@ -1,13 +1,3 @@
 @import "@nemu/ui/globals.css";
 @import "@clerk/ui/themes/shadcn.css";
 @source "../../../packages/ui/src/components/**/*.{ts,tsx}";
-
-.dark {
-    --sidebar: oklch(0.165 0.002 256.84);
-    --sidebar-accent: oklch(0.25 0.003 256.84);
-    --background: oklch(0.2 0.002 256.84);
-    --card: oklch(0.235 0.003 256.84);
-    --popover: oklch(0.26 0.003 256.84);
-    --muted: oklch(0.28 0.004 256.84);
-    --secondary: oklch(0.28 0.004 256.84);
-}

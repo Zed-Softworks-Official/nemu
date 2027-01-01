@@ -19,10 +19,10 @@ export default function HomeScreen() {
         <View className="flex-1 bg-background">
             <StyledSafeAreaView className="flex-1 gap-6 p-8">
                 <View className="flex-row items-start justify-between gap-4">
-                    <View className="min-w-0 flex-1 gap-1.5">
+                    <View className="min-w-0 flex-1 gap-1">
                         <Text
                             accessibilityRole="header"
-                            className="font-semibold text-4xl text-foreground"
+                            className="font-medium text-foreground text-xl"
                         >
                             {activeHome?.name ?? 'Home'}
                         </Text>

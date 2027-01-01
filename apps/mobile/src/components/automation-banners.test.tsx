@@ -174,7 +174,9 @@ describe('Automation banners on the phone (NEM-422)', () => {
 
         const failed = within(await banner('Morning lights failed'))
         await act(async () => {
-            fireEvent.press(failed.getByRole('button', { name: /^View: / }))
+            fireEvent.press(
+                failed.getByRole('button', { name: /^View Automation: / })
+            )
         })
 
         expect(rendered.getSegments()).toEqual([
@@ -197,7 +199,7 @@ describe('Automation banners on the phone (NEM-422)', () => {
         const paused = within(await banner('Schedules are paused'))
         expect(
             paused.getByText(
-                /clock isn't synchronized, so Automations won't run on their schedules/
+                /clock isn’t synchronized, so Automations won’t run on their schedules/
             )
         ).toBeTruthy()
         expect(
@@ -225,6 +227,20 @@ describe('Automation banners on the phone (NEM-422)', () => {
         const skipped = within(await banner('Evening lights was skipped'))
         await act(async () => {
             fireEvent.press(skipped.getByRole('button', { name: /^Dismiss: / }))
+        })
+        expect(
+            skipped.getByText('Dismiss “Evening lights was skipped”?')
+        ).toBeTruthy()
+        await act(async () => {
+            fireEvent.press(skipped.getByRole('button', { name: 'Cancel' }))
+        })
+        expect(skipped.getByText('Evening lights was skipped')).toBeTruthy()
+
+        await act(async () => {
+            fireEvent.press(skipped.getByRole('button', { name: /^Dismiss: / }))
+        })
+        await act(async () => {
+            fireEvent.press(skipped.getByRole('button', { name: 'Dismiss' }))
         })
         expect(screen.queryByLabelText('Evening lights was skipped')).toBeNull()
         expect(await banner('Evening lights needs attention')).toBeTruthy()

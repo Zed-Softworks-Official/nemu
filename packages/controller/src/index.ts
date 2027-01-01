@@ -16,6 +16,7 @@ export type {
     StagedAccessClientKeyStore,
 } from './access-client-keys.ts'
 export {
+    accessAlreadyRemoved,
     accessClientKeysFromSecrets,
     createMemoryAccessClientKeyStore,
     createSecretAccessClientKeyStore,
@@ -52,6 +53,7 @@ export {
     syncBackupKey,
 } from './backup-key.ts'
 export {
+    BACKUP_KEY_CHANGED,
     type BackupActions,
     type BackupEntry,
     type BackupKeySeenStore,
@@ -109,6 +111,26 @@ export {
     restoreHomeFromOwnedCloudBackup,
 } from './cloud-home-restore.ts'
 export {
+    answerFromError,
+    answerFromResult,
+    COMMAND_OUTCOME_LABEL,
+    CONNECTION_LOST_MESSAGE,
+    type CommandAnswer,
+    type CommandFinalFailure,
+    type CommandProgress,
+    type CommandStatus,
+    commandStatus,
+    UNCONFIRMED_MESSAGE,
+} from './command-outcome.ts'
+export {
+    CONFIRMATION_WINDOW_MS,
+    type CommandRequest,
+    type CommandTracker,
+    isInFlight,
+    type TrackedCommand,
+    useCommandTracker,
+} from './command-tracker.ts'
+export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
     commissioningFailureGuidance,
@@ -121,6 +143,41 @@ export type {
     PairingLoss,
 } from './connection.ts'
 export { ControllerConnection } from './connection.ts'
+export * from './copy.ts'
+export {
+    hexFromHue,
+    hueFromHex,
+    MAX_HUE,
+    normalizeHex,
+} from './device-color.ts'
+export {
+    type ColorControl,
+    commandRequest,
+    controlsForDevice,
+    type DeviceChange,
+    type DeviceControl,
+    type LevelControl,
+    powerControl,
+    type ToggleControl,
+} from './device-controls.ts'
+export { type DeviceKind, deviceKind, deviceKindLabel } from './device-kind.ts'
+export {
+    capabilitiesForDevice,
+    type DeviceBattery,
+    type DeviceReading,
+    deviceBattery,
+    deviceDetails,
+    noReadingsText,
+    readingText,
+    stateReadingsForDevice,
+} from './device-readings.ts'
+export { type DeviceOutlet, deviceOutlets } from './device-state.ts'
+export {
+    deviceStatus,
+    isAnyOn,
+    isLit,
+    powerInStatus,
+} from './device-summary.ts'
 export {
     hostWithPort,
     identifyController,
@@ -157,6 +214,7 @@ export {
     saveLocalBackup,
     type WaitForOutcomeOptions,
 } from './home-backups.ts'
+export { useKnownCapabilities } from './known-capabilities.ts'
 export {
     pairOverLocalLink,
     recoverOverLocalLink,
@@ -167,6 +225,7 @@ export type {
     PairLocallyInput,
 } from './local-pairing.ts'
 export { PAIRING_CANCELLED_ERROR_CODE } from './local-pairing.ts'
+export { type MatterCodeReading, readMatterCode } from './matter-code.ts'
 export type { PairWithRecoveryKeyInput } from './pairing.ts'
 export {
     INVALID_GRANT_ERROR_CODE,
@@ -198,6 +257,7 @@ export {
     type RelayCounter,
     type WebRelayCounterOptions,
 } from './relay-counter.ts'
+export { sortRooms } from './rooms.ts'
 export {
     clearRememberedControllerId,
     getRememberedControllerId,

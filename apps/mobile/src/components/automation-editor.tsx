@@ -1,3 +1,4 @@
+import { failureTitle } from '@nemu/controller'
 import {
     type AutomationContext,
     observableFields,
@@ -5,6 +6,9 @@ import {
 } from '@nemu/controller/automation-checks'
 import {
     conditionKinds,
+    type DeviceUse,
+    deviceLookup,
+    deviceOptions,
     firstValue,
     kindOptions,
     newAction,
@@ -14,13 +18,17 @@ import {
     removeAt,
     replaceAt,
     triggerKinds,
+    windowTime,
     withActionField,
 } from '@nemu/controller/automation-draft'
 import {
+    type SunDirection,
     useAutomationDraft,
     useStateFields,
+    useSunOffset,
 } from '@nemu/controller/automation-hooks'
 import {
+    automationCopy,
     fieldLabel,
     stateValueLabel,
     WEEKDAYS,
@@ -41,36 +49,36 @@ import {
     type Weekday,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useEffect, useState } from 'react'
-import { Pressable, TextInput, View } from 'react-native'
+import { Plus } from 'lucide-react-native'
+import { useCallback, useEffect, useState } from 'react'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 
 import {
     ControllerSheet,
     SheetSection,
     useControllerSheet,
 } from '~/components/controller-sheet'
+import { Field } from '~/components/field'
 import { useHomeControl } from '~/components/home-control'
-import { HOME_READ_FAILED } from '~/components/home-time-and-place'
 import { NativePicker } from '~/components/native-picker'
 import { NativeTimeField } from '~/components/native-time-field'
 import { NativeToggle } from '~/components/native-toggle'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
+import { useLastKnown } from '~/lib/use-last-known'
+import { useOnReconnect } from '~/lib/use-on-reconnect'
 
-const TRIGGER_KIND_LABELS: Record<TriggerInput['kind'], string> = {
-    time: 'At a time',
-    oneOff: 'Once',
-    sun: 'Sunrise or sunset',
-    state: 'Device state',
-}
-
-const CONDITION_KIND_LABELS: Record<ConditionInput['kind'], string> = {
-    timeWindow: 'Between times',
-    weekdays: 'On days',
-    state: 'Device state',
-}
+const {
+    fields: FIELDS,
+    offsets: OFFSETS,
+    timePoints: TIME_POINTS,
+} = automationCopy
 
 export function AutomationEditor({
     automation,
@@ -81,53 +89,64 @@ export function AutomationEditor({
     onCancel: () => void
     onSaved: (automation: Automation) => void
 }) {
-    return (
-        <ControllerSheet
-            onClose={onCancel}
-            title={automation ? `Edit ${automation.name}` : 'New automation'}
-        >
-            <EditorLoader automation={automation} onSaved={onSaved} />
-        </ControllerSheet>
-    )
-}
-
-function EditorLoader({
-    automation,
-    onSaved,
-}: {
-    automation?: Automation
-    onSaved: (automation: Automation) => void
-}) {
-    const { loaded: home, error: homeError } = useHomeTimeAndPlace()
-    const deviceName = useDeviceName(automation)
+    const {
+        loaded: home,
+        error: homeError,
+        reload: readHome,
+    } = useHomeTimeAndPlace()
     const read = useStateFields()
-    const fields = read.state === 'loaded' ? read.fields : null
-
+    const { reload: readFields } = read
+    const { devices, live } = useHomeControl()
+    const fields = useLastKnown(read.state === 'loaded' ? read.fields : null)
     const failed =
         read.state === 'failed'
-            ? errorMessage(read.error, 'Could not read what Devices do.')
-            : homeError
-              ? errorMessage(homeError, HOME_READ_FAILED)
+            ? { title: failureTitle.loadDeviceFields, error: read.error }
+            : homeError && !home
+              ? { title: failureTitle.loadHomeTimeAndPlace, error: homeError }
               : null
-    if (failed) {
-        return (
-            <Text accessibilityRole="alert" className="text-destructive">
-                {failed}
-            </Text>
-        )
-    }
-    if (!fields || !home) return null
+    const reload = useCallback(() => {
+        readFields()
+        readHome()
+    }, [readFields, readHome])
+    useOnReconnect(reload)
+    const ready = fields !== null && home !== null
+
     return (
-        <EditorForm
-            automation={automation}
-            context={{
-                timezone: home.timezone.timezone,
-                hasLocation: home.location !== null,
-                fields,
-                deviceName,
-            }}
-            onSaved={onSaved}
-        />
+        <ControllerSheet
+            missing={ready ? undefined : 'The Automation’s settings'}
+            onClose={onCancel}
+            title={
+                automation
+                    ? `Edit ${automation.name}`
+                    : automationCopy.newAutomation
+            }
+        >
+            {ready ? (
+                <EditorForm
+                    automation={automation}
+                    context={{
+                        timezone: home.timezone.timezone,
+                        hasLocation: home.location !== null,
+                        fields,
+                        ...deviceLookup(devices, automation),
+                    }}
+                    onSaved={onSaved}
+                />
+            ) : !live ? null : failed ? (
+                <Empty
+                    description={errorMessage(failed.error, '')}
+                    failed
+                    title={failed.title}
+                >
+                    <RetryButton onRetry={reload} />
+                </Empty>
+            ) : (
+                <ActivityIndicator
+                    accessibilityLabel="Reading what the Devices can do…"
+                    color={colors.primary}
+                />
+            )}
+        </ControllerSheet>
     )
 }
 
@@ -153,28 +172,26 @@ function EditorForm({
     } = useAutomationDraft(automation, context, onSaved)
 
     const disabled = busy || !reachable
+    const submit = automation ? automationCopy.save : automationCopy.create
     const { triggers, conditions, actions } = draft
 
     return (
         <>
-            <View className="gap-1">
-                <Text className="text-muted-foreground text-sm">Name</Text>
-                <TextInput
-                    accessibilityLabel="Name"
-                    className="h-11 rounded-sm border border-border px-3 text-foreground"
-                    editable={!busy}
-                    maxLength={100}
-                    onChangeText={(name) => change({ name })}
-                    placeholder="e.g. Porch light at sunset"
-                    placeholderTextColor={colors.mutedForeground}
-                    value={draft.name}
-                />
-            </View>
-            <View className="min-h-11 flex-row items-center justify-between gap-3">
-                <Text className="text-foreground">Enabled</Text>
+            <Field
+                editable={!busy}
+                label={automationCopy.name}
+                maxLength={100}
+                onChangeText={(name) => change({ name })}
+                placeholder={automationCopy.namePlaceholder}
+                value={draft.name}
+            />
+            <View className="min-h-12 flex-row items-center justify-between gap-3">
+                <Text className="text-foreground text-sm">
+                    {automationCopy.enabled}
+                </Text>
                 <NativeToggle
                     disabled={busy}
-                    label="Enabled"
+                    label={automationCopy.enabled}
                     onValueChange={(enabled) => change({ enabled })}
                     value={draft.enabled}
                 />
@@ -186,18 +203,20 @@ function EditorForm({
                     </Text>
                 ) : (
                     <Text className="text-muted-foreground text-sm">
-                        Set the Home timezone in Settings to use times and days.
+                        {automationCopy.needsTimezone}
                     </Text>
                 )}
                 {context.timezone && !context.hasLocation ? (
                     <Text className="text-muted-foreground text-sm">
-                        Set the Home location in Settings to use sunrise and
-                        sunset.
+                        {automationCopy.needsLocation}
                     </Text>
                 ) : null}
             </View>
 
-            <SheetSection title="When">
+            <SheetSection
+                description={automationCopy.triggers.description}
+                title={automationCopy.triggers.title}
+            >
                 {triggers.map((trigger, index) => (
                     <TriggerCard
                         context={context}
@@ -209,8 +228,13 @@ function EditorForm({
                                 triggers: replaceAt(triggers, index, next),
                             })
                         }
-                        onRemove={() =>
-                            change({ triggers: removeAt(triggers, index) })
+                        onRemove={
+                            triggers.length > 1
+                                ? () =>
+                                      change({
+                                          triggers: removeAt(triggers, index),
+                                      })
+                                : undefined
                         }
                         trigger={trigger}
                     />
@@ -234,10 +258,13 @@ function EditorForm({
                 />
             </SheetSection>
 
-            <SheetSection title="Only if">
+            <SheetSection
+                description={automationCopy.conditions.description}
+                title={automationCopy.conditions.title}
+            >
                 {conditions.length === 0 ? (
                     <Text className="text-muted-foreground text-sm">
-                        Runs whenever a trigger fires.
+                        {automationCopy.conditions.empty}
                     </Text>
                 ) : null}
                 {conditions.map((condition, index) => (
@@ -276,7 +303,10 @@ function EditorForm({
                 />
             </SheetSection>
 
-            <SheetSection title="Then">
+            <SheetSection
+                description={automationCopy.actions.description}
+                title={automationCopy.actions.title}
+            >
                 {actions.map((action, index) => (
                     <ActionCard
                         action={action}
@@ -287,8 +317,13 @@ function EditorForm({
                         onChange={(next) =>
                             change({ actions: replaceAt(actions, index, next) })
                         }
-                        onRemove={() =>
-                            change({ actions: removeAt(actions, index) })
+                        onRemove={
+                            actions.length > 1
+                                ? () =>
+                                      change({
+                                          actions: removeAt(actions, index),
+                                      })
+                                : undefined
                         }
                     />
                 ))}
@@ -304,19 +339,14 @@ function EditorForm({
             </SheetSection>
 
             <Text className="text-muted-foreground text-sm">
-                Up to {AUTOMATION_LIMITS.conditions} conditions and{' '}
-                {AUTOMATION_LIMITS.actions} actions. A Home can have{' '}
-                {AUTOMATION_LIMITS.automations} Automations.
+                {automationCopy.limits}
             </Text>
 
             {problems.length > 0 ? (
-                <View className="gap-2 rounded-sm border border-warning/40 bg-warning/10 p-4">
-                    <Text className="font-medium text-foreground">
-                        Before you save
-                    </Text>
+                <Notice title={automationCopy.problems}>
                     <View
-                        accessibilityLabel="Before you save"
-                        className="gap-1"
+                        accessibilityLabel={automationCopy.problems}
+                        className="min-w-0 flex-1 gap-1"
                     >
                         {problems.map((problem) => (
                             <Text
@@ -327,43 +357,49 @@ function EditorForm({
                             </Text>
                         ))}
                     </View>
-                </View>
+                </Notice>
             ) : null}
             {conflict === 'deleted' ? (
-                <Text accessibilityRole="alert" className="text-warning">
-                    Someone deleted this Automation since you opened it, so it
-                    can’t be saved.
-                </Text>
+                <Notice
+                    description={automationCopy.conflict.deleted.description}
+                    title={automationCopy.conflict.deleted.title}
+                    tone="warning"
+                />
             ) : conflict === 'changed' ? (
-                <View className="gap-2">
-                    <Text accessibilityRole="alert" className="text-warning">
-                        Someone changed this Automation since you opened it.
-                        Saving replaces their changes.
-                    </Text>
-                    <View className="flex-row">
-                        <Button
-                            disabled={disabled}
-                            onPress={() => void startFromTheirs()}
-                            title="Load their version"
-                            variant="outline"
-                        />
-                    </View>
-                </View>
+                <Notice
+                    description={automationCopy.conflict.changed.description}
+                    title={automationCopy.conflict.changed.title}
+                    tone="warning"
+                >
+                    <Button
+                        disabled={disabled}
+                        onPress={() => void startFromTheirs()}
+                        title={automationCopy.conflict.changed.action}
+                        variant="outline"
+                    />
+                </Notice>
             ) : null}
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error}
+                    title={
+                        automation
+                            ? failureTitle.saveAutomation
+                            : failureTitle.createAutomation
+                    }
+                    tone="destructive"
+                />
             ) : null}
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={
                         disabled ||
                         problems.length > 0 ||
                         conflict === 'deleted'
                     }
                     onPress={() => void save()}
-                    title={automation ? 'Save Automation' : 'Create Automation'}
+                    title={busy ? submit.busy : submit.action}
                 />
             </View>
         </>
@@ -389,6 +425,7 @@ function AddButton({
             <View className="flex-row">
                 <Button
                     disabled={disabled || full}
+                    icon={Plus}
                     onPress={onAdd}
                     title={`Add ${noun}`}
                     variant="outline"
@@ -413,27 +450,28 @@ function PartCard({
     label: string
     removeLabel: string
     disabled: boolean
-    onRemove: () => void
+    onRemove?: () => void
     children: React.ReactNode
 }) {
     return (
-        <View
-            accessibilityLabel={label}
-            className="gap-3 rounded-sm border border-border p-4"
-        >
+        <Card accessibilityLabel={label} className="gap-3">
             <View className="flex-row items-center justify-between">
-                <Text className="font-medium text-foreground">{label}</Text>
-                <Button
-                    accessibilityLabel={removeLabel}
-                    disabled={disabled}
-                    onPress={onRemove}
-                    size="sm"
-                    title="Remove"
-                    variant="ghost"
-                />
+                <Text className="font-medium text-base text-foreground">
+                    {label}
+                </Text>
+                {onRemove ? (
+                    <Button
+                        accessibilityLabel={removeLabel}
+                        disabled={disabled}
+                        onPress={onRemove}
+                        size="sm"
+                        title="Remove"
+                        variant="ghost"
+                    />
+                ) : null}
             </View>
             {children}
-        </View>
+        </Card>
     )
 }
 
@@ -450,7 +488,7 @@ function TriggerCard({
     context: AutomationContext
     disabled: boolean
     onChange: (trigger: TriggerInput) => void
-    onRemove: () => void
+    onRemove?: () => void
 }) {
     return (
         <PartCard
@@ -461,14 +499,14 @@ function TriggerCard({
         >
             <NativePicker
                 disabled={disabled}
-                label="Type"
+                label={FIELDS.type}
                 onChange={(kind) =>
                     onChange(newTrigger(kind as TriggerInput['kind'], context))
                 }
                 options={kindOptions(
                     triggerKinds(context),
                     trigger.kind,
-                    TRIGGER_KIND_LABELS
+                    automationCopy.triggerKinds
                 )}
                 selected={trigger.kind}
             />
@@ -476,7 +514,7 @@ function TriggerCard({
                 <>
                     <NativeTimeField
                         disabled={disabled}
-                        label="Time"
+                        label={FIELDS.time}
                         mode="time"
                         onChange={(time) => onChange({ ...trigger, time })}
                         value={trigger.time}
@@ -491,22 +529,22 @@ function TriggerCard({
                 </>
             ) : null}
             {trigger.kind === 'oneOff' ? (
-                <View className="flex-row gap-3">
+                <>
                     <NativeTimeField
                         disabled={disabled}
-                        label="Date"
+                        label={FIELDS.date}
                         mode="date"
                         onChange={(date) => onChange({ ...trigger, date })}
                         value={trigger.date}
                     />
                     <NativeTimeField
                         disabled={disabled}
-                        label="Time"
+                        label={FIELDS.time}
                         mode="time"
                         onChange={(time) => onChange({ ...trigger, time })}
                         value={trigger.time}
                     />
-                </View>
+                </>
             ) : null}
             {trigger.kind === 'sun' ? (
                 <SunFields
@@ -527,12 +565,12 @@ function TriggerCard({
                     />
                     <NumberField
                         disabled={disabled}
-                        label="For minutes"
+                        hint={FIELDS.holdHint}
+                        label={FIELDS.hold}
                         onChange={(holdMinutes) =>
                             onChange({ ...trigger, holdMinutes })
                         }
                         optional
-                        placeholder="At once"
                         value={trigger.holdMinutes ?? null}
                     />
                 </>
@@ -565,7 +603,7 @@ function ConditionCard({
         >
             <NativePicker
                 disabled={disabled}
-                label="Type"
+                label={FIELDS.type}
                 onChange={(kind) =>
                     onChange(
                         newCondition(kind as ConditionInput['kind'], context)
@@ -574,7 +612,7 @@ function ConditionCard({
                 options={kindOptions(
                     conditionKinds(context),
                     condition.kind,
-                    CONDITION_KIND_LABELS
+                    automationCopy.conditionKinds
                 )}
                 selected={condition.kind}
             />
@@ -586,7 +624,7 @@ function ConditionCard({
                         onChange={(start) => onChange({ ...condition, start })}
                         point={condition.start}
                         prefix="Start"
-                        title="Starts at"
+                        title={FIELDS.startsAt}
                     />
                     <TimePointFields
                         context={context}
@@ -594,7 +632,7 @@ function ConditionCard({
                         onChange={(end) => onChange({ ...condition, end })}
                         point={condition.end}
                         prefix="End"
-                        title="Ends at"
+                        title={FIELDS.endsAt}
                     />
                 </>
             ) : null}
@@ -629,18 +667,18 @@ function TimePointFields({
 }: {
     point: TimePoint
     title: string
-    prefix: string
+    prefix: 'Start' | 'End'
     context: AutomationContext
     disabled: boolean
     onChange: (point: TimePoint) => void
 }) {
     const selected = point.kind === 'time' ? 'time' : point.event
     const choices = [
-        { value: 'time', label: 'A time' },
+        { value: 'time', label: TIME_POINTS.time },
         ...(context.hasLocation || point.kind === 'sun'
             ? [
-                  { value: 'sunrise', label: 'Sunrise' },
-                  { value: 'sunset', label: 'Sunset' },
+                  { value: 'sunrise', label: TIME_POINTS.sunrise },
+                  { value: 'sunset', label: TIME_POINTS.sunset },
               ]
             : []),
     ]
@@ -652,7 +690,10 @@ function TimePointFields({
                 onChange={(value) =>
                     onChange(
                         value === 'time'
-                            ? { kind: 'time', time: '22:00' }
+                            ? {
+                                  kind: 'time',
+                                  time: windowTime(prefix === 'End'),
+                              }
                             : {
                                   kind: 'sun',
                                   event: value as SunEvent,
@@ -705,13 +746,13 @@ function SunFields({
         <>
             <NativePicker
                 disabled={disabled}
-                label="Event"
+                label={FIELDS.event}
                 onChange={(next) =>
                     onChange({ event: next as SunEvent, offsetMinutes })
                 }
                 options={[
-                    { value: 'sunrise', label: 'Sunrise' },
-                    { value: 'sunset', label: 'Sunset' },
+                    { value: 'sunrise', label: TIME_POINTS.sunrise },
+                    { value: 'sunset', label: TIME_POINTS.sunset },
                 ]}
                 selected={event}
             />
@@ -725,8 +766,6 @@ function SunFields({
     )
 }
 
-type Direction = 'at' | 'before' | 'after'
-
 function SunOffset({
     offsetMinutes,
     prefix,
@@ -738,35 +777,28 @@ function SunOffset({
     disabled: boolean
     onChange: (offsetMinutes: number) => void
 }) {
-    const [direction, setDirection] = useState<Direction>(
-        offsetMinutes < 0 ? 'before' : offsetMinutes > 0 ? 'after' : 'at'
+    const { direction, minutes, changeDirection, changeMinutes } = useSunOffset(
+        offsetMinutes,
+        onChange
     )
-    const minutes = Math.abs(offsetMinutes)
-    const signed = (to: Direction, value: number) =>
-        to === 'at' ? 0 : to === 'before' ? -value : value
     return (
         <>
             <NativePicker
                 disabled={disabled}
-                label={prefix ? `${prefix.trim()} offset` : 'When'}
-                onChange={(next) => {
-                    setDirection(next as Direction)
-                    onChange(signed(next as Direction, minutes))
-                }}
+                label={prefix ? `${prefix.trim()} offset` : FIELDS.offset}
+                onChange={(next) => changeDirection(next as SunDirection)}
                 options={[
-                    { value: 'at', label: 'At' },
-                    { value: 'before', label: 'Before' },
-                    { value: 'after', label: 'After' },
+                    { value: 'at', label: OFFSETS.at },
+                    { value: 'before', label: OFFSETS.before },
+                    { value: 'after', label: OFFSETS.after },
                 ]}
                 selected={direction}
             />
             {direction === 'at' ? null : (
                 <NumberField
                     disabled={disabled}
-                    label={prefix ? `${prefix.trim()} minutes` : 'Minutes'}
-                    onChange={(value) =>
-                        onChange(signed(direction, value ?? Number.NaN))
-                    }
+                    label={prefix ? `${prefix.trim()} minutes` : FIELDS.minutes}
+                    onChange={changeMinutes}
                     value={minutes}
                 />
             )}
@@ -793,7 +825,7 @@ function WeekdayChips({
                         accessibilityRole="button"
                         accessibilityState={{ selected: on, disabled }}
                         className={cn(
-                            'h-9 justify-center rounded-sm border px-3',
+                            'h-12 justify-center rounded-sm border px-3',
                             on
                                 ? 'border-primary bg-primary/10'
                                 : 'border-border',
@@ -828,10 +860,12 @@ function NumberField({
     value,
     optional,
     placeholder,
+    hint,
     disabled,
     onChange,
 }: {
     label: string
+    hint?: string
     value: number | null
     optional?: boolean
     placeholder?: string
@@ -846,16 +880,12 @@ function NumberField({
         )
     }, [value, shown])
     return (
-        <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-muted-foreground text-sm">{label}</Text>
-            <TextInput
-                accessibilityLabel={label}
-                className={cn(
-                    'h-11 rounded-sm border border-border px-3 text-foreground',
-                    disabled && 'opacity-50'
-                )}
+        <View className="gap-1">
+            <Field
+                accessibilityHint={hint}
                 editable={!disabled}
                 keyboardType="numbers-and-punctuation"
+                label={label}
                 onChangeText={(next) => {
                     setText(next)
                     const trimmed = next.trim()
@@ -868,28 +898,25 @@ function NumberField({
                     )
                 }}
                 placeholder={placeholder}
-                placeholderTextColor={colors.mutedForeground}
                 value={text}
             />
+            {hint ? (
+                <Text className="text-muted-foreground text-xs">{hint}</Text>
+            ) : null}
         </View>
     )
 }
 
-function useDeviceName(automation?: Automation): (deviceId: string) => string {
-    const { devices } = useHomeControl()
-    return (deviceId) => {
-        const named = devices?.find((device) => device.id === deviceId)?.name
-        if (named) return named
-        const part = [
-            ...(automation?.triggers ?? []),
-            ...(automation?.conditions ?? []),
-            ...(automation?.actions ?? []),
-        ].find((part) => 'deviceId' in part && part.deviceId === deviceId)
-        return part && 'deviceName' in part ? part.deviceName : 'A Device'
-    }
+function devicePickerOptions(
+    use: DeviceUse,
+    selected: string,
+    context: AutomationContext
+) {
+    const options = deviceOptions(use, selected, context)
+    return selected
+        ? options
+        : [{ value: '', label: FIELDS.chooseDevice }, ...options]
 }
-
-const MATCH_LABELS = { equals: 'Equal to', above: 'Above', below: 'Below' }
 
 function StatePartFields({
     part,
@@ -906,10 +933,6 @@ function StatePartFields({
         match: StateMatch
     }) => void
 }) {
-    const name = context.deviceName
-    const devices = [...context.fields.keys()].filter(
-        (id) => observableFields(context, id).length > 0
-    )
     const fields = observableFields(context, part.deviceId)
     const field = fields.find((f) => f.name === part.field)
     const numeric = field?.value.kind === 'numeric'
@@ -922,16 +945,16 @@ function StatePartFields({
         <>
             <NativePicker
                 disabled={disabled}
-                label="Device"
+                label={FIELDS.device}
                 onChange={(deviceId) =>
                     onChange(newStatePart(context, deviceId))
                 }
-                options={devices.map((id) => ({ value: id, label: name(id) }))}
+                options={devicePickerOptions('watch', part.deviceId, context)}
                 selected={part.deviceId}
             />
             <NativePicker
                 disabled={disabled}
-                label="Field"
+                label={FIELDS.field}
                 onChange={(next) => {
                     const chosen = fields.find((f) => f.name === next)
                     onChange({
@@ -951,7 +974,7 @@ function StatePartFields({
             />
             <NativePicker
                 disabled={disabled}
-                label="Is"
+                label={FIELDS.match}
                 onChange={(kind) => {
                     const number =
                         match.kind === 'equals'
@@ -972,7 +995,7 @@ function StatePartFields({
                 }}
                 options={matchKinds.map((kind) => ({
                     value: kind,
-                    label: MATCH_LABELS[kind],
+                    label: automationCopy.matchKinds[kind],
                 }))}
                 selected={match.kind}
             />
@@ -981,7 +1004,7 @@ function StatePartFields({
                     <ValueField
                         disabled={disabled}
                         field={field}
-                        label="Value"
+                        label={FIELDS.value}
                         onChange={(value) =>
                             onChange({
                                 ...part,
@@ -993,7 +1016,7 @@ function StatePartFields({
                 ) : (
                     <NumberField
                         disabled={disabled}
-                        label={withUnit('Value', field)}
+                        label={withUnit(FIELDS.value, field)}
                         onChange={(threshold) =>
                             onChange({
                                 ...part,
@@ -1030,9 +1053,9 @@ function ValueField({
         return (
             <NumberField
                 disabled={disabled}
+                hint={range ? FIELDS.range(range) : undefined}
                 label={withUnit(label, field)}
                 onChange={(next) => onChange(next ?? Number.NaN)}
-                placeholder={range ? `${range.min}–${range.max}` : undefined}
                 value={typeof value === 'number' ? value : Number.NaN}
             />
         )
@@ -1069,12 +1092,8 @@ function ActionCard({
     context: AutomationContext
     disabled: boolean
     onChange: (action: ActionInput) => void
-    onRemove: () => void
+    onRemove?: () => void
 }) {
-    const name = context.deviceName
-    const devices = [...context.fields.keys()].filter(
-        (id) => settableFields(context, id).length > 0
-    )
     const setField = (field: string, value: unknown) =>
         onChange({
             ...action,
@@ -1089,17 +1108,17 @@ function ActionCard({
         >
             <NativePicker
                 disabled={disabled}
-                label="Device"
+                label={FIELDS.device}
                 onChange={(deviceId) => onChange(newAction(context, deviceId))}
-                options={devices.map((id) => ({ value: id, label: name(id) }))}
+                options={devicePickerOptions('set', action.deviceId, context)}
                 selected={action.deviceId}
             />
             {settableFields(context, action.deviceId).map((field) => {
                 const set = field.name in action.payload
                 return (
                     <View className="gap-2" key={field.name}>
-                        <View className="min-h-11 flex-row items-center justify-between gap-3">
-                            <Text className="text-foreground">
+                        <View className="min-h-12 flex-row items-center justify-between gap-3">
+                            <Text className="text-foreground text-sm">
                                 Set {fieldLabel(field.name)}
                             </Text>
                             <NativeToggle

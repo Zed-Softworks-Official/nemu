@@ -1,13 +1,20 @@
-import { useController } from '@nemu/controller'
+import {
+    failureTitle,
+    NO_ROOM,
+    roomChoiceMissing,
+    useController,
+} from '@nemu/controller'
 import type { Device, Room } from '@nemu/protocol'
-import { cn } from '@nemu/ui/lib/utils'
 import { useCallback, useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import { useControllerSheet } from '~/components/controller-sheet'
+import { Field } from '~/components/field'
 import { type SetupState, useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
@@ -50,43 +57,37 @@ function describeRefusal(cause: unknown): string {
 
 export function SetupStatus({
     state,
+    failure,
     onDismiss,
 }: {
     state: SetupState
+    failure: string
     onDismiss: () => void
 }) {
     switch (state.phase) {
         case 'idle':
-            return null
         case 'saving':
-            return <StatusLine>Saving…</StatusLine>
+            return null
         case 'done':
             return <StatusLine>{state.message}</StatusLine>
         default:
             return (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-2 rounded-sm bg-destructive/10 p-3"
+                <Notice
+                    description={state.message}
+                    title={failure}
+                    tone="destructive"
                 >
-                    <Text className="font-medium text-foreground text-sm">
-                        Not saved
-                    </Text>
-                    <Text className="text-muted-foreground text-sm leading-relaxed">
-                        {state.message}
-                    </Text>
-                    <View className="flex-row">
-                        <Button
-                            onPress={onDismiss}
-                            title="Dismiss"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
+                    <Button
+                        onPress={onDismiss}
+                        title="Dismiss"
+                        variant="outline"
+                    />
+                </Notice>
             )
     }
 }
 
-function StatusLine({ children }: { children: React.ReactNode }) {
+export function StatusLine({ children }: { children: React.ReactNode }) {
     return (
         <Text
             accessibilityLiveRegion="polite"
@@ -111,17 +112,12 @@ export function SetupTextInput({
     placeholder?: string
 }) {
     return (
-        <TextInput
-            accessibilityLabel={label}
+        <Field
             autoCapitalize="words"
-            className={cn(
-                'h-11 rounded-sm border border-border px-3 text-foreground',
-                !editable && 'opacity-50'
-            )}
             editable={editable}
+            label={label}
             onChangeText={onChangeText}
             placeholder={placeholder}
-            placeholderTextColor={colors.mutedForeground}
             value={value}
         />
     )
@@ -168,40 +164,61 @@ export function DeviceNameAndRoom({
             />
             <RoomChoice
                 enabled={enabled}
+                missing={roomChoiceMissing.later}
                 onChange={setRoomId}
                 rooms={rooms}
                 selected={roomId}
             />
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={!enabled || name.trim() === ''}
                     onPress={save}
-                    title={saveTitle}
+                    title={busy ? 'Saving…' : saveTitle}
                 />
             </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure={failureTitle.saveDevice}
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
 
-const NO_ROOM = ''
+const NO_ROOM_VALUE = ''
 
 export function RoomChoice({
     rooms,
     selected,
     enabled,
+    missing = roomChoiceMissing.change,
     onChange,
 }: {
     rooms: Room[] | undefined
     selected: string | null
     enabled: boolean
+    missing?: string
     onChange: (roomId: string | null) => void
 }) {
+    const { live, refreshInventory, roomsFailed } = useHomeControl()
     if (rooms === undefined) {
+        if (live) {
+            return roomsFailed ? (
+                <Notice
+                    description={missing}
+                    title={failureTitle.loadRooms}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={refreshInventory} />
+                </Notice>
+            ) : (
+                <ActivityIndicator color={colors.primary} />
+            )
+        }
         return (
             <Text className="text-muted-foreground text-sm">
-                Rooms couldn’t be loaded, so the Room can’t be changed right
-                now.
+                The Rooms aren’t loaded, so the Room can’t be changed right now.
             </Text>
         )
     }
@@ -209,12 +226,14 @@ export function RoomChoice({
         <NativePicker
             disabled={!enabled}
             label="Room"
-            onChange={(value) => onChange(value === NO_ROOM ? null : value)}
+            onChange={(value) =>
+                onChange(value === NO_ROOM_VALUE ? null : value)
+            }
             options={[
                 ...rooms.map((room) => ({ value: room.id, label: room.name })),
-                { value: NO_ROOM, label: 'Not in a Room' },
+                { value: NO_ROOM_VALUE, label: NO_ROOM },
             ]}
-            selected={selected ?? NO_ROOM}
+            selected={selected ?? NO_ROOM_VALUE}
         />
     )
 }

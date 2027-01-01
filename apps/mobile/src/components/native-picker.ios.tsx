@@ -5,12 +5,14 @@ import {
     labelsHidden,
     pickerStyle,
     tag,
+    tint,
 } from '@expo/ui/swift-ui/modifiers'
 import { useState } from 'react'
 import { View } from 'react-native'
 
 import type { NativePickerProps } from '~/components/native-picker'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 
 export function NativePicker({
     label,
@@ -21,7 +23,7 @@ export function NativePicker({
 }: NativePickerProps) {
     const [generation, setGeneration] = useState(0)
     return (
-        <View className="min-h-11 flex-row items-center justify-between gap-3">
+        <View className="min-h-12 flex-row items-center justify-between gap-3">
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <Host key={generation} matchContents>
                 <Picker
@@ -31,6 +33,7 @@ export function NativePicker({
                         labelsHidden(),
                         accessibilityLabel(label),
                         disabledModifier(disabled),
+                        tint(colors.primary),
                     ]}
                     onSelectionChange={(next: string) => {
                         setGeneration((current) => current + 1)

@@ -71,14 +71,6 @@ export function buildMeterReadings(devices: PresentedDevice[]): MeterReading[] {
     })
 }
 
-export function formatVoltage(volts: number): string {
-    return formatGauge(volts, 'V')
-}
-
-export function formatCurrent(amperes: number): string {
-    return formatGauge(amperes, 'A')
-}
-
 function readMeterValues(
     power: number | undefined,
     energy: number | undefined
@@ -101,12 +93,6 @@ function isPowerReading(value: number | undefined): value is number {
 
 function isEnergyReading(value: number | undefined): value is number {
     return value !== undefined && Number.isFinite(value) && value >= 0
-}
-
-function formatGauge(value: number, unit: 'A' | 'V'): string {
-    return `${new Intl.NumberFormat('en', {
-        maximumFractionDigits: Math.abs(value) >= 10 ? 0 : 2,
-    }).format(value)} ${unit}`
 }
 
 export type HistoryRangeId = '24h' | '7d' | '30d' | '12mo'

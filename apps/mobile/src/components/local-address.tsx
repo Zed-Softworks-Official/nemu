@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { View } from 'react-native'
 
+import { Field } from '~/components/field'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { colors } from '~/constants/colors'
 import {
     attemptText,
     type LinkAttempt,
@@ -51,25 +51,26 @@ export function TypedAddressField(props: {
                 Can’t be found? Enter the Controller’s IP address. It stays on
                 this phone.
             </Text>
-            <View className="flex-row items-center gap-2">
-                <TextInput
-                    accessibilityLabel={LABEL}
+            <View className="flex-row items-end gap-2">
+                <Field
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="h-11 min-w-0 flex-1 rounded-sm border border-border px-3 text-foreground"
+                    className="flex-1"
                     inputMode="decimal"
+                    invalid={invalid}
+                    label={LABEL}
                     onChangeText={(value) => {
                         setText(value)
                         setInvalid(false)
                     }}
                     onSubmitEditing={use}
                     placeholder="192.168.1.20"
-                    placeholderTextColor={colors.mutedForeground}
                     value={text}
                 />
                 <Button
                     disabled={text.trim() === ''}
                     onPress={use}
+                    size="lg"
                     title="Use address"
                     variant="outline"
                 />

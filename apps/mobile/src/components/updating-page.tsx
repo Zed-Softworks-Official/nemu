@@ -5,13 +5,20 @@ import {
     useController,
 } from '@nemu/controller'
 import {
+    CONTROLS_PAUSED,
     isShownUpdate,
     type OsUpdateView,
     osUpdateNotice,
+    RESTARTING_AFTER_UPDATE,
+    RESTARTING_TITLE,
+    releaseUpdateTarget,
+    releaseUpdateTitle,
+    rollbackStuckCopy,
     type ShownUpdate,
     stepMeasured,
     stepPercent,
     stepProgressCopy,
+    UPDATE_NOTICE_MS,
     updateFinishedNotice,
     updateStepLabel,
 } from '@nemu/controller/update-copy'
@@ -34,7 +41,6 @@ import {
 import { ActivityIndicator, AppState, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 
-import { useHomeSession } from '~/components/home-session'
 import { InstallAcceptedProvider } from '~/components/install-accepted'
 import {
     MembershipRoleProvider,
@@ -48,8 +54,6 @@ import { isConnected } from '~/lib/connection'
 import { openScreenOrTabRootHref, showsUpdates } from '~/lib/tab-routes'
 
 const StyledSafeAreaView = styled(SafeAreaView)
-
-const UPDATE_NOTICE_MS = 8_000
 
 export const FallbackDismissalsContext =
     createContext<AttentionDismissalStore | null>(null)
@@ -143,24 +147,22 @@ function useReturnAfterUpdate(shown: boolean) {
 }
 
 function UpdatingPage({ update }: { update: ShownUpdate }) {
-    const { activeHome } = useHomeSession()
-    const home = activeHome?.name ?? 'your Home'
-    const heading = pageHeading(update, home)
-
     return (
         <View className="flex-1 bg-background">
             <StyledSafeAreaView className="flex-1 justify-center gap-6 p-8">
                 <Text
                     accessibilityRole="header"
-                    className="font-semibold text-2xl text-foreground"
+                    className="font-semibold text-3xl text-foreground"
                 >
-                    {heading}
+                    {update.phase === 'rollbackStuck'
+                        ? rollbackStuckCopy.title
+                        : releaseUpdateTitle[update.kind]}
                 </Text>
                 <View accessibilityLiveRegion="polite" className="gap-3">
                     <UpdateState update={update} />
                 </View>
-                <Text className="text-muted-foreground text-sm">
-                    Controls are paused until the update finishes.
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {CONTROLS_PAUSED}
                 </Text>
             </StyledSafeAreaView>
         </View>
@@ -179,7 +181,7 @@ function OsUpdatingPage({
             <StyledSafeAreaView className="flex-1 justify-center gap-6 p-8">
                 <Text
                     accessibilityRole="header"
-                    className="font-semibold text-2xl text-foreground"
+                    className="font-semibold text-3xl text-foreground"
                 >
                     {view.title}
                 </Text>
@@ -188,9 +190,7 @@ function OsUpdatingPage({
                         {view.waiting ? (
                             <ActivityIndicator color={colors.primary} />
                         ) : null}
-                        <Text className="shrink text-foreground">
-                            {view.step}
-                        </Text>
+                        <Text className="shrink text-sm">{view.step}</Text>
                     </View>
                     {view.percent === null ? null : (
                         <StepBar
@@ -198,7 +198,7 @@ function OsUpdatingPage({
                         />
                     )}
                     {view.progress ? (
-                        <Text className="text-muted-foreground text-sm">
+                        <Text className="text-muted-foreground text-sm tabular-nums">
                             {view.progress}
                         </Text>
                     ) : null}
@@ -211,29 +211,13 @@ function OsUpdatingPage({
                         <Button
                             onPress={leave}
                             title="Keep using Nemu"
-                            variant="secondary"
+                            variant="outline"
                         />
                     </View>
                 ) : null}
             </StyledSafeAreaView>
         </View>
     )
-}
-
-function pageHeading(update: ShownUpdate, home: string): string {
-    switch (update.phase) {
-        case 'rollbackStuck':
-            return 'A rollback is stuck'
-        case 'updating':
-        case 'restarting':
-            return update.kind === 'install'
-                ? `Updating ${home}`
-                : `Rolling back ${home}`
-        default: {
-            const _exhaustive: never = update
-            return _exhaustive
-        }
-    }
 }
 
 function UpdateState({ update }: { update: ShownUpdate }) {
@@ -243,18 +227,16 @@ function UpdateState({ update }: { update: ShownUpdate }) {
         case 'restarting':
             return (
                 <>
-                    <Text className="text-foreground">Restarting…</Text>
+                    <Busy>{RESTARTING_TITLE}</Busy>
                     <Text className="text-muted-foreground text-sm">
-                        The Controller is restarting. Nemu reconnects on its
-                        own.
+                        {RESTARTING_AFTER_UPDATE}
                     </Text>
                 </>
             )
         case 'rollbackStuck':
             return (
-                <Text className="text-foreground">
-                    The rollback could not finish. The Controller keeps retrying
-                    it.
+                <Text className="text-sm leading-relaxed">
+                    {rollbackStuckCopy.retrying}
                 </Text>
             )
         default: {
@@ -275,24 +257,32 @@ function UpdateProgress({
     return (
         <>
             {target ? (
-                <Text className="font-mono text-foreground text-sm">
-                    {kind === 'install'
-                        ? `Installing Release ${target}`
-                        : `Returning to Release ${target}`}
+                <Text className="text-sm">
+                    {releaseUpdateTarget[kind]}{' '}
+                    <Text className="font-mono text-sm">{target}</Text>
                 </Text>
             ) : null}
-            <Text className="text-foreground">
-                Step {index} of {steps.length}: {updateStepLabel[step]}
-            </Text>
+            <Busy>
+                {`Step ${index} of ${steps.length}: ${updateStepLabel[step]}`}
+            </Busy>
             {stepMeasured(stepProgress) ? (
                 <>
                     <StepBar progress={stepProgress} />
-                    <Text className="text-muted-foreground text-sm">
+                    <Text className="text-muted-foreground text-sm tabular-nums">
                         {stepProgressCopy(step, stepProgress)}
                     </Text>
                 </>
             ) : null}
         </>
+    )
+}
+
+function Busy({ children }: { children: string }) {
+    return (
+        <View className="flex-row items-center gap-3">
+            <ActivityIndicator color={colors.primary} />
+            <Text className="shrink text-sm">{children}</Text>
+        </View>
     )
 }
 
@@ -332,12 +322,18 @@ function UpdateNotice({
     if (over || hidden) return null
     return (
         <View
-            className="absolute inset-x-4 bottom-28 rounded-sm bg-foreground px-4 py-3"
-            pointerEvents="none"
+            className="absolute inset-x-4 bottom-28 flex-row items-center gap-3 rounded-sm border border-border bg-popover px-4 py-3"
+            pointerEvents="box-none"
         >
-            <Text accessibilityRole="alert" className="text-background">
+            <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm">
                 {text}
             </Text>
+            <Button
+                onPress={() => setOver(true)}
+                size="sm"
+                title="Dismiss"
+                variant="outline"
+            />
         </View>
     )
 }

@@ -71,7 +71,7 @@ describe.each([
         const controller = lake('owner')
         await openApp(controller)
 
-        expect(await screen.findByText('Updating Lake House')).toBeTruthy()
+        expect(await screen.findByText('Installing an update')).toBeTruthy()
         expect(screen.queryByText('Home screen')).toBeNull()
         await pass()
         expect(screen.getByText('Installing Release 0.4.10')).toBeTruthy()
@@ -93,7 +93,7 @@ describe.each([
     it('hands back to the app with a short notice when the install ends', async () => {
         const controller = lake('owner')
         await openApp(controller)
-        await screen.findByText('Updating Lake House')
+        await screen.findByText('Installing an update')
 
         controller.finishReleaseUpdate('installed')
         await pass()
@@ -109,7 +109,7 @@ describe.each([
         const controller = lake('member')
         await openApp(controller)
 
-        expect(await screen.findByText('Updating Lake House')).toBeTruthy()
+        expect(await screen.findByText('Installing an update')).toBeTruthy()
         expect(screen.getByText('Step 1 of 3: Preparing')).toBeTruthy()
         expect(screen.queryByText(/0\.4\./)).toBeNull()
 
@@ -123,7 +123,9 @@ describe.each([
         const controller = lake('owner', 'rollback')
         await openApp(controller)
 
-        expect(await screen.findByText('Rolling back Lake House')).toBeTruthy()
+        expect(
+            await screen.findByText('Rolling back to the previous Release')
+        ).toBeTruthy()
         await pass()
         expect(screen.getByText('Returning to Release 0.4.8')).toBeTruthy()
         expect(screen.getByText('Step 1 of 2: Rolling back')).toBeTruthy()
@@ -136,13 +138,13 @@ describe.each([
     it('says Restarting… instead of unreachable while the Controller is quiet', async () => {
         const controller = lake('owner')
         await openApp(controller)
-        await screen.findByText('Updating Lake House')
+        await screen.findByText('Installing an update')
 
         controller.updaterServing = false
         controller.restart()
         await pass(15_000)
         expect(screen.getByText('Restarting…')).toBeTruthy()
-        expect(screen.getByText('Updating Lake House')).toBeTruthy()
+        expect(screen.getByText('Installing an update')).toBeTruthy()
         expect(screen.queryByText(/unreachable/i)).toBeNull()
         expect(screen.queryByText('Home screen')).toBeNull()
     })
@@ -150,30 +152,30 @@ describe.each([
     it('hands back to the unreachable UI after 45 minutes without an answer', async () => {
         const controller = lake('owner')
         await openApp(controller, '/system')
-        await screen.findByText('Updating Lake House')
+        await screen.findByText('Installing an update')
 
         controller.updaterServing = false
         controller.restart()
         await pass(44 * 60_000)
         expect(screen.getByText('Restarting…')).toBeTruthy()
-        expect(screen.queryByText('Controller unreachable')).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
 
         await pass(2 * 60_000)
-        expect(screen.queryByText('Updating Lake House')).toBeNull()
-        expect(screen.getByText('Controller unreachable')).toBeTruthy()
+        expect(screen.queryByText('Installing an update')).toBeNull()
+        expect(screen.getByText('Can’t reach the Controller')).toBeTruthy()
     })
 
     it('says a stuck rollback is being retried, without a bar', async () => {
         const controller = lake('member', 'rollback')
         await openApp(controller)
-        await screen.findByText('Rolling back Lake House')
+        await screen.findByText('Rolling back to the previous Release')
 
         controller.finishReleaseUpdate('rollbackStuck')
         await pass()
-        expect(screen.getByText('A rollback is stuck')).toBeTruthy()
+        expect(screen.getByText('The rollback is stuck')).toBeTruthy()
         expect(
             screen.getByText(
-                'The rollback could not finish. The Controller keeps retrying it.'
+                'The Controller couldn’t finish rolling back and is retrying.'
             )
         ).toBeTruthy()
         expect(screen.queryByRole('progressbar')).toBeNull()
@@ -191,7 +193,7 @@ describe.each([
 
         await openApp(controller)
         expect(await screen.findByText('Restarting…')).toBeTruthy()
-        expect(screen.getByText('Updating Lake House')).toBeTruthy()
+        expect(screen.getByText('Installing an update')).toBeTruthy()
         expect(screen.queryByText('Home screen')).toBeNull()
     })
 })
@@ -226,7 +228,7 @@ describe('the last Release Update in Settings', () => {
             })
         )
         expect(
-            await screen.findByText('Last update: Rolled back.')
+            await screen.findByText('Last Release update: Rolled back.')
         ).toBeTruthy()
         expect(
             screen.getByText('The new Release didn’t pass its health check.')
@@ -238,7 +240,9 @@ describe('the last Release Update in Settings', () => {
             lake('owner', { outcome: 'installed', platformVersion: '0.4.9' })
         )
         expect(
-            await screen.findByText('Last update: Installed Release 0.4.9.')
+            await screen.findByText(
+                'Last Release update: Installed Release 0.4.9.'
+            )
         ).toBeTruthy()
     })
 
@@ -247,15 +251,15 @@ describe('the last Release Update in Settings', () => {
             lake('member', { outcome: 'rolledBack', reason: 'recreateFailed' })
         )
         await pass()
-        expect(screen.getByText('An update is waiting.')).toBeTruthy()
-        expect(screen.queryByText(/Last update/)).toBeNull()
+        expect(screen.getByText('An update is waiting')).toBeTruthy()
+        expect(screen.queryByText(/Last Release update/)).toBeNull()
     })
 
     it('says when the last rollback got stuck', async () => {
         await openSettings(lake('owner', { outcome: 'rollbackStuck' }))
         expect(
             await screen.findByText(
-                'Last update: The rollback could not finish.'
+                'Last Release update: The rollback could not finish.'
             )
         ).toBeTruthy()
     })

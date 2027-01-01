@@ -1,4 +1,4 @@
-import { useController } from '@nemu/controller'
+import { failureTitle, useController } from '@nemu/controller'
 import {
     INSTALL_CONFIRMATION,
     installOsReleaseRefusalCopy,
@@ -6,17 +6,24 @@ import {
 } from '@nemu/controller/update-copy'
 import { useUpdates } from '@nemu/controller/updates'
 import type { LocalReleaseStatus, UpdateStatusResponse } from '@nemu/protocol'
+import { CircleCheck, Lock } from 'lucide-react-native'
 import { useState } from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import {
     ControllerSheet,
+    SheetSection,
     useControllerSheet,
 } from '~/components/controller-sheet'
+import { useHomeControl } from '~/components/home-control'
 import { useInstallAccepted } from '~/components/install-accepted'
 import { useLastKnownRole } from '~/components/membership-role'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
 const NOT_STARTED = 'The Controller did not start the update'
@@ -28,7 +35,8 @@ type Offer = {
 }
 
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
-    const { read } = useUpdates()
+    const { live } = useHomeControl()
+    const { read, refresh } = useUpdates()
     const role = useLastKnownRole()
     const installed =
         read.kind === 'checking' || read.kind === 'read' ? read.installed : null
@@ -48,22 +56,41 @@ export function UpdateSheet({ onClose }: { onClose: () => void }) {
         )
     }
     return (
-        <ControllerSheet onClose={onClose} title="Install update">
-            {read.kind === 'error' && role !== 'member' ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {errorMessage(
+        <ControllerSheet
+            missing={
+                role === 'member' || installed
+                    ? undefined
+                    : 'The update’s details'
+            }
+            onClose={onClose}
+            title="Install update"
+        >
+            {role === 'member' ? (
+                <Empty
+                    description="Ask an Owner of this Home to install it."
+                    icon={Lock}
+                    title="Only an Owner can install an update"
+                />
+            ) : role === 'owner' && read.kind === 'read' ? (
+                <Empty icon={CircleCheck} title="There’s nothing to install" />
+            ) : !live ? null : read.kind === 'error' ? (
+                <Empty
+                    description={errorMessage(
                         read.error,
-                        'Nemu couldn’t check for updates.'
+                        'The Controller gave no reason.'
                     )}
-                </Text>
+                    failed
+                    title={failureTitle.checkForUpdates}
+                >
+                    <RetryButton onRetry={refresh} />
+                </Empty>
             ) : (
-                <Text className="text-muted-foreground text-sm">
-                    {role === 'member'
-                        ? 'Only an Owner can install an update.'
-                        : role === 'owner' && read.kind === 'read'
-                          ? 'There’s nothing to install.'
-                          : 'Checking for updates…'}
-                </Text>
+                <View className="flex-row items-center gap-3">
+                    <ActivityIndicator color={colors.primary} />
+                    <Text className="text-muted-foreground text-sm">
+                        Checking for updates…
+                    </Text>
+                </View>
             )}
         </ControllerSheet>
     )
@@ -149,27 +176,24 @@ function Confirmation({
     return (
         <View className="gap-6">
             {offer.whatsNew ? (
-                <View className="gap-2">
-                    <Text
-                        accessibilityRole="header"
-                        className="font-medium text-foreground"
-                    >
-                        {offer.whatsNew.title}
-                    </Text>
+                <SheetSection title={offer.whatsNew.title}>
                     <Text className="text-muted-foreground text-sm leading-relaxed">
                         {offer.whatsNew.notes}
                     </Text>
-                </View>
+                </SheetSection>
             ) : null}
             <Button
+                busy={starting}
                 disabled={!reachable || busy}
                 onPress={install}
                 title={starting ? 'Starting…' : 'Install now'}
             />
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error}
+                    title={failureTitle.startUpdate}
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )

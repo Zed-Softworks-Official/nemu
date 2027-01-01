@@ -1,6 +1,6 @@
 import type { FakeController } from '@nemu/controller/testing'
 import type { AutomationRun } from '@nemu/protocol'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithController } from '~/test/render-with-controller'
 import { AutomationBanners } from './automation-banners'
@@ -62,7 +62,15 @@ function renderBanners(controller: FakeController) {
 }
 
 const banner = (title: string | RegExp) =>
-    screen.findByRole('alert', { name: title })
+    screen.findByRole('status', { name: title })
+
+async function dismiss(title: string) {
+    fireEvent.click(screen.getByRole('button', { name: `Dismiss: ${title}` }))
+    const dialog = await screen.findByRole('alertdialog', {
+        name: `Dismiss “${title}”?`,
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' }))
+}
 
 describe('Automation banners', () => {
     it('shows a Member failed and skipped runs and Automations needing attention, each linking to it', async () => {
@@ -90,7 +98,7 @@ describe('Automation banners', () => {
             needs.querySelector(`a[href="/automations/${door.id}"]`)
         ).not.toBeNull()
         expect(
-            screen.queryByRole('alert', { name: /Schedules are paused/ })
+            screen.queryByRole('status', { name: /Schedules are paused/ })
         ).toBeNull()
     })
 
@@ -102,7 +110,7 @@ describe('Automation banners', () => {
 
         const paused = await banner('Schedules are paused')
         expect(paused).toHaveTextContent(
-            "The Controller's clock isn't synchronized, so Automations won't run on their schedules until it is."
+            'The Controller’s clock isn’t synchronized, so Automations won’t run on their schedules until it is.'
         )
         expect(paused).toHaveTextContent(/Paused since Jun 1, 2026, 6:30\sPM\./)
         expect(paused.querySelector('a')).toBeNull()
@@ -123,7 +131,7 @@ describe('Automation banners', () => {
                 via: 'lan',
             })
         )
-        expect(screen.queryByRole('alert')).toBeNull()
+        expect(screen.queryByRole('status')).toBeNull()
 
         controller.automations.schedulesPaused = { since: null }
         act(() => controller.emit({ type: 'automationAttentionChanged' }))
@@ -147,7 +155,7 @@ describe('Automation banners', () => {
         )
         await act(async () => {})
 
-        expect(screen.queryByRole('alert')).toBeNull()
+        expect(screen.queryByRole('status')).toBeNull()
     })
 
     it('shows times in the new Home timezone once it changes', async () => {
@@ -182,7 +190,7 @@ describe('Automation banners', () => {
 
         await waitFor(() =>
             expect(
-                screen.queryByRole('alert', { name: 'Morning light failed' })
+                screen.queryByRole('status', { name: 'Morning light failed' })
             ).toBeNull()
         )
         expect(await banner('Door opens was skipped')).toBeInTheDocument()
@@ -205,7 +213,7 @@ describe('Automation banners', () => {
 
         await waitFor(() =>
             expect(
-                screen.queryByRole('alert', { name: 'Morning light failed' })
+                screen.queryByRole('status', { name: 'Morning light failed' })
             ).toBeNull()
         )
     })
@@ -215,34 +223,44 @@ describe('Automation banners', () => {
         const first = renderBanners(controller)
         await banner('Morning light failed')
 
-        fireEvent.click(
-            screen.getByRole('button', {
-                name: 'Dismiss: Morning light failed',
-            })
-        )
+        await dismiss('Morning light failed')
 
         expect(
-            screen.queryByRole('alert', { name: 'Morning light failed' })
+            screen.queryByRole('status', { name: 'Morning light failed' })
         ).toBeNull()
         first.unmount()
         renderBanners(controller)
         expect(await banner('Door opens was skipped')).toBeInTheDocument()
         expect(
-            screen.queryByRole('alert', { name: 'Morning light failed' })
+            screen.queryByRole('status', { name: 'Morning light failed' })
         ).toBeNull()
+    })
+
+    it('keeps a banner when the dismissal is cancelled', async () => {
+        const { controller } = troubledHome()
+        renderBanners(controller)
+        await banner('Morning light failed')
+
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'Dismiss: Morning light failed',
+            })
+        )
+        const dialog = await screen.findByRole('alertdialog', {
+            name: 'Dismiss “Morning light failed”?',
+        })
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+        expect(await banner('Morning light failed')).toBeInTheDocument()
     })
 
     it('shows a needs-attention banner again when it happens again after a fix', async () => {
         const { controller, door } = troubledHome()
         renderBanners(controller)
         await banner('Door opens needs attention')
-        fireEvent.click(
-            screen.getByRole('button', {
-                name: 'Dismiss: Door opens needs attention',
-            })
-        )
+        await dismiss('Door opens needs attention')
         expect(
-            screen.queryByRole('alert', { name: 'Door opens needs attention' })
+            screen.queryByRole('status', { name: 'Door opens needs attention' })
         ).toBeNull()
 
         act(() => {
@@ -279,7 +297,7 @@ describe('Automation banners', () => {
 
         await waitFor(() => expect(session).toHaveBeenCalled())
         await act(async () => {})
-        expect(screen.queryByRole('alert')).toBeNull()
+        expect(screen.queryByRole('status')).toBeNull()
         expect(controller.automations.requests).toEqual([])
     })
 })

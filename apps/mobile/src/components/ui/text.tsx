@@ -22,7 +22,7 @@ function fontFamilyFromClassName(className?: string): string {
 export function Text({ className, style, ...props }: AppTextProps) {
     return (
         <RNText
-            className={cn('font-sans text-foreground', className)}
+            className={cn('text-foreground', className)}
             style={[{ fontFamily: fontFamilyFromClassName(className) }, style]}
             {...props}
         />

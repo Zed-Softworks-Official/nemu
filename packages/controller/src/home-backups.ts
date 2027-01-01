@@ -167,7 +167,7 @@ export async function saveLocalBackup(
         if (!data || piece.offset !== offset) {
             throw new ApiError(
                 'protocol_mismatch',
-                'The Controller sent a piece of the backup this device did not ask for'
+                'The Controller sent a piece of the backup this phone or browser didn’t ask for'
             )
         }
         pieces.push(data)
@@ -300,7 +300,7 @@ export function refuseIfUnpaired(connection: ControllerConnection): void {
     if (loss) {
         throw new SignedRefusal(
             loss.reason,
-            'The Controller no longer knows this device. Pair it again at home.'
+            'The Controller no longer knows this phone or browser. Pair it again at home.'
         )
     }
 }

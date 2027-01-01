@@ -175,6 +175,7 @@ describe('Confirming a restart', () => {
             title: 'Restart Zigbee?',
             body: 'Zigbee Devices stay unavailable until it’s back.',
             action: 'Restart',
+            busy: 'Restarting…',
         })
         const bodies = [
             'mqttBroker',
@@ -193,6 +194,7 @@ describe('Confirming a restart', () => {
             title: 'Restart Some new thing?',
             body: 'It stays unavailable until it’s back.',
             action: 'Restart',
+            busy: 'Restarting…',
         })
     })
 })

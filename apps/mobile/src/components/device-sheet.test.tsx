@@ -120,7 +120,7 @@ describe.each([
     ['LAN', 'lan', true],
     ['Relay', 'relay', false],
 ] as const)('the Device sheet over %s', (_label, via, lanReachable) => {
-    const connected = via === 'lan' ? 'At home' : 'Away from home'
+    const connected = via === 'lan' ? 'Home network' : 'Relay'
 
     function home(): FakeController {
         return new FakeController({
@@ -280,7 +280,7 @@ describe.each([
         const controller = home()
         await openSheet(controller, 'Reading Lamp')
 
-        await press('Not in a Room')
+        await press('No Room')
 
         await screen.findByText('Moved out of its Room')
         expect(controller.devices.find((d) => d.id === 'lamp')?.roomId).toBe(
@@ -292,10 +292,13 @@ describe.each([
         const controller = home()
         const rendered = await openSheet(controller, 'Reading Lamp')
 
-        await press('Remove device')
+        await press('Remove Device')
+        expect(
+            screen.getByText('Remove Reading Lamp from this Home?')
+        ).toBeTruthy()
         expect(
             screen.getByText(
-                'Remove Reading Lamp from this Home? It will need to be set up again before you can use it.'
+                'It will need to be set up again before you can use it. If it runs on a battery, you may need to wake it first.'
             )
         ).toBeTruthy()
         expect(controller.setupRequests).toEqual([])
@@ -303,8 +306,8 @@ describe.each([
         await press('Cancel')
         expect(controller.removedDevices).toEqual([])
 
-        await press('Remove device')
-        await press('Remove Reading Lamp')
+        await press('Remove Device')
+        await press('Remove')
 
         await screen.findByText('Removed Reading Lamp.')
         await waitFor(() =>
@@ -340,7 +343,7 @@ describe.each([
         await press('Bedroom')
 
         await screen.findByText('This Membership is not active')
-        expect(screen.getByText('Not saved')).toBeTruthy()
+        expect(screen.getByText('Couldn’t change the Room')).toBeTruthy()
         expect(controller.devices.find((d) => d.id === 'lamp')?.roomId).toBe(
             'living'
         )
@@ -355,12 +358,12 @@ describe.each([
                 'Sofa Lamp'
             )
         })
-        await press('Remove device')
+        await press('Remove Device')
 
         controller.goOffline()
         await act(() => reprobe())
 
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
         expect(screen.getByLabelText('Device name').props.value).toBe(
             'Sofa Lamp'
         )
@@ -368,12 +371,7 @@ describe.each([
         expect(screen.getByLabelText('Reading Lamp Power').props.disabled).toBe(
             true
         )
-        for (const name of [
-            'Save name',
-            'Remove Reading Lamp',
-            'Bedroom',
-            'Not in a Room',
-        ]) {
+        for (const name of ['Save name', 'Remove', 'Bedroom', 'No Room']) {
             expect(isDisabled(name)).toBe(true)
             await press(name)
         }
@@ -393,9 +391,7 @@ describe.each([
         controller.relayReachable = true
         await act(() => reprobe())
         await waitFor(() =>
-            expect(
-                screen.queryByText('Showing the last known state')
-            ).toBeNull()
+            expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
         )
         expect(isDisabled('Save name')).toBe(false)
         expect(controller.setupRequests).toEqual([])

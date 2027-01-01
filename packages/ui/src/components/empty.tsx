@@ -1,7 +1,11 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 
-function Empty({ className, ...props }: React.ComponentProps<'div'>) {
+function Empty({
+    className,
+    failed = false,
+    ...props
+}: React.ComponentProps<'div'> & { failed?: boolean }) {
     return (
         <div
             className={cn(
@@ -9,6 +13,7 @@ function Empty({ className, ...props }: React.ComponentProps<'div'>) {
                 className
             )}
             data-slot="empty"
+            role={failed ? 'alert' : undefined}
             {...props}
         />
     )
@@ -33,7 +38,7 @@ const emptyMediaVariants = cva(
         variants: {
             variant: {
                 default: 'bg-transparent',
-                icon: "flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-foreground [&_svg:not([class*='size-'])]:size-6",
+                icon: "flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground [&_svg:not([class*='size-'])]:size-5",
             },
         },
         defaultVariants: {

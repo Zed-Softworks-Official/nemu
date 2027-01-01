@@ -21,14 +21,17 @@ export type StateFieldsRead =
     | { state: 'loaded'; fields: ReadonlyMap<string, StateField[]> }
     | { state: 'failed'; error: unknown }
 
-export function useStateFields(): StateFieldsRead {
+export function useStateFields(): StateFieldsRead & { reload: () => void } {
     const { listDeviceStateFields } = useController()
     const [read, setRead] = useState<StateFieldsRead>({ state: 'loading' })
-    useEffect(() => {
-        let current = true
+    const latestRead = useRef<object | null>(null)
+    const reload = useCallback(() => {
+        const started = {}
+        latestRead.current = started
+        setRead((was) => (was.state === 'failed' ? { state: 'loading' } : was))
         listDeviceStateFields().then(
             (devices) => {
-                if (current) {
+                if (latestRead.current === started) {
                     setRead({
                         state: 'loaded',
                         fields: fieldsByDevice(devices),
@@ -36,14 +39,19 @@ export function useStateFields(): StateFieldsRead {
                 }
             },
             (error) => {
-                if (current) setRead({ state: 'failed', error })
+                if (latestRead.current === started) {
+                    setRead({ state: 'failed', error })
+                }
             }
         )
-        return () => {
-            current = false
-        }
     }, [listDeviceStateFields])
-    return read
+    useEffect(() => {
+        reload()
+        return () => {
+            latestRead.current = null
+        }
+    }, [reload])
+    return useMemo(() => ({ ...read, reload }), [read, reload])
 }
 
 export function useStateFieldsIfAny():
@@ -51,6 +59,49 @@ export function useStateFieldsIfAny():
     | undefined {
     const read = useStateFields()
     return read.state === 'loaded' ? read.fields : undefined
+}
+
+export type SunDirection = 'at' | 'before' | 'after'
+
+function sunDirection(offsetMinutes: number): SunDirection {
+    if (offsetMinutes < 0) return 'before'
+    return offsetMinutes > 0 ? 'after' : 'at'
+}
+
+function signedOffset(direction: SunDirection, minutes: number): number {
+    if (direction === 'at') return 0
+    return direction === 'before' ? 0 - minutes : minutes
+}
+
+export function useSunOffset(
+    offsetMinutes: number,
+    onChange: (offsetMinutes: number) => void
+): {
+    direction: SunDirection
+    minutes: number
+    changeDirection: (direction: SunDirection) => void
+    changeMinutes: (minutes: number | null) => void
+} {
+    const [chosen, setChosen] = useState({
+        direction: sunDirection(offsetMinutes),
+        offsetMinutes,
+    })
+    const direction = Object.is(chosen.offsetMinutes, offsetMinutes)
+        ? chosen.direction
+        : sunDirection(offsetMinutes)
+    const minutes = Math.abs(offsetMinutes)
+    const change = (next: SunDirection, value: number) => {
+        const offset = signedOffset(next, value)
+        setChosen({ direction: next, offsetMinutes: offset })
+        onChange(offset)
+    }
+    return {
+        direction,
+        minutes,
+        changeDirection: (next) => change(next, minutes),
+        changeMinutes: (value) =>
+            change(direction, Math.abs(value ?? Number.NaN)),
+    }
 }
 
 export type EditConflict = 'changed' | 'deleted' | null

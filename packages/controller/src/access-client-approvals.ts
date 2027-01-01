@@ -29,7 +29,7 @@ export function approvalDecisionError(err: unknown): string {
     return (
         (err instanceof ApiError && DECISION_REFUSALS[err.code]) ||
         (err instanceof Error && err.message) ||
-        'Could not decide that request. Try again.'
+        'Couldn’t answer the request. Try again.'
     )
 }
 

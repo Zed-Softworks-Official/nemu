@@ -17,18 +17,14 @@ export function ScreenHeader({ title }: ScreenHeaderProps) {
                 <Pressable
                     accessibilityLabel="Go back"
                     accessibilityRole="button"
-                    className="-ml-2 size-10 items-center justify-center rounded-sm active:bg-muted"
-                    hitSlop={8}
+                    className="-ml-3 size-12 items-center justify-center rounded-sm active:bg-muted"
                     onPress={() => router.back()}
                 >
-                    <ChevronLeft
-                        color={colors.foreground}
-                        size={24}
-                        strokeWidth={2}
-                    />
+                    <ChevronLeft color={colors.foreground} size={20} />
                 </Pressable>
                 <Text
-                    className="min-w-0 flex-1 font-semibold text-foreground text-xl"
+                    accessibilityRole="header"
+                    className="min-w-0 flex-1 font-medium text-foreground text-xl"
                     numberOfLines={1}
                 >
                     {title}

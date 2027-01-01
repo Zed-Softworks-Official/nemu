@@ -4,6 +4,8 @@ import type { Automation, StateField } from '@nemu/protocol'
 import type { AutomationContext } from './automation-checks.ts'
 import {
     conditionKinds,
+    deviceLookup,
+    deviceOptions,
     draftFrom,
     mergeRuns,
     newAction,
@@ -56,6 +58,7 @@ function home(overrides: Partial<AutomationContext> = {}): AutomationContext {
             ],
         ]),
         deviceName: () => 'A Device',
+        hasDevice: () => true,
         ...overrides,
     }
 }
@@ -123,6 +126,60 @@ describe('A new part', () => {
             deviceId: SENSOR,
             payload: {},
         })
+    })
+})
+
+describe('The Devices a picker offers', () => {
+    const outlet: StateField = { ...onOff, observable: false }
+    const button: StateField = { ...onOff, settable: false }
+    const named = {
+        fields: new Map<string, StateField[]>([
+            ['a', [onOff]],
+            ['b', [onOff]],
+            ['plug', [outlet]],
+            ['button', [button]],
+            ['blank', []],
+        ]),
+        ...deviceLookup(
+            [
+                { id: 'a', name: 'Lamp' },
+                { id: 'b', name: 'Fan' },
+                { id: 'plug', name: 'Plug' },
+                { id: 'button', name: 'Button' },
+                { id: 'blank', name: 'Hub' },
+                { id: 'quiet', name: 'Bridge' },
+            ],
+            undefined
+        ),
+    }
+
+    it('offers the Devices that fit the use, sorted by name', () => {
+        const labels = (use: 'watch' | 'set', selected: string) =>
+            deviceOptions(use, selected, named).map(({ label }) => label)
+        assert.deepEqual(labels('watch', 'a'), ['Button', 'Fan', 'Lamp'])
+        assert.deepEqual(labels('set', ''), ['Fan', 'Lamp', 'Plug'])
+    })
+
+    it('calls a selected Device removed only when the Home no longer has it', () => {
+        const last = (use: 'watch' | 'set', selected: string) =>
+            deviceOptions(use, selected, named).at(-1)
+        assert.deepEqual(last('set', 'gone'), {
+            value: 'gone',
+            label: 'A Device (removed)',
+            disabled: true,
+        })
+        assert.deepEqual(last('set', 'button'), {
+            value: 'button',
+            label: 'Button (nothing to set)',
+            disabled: true,
+        })
+        assert.equal(last('watch', 'plug')?.label, 'Plug (nothing to watch)')
+        assert.equal(last('watch', 'blank')?.label, 'Hub (nothing to watch)')
+        assert.equal(last('set', 'quiet')?.label, 'Bridge (nothing to set)')
+    })
+
+    it('calls nothing removed before the Devices are known', () => {
+        assert.equal(deviceLookup(undefined, undefined).hasDevice('a'), true)
     })
 })
 

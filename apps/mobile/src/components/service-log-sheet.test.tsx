@@ -270,7 +270,7 @@ describe('Service log sheet on the Home network', () => {
     })
 
     it.each([
-        ['idle', 'Live tail stopped'],
+        ['idle', 'Live tail stopped after 30 minutes without activity'],
         ['closed', 'Live tail ended'],
     ] as const)('freezes when Core ends the tail as %s', async (reason, title) => {
         const controller = lake('owner')
@@ -317,11 +317,15 @@ describe('Service log sheet on the Home network', () => {
         await openCoreLog(controller)
 
         expect(
-            await screen.findByText("The Log reader can't be reached")
+            await screen.findByText('The Log reader can’t be reached')
         ).toBeTruthy()
         expect(
             screen.getByText(/this says nothing about Core itself/)
         ).toBeTruthy()
+
+        controller.logReaderAvailable = true
+        await press(screen.getByRole('button', { name: 'Try again' }))
+        await live()
     })
 })
 

@@ -113,7 +113,7 @@ export type BackupActions = {
 }
 
 const LOCAL_LINK_ONLY_BACKUP_ACTIONS =
-    'Saving a backup, restoring and replacing the Recovery Key need the Home network. Open Nemu on a device at home to use them.'
+    'Saving a backup, restoring and replacing the Recovery Key need the Home network. Open Nemu on a phone or browser at home to use them.'
 
 export function backupActionsOver(mode: ConnectionMode): BackupActions {
     const lan = mode === 'lan'
@@ -164,7 +164,7 @@ export function cloudBackupPlanState(
     }
     return {
         kind: 'entitled',
-        message: `Included with an Owner's ${PLAN_NAMES[cloud.plan]} Plan.`,
+        message: `Included with an Owner’s ${PLAN_NAMES[cloud.plan]} Plan.`,
     }
 }
 
@@ -213,10 +213,15 @@ export function restoreDroppedThisClient(error: unknown): boolean {
 }
 
 export const PAIR_AGAIN_AFTER_RESTORE =
-    'The Home was restored from a backup taken before this device was paired, so the restored Home does not know it. Pair this device again at home.'
+    'The Home was restored from a backup taken before this phone or browser was paired, so the restored Home doesn’t know it. Pair it again at home.'
 
 export const OLD_FILES_KEEP_OLD_KEY =
     'Backup files saved before still open with the old key. Delete them if that matters to you.'
+
+export const BACKUP_KEY_CHANGED = {
+    title: 'The Home’s Backup key changed',
+    description: `New backups use the new key. ${OLD_FILES_KEEP_OLD_KEY}`,
+} as const
 
 export interface BackupKeySeenStore {
     load(controllerId: string): number | null

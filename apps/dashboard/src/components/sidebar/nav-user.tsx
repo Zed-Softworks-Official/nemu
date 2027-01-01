@@ -51,7 +51,7 @@ export function NavUser() {
                                     {displayName}
                                 </span>
                                 {email ? (
-                                    <span className="truncate text-muted-foreground">
+                                    <span className="truncate text-muted-foreground text-xs">
                                         {email}
                                     </span>
                                 ) : null}
@@ -81,7 +81,7 @@ export function NavUser() {
                                         {displayName}
                                     </span>
                                     {email ? (
-                                        <span className="truncate text-xs">
+                                        <span className="truncate text-muted-foreground text-xs">
                                             {email}
                                         </span>
                                     ) : null}
@@ -114,7 +114,6 @@ function SignOutMenuItem() {
             onSelect={() => {
                 void signOut({ redirectUrl: '/sign-in' })
             }}
-            variant="destructive"
         >
             <LogOutIcon className="mr-2 size-4" />
             Sign out

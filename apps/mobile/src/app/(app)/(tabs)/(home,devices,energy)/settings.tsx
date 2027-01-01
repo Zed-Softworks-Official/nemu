@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 
 import { AccessClientApprovals } from '~/components/access-client-approvals'
 import { BackupSettings } from '~/components/backup-settings'
+import { ConnectionNotice } from '~/components/connection-notice'
 import { HomeAccessSettings } from '~/components/home-access-settings'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
@@ -19,6 +20,7 @@ export default function SettingsScreen() {
                 <StyledSafeAreaView className="flex-1">
                     <ScrollView contentContainerClassName="gap-6 p-8">
                         <ScreenHeader title="Settings" />
+                        <ConnectionNotice readOnly />
                         <UpdatesSettings />
                         <AccessClientApprovals />
                         <HomeTimeAndPlace />

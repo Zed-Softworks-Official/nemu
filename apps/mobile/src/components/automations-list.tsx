@@ -1,6 +1,7 @@
 import {
+    failureTitle,
+    STALE_VALUES,
     useController,
-    useControllerFeature,
     useControllerSession,
 } from '@nemu/controller'
 import {
@@ -10,6 +11,7 @@ import {
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import { rereadsAutomationList } from '@nemu/controller/automation-pushes'
 import {
+    automationCopy,
     instantText,
     needsAttentionText,
     runResultText,
@@ -18,29 +20,56 @@ import {
 } from '@nemu/controller/automation-text'
 import { useHomeTimeAndPlace } from '@nemu/controller/home-time-and-place'
 import type { AutomationSummary } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
 import { useRouter, useSegments } from 'expo-router'
+import { Plus, ServerOff, TriangleAlert, Workflow } from 'lucide-react-native'
 import { useCallback, useEffect, useState } from 'react'
-import { Pressable, View } from 'react-native'
+import { ActivityIndicator, Pressable, View } from 'react-native'
+
+import { ConnectionNotice } from '~/components/connection-notice'
 import { useHomeControl } from '~/components/home-control'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
+import { useAutomationsSupported } from '~/lib/use-automations-supported'
+import { useOnReconnect } from '~/lib/use-on-reconnect'
 
 export function AutomationsBody() {
-    const supported = useControllerFeature('automations')
-    if (supported === null) return null
+    const { live } = useHomeControl()
+    const supported = useAutomationsSupported()
+    if (supported === null) {
+        return live ? (
+            <ReadingAutomations />
+        ) : (
+            <ConnectionNotice missing="Your Automations" />
+        )
+    }
     if (!supported) {
         return (
-            <Text className="text-muted-foreground">
-                This Controller doesn’t run Automations yet. Update it to use
-                them.
-            </Text>
+            <Empty
+                description={automationCopy.unsupported.description}
+                icon={ServerOff}
+                title={automationCopy.unsupported.title}
+            />
         )
     }
     return <AutomationList />
+}
+
+function ReadingAutomations() {
+    return (
+        <ActivityIndicator
+            accessibilityLabel="Reading the Automations…"
+            color={colors.primary}
+        />
+    )
 }
 
 function useAutomationList() {
@@ -55,7 +84,7 @@ function useAutomationList() {
             setAutomations(await listAutomations())
             setError(null)
         } catch (cause) {
-            setError(errorMessage(cause, 'Could not read the Automations.'))
+            setError(errorMessage(cause, ''))
         }
     }, [listAutomations])
 
@@ -66,68 +95,98 @@ function useAutomationList() {
         })
     }, [connection, refresh])
 
-    return { automations, error }
+    useOnReconnect(
+        useCallback(() => {
+            setError(null)
+            void refresh()
+        }, [refresh])
+    )
+
+    return { automations, error, refresh }
 }
 
 function AutomationList() {
     const router = useRouter()
     const segments = useSegments()
-    const { automations, error } = useAutomationList()
+    const { automations, error, refresh } = useAutomationList()
     const { loaded } = useHomeTimeAndPlace()
     const timezone = loaded?.timezone.timezone ?? null
     const owner = useControllerSession()?.role === 'owner'
-    const { devices } = useHomeControl()
+    const { devices, live } = useHomeControl()
+    const failed = live && error !== null
     const lookup: TextLookup = {
         deviceName: (deviceId) =>
             devices?.find((device) => device.id === deviceId)?.name ??
-            'A Device',
+            automationCopy.unknownDevice,
         fields: useStateFieldsIfAny(),
     }
+    const newButton = (
+        <Button
+            disabled={!live}
+            icon={Plus}
+            onPress={() => router.push(newAutomationSheetHref(segments))}
+            title={automationCopy.newAutomation}
+        />
+    )
+    const tryAgain = <RetryButton onRetry={refresh} />
 
     return (
         <View className="gap-4">
+            <ConnectionNotice
+                missing={automations === null ? 'Your Automations' : undefined}
+            />
             {owner && loaded?.timezone.timezone === null ? (
                 <View accessibilityLabel="Set up schedules" className="gap-3">
-                    <Text className="text-muted-foreground">
-                        Set the Home timezone so Automations can run at set
-                        times. This phone’s timezone is filled in: check it,
-                        then save.
+                    <Text className="text-muted-foreground text-sm leading-relaxed">
+                        {automationCopy.needsTimezone} This phone’s timezone is
+                        filled in: check it, then save.
                     </Text>
                     <MembershipRoleProvider>
                         <HomeTimeAndPlace />
                     </MembershipRoleProvider>
                 </View>
             ) : null}
-            {automations !== null && atAutomationLimit(automations.length) ? (
-                <Text className="text-muted-foreground">
+            {automations === null && live ? (
+                failed ? (
+                    <Empty
+                        description={error}
+                        failed
+                        title={failureTitle.loadAutomations}
+                    >
+                        {tryAgain}
+                    </Empty>
+                ) : (
+                    <ReadingAutomations />
+                )
+            ) : null}
+            {automations !== null && failed ? (
+                <Notice
+                    description={`${STALE_VALUES} ${error}`.trim()}
+                    title={failureTitle.refreshAutomations}
+                    tone="destructive"
+                >
+                    {tryAgain}
+                </Notice>
+            ) : null}
+            {automations === null ? null : automations.length === 0 ? (
+                <Empty
+                    description={automationCopy.noneYet.description}
+                    icon={Workflow}
+                    title={automationCopy.noneYet.title}
+                >
+                    {newButton}
+                </Empty>
+            ) : atAutomationLimit(automations.length) ? (
+                <Text className="text-muted-foreground text-sm">
                     {AUTOMATION_LIMIT_TEXT}
                 </Text>
             ) : (
-                <View className="flex-row">
-                    <Button
-                        onPress={() =>
-                            router.push(newAutomationSheetHref(segments))
-                        }
-                        title="New automation"
-                        variant="outline"
-                    />
-                </View>
+                <View className="flex-row">{newButton}</View>
             )}
-            {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
-            ) : null}
-            {automations?.length === 0 ? (
-                <Text className="text-muted-foreground">
-                    No Automations yet. They turn Devices on and off on a
-                    schedule, at sunrise or sunset, or when another Device
-                    changes.
-                </Text>
-            ) : null}
             {(automations ?? []).map((automation) => (
                 <AutomationRow
                     automation={automation}
+                    current={live && !failed}
                     key={automation.id}
                     lookup={lookup}
                     onPress={() =>
@@ -144,11 +203,13 @@ function AutomationList() {
 
 function AutomationRow({
     automation,
+    current,
     timezone,
     lookup,
     onPress,
 }: {
     automation: AutomationSummary
+    current: boolean
     timezone: string | null
     lookup: TextLookup
     onPress: () => void
@@ -159,19 +220,20 @@ function AutomationRow({
             accessibilityHint="Opens the Automation"
             accessibilityLabel={automation.name}
             accessibilityRole="button"
-            className="gap-1 rounded-sm border border-border p-4 active:bg-muted"
+            className="gap-1 rounded-sm border border-border bg-card p-4 active:bg-muted"
             onPress={onPress}
         >
             <View className="flex-row items-center justify-between gap-3">
-                <Text className="min-w-0 flex-1 font-semibold text-foreground">
+                <Text className="min-w-0 flex-1 font-medium text-base text-foreground">
                     {automation.name}
                 </Text>
                 <Text
-                    className={
-                        automation.enabled
-                            ? 'text-primary text-sm'
-                            : 'text-muted-foreground text-sm'
-                    }
+                    className={cn(
+                        'text-sm',
+                        current && automation.enabled
+                            ? 'text-primary'
+                            : 'text-muted-foreground'
+                    )}
                 >
                     {automation.enabled ? 'On' : 'Off'}
                 </Text>
@@ -183,15 +245,18 @@ function AutomationRow({
                     lookup
                 )}
             </Text>
-            <Text className="text-muted-foreground text-sm">
+            <Text className="text-muted-foreground text-xs">
                 {last
-                    ? `Last run ${instantText(last.dueAt, timezone)} · ${runResultText(last)}`
-                    : 'Not run yet'}
+                    ? `Last run ${instantText(last.ranAt ?? last.dueAt, timezone)} · ${runResultText(last)}`
+                    : automationCopy.neverRun}
             </Text>
             {automation.needsAttention ? (
-                <Text className="text-destructive text-sm">
-                    {needsAttentionText(automation.needsAttention)}
-                </Text>
+                <View className="flex-row gap-2 pt-1">
+                    <TriangleAlert color={colors.warning} size={16} />
+                    <Text className="min-w-0 flex-1 text-foreground text-sm">
+                        {needsAttentionText(automation.needsAttention)}
+                    </Text>
+                </View>
             ) : null}
         </Pressable>
     )

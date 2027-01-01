@@ -184,8 +184,8 @@ const isDisabled = (name: string | RegExp) =>
     Boolean(button(name).props.accessibilityState?.disabled)
 
 async function startAdding() {
-    await screen.findByText('At home')
-    await press('Add a Device')
+    await screen.findByText('Home network')
+    await press('Add Device')
 }
 
 afterEach(() => {
@@ -198,13 +198,13 @@ describe('Adding a Device on the Home network', () => {
         await renderDevicesTab(controller)
         await startAdding()
         await press('Matter')
-        await press('Enter the code instead')
+        await press('Enter a code instead')
 
         await fireEvent.changeText(
             screen.getByLabelText('Pairing code'),
             '3497-011-2332'
         )
-        await press('Add device')
+        await press('Add Device')
 
         await waitFor(() =>
             expect(controller.matterCommissioning).toEqual({
@@ -217,7 +217,7 @@ describe('Adding a Device on the Home network', () => {
                 step: 'joining_network',
             })
         )
-        await screen.findByText('Joining your Home')
+        await screen.findByLabelText('Joining your Home, in progress')
 
         await act(async () => {
             controller.joinDevice(structuredClone(MATTER_BULB))
@@ -226,7 +226,7 @@ describe('Adding a Device on the Home network', () => {
         const name = await screen.findByLabelText('Device name')
         await fireEvent.changeText(name, 'Hall Light')
         await press('Bedroom')
-        await press('Finish')
+        await press('Save Device')
 
         await screen.findByText('Added Hall Light.')
         const bulb = controller.devices.find((d) => d.id === 'bulb')
@@ -273,14 +273,14 @@ describe('Adding a Device on the Home network', () => {
         )
         await screen.findByText(/check digit/)
         expect(
-            button('Add device').props.accessibilityState?.disabled
+            button('Add Device').props.accessibilityState?.disabled
         ).toBeTruthy()
 
         await fireEvent.changeText(
             screen.getByLabelText('Pairing code'),
             '34970112332'
         )
-        await press('Add device')
+        await press('Add Device')
         await waitFor(() =>
             expect(controller.matterCommissioning?.code).toBe('34970112332')
         )
@@ -329,7 +329,7 @@ describe('Adding a Device on the Home network', () => {
             'Hall Sensor'
         )
         await press('Living Room')
-        await press('Finish')
+        await press('Save Device')
 
         await screen.findByText('Added Hall Sensor.')
         expect(controller.devices.find((d) => d.id === 'sensor')).toMatchObject(
@@ -354,8 +354,8 @@ describe('Adding a Device on the Home network', () => {
 
 describe('Adding a Device while the connection changes', () => {
     async function commissioningMatter(controller: FakeController) {
-        await screen.findByText('At home')
-        await press('Add a Device')
+        await screen.findByText('Home network')
+        await press('Add Device')
         await press('Matter')
         scans.push('MT:Y.K9042C00KA0648G00')
         await press('Scan with the camera')
@@ -382,16 +382,14 @@ describe('Adding a Device while the connection changes', () => {
         await act(async () => {
             void reprobe()
         })
-        await screen.findByText(/Reconnecting to your Home/)
-        expect(
-            screen.getByRole('header', { name: 'Add a Device' })
-        ).toBeTruthy()
+        await screen.findByText('Connecting…')
+        expect(screen.getByRole('header', { name: 'Add Device' })).toBeTruthy()
         expect(controller.matterCommissioning).not.toBeNull()
 
         gated = false
         await act(async () => release())
         await waitFor(() =>
-            expect(screen.queryByText(/Reconnecting to your Home/)).toBeNull()
+            expect(screen.queryByText('Connecting…')).toBeNull()
         )
         expect(controller.matterCommissioning).not.toBeNull()
         expect(controller.commissioningRequests).not.toContainEqual(
@@ -425,7 +423,7 @@ describe('Adding a Device while the connection changes', () => {
                 step: 'discovering',
             })
         )
-        await screen.findByText('Looking for your Device')
+        await screen.findByLabelText('Looking for your Device, in progress')
 
         await act(async () =>
             controller.commissioningStep({
@@ -433,10 +431,14 @@ describe('Adding a Device while the connection changes', () => {
                 step: 'connecting',
             })
         )
-        await screen.findByText('Connecting securely')
+        await screen.findByLabelText('Connecting securely, in progress')
         expect(screen.getByLabelText('Commissioning steps')).toBeTruthy()
-        expect(screen.getByText('✓ Looking for your Device')).toBeTruthy()
-        expect(screen.getByText('○ Joining your Home')).toBeTruthy()
+        expect(
+            screen.getByLabelText('Looking for your Device, done')
+        ).toBeTruthy()
+        expect(
+            screen.getByLabelText('Joining your Home, not started')
+        ).toBeTruthy()
 
         controller.lanReachable = false
         await act(() => reprobe())
@@ -447,9 +449,11 @@ describe('Adding a Device while the connection changes', () => {
                 step: 'configuring_network',
             })
         )
-        await screen.findByText('Sending your Wi‑Fi details')
-        expect(screen.getByText('✓ Connecting securely')).toBeTruthy()
-        expect(screen.getByText('○ Joining your Home')).toBeTruthy()
+        await screen.findByLabelText('Sending your Wi‑Fi details, in progress')
+        expect(screen.getByLabelText('Connecting securely, done')).toBeTruthy()
+        expect(
+            screen.getByLabelText('Joining your Home, not started')
+        ).toBeTruthy()
     })
 
     it.each([
@@ -473,18 +477,18 @@ describe('Adding a Device while the connection changes', () => {
             })
         )
 
-        await screen.findByText('The Device wasn’t added')
+        await screen.findByText('Couldn’t add the Device')
         expect(
-            screen.getByText('The Device couldn’t get on your Wi‑Fi.')
+            screen.getByText(/The Device couldn’t get on your Wi‑Fi\./)
         ).toBeTruthy()
         expect(
             screen.getByText(
-                'Check your Wi‑Fi name and password, and use a 2.4 GHz network, not 5 GHz.'
+                /Check your Wi‑Fi name and password, and use a 2\.4 GHz network, not 5 GHz\./
             )
         ).toBeTruthy()
         expect(
             screen.queryByText(
-                'Put the device back in pairing mode and try again.'
+                /Put the device back in pairing mode and try again\./i
             )
         ).toBeNull()
     })
@@ -501,7 +505,7 @@ describe('Adding a Device while the connection changes', () => {
         controller.goOffline()
         await act(() => reprobe())
 
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
         expect(rendered.getSegments()).toContain('add-device')
         expect(isDisabled('Cancel')).toBe(true)
         await press('Cancel')
@@ -510,9 +514,7 @@ describe('Adding a Device while the connection changes', () => {
         controller.relayReachable = true
         await act(() => reprobe())
         await waitFor(() =>
-            expect(
-                screen.queryByText('Showing the last known state')
-            ).toBeNull()
+            expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
         )
         expect(controller.commissioningRequests).toEqual(before)
         expect(controller.matterCommissioning).not.toBeNull()
@@ -524,9 +526,9 @@ describe('Adding a Device while the connection changes', () => {
         await screen.findByLabelText('Device name', {}, { timeout: 4_000 })
         controller.goOffline()
         await act(() => reprobe())
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
         expect(screen.getByLabelText('Device name').props.editable).toBe(false)
-        for (const name of ['Bedroom', 'Finish']) {
+        for (const name of ['Bedroom', 'Save Device']) {
             expect(isDisabled(name)).toBe(true)
         }
     })
@@ -536,7 +538,7 @@ describe('Adding a Device while the connection changes', () => {
         await renderDevicesTab(controller)
         await startAdding()
         await press('Matter')
-        await press('Enter the code instead')
+        await press('Enter a code instead')
         await fireEvent.changeText(
             screen.getByLabelText('Pairing code'),
             '34970112332'
@@ -563,16 +565,16 @@ describe('Adding a Device while the connection changes', () => {
         await renderDevicesTab(controller)
         await startAdding()
         await press('Matter')
-        await press('Enter the code instead')
+        await press('Enter a code instead')
         await fireEvent.changeText(
             screen.getByLabelText('Pairing code'),
             '34970112332'
         )
 
         controller.lanReachable = false
-        await press('Add device')
+        await press('Add Device')
 
-        await screen.findByText('The Device wasn’t added')
+        await screen.findByText('Couldn’t add the Device')
         await screen.findByText('Connected over relay')
         expect(controller.matterCommissioning).toBeNull()
         expect(controller.commissioningRequests).not.toContainEqual(
@@ -587,35 +589,35 @@ describe('Adding a Device while the connection changes', () => {
         await press('Matter')
         controller.goOffline()
         await act(() => reprobe())
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
 
         scans.push('MT:Y.K9042C00KA0648G00')
         await press('Scan with the camera')
-        expect(isDisabled('Enter the code instead')).toBe(true)
+        expect(isDisabled('Enter a code instead')).toBe(true)
 
         controller.lanReachable = true
         await act(() => reprobe())
         await waitFor(() =>
-            expect(isDisabled('Enter the code instead')).toBe(false)
+            expect(isDisabled('Enter a code instead')).toBe(false)
         )
-        await press('Enter the code instead')
+        await press('Enter a code instead')
         await fireEvent.changeText(
             screen.getByLabelText('Pairing code'),
             '34970112332'
         )
         controller.goOffline()
         await act(() => reprobe())
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
         expect(screen.getByLabelText('Pairing code').props).toMatchObject({
             editable: false,
             value: '34970112332',
         })
-        expect(isDisabled('Add device')).toBe(true)
-        await press('Add device')
+        expect(isDisabled('Add Device')).toBe(true)
+        await press('Add Device')
 
         controller.lanReachable = true
         await act(() => reprobe())
-        await waitFor(() => expect(isDisabled('Add device')).toBe(false))
+        await waitFor(() => expect(isDisabled('Add Device')).toBe(false))
         expect(controller.commissioningRequests).toEqual([])
     })
 })
@@ -631,9 +633,7 @@ describe('The add-Device sheet', () => {
             '(devices)',
             'add-device',
         ])
-        expect(
-            screen.getByRole('header', { name: 'Add a Device' })
-        ).toBeTruthy()
+        expect(screen.getByRole('header', { name: 'Add Device' })).toBeTruthy()
         expect(screen.getByText('Desk Plug', behind)).toBeTruthy()
         expect(
             screen.container.queryAll(
@@ -649,7 +649,7 @@ describe('The add-Device sheet', () => {
             '(devices)',
             'devices',
         ])
-        expect(button('Add a Device')).toBeTruthy()
+        expect(button('Add Device')).toBeTruthy()
     })
 
     it('stops commissioning on the Controller when closed', async () => {
@@ -670,7 +670,7 @@ describe('The add-Device sheet', () => {
         controller.goOffline()
         await renderDevicesTab(controller, { initialUrl: '/add-device' })
 
-        await screen.findByText('Showing the last known state')
+        await screen.findAllByText('Can’t reach the Controller')
         for (const name of ['Matter', 'Zigbee']) {
             expect(isDisabled(name)).toBe(true)
         }
@@ -680,8 +680,8 @@ describe('The add-Device sheet', () => {
 
 describe('Adding a Device over Relay', () => {
     async function startAddingAway() {
-        await screen.findByText('Away from home')
-        await press('Add a Device')
+        await screen.findByText('Relay')
+        await press('Add Device')
     }
 
     describe.each([
@@ -731,7 +731,7 @@ describe('Adding a Device over Relay', () => {
                 'Hall Sensor'
             )
             await press('Living Room')
-            await press('Finish')
+            await press('Save Device')
 
             await screen.findByText('Added Hall Sensor.')
             expect(
@@ -760,8 +760,9 @@ describe('Adding a Device over Relay', () => {
         await screen.findByText('Connected over offline')
 
         expect(
-            screen.queryByRole('button', { name: 'Add a Device' })
-        ).toBeNull()
+            screen.getByRole('button', { name: 'Add Device' }).props
+                .accessibilityState.disabled
+        ).toBe(true)
         expect(controller.commissioningRequests).toEqual([])
     })
 })

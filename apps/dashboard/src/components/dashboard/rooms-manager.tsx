@@ -1,12 +1,13 @@
 'use client'
 
-import { useController } from '@nemu/controller'
 import {
-    type Device,
-    devicesInRoom,
-    type Room,
-    roomDeletionSummary,
-} from '@nemu/protocol'
+    deleteRoomConfirmation,
+    failureTitle,
+    NO_ROOM,
+    useController,
+    useDevices,
+} from '@nemu/controller'
+import { countDevices, devicesInRoom } from '@nemu/protocol'
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -28,13 +29,13 @@ import {
 } from '@nemu/ui/components/card'
 import {
     Empty,
-    EmptyContent,
     EmptyDescription,
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import {
     Select,
     SelectContent,
@@ -44,32 +45,35 @@ import {
 } from '@nemu/ui/components/select'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
+    CheckIcon,
     DoorOpenIcon,
-    LoaderCircleIcon,
     PencilIcon,
     PlusIcon,
-    RefreshCwIcon,
-    ServerOffIcon,
     Trash2Icon,
-    TriangleAlertIcon,
 } from 'lucide-react'
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
+import { TryAgain } from '~/components/states'
+import {
+    asError,
+    DisconnectedNotice,
+    isConnected,
+    LastKnownNotice,
+    StateCard,
+    UnreachableCard,
+} from './device-states'
+import { useRooms } from './use-rooms'
 
-const NO_ROOM = 'no-room'
+const NO_ROOM_VALUE = 'no-room'
 
 export function RoomsManager() {
+    const { createRoom, patchRoom, deleteRoom } = useController()
     const {
+        devices,
+        error: devicesError,
+        refresh: refreshDevices,
         status,
-        reprobe,
-        getRooms,
-        getDevices,
-        createRoom,
-        patchRoom,
-        deleteRoom,
-    } = useController()
-    const [rooms, setRooms] = useState<Room[] | undefined>(undefined)
-    const [devices, setDevices] = useState<Device[]>([])
-    const [error, setError] = useState<Error | null>(null)
+    } = useDevices()
+    const { rooms, error: roomsError, refresh: refreshRooms } = useRooms()
     const [newName, setNewName] = useState('')
     const [creating, setCreating] = useState(false)
     const [createError, setCreateError] = useState<Error | null>(null)
@@ -84,31 +88,13 @@ export function RoomsManager() {
     )
     const [deleteError, setDeleteError] = useState<Error | null>(null)
 
-    const refresh = useCallback(async () => {
-        if (status.mode !== 'lan') {
-            setRooms(undefined)
-            return
-        }
-        try {
-            const [nextRooms, nextDevices] = await Promise.all([
-                getRooms(),
-                getDevices(),
-            ])
-            setRooms(nextRooms)
-            setDevices(nextDevices)
-            setError(null)
-        } catch (nextError) {
-            setError(
-                nextError instanceof Error
-                    ? nextError
-                    : new Error(String(nextError))
-            )
-        }
-    }, [getDevices, getRooms, status.mode])
+    const connected = isConnected(status)
+    const error = roomsError ?? devicesError
+    const stale = error !== null || !connected
 
-    useEffect(() => {
-        void refresh()
-    }, [refresh])
+    async function refresh() {
+        await Promise.all([refreshRooms(), refreshDevices()])
+    }
 
     async function handleCreate(event: FormEvent) {
         event.preventDefault()
@@ -121,11 +107,7 @@ export function RoomsManager() {
             setNewName('')
             await refresh()
         } catch (nextError) {
-            setCreateError(
-                nextError instanceof Error
-                    ? nextError
-                    : new Error(String(nextError))
-            )
+            setCreateError(asError(nextError))
         } finally {
             setCreating(false)
         }
@@ -139,95 +121,49 @@ export function RoomsManager() {
         try {
             await patchRoom(roomId, { name })
             setEditingId(null)
-            await refresh()
         } catch (nextError) {
-            setActionError(
-                nextError instanceof Error
-                    ? nextError
-                    : new Error(String(nextError))
-            )
-        } finally {
-            setSavingId(null)
+            setActionError(asError(nextError))
         }
+        await refresh()
+        setSavingId(null)
     }
 
-    async function handleDelete(roomId: string) {
+    async function handleDelete(
+        roomId: string,
+        destinationRoomId: string | null
+    ) {
         setDeletingId(roomId)
         setDeleteError(null)
         try {
-            await deleteRoom(roomId, deleteDestination)
+            await deleteRoom(roomId, destinationRoomId)
             setDeleteOpenId(null)
-            await refresh()
         } catch (nextError) {
-            setDeleteError(
-                nextError instanceof Error
-                    ? nextError
-                    : new Error(String(nextError))
-            )
-        } finally {
-            setDeletingId(null)
+            setDeleteError(asError(nextError))
         }
+        await refresh()
+        setDeletingId(null)
     }
 
-    if (status.mode !== 'lan') {
-        return (
-            <Card>
-                <Empty>
-                    <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                            <ServerOffIcon />
-                        </EmptyMedia>
-                        <EmptyTitle>Home connection required</EmptyTitle>
-                        <EmptyDescription>
-                            Creating and editing rooms needs a direct connection
-                            to your Nemu controller.
-                        </EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent>
-                        <Button
-                            onClick={() => void reprobe()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Reconnect
-                        </Button>
-                    </EmptyContent>
-                </Empty>
-            </Card>
-        )
-    }
-
-    if (!rooms && error) {
-        return (
-            <Card>
-                <Empty>
-                    <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                            <TriangleAlertIcon />
-                        </EmptyMedia>
-                        <EmptyTitle>Unable to load rooms</EmptyTitle>
-                        <EmptyDescription>{error.message}</EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent>
-                        <Button
-                            onClick={() => void refresh()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Try again
-                        </Button>
-                    </EmptyContent>
-                </Empty>
-            </Card>
-        )
-    }
-
-    if (!rooms) {
+    if (!rooms || !devices) {
+        if (status.mode === 'offline') return <UnreachableCard what="Rooms" />
+        if (error && connected) {
+            return (
+                <StateCard
+                    description={error.message}
+                    failed
+                    title={
+                        roomsError
+                            ? failureTitle.loadRooms
+                            : failureTitle.loadDevices
+                    }
+                >
+                    <TryAgain onClick={refresh} />
+                </StateCard>
+            )
+        }
         return (
             <div className="space-y-6">
-                <Skeleton className="h-24" />
+                <Skeleton className="h-40" />
                 <Skeleton className="h-40" />
             </div>
         )
@@ -235,11 +171,21 @@ export function RoomsManager() {
 
     return (
         <div className="space-y-6">
+            <LastKnownNotice
+                failure={
+                    roomsError
+                        ? failureTitle.refreshRooms
+                        : devicesError
+                          ? failureTitle.refreshDevices
+                          : null
+                }
+                onRefresh={refresh}
+            />
             <Card>
                 <CardHeader>
-                    <CardTitle>Add room</CardTitle>
+                    <CardTitle>New Room</CardTitle>
                     <CardDescription>
-                        Group devices by where they live in your home.
+                        Group Devices by where they are in your Home.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -248,66 +194,62 @@ export function RoomsManager() {
                         onSubmit={(event) => void handleCreate(event)}
                     >
                         <Input
-                            aria-label="New room name"
-                            disabled={creating}
+                            aria-label="Room name"
+                            disabled={creating || stale}
                             onChange={(event) => setNewName(event.target.value)}
                             placeholder="Living room"
                             value={newName}
                         />
                         <Button
-                            disabled={creating || newName.trim().length === 0}
+                            busy={creating}
+                            disabled={
+                                creating || stale || newName.trim().length === 0
+                            }
                             type="submit"
                         >
-                            {creating ? (
-                                <LoaderCircleIcon
-                                    className="animate-spin"
-                                    data-icon="inline-start"
-                                />
-                            ) : (
-                                <PlusIcon data-icon="inline-start" />
-                            )}
-                            {creating ? 'Creating…' : 'Create'}
+                            <PlusIcon data-icon="inline-start" />
+                            {creating ? 'Creating…' : 'Create Room'}
                         </Button>
                     </form>
                     {createError ? (
-                        <p
-                            className="mt-3 text-destructive text-sm"
-                            role="alert"
-                        >
-                            {createError.message}
-                        </p>
+                        <Notice
+                            className="mt-3"
+                            description={createError.message}
+                            title={failureTitle.createRoom}
+                            tone="destructive"
+                        />
                     ) : null}
                 </CardContent>
             </Card>
 
             <Card>
                 <CardHeader>
-                    <CardTitle>Your rooms</CardTitle>
+                    <CardTitle>Your Rooms</CardTitle>
                     <CardDescription>
-                        Rename or remove rooms. Removing a room moves its
-                        devices to another room or to no room.
+                        Deleting a Room moves its Devices to another Room or to
+                        No Room.
                     </CardDescription>
                 </CardHeader>
+                {actionError ? (
+                    <CardContent>
+                        <Notice
+                            description={actionError.message}
+                            title={failureTitle.renameRoom}
+                            tone="destructive"
+                        />
+                    </CardContent>
+                ) : null}
                 <CardContent className="divide-y">
-                    {actionError ? (
-                        <div
-                            className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
-                            role="alert"
-                        >
-                            {actionError.message}
-                        </div>
-                    ) : null}
-
                     {rooms.length === 0 ? (
-                        <Empty className="border border-dashed">
+                        <Empty>
                             <EmptyHeader>
                                 <EmptyMedia variant="icon">
                                     <DoorOpenIcon />
                                 </EmptyMedia>
-                                <EmptyTitle>No rooms yet</EmptyTitle>
+                                <EmptyTitle>No Rooms yet</EmptyTitle>
                                 <EmptyDescription>
-                                    Create a room above, then assign devices
-                                    from their detail page.
+                                    Create a Room above, then open a Device to
+                                    put it there.
                                 </EmptyDescription>
                             </EmptyHeader>
                         </Empty>
@@ -323,14 +265,18 @@ export function RoomsManager() {
                                 devices,
                                 room.id
                             ).length
-                            const destinationName =
-                                otherRooms.find(
-                                    (other) => other.id === deleteDestination
-                                )?.name ?? 'No Room'
+                            const destination = otherRooms.find(
+                                (other) => other.id === deleteDestination
+                            )
+                            const deletion = deleteRoomConfirmation({
+                                name: room.name,
+                                deviceCount,
+                                destination: destination?.name ?? NO_ROOM,
+                            })
 
                             return (
                                 <div
-                                    className="flex flex-col gap-3 py-4 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                                    className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
                                     data-room-row
                                     key={room.id}
                                 >
@@ -343,17 +289,32 @@ export function RoomsManager() {
                                             onChange={(event) =>
                                                 setEditName(event.target.value)
                                             }
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Escape') {
+                                                    setEditingId(null)
+                                                }
+                                                if (
+                                                    event.key === 'Enter' &&
+                                                    !stale
+                                                ) {
+                                                    void handleRename(room.id)
+                                                }
+                                            }}
                                             value={editName}
                                         />
                                     ) : (
                                         <div>
-                                            <p className="font-medium text-sm">
+                                            <p
+                                                className={
+                                                    stale
+                                                        ? 'font-medium text-muted-foreground text-sm'
+                                                        : 'font-medium text-sm'
+                                                }
+                                            >
                                                 {room.name}
                                             </p>
-                                            <p className="text-muted-foreground text-xs">
-                                                {deviceCount === 1
-                                                    ? '1 device'
-                                                    : `${deviceCount} devices`}
+                                            <p className="text-muted-foreground text-xs tabular-nums">
+                                                {countDevices(deviceCount)}
                                             </p>
                                         </div>
                                     )}
@@ -362,8 +323,10 @@ export function RoomsManager() {
                                         {isEditing ? (
                                             <>
                                                 <Button
+                                                    busy={isSaving}
                                                     disabled={
                                                         isSaving ||
+                                                        stale ||
                                                         editName.trim()
                                                             .length === 0
                                                     }
@@ -374,9 +337,10 @@ export function RoomsManager() {
                                                     }
                                                     size="sm"
                                                 >
+                                                    <CheckIcon data-icon="inline-start" />
                                                     {isSaving
                                                         ? 'Saving…'
-                                                        : 'Save'}
+                                                        : 'Save name'}
                                                 </Button>
                                                 <Button
                                                     disabled={isSaving}
@@ -392,6 +356,7 @@ export function RoomsManager() {
                                             </>
                                         ) : (
                                             <Button
+                                                disabled={stale}
                                                 onClick={() => {
                                                     setEditingId(room.id)
                                                     setEditName(room.name)
@@ -405,143 +370,155 @@ export function RoomsManager() {
                                             </Button>
                                         )}
 
-                                        <AlertDialog
-                                            onOpenChange={(open) => {
-                                                if (!isDeleting) {
-                                                    setDeleteOpenId(
-                                                        open ? room.id : null
-                                                    )
-                                                    setDeleteDestination(null)
-                                                    setDeleteError(null)
-                                                }
-                                            }}
-                                            open={deleteOpenId === room.id}
-                                        >
-                                            <AlertDialogTrigger asChild>
-                                                <Button
-                                                    className="text-muted-foreground hover:text-destructive"
-                                                    disabled={isEditing}
-                                                    size="sm"
-                                                    variant="ghost"
-                                                >
-                                                    <Trash2Icon data-icon="inline-start" />
-                                                    Delete
-                                                </Button>
-                                            </AlertDialogTrigger>
-                                            <AlertDialogContent>
-                                                <AlertDialogHeader>
-                                                    <AlertDialogMedia>
-                                                        <Trash2Icon />
-                                                    </AlertDialogMedia>
-                                                    <AlertDialogTitle>
-                                                        Delete {room.name}?
-                                                    </AlertDialogTitle>
-                                                    <AlertDialogDescription>
-                                                        {roomDeletionSummary(
-                                                            deviceCount,
-                                                            destinationName
-                                                        )}
-                                                    </AlertDialogDescription>
-                                                </AlertDialogHeader>
-                                                {deviceCount > 0 ? (
-                                                    <div className="flex flex-col gap-2 text-sm">
-                                                        <label
-                                                            className="font-medium"
-                                                            htmlFor={`move-devices-${room.id}`}
-                                                        >
-                                                            Move Devices to
-                                                        </label>
-                                                        <Select
+                                        {isEditing ? null : (
+                                            <AlertDialog
+                                                onOpenChange={(open) => {
+                                                    if (!isDeleting) {
+                                                        setDeleteOpenId(
+                                                            open
+                                                                ? room.id
+                                                                : null
+                                                        )
+                                                        setDeleteDestination(
+                                                            null
+                                                        )
+                                                        setDeleteError(null)
+                                                    }
+                                                }}
+                                                open={deleteOpenId === room.id}
+                                            >
+                                                <AlertDialogTrigger asChild>
+                                                    <Button
+                                                        className="text-muted-foreground hover:text-destructive"
+                                                        disabled={stale}
+                                                        size="sm"
+                                                        variant="ghost"
+                                                    >
+                                                        <Trash2Icon data-icon="inline-start" />
+                                                        Delete
+                                                    </Button>
+                                                </AlertDialogTrigger>
+                                                <AlertDialogContent>
+                                                    <AlertDialogHeader>
+                                                        <AlertDialogMedia>
+                                                            <Trash2Icon />
+                                                        </AlertDialogMedia>
+                                                        <AlertDialogTitle>
+                                                            {deletion.title}
+                                                        </AlertDialogTitle>
+                                                        <AlertDialogDescription>
+                                                            {deletion.body}
+                                                        </AlertDialogDescription>
+                                                    </AlertDialogHeader>
+                                                    {deviceCount > 0 ? (
+                                                        <div className="flex flex-col gap-2 text-sm">
+                                                            <label
+                                                                className="font-medium"
+                                                                htmlFor={`move-devices-${room.id}`}
+                                                            >
+                                                                Move Devices to
+                                                            </label>
+                                                            <Select
+                                                                disabled={
+                                                                    isDeleting
+                                                                }
+                                                                onValueChange={(
+                                                                    next
+                                                                ) =>
+                                                                    setDeleteDestination(
+                                                                        next ===
+                                                                            NO_ROOM_VALUE
+                                                                            ? null
+                                                                            : next
+                                                                    )
+                                                                }
+                                                                value={
+                                                                    destination?.id ??
+                                                                    NO_ROOM_VALUE
+                                                                }
+                                                            >
+                                                                <SelectTrigger
+                                                                    className="w-full"
+                                                                    id={`move-devices-${room.id}`}
+                                                                >
+                                                                    <SelectValue />
+                                                                </SelectTrigger>
+                                                                <SelectContent position="popper">
+                                                                    <SelectItem
+                                                                        value={
+                                                                            NO_ROOM_VALUE
+                                                                        }
+                                                                    >
+                                                                        {
+                                                                            NO_ROOM
+                                                                        }
+                                                                    </SelectItem>
+                                                                    {otherRooms.map(
+                                                                        (
+                                                                            other
+                                                                        ) => (
+                                                                            <SelectItem
+                                                                                key={
+                                                                                    other.id
+                                                                                }
+                                                                                value={
+                                                                                    other.id
+                                                                                }
+                                                                            >
+                                                                                {
+                                                                                    other.name
+                                                                                }
+                                                                            </SelectItem>
+                                                                        )
+                                                                    )}
+                                                                </SelectContent>
+                                                            </Select>
+                                                        </div>
+                                                    ) : null}
+                                                    <DisconnectedNotice />
+                                                    {deleteError ? (
+                                                        <Notice
+                                                            description={
+                                                                deleteError.message
+                                                            }
+                                                            title={
+                                                                failureTitle.deleteRoom
+                                                            }
+                                                            tone="destructive"
+                                                        />
+                                                    ) : null}
+                                                    <AlertDialogFooter>
+                                                        <AlertDialogCancel
                                                             disabled={
                                                                 isDeleting
                                                             }
-                                                            onValueChange={(
-                                                                next
-                                                            ) =>
-                                                                setDeleteDestination(
-                                                                    next ===
-                                                                        NO_ROOM
-                                                                        ? null
-                                                                        : next
+                                                        >
+                                                            Cancel
+                                                        </AlertDialogCancel>
+                                                        <Button
+                                                            busy={isDeleting}
+                                                            disabled={
+                                                                isDeleting ||
+                                                                !connected
+                                                            }
+                                                            onClick={() =>
+                                                                void handleDelete(
+                                                                    room.id,
+                                                                    destination?.id ??
+                                                                        null
                                                                 )
                                                             }
-                                                            value={
-                                                                deleteDestination ??
-                                                                NO_ROOM
-                                                            }
+                                                            variant="destructive"
                                                         >
-                                                            <SelectTrigger
-                                                                className="w-full"
-                                                                id={`move-devices-${room.id}`}
-                                                            >
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent position="popper">
-                                                                <SelectItem
-                                                                    value={
-                                                                        NO_ROOM
-                                                                    }
-                                                                >
-                                                                    No Room
-                                                                </SelectItem>
-                                                                {otherRooms.map(
-                                                                    (other) => (
-                                                                        <SelectItem
-                                                                            key={
-                                                                                other.id
-                                                                            }
-                                                                            value={
-                                                                                other.id
-                                                                            }
-                                                                        >
-                                                                            {
-                                                                                other.name
-                                                                            }
-                                                                        </SelectItem>
-                                                                    )
-                                                                )}
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-                                                ) : null}
-                                                {deleteError ? (
-                                                    <p
-                                                        className="text-destructive text-sm"
-                                                        role="alert"
-                                                    >
-                                                        {deleteError.message}
-                                                    </p>
-                                                ) : null}
-                                                <AlertDialogFooter>
-                                                    <AlertDialogCancel
-                                                        disabled={isDeleting}
-                                                    >
-                                                        Cancel
-                                                    </AlertDialogCancel>
-                                                    <Button
-                                                        disabled={isDeleting}
-                                                        onClick={() =>
-                                                            void handleDelete(
-                                                                room.id
-                                                            )
-                                                        }
-                                                        variant="destructive"
-                                                    >
-                                                        {isDeleting ? (
-                                                            <LoaderCircleIcon
-                                                                className="animate-spin"
-                                                                data-icon="inline-start"
-                                                            />
-                                                        ) : (
                                                             <Trash2Icon data-icon="inline-start" />
-                                                        )}
-                                                        {isDeleting
-                                                            ? 'Deleting…'
-                                                            : 'Delete room'}
-                                                    </Button>
-                                                </AlertDialogFooter>
-                                            </AlertDialogContent>
-                                        </AlertDialog>
+                                                            {isDeleting
+                                                                ? deletion.busy
+                                                                : deletion.action}
+                                                        </Button>
+                                                    </AlertDialogFooter>
+                                                </AlertDialogContent>
+                                            </AlertDialog>
+                                        )}
                                     </div>
                                 </div>
                             )

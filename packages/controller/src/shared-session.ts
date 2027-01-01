@@ -1,4 +1,23 @@
-import type { ConnectionMode, SessionResponse } from '@nemu/protocol'
+import {
+    ApiError,
+    type ConnectionMode,
+    NOT_CONNECTED_ERROR_CODE,
+    type SessionResponse,
+} from '@nemu/protocol'
+import { ZodError } from 'zod'
+
+const FIRST_RETRY_MS = 2_000
+const LONGEST_RETRY_MS = 30_000
+const LOST_REQUEST_CODES = new Set([
+    'network_error',
+    'timeout',
+    NOT_CONNECTED_ERROR_CODE,
+])
+
+function wasLost(error: unknown): boolean {
+    if (error instanceof ApiError) return LOST_REQUEST_CODES.has(error.code)
+    return !(error instanceof ZodError)
+}
 
 export class SharedSession {
     private readonly read: () => Promise<SessionResponse>
@@ -7,6 +26,8 @@ export class SharedSession {
     private session: SessionResponse | null = null
     private connection = 0
     private started = false
+    private retryMs = FIRST_RETRY_MS
+    private retry: ReturnType<typeof setTimeout> | null = null
 
     constructor(read: () => Promise<SessionResponse>) {
         this.read = read
@@ -21,6 +42,10 @@ export class SharedSession {
         this.start()
         return () => {
             this.listeners.delete(listener)
+            if (this.listeners.size === 0 && this.retry !== null) {
+                this.cancelRetry()
+                this.started = false
+            }
         }
     }
 
@@ -29,6 +54,8 @@ export class SharedSession {
         this.mode = mode
         this.connection += 1
         this.started = false
+        this.cancelRetry()
+        this.retryMs = FIRST_RETRY_MS
         if (this.session !== null) {
             this.session = null
             this.notify()
@@ -47,8 +74,25 @@ export class SharedSession {
                 this.session = session
                 this.notify()
             },
-            () => {}
+            (error) => {
+                if (connection !== this.connection || !wasLost(error)) return
+                if (this.listeners.size === 0) {
+                    this.started = false
+                    return
+                }
+                this.retry = setTimeout(() => {
+                    this.retry = null
+                    this.started = false
+                    this.start()
+                }, this.retryMs)
+                this.retryMs = Math.min(this.retryMs * 2, LONGEST_RETRY_MS)
+            }
         )
+    }
+
+    private cancelRetry(): void {
+        if (this.retry !== null) clearTimeout(this.retry)
+        this.retry = null
     }
 
     private notify(): void {

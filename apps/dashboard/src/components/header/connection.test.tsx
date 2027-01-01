@@ -20,9 +20,43 @@ describe('Connection badge', () => {
         })
         renderWithController(<ConnectionBadge />, controller)
 
-        expect(badgeIcon('Connecting')).toHaveClass('animate-spin')
+        expect(badgeIcon('Connecting…')).toHaveClass('animate-spin')
 
-        await screen.findByText('Home')
-        expect(badgeIcon('Home')).not.toHaveClass('animate-spin')
+        await screen.findByText('Home network')
+        expect(badgeIcon('Home network')).not.toHaveClass('animate-spin')
     })
+
+    for (const { name, label, lanReachable, relayReachable, variant } of [
+        {
+            name: 'shows Relay as an ordinary path',
+            label: 'Relay',
+            lanReachable: false,
+            relayReachable: true,
+            variant: 'outline',
+        },
+        {
+            name: 'warns when the Controller can’t be reached',
+            label: 'Offline',
+            lanReachable: false,
+            relayReachable: false,
+            variant: 'warning-soft',
+        },
+    ]) {
+        it(name, async () => {
+            renderWithController(
+                <ConnectionBadge />,
+                new FakeController({
+                    controllerId: 'lake',
+                    name: 'Lake House',
+                    acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
+                    lanReachable,
+                    relayReachable,
+                })
+            )
+            expect(await screen.findByText(label)).toHaveAttribute(
+                'data-variant',
+                variant
+            )
+        })
+    }
 })

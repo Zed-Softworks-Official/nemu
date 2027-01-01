@@ -1,88 +1,133 @@
 import {
+    approvalsCopy,
+    failureTitle,
     formatRequestedAt,
     useAccessClientApprovalDecisions,
     useController,
 } from '@nemu/controller'
-import { View } from 'react-native'
+import { Laptop } from 'lucide-react-native'
+import { ActivityIndicator, View } from 'react-native'
 
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
 
 export function AccessClientApprovals() {
     const { status } = useController()
-    const { approvals, error, busyApprovalId, decideError, decide } =
-        useAccessClientApprovalDecisions()
+    const {
+        approvals,
+        loaded,
+        error,
+        refresh,
+        busyApprovalId,
+        busyDecision,
+        decideError,
+        decide,
+    } = useAccessClientApprovalDecisions()
     const live = isConnected(status)
-
-    const shownError = decideError ?? (live ? error?.message : null)
+    const loadError = live ? error?.message : undefined
 
     return (
         <View className="gap-3">
             <View className="gap-1">
                 <Text
                     accessibilityRole="header"
-                    className="font-semibold text-foreground text-lg"
+                    className="font-medium text-foreground text-lg"
                 >
-                    Approval requests
+                    {approvalsCopy.title}
                 </Text>
                 <Text className="text-muted-foreground text-sm leading-relaxed">
-                    A phone or browser on the Home network pairs without
-                    approval. Other requests wait here until someone in the Home
-                    approves them. Requests expire after 5 minutes.
+                    {approvalsCopy.description}
                 </Text>
             </View>
-            {approvals.length === 0 ? (
+            {loadError ? (
+                <Notice
+                    description={`${loadError} Nemu keeps trying.`}
+                    title={failureTitle.loadApprovals}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={refresh} />
+                </Notice>
+            ) : null}
+            {decideError ? (
+                <Notice
+                    description={decideError}
+                    title={failureTitle.answerApproval}
+                    tone="destructive"
+                />
+            ) : null}
+            {live && !loaded && !loadError ? (
+                <View className="flex-row items-center gap-3">
+                    <ActivityIndicator color={colors.primary} />
+                    <Text className="text-muted-foreground text-sm">
+                        Checking for requests…
+                    </Text>
+                </View>
+            ) : approvals.length === 0 && !loadError ? (
                 <Text className="text-muted-foreground text-sm">
-                    {live
-                        ? 'No devices are waiting for approval.'
-                        : 'Connect to your Home to see approval requests.'}
+                    {live ? approvalsCopy.empty : approvalsCopy.unreachable}
                 </Text>
-            ) : (
-                approvals.map((approval) => (
-                    <View
+            ) : null}
+            {approvals.map((approval) => {
+                const running =
+                    busyApprovalId === approval.approvalId ? busyDecision : null
+                return (
+                    <Card
                         accessibilityLabel={`Approval request from ${approval.label}`}
-                        className="gap-3 rounded-sm border border-border p-4"
+                        className="gap-3"
                         key={approval.approvalId}
                     >
-                        <View className="gap-0.5">
-                            <Text
-                                className="font-medium text-foreground"
-                                numberOfLines={1}
-                            >
-                                {approval.label}
-                            </Text>
-                            <Text
-                                className="text-muted-foreground text-sm"
-                                numberOfLines={1}
-                            >
-                                {approval.email} · requested{' '}
-                                {formatRequestedAt(approval.createdAt)}
-                            </Text>
+                        <View className="flex-row items-center gap-3">
+                            <Laptop color={colors.mutedForeground} size={20} />
+                            <View className="min-w-0 flex-1 gap-1">
+                                <Text
+                                    className="font-medium text-base"
+                                    numberOfLines={1}
+                                >
+                                    {approval.label}
+                                </Text>
+                                <Text
+                                    className="text-muted-foreground text-sm"
+                                    numberOfLines={1}
+                                >
+                                    {approval.email} · requested{' '}
+                                    {formatRequestedAt(approval.createdAt)}
+                                </Text>
+                            </View>
                         </View>
-                        <View className="flex-row gap-3">
+                        <View className="flex-row gap-2">
                             <Button
                                 accessibilityLabel={`Approve ${approval.label}`}
+                                busy={running === 'approve'}
                                 disabled={busyApprovalId !== null}
                                 onPress={() => void decide(approval, 'approve')}
-                                title="Approve"
+                                title={
+                                    running === 'approve'
+                                        ? 'Approving…'
+                                        : 'Approve'
+                                }
+                                variant={
+                                    approvals.length === 1
+                                        ? 'default'
+                                        : 'outline'
+                                }
                             />
                             <Button
                                 accessibilityLabel={`Deny ${approval.label}`}
+                                busy={running === 'deny'}
                                 disabled={busyApprovalId !== null}
                                 onPress={() => void decide(approval, 'deny')}
-                                title="Deny"
+                                title={running === 'deny' ? 'Denying…' : 'Deny'}
                                 variant="ghost"
                             />
                         </View>
-                    </View>
-                ))
-            )}
-            {shownError ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {shownError}
-                </Text>
-            ) : null}
+                    </Card>
+                )
+            })}
         </View>
     )
 }

@@ -58,10 +58,12 @@ import {
     type MatterWifiResponse,
     type MembershipRole,
     type PatchDeviceRequest,
+    type PatchOutletRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
     pairAgainReasonSchema,
     parseDeviceList,
+    patchOutletRequestSchema,
     patchRoomRequestSchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
@@ -332,8 +334,8 @@ export class EnvelopeClient implements ControllerTransport {
         ) {
             return parseDeviceList(parsed.message.devices)
         }
-        this.throwIfCommandError(parsed, 'load Devices')
-        throw new Error('Unexpected relay response for getDevices')
+        this.throwIfCommandError(parsed, 'load the Devices')
+        throw new Error('Unexpected Controller response for getDevices')
     }
 
     async getRooms(): Promise<Room[]> {
@@ -341,8 +343,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'rooms') {
             return parsed.message.rooms
         }
-        this.throwIfCommandError(parsed, 'load Rooms')
-        throw new Error('Unexpected relay response for getRooms')
+        this.throwIfCommandError(parsed, 'load the Rooms')
+        throw new Error('Unexpected Controller response for getRooms')
     }
 
     async queryHistory(query: HistoryQuery): Promise<HistoryQueryRead> {
@@ -356,8 +358,8 @@ export class EnvelopeClient implements ControllerTransport {
         ) {
             return historyQueryReadSchema.parse(parsed.message)
         }
-        this.throwIfCommandError(parsed, 'query history')
-        throw new Error('Unexpected relay response for historyQuery')
+        this.throwIfCommandError(parsed, 'load the history')
+        throw new Error('Unexpected Controller response for historyQuery')
     }
 
     async getHomeMeterDesignation(): Promise<HomeMeterDesignation | null> {
@@ -367,7 +369,9 @@ export class EnvelopeClient implements ControllerTransport {
                 .designation
         }
         this.throwIfCommandError(parsed, 'read the Home meter')
-        throw new Error('Unexpected relay response for getHomeMeterDesignation')
+        throw new Error(
+            'Unexpected Controller response for getHomeMeterDesignation'
+        )
     }
 
     async designateHomeMeter(
@@ -386,8 +390,8 @@ export class EnvelopeClient implements ControllerTransport {
             }
             return designation
         }
-        this.throwIfCommandError(parsed, 'designate the Home meter')
-        throw new Error('Unexpected relay response for designateHomeMeter')
+        this.throwIfCommandError(parsed, 'set the Home meter')
+        throw new Error('Unexpected Controller response for designateHomeMeter')
     }
 
     async sendCommand(cmd: DeviceCommand): Promise<CommandResult> {
@@ -404,7 +408,7 @@ export class EnvelopeClient implements ControllerTransport {
                 error: parsed.message.error,
             }
         }
-        throw new Error('Unexpected relay response for command')
+        throw new Error('Unexpected Controller response for command')
     }
 
     async getSession(): Promise<SessionResponse> {
@@ -413,8 +417,8 @@ export class EnvelopeClient implements ControllerTransport {
             const { type: _, ...session } = parsed.message
             return sessionResponseSchema.parse(session)
         }
-        this.throwIfCommandError(parsed, "read this session's role")
-        throw new Error('Unexpected relay response for getSession')
+        this.throwIfCommandError(parsed, 'read your role in the Home')
+        throw new Error('Unexpected Controller response for getSession')
     }
 
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
@@ -423,7 +427,7 @@ export class EnvelopeClient implements ControllerTransport {
             return updateStatusResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'read the installed Release')
-        throw new Error('Unexpected relay response for releaseStatus')
+        throw new Error('Unexpected Controller response for releaseStatus')
     }
 
     async getLocalReleaseStatus(): Promise<LocalReleaseStatus> {
@@ -432,7 +436,7 @@ export class EnvelopeClient implements ControllerTransport {
             return localReleaseStatusSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'read the installed Release')
-        throw new Error('Unexpected relay response for localReleaseStatus')
+        throw new Error('Unexpected Controller response for localReleaseStatus')
     }
 
     async openUpdaterLink(offer: string): Promise<unknown> {
@@ -452,7 +456,7 @@ export class EnvelopeClient implements ControllerTransport {
             return systemStatusSchema.parse(status)
         }
         this.throwIfCommandError(parsed, 'read the System status')
-        throw new Error('Unexpected relay response for getSystemStatus')
+        throw new Error('Unexpected Controller response for getSystemStatus')
     }
 
     async getHealthTrend(since?: string): Promise<HealthTrendPage> {
@@ -466,7 +470,7 @@ export class EnvelopeClient implements ControllerTransport {
             return healthTrendPageSchema.parse(trend)
         }
         this.throwIfCommandError(parsed, 'read the Health trend')
-        throw new Error('Unexpected relay response for getHealthTrend')
+        throw new Error('Unexpected Controller response for getHealthTrend')
     }
 
     async getServiceLog(
@@ -478,7 +482,7 @@ export class EnvelopeClient implements ControllerTransport {
             return serviceLogSnapshotSchema.parse(snapshot)
         }
         this.throwIfCommandError(parsed, 'read the Service log')
-        throw new Error('Unexpected relay response for getServiceLog')
+        throw new Error('Unexpected Controller response for getServiceLog')
     }
 
     async tailServiceLog(
@@ -525,7 +529,7 @@ export class EnvelopeClient implements ControllerTransport {
             return restartServiceResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'restart the service')
-        throw new Error('Unexpected relay response for restartService')
+        throw new Error('Unexpected Controller response for restartService')
     }
 
     async installRelease(
@@ -539,7 +543,7 @@ export class EnvelopeClient implements ControllerTransport {
             return applyUpdateResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'install the Release')
-        throw new Error('Unexpected relay response for installRelease')
+        throw new Error('Unexpected Controller response for installRelease')
     }
 
     async rollbackRelease(): Promise<ApplyUpdateResponse> {
@@ -548,7 +552,7 @@ export class EnvelopeClient implements ControllerTransport {
             return applyUpdateResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'roll back the Release')
-        throw new Error('Unexpected relay response for rollbackRelease')
+        throw new Error('Unexpected Controller response for rollbackRelease')
     }
 
     async installOsRelease(): Promise<ApplyUpdateResponse> {
@@ -557,7 +561,7 @@ export class EnvelopeClient implements ControllerTransport {
             return applyUpdateResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'install the OS release')
-        throw new Error('Unexpected relay response for installOsRelease')
+        throw new Error('Unexpected Controller response for installOsRelease')
     }
 
     async switchReleaseChannel(
@@ -571,7 +575,9 @@ export class EnvelopeClient implements ControllerTransport {
             return switchReleaseChannelResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'switch the Release channel')
-        throw new Error('Unexpected relay response for switchReleaseChannel')
+        throw new Error(
+            'Unexpected Controller response for switchReleaseChannel'
+        )
     }
 
     async renameDevice(request: RenameDeviceRequest): Promise<Device> {
@@ -587,7 +593,7 @@ export class EnvelopeClient implements ControllerTransport {
     async assignRoom(request: AssignRoomRequest): Promise<Device> {
         return this.expectDevice(
             { type: 'assignRoom', ...assignRoomRequestSchema.parse(request) },
-            'assign the Room'
+            'change the Room'
         )
     }
 
@@ -622,6 +628,22 @@ export class EnvelopeClient implements ControllerTransport {
         }
         if (!device) throw new Error('name or roomId is required')
         return device
+    }
+
+    async patchOutlet(
+        deviceId: string,
+        outletId: string,
+        patch: PatchOutletRequest
+    ): Promise<void> {
+        await this.expectOk(
+            {
+                type: 'patchOutlet',
+                deviceId,
+                outletId,
+                ...patchOutletRequestSchema.parse(patch),
+            },
+            'rename the outlet'
+        )
     }
 
     async createRoom(request: CreateRoomRequest): Promise<Room> {
@@ -668,7 +690,7 @@ export class EnvelopeClient implements ControllerTransport {
             return permitJoinResponseSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'open the Zigbee network')
-        throw new Error('Unexpected relay response for permitJoin')
+        throw new Error('Unexpected Controller response for permitJoin')
     }
 
     async commissionMatter(
@@ -681,8 +703,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'commissionMatter') {
             return { ok: parsed.message.ok }
         }
-        this.throwIfCommandError(parsed, 'start Matter pairing')
-        throw new Error('Unexpected relay response for commissionMatter')
+        this.throwIfCommandError(parsed, 'start adding the Matter Device')
+        throw new Error('Unexpected Controller response for commissionMatter')
     }
 
     async getMatterWifi(): Promise<MatterWifiResponse> {
@@ -714,7 +736,7 @@ export class EnvelopeClient implements ControllerTransport {
             return wifi
         }
         this.throwIfCommandError(parsed, action)
-        throw new Error(`Unexpected relay response for ${message.type}`)
+        throw new Error(`Unexpected Controller response for ${message.type}`)
     }
 
     async cancelMatterCommission(): Promise<CommissionResponse> {
@@ -722,8 +744,10 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'cancelMatterCommission') {
             return { ok: parsed.message.ok }
         }
-        this.throwIfCommandError(parsed, 'cancel Matter pairing')
-        throw new Error('Unexpected relay response for cancelMatterCommission')
+        this.throwIfCommandError(parsed, 'stop adding the Matter Device')
+        throw new Error(
+            'Unexpected Controller response for cancelMatterCommission'
+        )
     }
 
     private async expectDevice(
@@ -733,7 +757,7 @@ export class EnvelopeClient implements ControllerTransport {
         const parsed = await this.request(message)
         if (parsed.message.type === 'device') return parsed.message.device
         this.throwIfCommandError(parsed, action)
-        throw new Error(`Unexpected relay response for ${message.type}`)
+        throw new Error(`Unexpected Controller response for ${message.type}`)
     }
 
     private async expectRoom(
@@ -743,7 +767,7 @@ export class EnvelopeClient implements ControllerTransport {
         const parsed = await this.request(message)
         if (parsed.message.type === 'room') return parsed.message.room
         this.throwIfCommandError(parsed, action)
-        throw new Error(`Unexpected relay response for ${message.type}`)
+        throw new Error(`Unexpected Controller response for ${message.type}`)
     }
 
     private async expectOk(
@@ -753,7 +777,7 @@ export class EnvelopeClient implements ControllerTransport {
         const parsed = await this.request(message)
         if (parsed.message.type === 'commandResult' && parsed.message.ok) return
         this.throwIfCommandError(parsed, action)
-        throw new Error(`Unexpected relay response for ${message.type}`)
+        throw new Error(`Unexpected Controller response for ${message.type}`)
     }
 
     async getMembers(): Promise<HouseholdMember[]> {
@@ -761,8 +785,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'members') {
             return parsed.message.members
         }
-        this.throwIfCommandError(parsed, 'list members')
-        throw new Error('Unexpected relay response for listMembers')
+        this.throwIfCommandError(parsed, 'load the people in this Home')
+        throw new Error('Unexpected Controller response for listMembers')
     }
 
     async inviteMember(email: string): Promise<HouseholdMember> {
@@ -770,8 +794,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'member') {
             return householdMemberSchema.parse(parsed.message.member)
         }
-        this.throwIfCommandError(parsed, 'invite member')
-        throw new Error('Unexpected relay response for inviteMember')
+        this.throwIfCommandError(parsed, 'invite this person')
+        throw new Error('Unexpected Controller response for inviteMember')
     }
 
     async setMemberRole(
@@ -799,7 +823,7 @@ export class EnvelopeClient implements ControllerTransport {
         const { type: _, ...list } = await this.expect(
             { type: 'listBackups' },
             'backups',
-            'list backups'
+            'load the backups'
         )
         return list
     }
@@ -864,7 +888,7 @@ export class EnvelopeClient implements ControllerTransport {
     async getCloudBackupStatus(): Promise<CloudBackupStatus> {
         return await this.cloudBackupStatus(
             { type: 'getCloudBackupStatus' },
-            'read Cloud backup'
+            'read the Cloud backup settings'
         )
     }
 
@@ -965,8 +989,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'commandResult' && parsed.message.ok) {
             return
         }
-        this.throwIfCommandError(parsed, 'remove member')
-        throw new Error('Unexpected relay response for removeMember')
+        this.throwIfCommandError(parsed, 'remove this person')
+        throw new Error('Unexpected Controller response for removeMember')
     }
 
     async listAccessClients(): Promise<AccessClient[]> {
@@ -976,8 +1000,8 @@ export class EnvelopeClient implements ControllerTransport {
                 accessClientSchema.parse(client)
             )
         }
-        this.throwIfCommandError(parsed, 'list devices')
-        throw new Error('Unexpected relay response for listAccessClients')
+        this.throwIfCommandError(parsed, 'load the phones and browsers')
+        throw new Error('Unexpected Controller response for listAccessClients')
     }
 
     async revokeAccessClient(accessClientId: string): Promise<void> {
@@ -988,8 +1012,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'commandResult' && parsed.message.ok) {
             return
         }
-        this.throwIfCommandError(parsed, 'revoke device')
-        throw new Error('Unexpected relay response for revokeAccessClient')
+        this.throwIfCommandError(parsed, 'revoke this phone or browser')
+        throw new Error('Unexpected Controller response for revokeAccessClient')
     }
 
     async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
@@ -999,9 +1023,9 @@ export class EnvelopeClient implements ControllerTransport {
                 accessClientApprovalSchema.parse(approval)
             )
         }
-        this.throwIfCommandError(parsed, 'list approval requests')
+        this.throwIfCommandError(parsed, 'load the approval requests')
         throw new Error(
-            'Unexpected relay response for listAccessClientApprovals'
+            'Unexpected Controller response for listAccessClientApprovals'
         )
     }
 
@@ -1017,9 +1041,9 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'accessClientApproval') {
             return accessClientApprovalSchema.parse(parsed.message.approval)
         }
-        this.throwIfCommandError(parsed, 'decide the approval request')
+        this.throwIfCommandError(parsed, 'answer the approval request')
         throw new Error(
-            'Unexpected relay response for decideAccessClientApproval'
+            'Unexpected Controller response for decideAccessClientApproval'
         )
     }
 
@@ -1034,7 +1058,9 @@ export class EnvelopeClient implements ControllerTransport {
             return approvedChannelHandoffSchema.parse(parsed.message)
         }
         this.throwIfCommandError(parsed, 'approve the Channel handoff')
-        throw new Error('Unexpected relay response for approveChannelHandoff')
+        throw new Error(
+            'Unexpected Controller response for approveChannelHandoff'
+        )
     }
 
     async revokeCurrentAccessClient(): Promise<void> {
@@ -1042,8 +1068,8 @@ export class EnvelopeClient implements ControllerTransport {
         if (parsed.message.type === 'commandResult' && parsed.message.ok) {
             return
         }
-        this.throwIfCommandError(parsed, 'remove this Access Client')
-        throw new Error('Unexpected relay response for revokeCurrent')
+        this.throwIfCommandError(parsed, 'remove this phone or browser')
+        throw new Error('Unexpected Controller response for revokeCurrent')
     }
 
     async leaveHome(): Promise<void> {
@@ -1052,7 +1078,7 @@ export class EnvelopeClient implements ControllerTransport {
             return
         }
         this.throwIfCommandError(parsed, 'leave the Home')
-        throw new Error('Unexpected relay response for leaveHome')
+        throw new Error('Unexpected Controller response for leaveHome')
     }
 
     async listAutomations(): Promise<AutomationSummary[]> {
@@ -1060,7 +1086,7 @@ export class EnvelopeClient implements ControllerTransport {
             await this.expect(
                 { type: 'listAutomations' },
                 'automations',
-                'list Automations'
+                'load the Automations'
             )
         ).automations
     }
@@ -1070,7 +1096,7 @@ export class EnvelopeClient implements ControllerTransport {
             await this.expect(
                 { type: 'listDeviceStateFields' },
                 'deviceStateFields',
-                "read the Devices' state fields"
+                'read what the Devices can do'
             )
         ).devices
     }
@@ -1146,7 +1172,7 @@ export class EnvelopeClient implements ControllerTransport {
         const { runs, nextCursor } = await this.expect(
             { type: 'listAutomationRuns', automationId, ...page },
             'automationRuns',
-            "list the Automation's runs"
+            'load the run history'
         )
         return { runs, nextCursor }
     }
@@ -1220,14 +1246,14 @@ export class EnvelopeClient implements ControllerTransport {
             return parsed.message as Extract<ControllerReply, { type: T }>
         }
         this.throwIfCommandError(parsed, action)
-        throw new Error(`Unexpected relay response for ${message.type}`)
+        throw new Error(`Unexpected Controller response for ${message.type}`)
     }
 
     private throwIfCommandError(parsed: RelayReply, action: string): void {
         if (parsed.message.type === 'commandResult' && !parsed.message.ok) {
             throw new SignedRefusal(
                 parsed.message.error?.code ?? 'relay_error',
-                parsed.message.error?.message ?? `Failed to ${action}`,
+                parsed.message.error?.message ?? `Couldn’t ${action}`,
                 undefined,
                 parsed.message.error?.details
             )
@@ -1239,7 +1265,7 @@ export class EnvelopeClient implements ControllerTransport {
         if (!record) {
             throw new ApiError(
                 NOT_PAIRED_ERROR_CODE,
-                'This device is not paired with this Home. Pair it again at home.'
+                'This phone or browser isn’t paired with this Home. Pair it again at home.'
             )
         }
         return record
@@ -1260,7 +1286,7 @@ export class EnvelopeClient implements ControllerTransport {
         ) {
             throw new ApiError(
                 'needs_local_link',
-                `${action.type} needs this device on the Home network.`
+                'This needs the Home network. Connect to it and try again.'
             )
         }
         let record = await this.carrier.current(await this.record())
@@ -1481,7 +1507,12 @@ export class EnvelopeClient implements ControllerTransport {
         return new Promise((resolve, reject) => {
             const tick = async () => {
                 if (this.carrierClosed) {
-                    reject(this.carrier.notConnected())
+                    reject(
+                        new ApiError(
+                            'network_error',
+                            'The connection closed before the Controller answered'
+                        )
+                    )
                     return
                 }
                 if (!this.connected) {

@@ -2,12 +2,13 @@
 
 import {
     lastBackupSummary,
+    noCloudBackupTitle,
     useController,
     useControllerSession,
 } from '@nemu/controller'
 import type { CloudBackupStatus } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import { TriangleAlertIcon } from 'lucide-react'
+import { Notice } from '@nemu/ui/components/notice'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -47,20 +48,16 @@ export function CloudBackupBanner() {
 
     if (!isOwner || !backup?.banner || pathname === '/backups') return null
     return (
-        <div
+        <Notice
+            action={
+                <Button asChild size="sm" variant="outline">
+                    <Link href="/backups">Open Backups</Link>
+                </Button>
+            }
             aria-label="Cloud backup"
-            className="flex items-start gap-3 rounded-sm border border-destructive/40 bg-destructive/10 p-4 text-sm"
-            role="alert"
-        >
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-            <p className="flex-1">
-                No Cloud backup has succeeded for {backup.nightsWithoutSuccess}{' '}
-                nights in a row. Last backup:{' '}
-                {lastBackupSummary(backup.lastBackup)}
-            </p>
-            <Button asChild size="sm" variant="outline">
-                <Link href="/backups">Open Backups</Link>
-            </Button>
-        </div>
+            description={`Last backup: ${lastBackupSummary(backup.lastBackup)}`}
+            title={noCloudBackupTitle(backup.nightsWithoutSuccess)}
+            tone="destructive"
+        />
     )
 }
