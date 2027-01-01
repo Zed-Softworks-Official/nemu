@@ -561,6 +561,14 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    update_window (singleton) {
+        singleton -> Bool,
+        start_time -> Time,
+        end_time -> Time,
+    }
+}
+
 diesel::joinable!(access_client_approvals -> members (member_id));
 diesel::joinable!(access_clients -> members (member_id));
 diesel::joinable!(automation_runs -> automations (automation_id));
@@ -625,4 +633,5 @@ diesel::allow_tables_to_appear_in_same_query!(
     relay_replay_windows,
     rooms,
     settings,
+    update_window,
 );

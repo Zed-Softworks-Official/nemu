@@ -28,6 +28,7 @@ pub enum AuditKind {
     HomeLocationChange,
     RecoveryKeyReplacement,
     ServiceRestart,
+    UpdateWindowChange,
 }
 
 impl AuditKind {
@@ -50,6 +51,7 @@ impl AuditKind {
             Self::HomeLocationChange => "home_location_change",
             Self::RecoveryKeyReplacement => "recovery_key_replacement",
             Self::ServiceRestart => "service_restart",
+            Self::UpdateWindowChange => "update_window_change",
         }
     }
 }

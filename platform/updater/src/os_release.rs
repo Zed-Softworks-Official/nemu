@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,7 @@ use crate::install::UpdaterArch;
 use crate::manifest::ManifestHost;
 use crate::os_manifest::{OsBoardFiles, OsManifest, OsVersion, verify_os_manifest};
 use crate::os_update::{self, OsUpdate, OsUpdateResult};
+use crate::update_window::{UpdateWindow, next_restart};
 use crate::version::PlatformVersion;
 use crate::{ReleaseChannel, ReleaseStatus, StatusError, read_stored_release};
 
@@ -34,6 +36,10 @@ pub struct OsStatus {
     pub update: Option<OsUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_update_result: Option<OsUpdateResult>,
+    #[serde(default)]
+    pub update_window: UpdateWindow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_expected_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,10 +113,11 @@ pub(crate) fn status(
     os: &OsHost<'_>,
     release_key: Option<&VerifyingKey>,
     arch: UpdaterArch,
+    trusted_now: Option<DateTime<Utc>>,
 ) -> Result<ReleaseStatus, StatusError> {
     std::thread::scope(|scope| {
         let os = scope.spawn(|| {
-            os_status(controller_dir, os.identity_file, |running| {
+            os_status(controller_dir, os.identity_file, trusted_now, |running| {
                 check(controller_dir, running, os.manifests, release_key)
                     .unwrap_or_else(|error| OsReleaseCheck::Failed { error })
             })
@@ -124,9 +131,10 @@ pub(crate) fn status(
 pub(crate) fn local_status(
     controller_dir: &Path,
     identity_file: &Path,
+    trusted_now: Option<DateTime<Utc>>,
 ) -> Result<ReleaseStatus, StatusError> {
     Ok(ReleaseStatus {
-        os: os_status(controller_dir, identity_file, |_| {
+        os: os_status(controller_dir, identity_file, trusted_now, |_| {
             OsReleaseCheck::NotChecked
         }),
         ..crate::local_status(controller_dir)?
@@ -136,6 +144,7 @@ pub(crate) fn local_status(
 fn os_status(
     controller_dir: &Path,
     identity_file: &Path,
+    trusted_now: Option<DateTime<Utc>>,
     check: impl FnOnce(&OsIdentity) -> OsReleaseCheck,
 ) -> Option<Box<OsStatus>> {
     let running = match read_identity(identity_file) {
@@ -146,12 +155,22 @@ fn os_status(
         }
     };
     let os_release = check(&running);
+    let update = os_update::record(controller_dir);
+    let update_window = UpdateWindow::stored(controller_dir);
+    let restart_expected_at = trusted_now
+        .filter(|_| update.as_ref().is_some_and(OsUpdate::is_ready))
+        .and_then(|now| {
+            let failed_at = os_update::start_failed_at(controller_dir);
+            next_restart(&update_window, now, failed_at)
+        });
     Some(Box::new(OsStatus {
         os_version: running.os_version,
         board: running.board,
         os_release,
-        update: os_update::record(controller_dir),
+        update,
         last_update_result: os_update::last_result(controller_dir),
+        update_window,
+        restart_expected_at,
     }))
 }
 
@@ -433,6 +452,7 @@ mod tests {
             },
             Some(&key),
             UpdaterArch::Amd64,
+            None,
         )
         .unwrap();
         assert!(report.newer_release_available);
@@ -581,6 +601,7 @@ mod tests {
                     "osVersion": "0.4.0",
                     "releaseNotes": "- Kernel fixes",
                 },
+                "updateWindow": { "start": "03:00", "end": "05:00", "timezone": "UTC" },
             })
         );
     }
@@ -624,7 +645,7 @@ mod tests {
     fn the_local_status_names_the_running_os_without_checking_the_channel() {
         let host = NemuOs::serving(Ok(None));
 
-        let report = local_status(host.home.path(), &identity_file(&host.home)).unwrap();
+        let report = local_status(host.home.path(), &identity_file(&host.home), None).unwrap();
 
         assert_eq!(
             serde_json::to_value(report).unwrap()["os"],
@@ -632,6 +653,7 @@ mod tests {
                 "osVersion": "0.3.0",
                 "board": "pi5",
                 "osRelease": { "result": "notChecked" },
+                "updateWindow": { "start": "03:00", "end": "05:00", "timezone": "UTC" },
             })
         );
     }

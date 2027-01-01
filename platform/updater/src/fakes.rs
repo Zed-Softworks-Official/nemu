@@ -196,6 +196,7 @@ impl FakeHealth {
             convex_reachable: up,
             devices_online: up,
             log_reader_answers: up,
+            commissioning: false,
         }
     }
 }

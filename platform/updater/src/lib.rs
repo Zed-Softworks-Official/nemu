@@ -39,6 +39,7 @@ mod test_browser;
 #[cfg(test)]
 mod test_support;
 mod update;
+mod update_window;
 mod version;
 mod wrapper;
 mod zigbee_coordinator;
@@ -70,6 +71,7 @@ pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
+pub use update_window::{UpdateWindow, UpdateWindowError};
 
 pub use manifest::{
     ManifestError, ManifestHost, ManifestHostError, MissingManifestHost, RELEASE_SERVICES,

@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::os_release::{OS_IDENTITY_FILE, OsHost};
+use crate::update_window::{restart_when_due, trusted_now};
 use crate::{
-    HostJob, HostLock, HostLockError, ReleaseChannel, ReleaseStatus, SERIAL_BY_ID,
-    ZigbeeCoordinator,
+    HostJob, HostLock, HostLockError, HttpCoreHealth, ReleaseChannel, ReleaseStatus, SERIAL_BY_ID,
+    SystemClock, UpdateWindow, ZigbeeCoordinator,
 };
 
 pub const SOCKET_PATH: &str = "run/updater.sock";
@@ -34,6 +35,11 @@ pub enum Request {
     },
     Rollback,
     InstallOsRelease,
+    SetUpdateWindow {
+        start: String,
+        end: String,
+        timezone: String,
+    },
     SwitchChannel {
         channel: ReleaseChannel,
     },
@@ -78,6 +84,11 @@ pub enum Response {
         ok: bool,
         link: LinkAnswer,
     },
+    UpdateWindow {
+        ok: bool,
+        #[serde(rename = "updateWindow")]
+        update_window: UpdateWindow,
+    },
     Error {
         ok: bool,
         error: String,
@@ -115,6 +126,7 @@ pub trait UpdaterOps: Send + Sync {
     fn start_install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn start_rollback(&self) -> Result<(), String>;
     fn start_os_release_install(&self) -> Result<(), String>;
+    fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String>;
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String>;
@@ -152,6 +164,19 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
             ok: true,
             started: true,
         }),
+        Request::SetUpdateWindow {
+            start,
+            end,
+            timezone,
+        } => UpdateWindow::parse(&start, &end, &timezone)
+            .map_err(|error| error.to_string())
+            .and_then(|update_window| {
+                ops.set_update_window(&update_window)?;
+                Ok(Response::UpdateWindow {
+                    ok: true,
+                    update_window,
+                })
+            }),
         Request::SwitchChannel { channel } => ops
             .switch_channel(channel)
             .map(|switch| Response::Switched { ok: true, switch }),
@@ -297,6 +322,7 @@ impl HostOps {
             loop {
                 ops.follow_zigbee_coordinator();
                 ops.hourly_tick();
+                ops.restart_for_os_release();
                 std::thread::sleep(Duration::from_secs(HOURLY_TICK_SECS));
             }
         });
@@ -347,6 +373,19 @@ impl HostOps {
         self.busy.store(false, Ordering::SeqCst);
         restart_if_binary_changed(&self.controller_dir, before);
     }
+
+    fn restart_for_os_release(&self) {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let restarted = crate::host::with_host_env(&self.controller_dir, |env| {
+            restart_when_due(&self.controller_dir, env, &KernelClockSync)
+        });
+        if let Err(error) = restarted {
+            eprintln!("updater: could not restart for an OS update: {error}");
+        }
+        self.busy.store(false, Ordering::SeqCst);
+    }
 }
 
 fn restart_if_binary_changed(controller_dir: &Path, before: u64) {
@@ -371,12 +410,14 @@ impl UpdaterOps for HostOps {
             },
             key.as_ref(),
             crate::UpdaterArch::from_host(),
+            trusted_now(&SystemClock, &KernelClockSync),
         )
         .map_err(|error| error.to_string())
     }
 
     fn local_status(&self) -> Result<ReleaseStatus, String> {
-        crate::os_release::local_status(&self.controller_dir, Path::new(OS_IDENTITY_FILE))
+        let now = trusted_now(&SystemClock, &KernelClockSync);
+        crate::os_release::local_status(&self.controller_dir, Path::new(OS_IDENTITY_FILE), now)
             .map_err(|error| error.to_string())
     }
 
@@ -402,10 +443,17 @@ impl UpdaterOps for HostOps {
     }
 
     fn start_os_release_install(&self) -> Result<(), String> {
-        let accepted = crate::os_trial::accept(&self.controller_dir)?;
+        let accepted = crate::os_trial::accept(
+            &self.controller_dir,
+            &HttpCoreHealth::from_env(&self.controller_dir),
+        )?;
         self.in_background("OS update", move |dir| {
             crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
         })
+    }
+
+    fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String> {
+        window.store(&self.controller_dir)
     }
 
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String> {
@@ -527,6 +575,11 @@ mod tests {
             Ok(())
         }
 
+        fn set_update_window(&self, _window: &crate::UpdateWindow) -> Result<(), String> {
+            self.calls.lock().unwrap().push("setUpdateWindow".into());
+            Ok(())
+        }
+
         fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String> {
             self.calls
                 .lock()
@@ -624,6 +677,10 @@ mod tests {
             Response::Status {
                 ok: true,
                 status: status(),
+            },
+            Response::UpdateWindow {
+                ok: true,
+                update_window: crate::UpdateWindow::default(),
             },
             Response::Maintenance {
                 ok: true,

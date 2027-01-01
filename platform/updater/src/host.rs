@@ -372,6 +372,7 @@ fn unanswered() -> HealthView {
         convex_reachable: false,
         devices_online: false,
         log_reader_answers: false,
+        commissioning: false,
     }
 }
 
@@ -393,6 +394,7 @@ fn parse_health(body: &str) -> Option<HealthView> {
         convex_reachable: flag("convex"),
         devices_online: false,
         log_reader_answers: false,
+        commissioning: flag("commissioning"),
     })
 }
 

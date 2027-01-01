@@ -13,6 +13,7 @@ use crate::os_update::tests::{Controller, newer_release};
 use crate::set_maintenance_flag;
 use crate::system_slot::SystemSlot::{A, B};
 use crate::test_support::*;
+use crate::update_window::restart_when_due;
 
 const OLD: &str = "a";
 const NEW: &str = "b";
@@ -489,6 +490,24 @@ fn a_trial_start_that_was_cut_off_can_still_be_installed() {
     home.installs();
 
     home.assert_installed();
+}
+
+#[test]
+fn a_trial_start_that_was_cut_off_is_tried_again_in_the_same_window() {
+    let home = Home::ready();
+    let restarts = || {
+        let (daemon, world) = (&home.controller.daemon, home.world());
+        world.now.store(3 * 60 * 60, Ordering::SeqCst);
+        lived(|| daemon.with_env(|env| restart_when_due(home.dir(), env, world))).is_none()
+    };
+    assert!(restarts());
+    home.controller_starts();
+    home.world().kill("sleep", 5, || home.controller.tick());
+    home.controller_starts();
+    home.settles();
+    home.assert_waits_after(1);
+
+    assert!(restarts());
 }
 
 #[test]

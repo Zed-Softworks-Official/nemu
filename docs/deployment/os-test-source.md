@@ -79,7 +79,7 @@ If you withdraw the version or serve another bundle, the Controller drops the on
 
 ## 5. Install it
 
-Run this on the Controller as root. The Controller stops the Home's services and restarts.
+The Controller restarts into it by itself inside the Update window, and `os.restartExpectedAt` says when. To install it at once, run this on the Controller as root. The Controller stops the Home's services and restarts.
 
 ```bash
 perl -MIO::Socket::UNIX -e '
@@ -88,7 +88,7 @@ perl -MIO::Socket::UNIX -e '
   print <$updater>'
 ```
 
-The answer is `{"ok":true,"started":true}`, or `"ok":false` with the reason. The Controller refuses when no OS release is ready, when another job holds the host, in Maintenance mode, and when an Update or a Rollback that was cut off isn't finished.
+The answer is `{"ok":true,"started":true}`, or `"ok":false` with the reason. The Controller refuses when no OS release is ready, when another job holds the host, in Maintenance mode, while a device is being added, and when an Update or a Rollback that was cut off isn't finished.
 
 `os.update.step` goes through `stoppingServices`, `restarting` and `checkingHealth`, and `fallingBack` if the check fails. Without a shell, read the same step from another computer with `curl http://<controller>:6369`. Nothing answers while the Controller restarts.
 

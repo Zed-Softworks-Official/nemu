@@ -99,6 +99,7 @@ pub struct HealthView {
     pub convex_reachable: bool,
     pub devices_online: bool,
     pub log_reader_answers: bool,
+    pub commissioning: bool,
 }
 
 impl HealthView {

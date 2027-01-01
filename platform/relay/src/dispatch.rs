@@ -247,6 +247,10 @@ pub(crate) enum ControllerRequest {
     SetHomeLocation { latitude: f64, longitude: f64 },
     #[serde(rename = "clearHomeLocation")]
     ClearHomeLocation,
+    #[serde(rename = "getUpdateWindow")]
+    GetUpdateWindow,
+    #[serde(rename = "setUpdateWindow")]
+    SetUpdateWindow { start: String, end: String },
     #[serde(rename = "listDeviceStateFields")]
     ListDeviceStateFields,
     #[serde(rename = "listAutomations")]
@@ -382,6 +386,7 @@ impl ControllerRequest {
                 | ControllerRequest::OpenUpdaterLink { .. }
                 | ControllerRequest::GetHomeTimezone
                 | ControllerRequest::GetHomeLocation
+                | ControllerRequest::GetUpdateWindow
                 | ControllerRequest::ListDeviceStateFields
                 | ControllerRequest::ListAutomations
                 | ControllerRequest::GetAutomation { .. }
@@ -674,6 +679,14 @@ pub(crate) async fn dispatch(
         ControllerRequest::ClearHomeLocation => body_outcome(
             "homeLocation",
             nemu_home::home_location::clear_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::GetUpdateWindow => body_outcome(
+            "updateWindow",
+            nemu_home::update_window::read_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::SetUpdateWindow { start, end } => body_outcome(
+            "updateWindow",
+            nemu_home::update_window::set_for_client(&state.home, auth, &start, &end).await,
         ),
         ControllerRequest::ListDeviceStateFields => body_outcome(
             "deviceStateFields",
