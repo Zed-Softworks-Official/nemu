@@ -519,6 +519,10 @@ describe('Forgetting the network', () => {
         ).toBeInTheDocument()
         expect(screen.queryByText('Forget')).not.toBeInTheDocument()
         expect(screen.queryByText(JOINED)).not.toBeInTheDocument()
+
+        controller.plugEthernetIn()
+        await pass(5_000)
+        expect(button('Forget')).toBeEnabled()
     })
 
     it('says why when the Controller refuses', async () => {

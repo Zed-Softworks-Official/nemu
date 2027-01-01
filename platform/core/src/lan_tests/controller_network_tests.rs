@@ -366,6 +366,7 @@ async fn a_join_that_fails_is_undone_at_once_with_its_reason() {
         ("Elsewhere", Some(PASSWORD), "networkNotFound"),
     ] {
         let asked = network_of(controller.ask(join(ssid, password)).await);
+        assert_eq!(asked["lastChange"], Value::Null);
         let ended = controller.ended().await;
         assert_eq!(
             ended["lastChange"],

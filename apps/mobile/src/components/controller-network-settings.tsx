@@ -20,6 +20,7 @@ import {
 import { useUpdates } from '@nemu/controller/updates'
 import type { ControllerWifiNetwork, NetworkConnection } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
+import { useIsFocused } from 'expo-router'
 import { CircleCheck, RefreshCw, SearchX } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, ActivityIndicator, View } from 'react-native'
@@ -40,7 +41,7 @@ import { isConnected } from '~/lib/connection'
 export function ControllerNetworkSettings() {
     const { status } = useController()
     const { read } = useUpdates()
-    const view = useControllerNetwork()
+    const view = useControllerNetwork({ onScreen: useIsFocused() })
     const { network, error, reload } = view
     const live = isConnected(status)
     if (network?.available === false) return null

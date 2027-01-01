@@ -385,13 +385,16 @@ pub async fn join_wifi(
         .controller_network
         .start_trial(UNDONE_UNLESS_JOINED_WITHIN)
         .await?;
-    home.controller_wifi.changes().running = Some(RunningChange {
-        id,
-        ssid,
-        started_by: auth.user_id(),
-        step: WifiChangeStep::Joining,
-        trial: Arc::clone(&trial),
-    });
+    *home.controller_wifi.changes() = Changes {
+        running: Some(RunningChange {
+            id,
+            ssid,
+            started_by: auth.user_id(),
+            step: WifiChangeStep::Joining,
+            trial: Arc::clone(&trial),
+        }),
+        last: None,
+    };
     tokio::spawn(carry_out(home.clone(), id, trial, credentials));
     view(home).await
 }

@@ -536,6 +536,10 @@ describe('forgetting', () => {
         expect(screen.getByText(copy.onlyConnection)).toBeTruthy()
         expect(screen.queryByText(JOINED)).toBeNull()
         expect(button(copy.change)).toBeTruthy()
+
+        controller.plugEthernetIn()
+        await pass(5_000)
+        expect(button('Forget Hearth')).toBeTruthy()
     })
 
     it('says why when it fails', async () => {

@@ -27,7 +27,13 @@ export type ControllerNetworkView = {
     forget: () => Promise<void>
 }
 
-export function useControllerNetwork(): ControllerNetworkView {
+const REFRESH_MS = 5_000
+
+export function useControllerNetwork({
+    onScreen = true,
+}: {
+    onScreen?: boolean
+} = {}): ControllerNetworkView {
     const { connection, status } = useController()
     const confirms = useControllerSession()?.role === 'owner'
     const live = status.mode === 'lan' || status.mode === 'relay'
@@ -55,29 +61,42 @@ export function useControllerNetwork(): ControllerNetworkView {
         setFollowing(change !== null)
     }, [])
 
-    const reload = useCallback(() => {
+    const refresh = useCallback(() => {
         const own = {}
         latestRead.current = own
-        setError(null)
         connection.getControllerNetwork().then(
             (network) => {
                 if (latestRead.current === own) take(network)
             },
             (cause) => {
                 if (latestRead.current === own) {
+                    latestRead.current = null
                     setError(cause ?? new Error('Read failed'))
                 }
             }
         )
     }, [connection, take])
+    const reload = useCallback(() => {
+        setError(null)
+        refresh()
+    }, [refresh])
 
+    const managed = read?.network.available !== false
     useEffect(() => {
-        if (!live || following) return
+        if (!live || following || !onScreen) return
         reload()
         return () => {
             latestRead.current = null
         }
-    }, [live, status.mode, following, reload])
+    }, [live, status.mode, following, onScreen, reload])
+
+    useEffect(() => {
+        if (!live || following || !onScreen || !managed) return
+        const again = setInterval(() => {
+            if (latestRead.current === null) refresh()
+        }, REFRESH_MS)
+        return () => clearInterval(again)
+    }, [live, following, onScreen, managed, refresh])
 
     useEffect(() => {
         if (!following) return

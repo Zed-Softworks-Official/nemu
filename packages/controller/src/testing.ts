@@ -1133,6 +1133,16 @@ export class FakeController {
         if (network.savedWifi) network.savedWifi.canForget = false
     }
 
+    plugEthernetIn(): void {
+        const network = this.requireControllerNetwork()
+        for (const connection of network.connections) {
+            if (connection.kind !== 'ethernet') continue
+            connection.connected = true
+            connection.addresses = ['192.168.1.20']
+        }
+        if (network.savedWifi) network.savedWifi.canForget = true
+    }
+
     startWifiChange({ ssid, password }: JoinControllerWifiRequest): void {
         const network = this.requireControllerNetwork()
         if (this.deviceBeingAdded) {
