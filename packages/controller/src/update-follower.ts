@@ -5,6 +5,7 @@ import type {
 } from '@nemu/protocol'
 
 import {
+    afterSilence,
     carriesOwnerDetails,
     expectedUpdate,
     type FollowedUpdate,
@@ -179,12 +180,12 @@ export class UpdateFollower {
                 return
             case 'readyToRestart':
                 this.forget()
-                void this.save(null)
-                this.set({ phase: 'idle' })
-                this.seen = {
+                await this.hear({
                     ...reading.seen,
                     expectedUntil: Date.now() + RESTART_MAY_FOLLOW_MS,
-                }
+                })
+                if (epoch !== this.epoch) return
+                this.set({ phase: 'idle' })
                 this.schedule()
                 return
             case 'ended': {
@@ -223,7 +224,15 @@ export class UpdateFollower {
     ): Promise<void> {
         if (await this.applyLan(lan, epoch)) return
         if (epoch !== this.epoch || !this.seen) return
-        this.set(silentState(this.seen, Date.now()))
+        const seen = afterSilence(this.seen, Date.now())
+        if (!seen) {
+            this.forget()
+            void this.save(null)
+            return
+        }
+        if (seen !== this.seen) await this.hear(seen)
+        if (epoch !== this.epoch) return
+        this.set(silentState(seen, Date.now()))
         this.schedule()
     }
 

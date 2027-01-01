@@ -736,6 +736,7 @@ export class FakeController {
             )
         }
         this.osReleaseInstalls.push(via)
+        this.requireOs().lastUpdateResult = undefined
         this.playOsUpdate(this.osUpdateEnding)
         return { started: true }
     }

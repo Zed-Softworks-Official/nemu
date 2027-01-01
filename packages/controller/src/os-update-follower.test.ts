@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import {
     type InstallOsReleaseErrorCode,
     installOsReleaseErrorCode,
+    type LanUpdateStatus,
     type OsStatus,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
@@ -54,7 +55,7 @@ const OFFERED: OsStatus = {
     updateWindow: { start: '03:00', end: '05:00', timezone: 'Europe/London' },
 }
 
-const EARLIER_RESULT: OsStatus['lastUpdateResult'] = {
+const EARLIER_RESULT: NonNullable<OsStatus['lastUpdateResult']> = {
     outcome: 'failed',
     error: 'the drive is full',
     startedAt: '2025-12-30T02:00:00Z',
@@ -382,23 +383,29 @@ describe('What a Member sees of an OS update', () => {
     })
 })
 
-function follow(readings: (OsStatus | 'silent')[]): {
+function follow(
+    readings: (OsStatus | UpdateStatusResponse | 'silent')[],
+    {
+        lan = null,
+        store = createMemoryUpdateMemoryStore(),
+    }: { lan?: LanUpdateStatus | null; store?: UpdateMemoryStore } = {}
+): {
     follower: UpdateFollower
     heard: FollowedUpdate['phase'][]
 } {
-    const [first, ...rest] = readings
+    const [first = 'silent', ...rest] = readings
     let current = first
     const follower = new UpdateFollower({
-        store: createMemoryUpdateMemoryStore(),
+        store,
         source: {
             controllerId: () => HOME,
             readReleaseStatus: async () => {
                 const reading = current
                 current = rest.shift() ?? current
                 if (reading === 'silent') throw new Error('offline')
-                return release(reading)
+                return 'platformVersion' in reading ? reading : release(reading)
             },
-            probeLan: async () => null,
+            probeLan: async () => lan,
             readRole: async () => 'owner',
         },
     })
@@ -408,6 +415,18 @@ function follow(readings: (OsStatus | 'silent')[]): {
         if (heard.at(-1) !== phase) heard.push(phase)
     })
     return { follower, heard }
+}
+
+function lanOsUpdate(
+    step: NonNullable<LanUpdateStatus['osUpdate']>['step']
+): LanUpdateStatus {
+    return {
+        updating: false,
+        kind: null,
+        step: null,
+        stepProgress: null,
+        osUpdate: { step, stepProgress: { done: 5, total: 100 } },
+    }
 }
 
 describe('Which OS update a result belongs to', () => {
@@ -478,6 +497,53 @@ describe('Which OS update a result belongs to', () => {
 
         assert.deepEqual(heard, ['idle', 'osUpdating', 'idle'])
     })
+
+    it('is the one heard at home, not an older one still in memory', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        await store.save(HOME, {
+            kind: 'osUpdate',
+            heardAt: START - 30 * 24 * 60 * MINUTE,
+            startedAt: '2025-12-02T02:00:00Z',
+            lastStep: 'restarting',
+            earlierResultAt: null,
+        })
+        const { follower, heard } = follow(
+            ['silent', { ...OFFERED, lastUpdateResult: ended }],
+            { lan: lanOsUpdate('checkingHealth'), store }
+        )
+
+        await follower.resume()
+        await pass(2 * UPDATE_POLL_MS)
+
+        assert.deepEqual(heard, [
+            'idle',
+            'osRestarting',
+            'osUpdating',
+            'osFinished',
+        ])
+    })
+
+    it('is the asked-for one when an earlier start of the same release failed', async () => {
+        const controller = home()
+        const connection = await connect(controller)
+        await connection.getReleaseStatus()
+        controller.releaseStatus = release({
+            update: osUpdate('readyToRestart', EARLIER_RESULT.startedAt),
+            lastUpdateResult: EARLIER_RESULT,
+        })
+        const phases = phasesOf(connection)
+
+        await connection.installOsRelease()
+        await pass(4 * MINUTE)
+
+        assert.deepEqual(phases, [
+            'idle',
+            'osUpdating stoppingServices',
+            'osRestarting',
+            'osUpdating checkingHealth',
+            'osFinished',
+        ])
+    })
 })
 
 describe('A release that waits for its restart', () => {
@@ -539,6 +605,37 @@ describe('A release that waits for its restart', () => {
         ])
     })
 
+    it('resumes as restarting in an app reloaded during the restart after the download', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        const downloading = { ...OFFERED, update: osUpdate('downloading') }
+        const before = follow([downloading, ready, 'silent'], { store })
+        before.follower.expectUpdate('osUpdate')
+        await settle()
+        await pass(2 * MINUTE)
+        before.follower.stop()
+
+        const after = follow(['silent'], { store })
+        await after.follower.resume()
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(after.follower.current(), {
+            phase: 'osRestarting',
+            lastStep: 'readyToRestart',
+        })
+    })
+
+    it('is left alone when a device wakes long after the download and hears nothing', async () => {
+        const { follower, heard } = follow(['silent', ready])
+        await follower.observe(release({ update: osUpdate('writing') }))
+        await follower.observe(release(ready))
+
+        mock.timers.tick(60 * MINUTE)
+        await settle()
+        await pass(MINUTE)
+
+        assert.deepEqual(heard, ['idle', 'osUpdating', 'idle'])
+    })
+
     it('is left alone when the Controller goes silent later', async () => {
         const { follower, heard } = follow([...Array(20).fill(ready), 'silent'])
         await follower.observe(release({ update: osUpdate('writing') }))
@@ -549,17 +646,24 @@ describe('A release that waits for its restart', () => {
 })
 
 describe('An OS update next to an Update', () => {
+    const updating: UpdateStatusResponse = {
+        ...release(),
+        update: {
+            kind: 'install',
+            steps: ['preparing', 'installing', 'checkingHealth'],
+            step: 'installing',
+            stepProgress: { done: 1, total: 5 },
+            stuck: false,
+        },
+    }
+    const lanUpdate: LanUpdateStatus = {
+        updating: true,
+        kind: 'install',
+        step: 'installing',
+        stepProgress: { done: 1, total: 5 },
+    }
+
     it('is followed after the Update ends', async () => {
-        const updating: UpdateStatusResponse = {
-            ...release(),
-            update: {
-                kind: 'install',
-                steps: ['preparing', 'installing', 'checkingHealth'],
-                step: 'installing',
-                stepProgress: { done: 1, total: 5 },
-                stuck: false,
-            },
-        }
         const { follower, heard } = follow([
             { ...OFFERED, update: osUpdate('downloading') },
         ])
@@ -567,5 +671,86 @@ describe('An OS update next to an Update', () => {
         await pass(2 * UPDATE_POLL_MS)
 
         assert.deepEqual(heard, ['idle', 'updating', 'idle', 'osUpdating'])
+    })
+
+    it('does not hide how the Update ended when it is heard at home first', async () => {
+        const rolledBack: UpdateStatusResponse = {
+            ...release({ update: osUpdate('downloading') }),
+            lastUpdateResult: {
+                outcome: 'rolledBack',
+                reason: 'healthCheckFailed',
+            },
+        }
+        const { follower, heard } = follow(['silent', rolledBack], {
+            lan: lanOsUpdate('downloading'),
+        })
+        await follower.observe(updating)
+        await pass(3 * UPDATE_POLL_MS)
+
+        assert.deepEqual(heard, [
+            'idle',
+            'updating',
+            'osUpdating',
+            'finished',
+            'osUpdating',
+        ])
+    })
+
+    it('still reports its end when the next Update is heard at home first', async () => {
+        const { follower, heard } = follow(
+            [
+                'silent',
+                {
+                    ...updating,
+                    os: {
+                        ...OFFERED,
+                        lastUpdateResult: {
+                            outcome: 'installed',
+                            startedAt: '2026-01-01T00:00:00Z',
+                            finishedAt: '2026-01-01T00:00:04Z',
+                        },
+                    },
+                },
+            ],
+            { lan: lanUpdate }
+        )
+        await follower.observe(release({ update: osUpdate('checkingHealth') }))
+        await pass(3 * UPDATE_POLL_MS)
+
+        assert.deepEqual(heard, [
+            'idle',
+            'osUpdating',
+            'updating',
+            'osFinished',
+            'updating',
+        ])
+    })
+
+    it('gives way to an Update heard at home while it waits for its restart', async () => {
+        const ready = release({ update: osUpdate('readyToRestart') })
+        const { follower, heard } = follow(
+            [
+                'silent',
+                {
+                    ...ready,
+                    lastUpdateResult: {
+                        outcome: 'rolledBack',
+                        reason: 'healthCheckFailed',
+                    },
+                },
+            ],
+            { lan: lanUpdate }
+        )
+        await follower.observe(release({ update: osUpdate('writing') }))
+        await follower.observe(ready)
+        await pass(2 * UPDATE_POLL_MS)
+
+        assert.deepEqual(heard, [
+            'idle',
+            'osUpdating',
+            'idle',
+            'updating',
+            'finished',
+        ])
     })
 })

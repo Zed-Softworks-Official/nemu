@@ -152,7 +152,35 @@ export function readCore(
     return !ended && other.now === 'running' ? other : followed
 }
 
+export function afterSilence(
+    seen: LastSeenUpdate,
+    now: number
+): LastSeenUpdate | null {
+    if (!waitsForRestart(seen) || seen.expectedUntil === undefined) return seen
+    return now < seen.expectedUntil
+        ? { ...seen, expectedUntil: undefined }
+        : null
+}
+
+function waitsForRestart(seen: LastSeenUpdate): boolean {
+    return seen.kind === 'osUpdate' && seen.lastStep === 'readyToRestart'
+}
+
 export function readLan(
+    lan: LanUpdateStatus | null,
+    seen: LastSeenUpdate | null,
+    fromCore: FollowedUpdate | null,
+    known: KnownBefore,
+    heardAt: number
+): Heard | null {
+    const heard = runningOnLan(lan, seen, fromCore, known, heardAt)
+    if (!heard || !seen || waitsForRestart(seen)) return heard
+    const sameFollowed =
+        (seen.kind === 'osUpdate') === (heard.seen.kind === 'osUpdate')
+    return sameFollowed ? heard : { ...heard, seen: { ...seen, heardAt } }
+}
+
+function runningOnLan(
     lan: LanUpdateStatus | null,
     seen: LastSeenUpdate | null,
     fromCore: FollowedUpdate | null,
@@ -170,7 +198,6 @@ export function readLan(
         seen: {
             kind: 'osUpdate',
             heardAt,
-            startedAt: earlier?.startedAt,
             lastStep: step,
             earlierResultAt: earlier
                 ? earlier.earlierResultAt
