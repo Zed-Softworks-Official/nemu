@@ -1,58 +1,33 @@
 'use client'
 
 import type { HTMLMotionProps, Transition } from 'motion/react'
-import { motion, useReducedMotion } from 'motion/react'
+import { MotionConfig, motion } from 'motion/react'
 
-const easeOut = [0.23, 1, 0.32, 1] as const
+const hidden = { opacity: 0, y: 20 }
+const shown = { opacity: 1, y: 0 }
 
 const revealTransition: Transition = {
     duration: 0.85,
-    ease: easeOut,
+    ease: [0.23, 1, 0.32, 1],
 }
 
-export function Reveal({
-    children,
-    className,
-    delay = 0,
-    ...props
-}: HTMLMotionProps<'div'> & { delay?: number }) {
-    const reduceMotion = useReducedMotion()
-
+export function Reveal(props: HTMLMotionProps<'div'>) {
     return (
-        <motion.div
-            className={className}
-            initial={
-                reduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }
-            }
-            transition={{ ...revealTransition, delay }}
-            viewport={{ margin: '-60px', once: true }}
-            whileInView={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-            {...props}
-        >
-            {children}
-        </motion.div>
+        <MotionConfig reducedMotion="user" transition={revealTransition}>
+            <motion.div
+                initial={hidden}
+                viewport={{ margin: '-60px', once: true }}
+                whileInView={shown}
+                {...props}
+            />
+        </MotionConfig>
     )
 }
 
-export function RevealOnMount({
-    children,
-    className,
-    delay = 0,
-    ...props
-}: HTMLMotionProps<'div'> & { delay?: number }) {
-    const reduceMotion = useReducedMotion()
-
+export function RevealOnMount(props: HTMLMotionProps<'div'>) {
     return (
-        <motion.div
-            animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-            className={className}
-            initial={
-                reduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }
-            }
-            transition={{ ...revealTransition, delay }}
-            {...props}
-        >
-            {children}
-        </motion.div>
+        <MotionConfig reducedMotion="user" transition={revealTransition}>
+            <motion.div animate={shown} initial={hidden} {...props} />
+        </MotionConfig>
     )
 }

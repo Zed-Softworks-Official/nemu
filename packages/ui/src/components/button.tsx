@@ -1,10 +1,11 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { LoaderCircleIcon } from 'lucide-react'
 import { Slot } from 'radix-ui'
 import type * as React from 'react'
 
 const buttonVariants = cva(
-    "group/button inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-sm border border-transparent bg-clip-padding font-medium text-sm outline-none transition-[color,background-color,border-color,box-shadow,transform] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+    "group/button inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-sm border border-transparent bg-clip-padding font-medium text-sm outline-none transition-[color,background-color,border-color,box-shadow,transform] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 aria-busy:[&>svg:not([data-slot=button-spinner])]:hidden [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
     {
         variants: {
             variant: {
@@ -45,21 +46,37 @@ function Button({
     variant = 'default',
     size = 'default',
     asChild = false,
+    busy = false,
+    children,
     ...props
 }: React.ComponentProps<'button'> &
     VariantProps<typeof buttonVariants> & {
         asChild?: boolean
+        busy?: boolean
     }) {
-    const Comp = asChild ? Slot.Root : 'button'
+    const look = {
+        'aria-busy': busy || undefined,
+        className: cn(buttonVariants({ variant, size, className })),
+        'data-size': size,
+        'data-slot': 'button',
+        'data-variant': variant,
+        ...props,
+    }
+    if (asChild && !busy) return <Slot.Root {...look}>{children}</Slot.Root>
 
+    const Comp = asChild ? Slot.Root : 'button'
     return (
-        <Comp
-            className={cn(buttonVariants({ variant, size, className }))}
-            data-size={size}
-            data-slot="button"
-            data-variant={variant}
-            {...props}
-        />
+        <Comp {...look}>
+            {busy ? (
+                <LoaderCircleIcon
+                    aria-hidden
+                    className="animate-spin"
+                    data-icon="inline-start"
+                    data-slot="button-spinner"
+                />
+            ) : null}
+            <Slot.Slottable>{children}</Slot.Slottable>
+        </Comp>
     )
 }
 

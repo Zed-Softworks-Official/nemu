@@ -11,6 +11,7 @@
         "dev": "pnpm with-env next dev --turbo --port 3000",
         "preview": "next build && next start",
         "start": "next start",
+        "test": "vitest run",
         "check-types": "tsc --noEmit",
         "typecheck": "tsc --noEmit",
         "with-env": "dotenv -e ../../.env --",
@@ -35,12 +36,17 @@
         "@nemu/biome-config": "workspace:*",
         "@nemu/typescript-config": "workspace:*",
         "@tailwindcss/postcss": "catalog:",
+        "@testing-library/dom": "^10.4.2",
+        "@testing-library/react": "^16.3.3",
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
+        "@vitejs/plugin-react": "^6.3.0",
+        "jsdom": "^29.1.1",
         "postcss": "catalog:",
         "tailwindcss": "catalog:",
-        "typescript": "catalog:"
+        "typescript": "catalog:",
+        "vitest": "^5.1.1"
     },
     "ct3aMetadata": {
         "initVersion": "7.40.0"

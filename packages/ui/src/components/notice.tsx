@@ -1,5 +1,9 @@
 import { cn } from '@nemu/ui/lib/utils'
-import { type LucideIcon, TriangleAlertIcon } from 'lucide-react'
+import {
+    LoaderCircleIcon,
+    type LucideIcon,
+    TriangleAlertIcon,
+} from 'lucide-react'
 import type * as React from 'react'
 
 type NoticeTone = 'neutral' | 'warning' | 'destructive'
@@ -18,7 +22,8 @@ const TONE: Record<NoticeTone, { surface: string; icon: string }> = {
 
 function Notice({
     tone = 'neutral',
-    icon: Icon = TriangleAlertIcon,
+    icon = TriangleAlertIcon,
+    busy = false,
     title,
     description,
     action,
@@ -28,10 +33,12 @@ function Notice({
 }: Omit<React.ComponentProps<'div'>, 'title'> & {
     tone?: NoticeTone
     icon?: LucideIcon
+    busy?: boolean
     title?: React.ReactNode
     description?: React.ReactNode
     action?: React.ReactNode
 }) {
+    const Icon = busy ? LoaderCircleIcon : icon
     return (
         <div
             className={cn(
@@ -46,7 +53,11 @@ function Notice({
             <div className="flex min-w-0 flex-1 gap-3">
                 <Icon
                     aria-hidden
-                    className={cn('size-5 shrink-0', TONE[tone].icon)}
+                    className={cn(
+                        'size-5 shrink-0',
+                        busy && 'animate-spin',
+                        TONE[tone].icon
+                    )}
                 />
                 <div className="min-w-0 flex-1">
                     {title ? (

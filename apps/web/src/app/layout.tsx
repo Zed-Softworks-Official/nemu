@@ -28,6 +28,7 @@ export default function RootLayout({
     return (
         <ClerkProvider
             appearance={clerkAppearance}
+            prefetchUI={false}
             publishableKey={env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
             ui={ui}
         >

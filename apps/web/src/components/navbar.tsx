@@ -1,7 +1,7 @@
 'use client'
 
 import { Show, UserButton } from '@clerk/nextjs'
-import { Button } from '@nemu/ui/components/button'
+import { Button, buttonVariants } from '@nemu/ui/components/button'
 import { Logo } from '@nemu/ui/components/logo'
 import {
     NavigationMenu,
@@ -62,8 +62,12 @@ export function Navbar() {
     return (
         <header className="not-typeset fixed inset-x-0 top-0 z-50 bg-background">
             <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-                <Link className="flex items-center gap-2.5" href="/">
-                    <Logo className="h-10" />
+                <Link
+                    aria-label="Nemu home"
+                    className="flex items-center rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                    href="/"
+                >
+                    <Logo className="h-10" loading="eager" />
                 </Link>
 
                 <NavigationMenu className="hidden md:flex">
@@ -93,13 +97,16 @@ export function Navbar() {
                         </NavigationMenuItem>
                         <NavigationMenuItem>
                             <Show when={'signed-out'}>
-                                <Button asChild variant="outline">
-                                    <NavigationMenuLink asChild>
-                                        <Link href="#waitlist">
-                                            Join the waitlist
-                                        </Link>
-                                    </NavigationMenuLink>
-                                </Button>
+                                <NavigationMenuLink
+                                    asChild
+                                    className={buttonVariants({
+                                        variant: 'outline',
+                                    })}
+                                >
+                                    <Link href="#waitlist">
+                                        Join the waitlist
+                                    </Link>
+                                </NavigationMenuLink>
                             </Show>
                             <Show when={'signed-in'}>
                                 <UserButton />

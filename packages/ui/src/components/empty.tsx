@@ -1,7 +1,11 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { cva, type VariantProps } from 'class-variance-authority'
 
-function Empty({ className, ...props }: React.ComponentProps<'div'>) {
+function Empty({
+    className,
+    failed = false,
+    ...props
+}: React.ComponentProps<'div'> & { failed?: boolean }) {
     return (
         <div
             className={cn(
@@ -9,6 +13,7 @@ function Empty({ className, ...props }: React.ComponentProps<'div'>) {
                 className
             )}
             data-slot="empty"
+            role={failed ? 'alert' : undefined}
             {...props}
         />
     )

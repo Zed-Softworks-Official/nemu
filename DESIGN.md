@@ -55,7 +55,7 @@ This file is the target, and some existing code misses it. It wins over that cod
 - Blue means "on" or "do this". Healthy is `primary`. Nemu has no green and no `success` token.
 - Give one action per view the filled `primary` button. Secondary actions are `outline`.
 - A concept keeps its role everywhere. Show an unreachable Controller as `warning` on both surfaces. Show Relay as neutral, because it is a normal path.
-- Pair each status color with a word. Put the color on the icon, the edge or that short word, and keep sentences in `foreground` or `muted-foreground`. In the light theme, `warning` and `primary` are too pale for small text.
+- Pair each status color with a word. Put the color on the icon, the edge or that short word, and keep sentences in `foreground` or `muted-foreground`. In the light theme, `warning` is too pale for small text.
 - On a `primary` fill, text and icons use `primary-foreground`.
 - On mobile, Lucide icons, spinners, placeholders, navigator options and native controls take `colors.*` from `colors.ts`, not a class. Add a missing token there, and the check will tell you its hex value.
 - A raw color is allowed only when it is data, such as the color of a bulb or the warm-to-cool track.
@@ -103,18 +103,29 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | --- | --- |
 | Home, Devices, Rooms | `Home`, `Lamp`, `DoorOpen` |
 | Automations, Energy, System | `Workflow`, `Zap`, `Server` |
-| Light, climate, outlet, other Device | `Lightbulb`, `Thermometer`, `Unplug`, `Radio` |
+| Settings, switch Home | `Settings`, `ChevronsUpDown` |
+| Light, climate, outlet, sensor or other Device | `Lightbulb`, `Thermometer`, `Unplug`, `Radio` |
 | Battery, low battery | `BatteryMedium`, `BatteryLow` |
 | Problem, offline | `TriangleAlert`, `ServerOff` |
 | Retry or refresh, busy | `RefreshCw`, `LoaderCircle` |
 | Add, edit, delete, close | `Plus`, `Pencil`, `Trash2`, `X` |
 | Restart, log, backup | `RotateCw`, `Logs`, `Archive` |
-| Relay connection | `Wifi` |
+| Connection: Home network, Relay, connecting, offline | `House`, `Wifi`, `LoaderCircle`, `ServerOff` |
+| Access Client, person, people | `Laptop`, `User`, `Users` |
+| Recovery Key or Backup key, owners only | `KeyRound`, `Lock` |
+| Home meter, Device gone | `Gauge`, `CircleOff` |
+| Pair by radio, scan a code | `RadioTower`, `ScanLine` |
+| Search, filter, no match | `Search`, `ListFilter`, `SearchX` |
+| Run or resume, pause, schedules paused | `Play`, `Pause`, `ClockAlert` |
+| Live tail off: left the Home network, idle, ended | `WifiOff`, `TimerOff`, `CircleStop` |
+| Download, copy, older lines left out | `Download`, `Copy`, `Scissors` |
+| Use current location, sign out | `LocateFixed`, `LogOut` |
 | Step: done, current, upcoming | `CircleCheck`, `CircleDot`, `Circle` |
 | Opens a page | `ArrowUpRight` on the dashboard, `ChevronRight` in a mobile row |
 
 - Icons are 16px in buttons and rows, and 20px in tiles and notices. An icon tile is a `size-10 rounded-sm bg-muted` square, or `size-9` in a dense row.
 - Add an icon when it identifies a Device, a state or an action. Otherwise use the word alone.
+- A Device's icon comes from its type through `deviceKind` in `@nemu/controller`, never from its name.
 - A status icon appears on both surfaces or on neither.
 - A new concept gets a row in this table.
 
@@ -136,14 +147,16 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | Reloading | Keep the current values, and show a spinner with "Updating…" |
 | Empty | Icon tile, title, one sentence, and one action that fixes it. When empty is good news, leave out the action |
 | Stale | Keep the last values in `muted-foreground`, say "Last known" or "Last updated …", and disable controls. Fade the controls, not the values |
-| First load failed | The empty layout, with "Try again" |
+| First load failed | `Empty` with `failed`, which announces it, and "Try again" |
 | Refresh failed | Treat the data as stale and put a `destructive` notice above it |
-| Busy button | Spinner beside the changed label: "Saving…" |
+| Busy button | `Button` with `busy` and a changed label: "Saving…". Disable it too |
+| Busy notice | `Notice` with `busy`, such as "Connecting…" |
 | Missing value | "Unknown" in a sentence or statistic, "—" in a table cell |
 
 - **Notice.** Use `Notice` with a tone, a title, one sentence and an `outline` action. It owns the edge, fill, icon and announcement. A screen shows one notice per cause, so a section adds none when the screen already has it.
-- **Command.** A control shows the reported state and then the outcome of the Command: sending, accepted, then one of confirmed, rejected, failed or unconfirmed. Accepted is not confirmed ([ADR 0015](docs/adr/0015-distinguish-command-acceptance-from-confirmation.md)). Unconfirmed is `warning`, because the Device may have acted. An unreachable Controller disables controls, and nothing is queued ([ADR 0029](docs/adr/0029-use-mobile-first-control-and-dashboard-management-surfaces.md)).
-- **Confirmation.** Any action that the person cannot undo asks first: delete, revoke, leave, roll back, or dismiss for good. The title is a question that names the object, the body says what is lost, and the button repeats the title's verb. Web uses `AlertDialog` as it is built. Mobile expands in place, with the action on the left and a `ghost` Cancel after it. Both use the same words.
+- **Command.** A control shows the reported state and then the outcome of the Command: sending, accepted, then one of confirmed, rejected, failed or unconfirmed. Accepted is not confirmed ([ADR 0015](docs/adr/0015-distinguish-command-acceptance-from-confirmation.md)). Unconfirmed is `warning`, because the Device may have acted. An unreachable Controller disables controls, and nothing is queued ([ADR 0029](docs/adr/0029-use-mobile-first-control-and-dashboard-management-surfaces.md)). `useCommandTracker` and `commandStatus` in `@nemu/controller` own this on both surfaces. A control sends one Command at a time, and a slider sends on release. A connection lost before the answer is unconfirmed.
+- **Confirmation.** Any action that the person cannot undo asks first: delete, revoke, leave, roll back, or dismiss for good. The title is a question that names the object, the body says what is lost, and the button repeats the title's verb. Web uses `AlertDialog` as it is built. Mobile expands in place, with the action on the left and a `ghost` Cancel after it. Both take the same words from the `…Confirmation` copy in `@nemu/controller`.
+- **Retry.** "Try again" calls `reload` from the hook that read the data. Do not remount a screen to read again.
 
 ## Voice
 
@@ -155,10 +168,11 @@ Write the way a calm person explains something: what happened, what is safe, and
 Rules:
 
 - Use sentence case. Terms defined in [CONTEXT.md](CONTEXT.md) keep their capitals and their exact meaning: Home, Room, Device, Controller, Automation. A phone or browser is an Access Client, not a Device.
-- Buttons start with a verb. Retrying is always "Try again", taking a Device out of a Home is always "Remove", and hiding something is "Dismiss". A Device without a Room is in "No Room".
-- Failures read "Couldn’t save the Room." Say "Home network", not "LAN".
+- Buttons start with a verb. Retrying is always "Try again", taking a Device out of a Home is always "Remove", and hiding something is "Dismiss", always the word on a `Button` and never an `X`: `ghost` beside another action, `outline` alone. A Device without a Room is in "No Room".
+- Failures read "Couldn’t save the Room." Say "Home network", not "LAN". The connection is "Home network", "Relay", "Connecting…" or "Offline" (`connectionCopy`).
 - Use curly apostrophes, `…` for work in progress, and ` · ` between metadata. Titles and buttons have no period.
-- Put copy in `@nemu/controller` as soon as the concept belongs to both apps, even when you build one of them first.
+- Put copy in `@nemu/controller` as soon as the concept belongs to both apps, even when you build one of them first. Confirmations, failure titles, and the unreachable, stale and connection words are in `copy.ts`. Automation words are in `automation-text.ts`.
+- Copy that names the Access Client takes `'phone'` or `'browser'`. Text that cannot know which says "phone or browser".
 
 ## Brand
 
@@ -176,6 +190,7 @@ Rules:
 | Surface | `Card` | `Card` from `~/components/ui/card` |
 | On or off | `Switch` | `NativeToggle` |
 | Level | `Slider` | `LevelSlider` |
+| Color | `DeviceColorInput` | `ColorSlider` |
 | Choice | `Select` | `NativePicker` |
 | Status | `Badge` | `Text` in the status color, with the same word and icon |
 | Text entry | `Input` | `Input` from `~/components/ui/input` |
