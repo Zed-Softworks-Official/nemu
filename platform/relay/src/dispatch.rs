@@ -116,6 +116,8 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "platformVersion", default)]
         platform_version: Option<String>,
     },
+    #[serde(rename = "installOsRelease")]
+    InstallOsRelease,
     #[serde(rename = "rollbackRelease")]
     RollbackRelease,
     #[serde(rename = "switchReleaseChannel")]
@@ -923,6 +925,10 @@ pub(crate) async fn dispatch(
             "installRelease",
             nemu_home::updates::install_release(&state.home, auth, platform_version.as_deref())
                 .await,
+        ),
+        ControllerRequest::InstallOsRelease => body_outcome(
+            "installOsRelease",
+            nemu_home::updates::install_os_release(&state.home, auth).await,
         ),
         ControllerRequest::RollbackRelease => body_outcome(
             "rollbackRelease",

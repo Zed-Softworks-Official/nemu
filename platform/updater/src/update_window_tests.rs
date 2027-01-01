@@ -360,7 +360,7 @@ fn a_device_being_added_holds_back_both_ways_to_install() {
     assert!(!restarts_at(&controller, "2026-07-01T03:01:00Z"));
     assert_eq!(
         ask(&controller, json!({ "op": "installOsRelease" })),
-        json!({ "ok": false, "error": "a device is being added" })
+        json!({ "ok": false, "error": "a device is being added", "reason": "commissioning" })
     );
     assert_eq!(controller.calls("restart"), 0);
 

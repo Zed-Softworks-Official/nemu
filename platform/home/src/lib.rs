@@ -31,6 +31,7 @@ pub mod home_timezone;
 pub mod identity;
 pub mod ledger;
 pub mod members;
+pub mod os_update;
 pub mod pairing;
 pub mod relay_crypto;
 pub mod relay_requests;

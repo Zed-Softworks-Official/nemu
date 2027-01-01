@@ -87,6 +87,7 @@ impl Controller {
         let result = &status["lastUpdateResult"];
         assert_eq!(result["outcome"], "failed");
         assert_eq!(result["osVersion"], "0.4.0");
+        assert!(result["startedAt"].is_u64() && result["finishedAt"].is_u64());
         result["error"].as_str().unwrap().to_string()
     }
 

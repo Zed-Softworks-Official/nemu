@@ -179,6 +179,7 @@ export const controllerRequestSchema = z.union([
     z.object({ type: z.literal('releaseStatus') }),
     z.object({ type: z.literal('localReleaseStatus') }),
     applyUpdateRequestSchema.extend({ type: z.literal('installRelease') }),
+    z.object({ type: z.literal('installOsRelease') }),
     z.object({ type: z.literal('rollbackRelease') }),
     z.object({
         type: z.literal('switchReleaseChannel'),
@@ -260,6 +261,9 @@ export const controllerReplySchema = z.union([
     }),
     applyUpdateResponseSchema.extend({
         type: z.literal('installRelease'),
+    }),
+    applyUpdateResponseSchema.extend({
+        type: z.literal('installOsRelease'),
     }),
     applyUpdateResponseSchema.extend({
         type: z.literal('rollbackRelease'),

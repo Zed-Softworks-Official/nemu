@@ -1,0 +1,74 @@
+{
+    "idle": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null
+    },
+    "downloading": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null,
+        "osUpdate": {
+            "step": "downloading",
+            "stepProgress": { "done": 20, "total": 100 }
+        }
+    },
+    "writing": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null,
+        "osUpdate": {
+            "step": "writing",
+            "stepProgress": { "done": 12, "total": 60 }
+        }
+    },
+    "readyToRestart": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null
+    },
+    "stoppingServices": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null,
+        "osUpdate": {
+            "step": "stoppingServices",
+            "stepProgress": { "done": 12, "total": 60 }
+        }
+    },
+    "restarting": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null,
+        "osUpdate": {
+            "step": "restarting",
+            "stepProgress": { "done": 12, "total": 60 }
+        }
+    },
+    "checkingHealth": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null,
+        "osUpdate": {
+            "step": "checkingHealth",
+            "stepProgress": { "done": 12, "total": 60 }
+        }
+    },
+    "fallingBack": {
+        "updating": false,
+        "kind": null,
+        "step": null,
+        "stepProgress": null,
+        "osUpdate": {
+            "step": "fallingBack",
+            "stepProgress": { "done": 12, "total": 60 }
+        }
+    }
+}

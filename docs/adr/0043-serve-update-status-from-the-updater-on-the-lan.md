@@ -4,7 +4,7 @@ Status: proposed.
 
 This amends ADR-0033 (Unix socket only) and the install order in ADR-0028. Amended by ADR-0044: the 6369 endpoint is plain HTTP for the app, the browser reads the same body over an Updater link that Core sets up and vouches for, and the shared certificate file, CORS and private-network-access headers are gone. The text below describes it as amended.
 
-Amended on 2026-12-30 by ADR-0054: the status on 6369 also says whether an OS update is running, and its step. Nothing answers while the Controller itself restarts, the Updater included, so clients then show "Restarting" from what they last heard.
+Amended on 2026-12-30 by ADR-0054: the status on 6369 also says whether an OS update is running, and its step. Nothing answers while the Controller itself restarts, the Updater included, so clients then show "Restarting" from what they last heard. Clients follow an OS update apart from an Update, with states, a result and a silence limit of its own.
 
 Every Membership should be able to see that an Update is running, on the dashboard and on mobile, including during the part of the Update when Core is paused or being recreated and can't answer. The Updater is the only process that stays up for the whole Update, so it owns the Update record: kind, current step, step progress, target Platform version, start time, and the Update result. Core reads that record over the existing Unix socket and serves it, with Owner-only details, as Controller requests over Local links and Relay.
 
@@ -26,4 +26,4 @@ The Updater now pulls a Release's images before it enters Maintenance mode. A fa
 - The Updater listens on TCP and UDP 6369. Both are read-only and serve only the step of an Update or an OS update. Installs, rollbacks, and Release channel changes still reach the Updater only through Core.
 - The Updater holds no long-lived key. The browser trusts an Updater link because Core signed its answer, DTLS fingerprint included.
 - A browser opened while Core is already down for an Update can't open an Updater link, so it shows "Restarting…" until Core answers (ADR-0044).
-- Relay clients still can't see the step while Core is down. After 45 minutes without hearing from the Controller they show "Controller unreachable".
+- Relay clients still can't see the step while Core is down. After 45 minutes without hearing from the Controller they show "Controller unreachable". During an OS update that is 30 minutes, on a Local link too: the trial guard's 10 minutes, the health gate's 8 and a margin of 12.

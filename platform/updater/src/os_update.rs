@@ -110,6 +110,15 @@ impl OsUpdate {
     pub(crate) fn is_ready(&self) -> bool {
         matches!(self.step, OsUpdateStep::ReadyToRestart { .. })
     }
+
+    pub(crate) fn ended(&self, outcome: OsUpdateOutcome, finished_at: u64) -> OsUpdateResult {
+        OsUpdateResult {
+            os_version: self.target_os_version,
+            started_at: self.started_at,
+            finished_at,
+            outcome,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,23 +127,21 @@ struct FailedStart {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "outcome",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum OsUpdateResult {
-    Failed {
-        os_version: OsVersion,
-        error: String,
-    },
-    Installed {
-        os_version: OsVersion,
-    },
-    FellBack {
-        os_version: OsVersion,
-        reason: FallBackReason,
-    },
+#[serde(rename_all = "camelCase")]
+pub struct OsUpdateResult {
+    pub os_version: OsVersion,
+    pub started_at: u64,
+    pub finished_at: u64,
+    #[serde(flatten)]
+    pub outcome: OsUpdateOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum OsUpdateOutcome {
+    Failed { error: String },
+    Installed,
+    FellBack { reason: FallBackReason },
 }
 
 pub trait Downloads {
@@ -160,6 +167,16 @@ pub(crate) fn record_is_unreadable(controller_dir: &Path) -> bool {
     controller_dir.join(RECORD_FILE).exists() && record(controller_dir).is_none()
 }
 
+pub(crate) fn is_being_written(controller_dir: &Path) -> bool {
+    let preparing = record(controller_dir).is_some_and(|update| {
+        matches!(
+            update.step,
+            OsUpdateStep::Downloading | OsUpdateStep::Writing
+        )
+    });
+    preparing && HostLock::look(controller_dir) == Err(HostLockError::Busy(Some(HostJob::OsUpdate)))
+}
+
 pub(crate) fn trial_start_underway(controller_dir: &Path) -> bool {
     record(controller_dir).is_some_and(|update| update.step.trial_start().is_some())
 }
@@ -178,7 +195,7 @@ pub(crate) fn clear_result(controller_dir: &Path) -> Result<(), String> {
 
 pub(crate) fn start_failed(
     controller_dir: &Path,
-    os_version: OsVersion,
+    update: &OsUpdate,
     error: String,
     at: u64,
 ) -> Result<(), String> {
@@ -188,7 +205,7 @@ pub(crate) fn start_failed(
     }
     write_result(
         controller_dir,
-        &OsUpdateResult::Failed { os_version, error },
+        &update.ended(OsUpdateOutcome::Failed { error }, at),
     )
 }
 
@@ -238,18 +255,35 @@ fn clear_leftovers(controller_dir: &Path, os: &OsUpdateEnv<'_>) -> Result<(), St
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct Offered {
+    running: OsIdentity,
+    offer: OsOffer,
+}
+
+pub(crate) fn offered(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<Option<Offered>, String> {
+    let Some(os) = &env.os else {
+        return Ok(None);
+    };
+    let Some(running) = read_identity(os.host.identity_file)? else {
+        return Ok(None);
+    };
+    let offer = offered_os_release(controller_dir, &running, os.host.manifests, env.release_key)?;
+    Ok(offer.map(|offer| Offered { running, offer }))
+}
+
 fn prepare_offered(
     controller_dir: &Path,
     env: &InstallEnv<'_>,
     os: &OsUpdateEnv<'_>,
 ) -> Result<(), String> {
-    let Some(running) = read_identity(os.host.identity_file)? else {
-        return Ok(());
-    };
-    let offer = offered_os_release(controller_dir, &running, os.host.manifests, env.release_key)?;
+    let offered = offered(controller_dir, env)?;
     let ready = record(controller_dir).filter(OsUpdate::is_ready);
-    let nothing_to_do = match (&offer, ready) {
-        (Some(offer), Some(ready)) => {
+    let nothing_to_do = match (&offered, ready) {
+        (Some(Offered { offer, .. }), Some(ready)) => {
             ready.target_os_version == offer.os_version && ready.target_build == offer.build
         }
         (None, None) => true,
@@ -264,17 +298,31 @@ fn prepare_offered(
     if maintenance_mode(controller_dir) {
         return Ok(());
     }
+    match offered {
+        Some(offered) => write_offered(controller_dir, env, os, &offered),
+        None => clear(controller_dir),
+    }
+}
+
+pub(crate) fn write_offered(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+    os: &OsUpdateEnv<'_>,
+    Offered { running, offer }: &Offered,
+) -> Result<(), String> {
     clear(controller_dir)?;
-    let Some(offer) = offer else {
-        return Ok(());
-    };
-    write_to_spare_slot(controller_dir, env, os, &running, &offer).inspect_err(|error| {
+    let started_at = env.clock.now();
+    write_to_spare_slot(controller_dir, env, os, running, offer, started_at).inspect_err(|error| {
         let _ = files::remove(&controller_dir.join(BUNDLE_FILE));
         let _ = write_result(
             controller_dir,
-            &OsUpdateResult::Failed {
+            &OsUpdateResult {
                 os_version: offer.os_version,
-                error: error.clone(),
+                started_at,
+                finished_at: env.clock.now(),
+                outcome: OsUpdateOutcome::Failed {
+                    error: error.clone(),
+                },
             },
         );
         let _ = files::remove(&controller_dir.join(RECORD_FILE));
@@ -287,6 +335,7 @@ fn write_to_spare_slot(
     os: &OsUpdateEnv<'_>,
     running: &OsIdentity,
     offer: &OsOffer,
+    started_at: u64,
 ) -> Result<(), String> {
     let running_slot = os.slots.running()?;
     if running_slot.trial {
@@ -296,7 +345,6 @@ fn write_to_spare_slot(
     let path = controller_dir.join(BUNDLE_FILE);
     require_space(env, bundle.file.size)?;
     clear_result(controller_dir)?;
-    let started_at = env.clock.now();
     let enter = |step: OsUpdateStep, total: u64| {
         let update = OsUpdate {
             target_os_version: offer.os_version,

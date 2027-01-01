@@ -92,8 +92,10 @@ pub use os_publish::{
 };
 pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
 pub use os_test_source::{TestSourceError, test_os_manifests, test_release_manifest};
+pub use os_trial::{OsInstallRefusal, OsInstallRefusalReason};
 pub use os_update::{
-    FallBackReason, GateFailure, OsUpdate, OsUpdateResult, OsUpdateStep, TrialStart,
+    FallBackReason, GateFailure, OsUpdate, OsUpdateOutcome, OsUpdateResult, OsUpdateStep,
+    TrialStart,
 };
 pub use system_slot::SystemSlot;
 

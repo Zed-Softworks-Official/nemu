@@ -1198,9 +1198,11 @@ impl crate::UpdaterOps for FakeDaemon {
         Ok(())
     }
 
-    fn start_os_release_install(&self) -> Result<(), String> {
-        let accepted = crate::os_trial::accept(&self.home, self.world.as_ref())?;
-        let _ = self.with_env(|env| accepted.install(&self.home, env));
+    fn start_os_release_install(&self) -> Result<(), crate::OsInstallRefusal> {
+        let accepted = self.with_env(|env| crate::os_trial::accept_now(&self.home, env))?;
+        if let crate::os_trial::InstallNow::Start(accepted) = accepted {
+            let _ = self.with_env(|env| accepted.install(&self.home, env));
+        }
         Ok(())
     }
 

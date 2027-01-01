@@ -65,7 +65,6 @@ import {
     type SystemStatus,
     serviceLogErrorCode,
     statusFromMode,
-    type UpdateKind,
     type UpdateStatusResponse,
     type UpdateWindow,
 } from '@nemu/protocol'
@@ -84,6 +83,7 @@ import {
     type ChannelHandoffOffer,
     channelHandoffGrant,
 } from './channel-handoff.ts'
+import type { FollowedUpdate, LastSeenUpdate } from './followed-update.ts'
 import { getRememberedControllerId, webUpdateMemoryStore } from './storage.ts'
 import { EnvelopeClient } from './transports/envelope-client.ts'
 import { type LocalLink, LocalLinkCarrier } from './transports/local-link.ts'
@@ -100,11 +100,7 @@ import type {
     ServiceLogTailListener,
 } from './transports/types.ts'
 import type { UpdaterLink } from './transports/updater-link.ts'
-import {
-    type FollowedUpdate,
-    UpdateFollower,
-    type UpdateMemoryStore,
-} from './update-follower.ts'
+import { UpdateFollower, type UpdateMemoryStore } from './update-follower.ts'
 
 type AutomationRequest =
     | 'listDeviceStateFields'
@@ -818,8 +814,21 @@ export class ControllerConnection {
         )
     }
 
+    async installOsRelease(): Promise<ApplyUpdateResponse> {
+        const transport = this.requireConnectedTransport('Install OS release')
+        if (!transport.installOsRelease) {
+            throw new Error(
+                'Installing an OS release is not supported by this controller'
+            )
+        }
+        return this.expectingUpdate(
+            'osUpdate',
+            await transport.installOsRelease()
+        )
+    }
+
     private expectingUpdate(
-        kind: UpdateKind,
+        kind: LastSeenUpdate['kind'],
         response: ApplyUpdateResponse
     ): ApplyUpdateResponse {
         if (response.started) this.updates.expectUpdate(kind)

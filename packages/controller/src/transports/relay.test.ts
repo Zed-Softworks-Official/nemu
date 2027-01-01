@@ -563,6 +563,7 @@ describe('RelayTransport writes while disconnected', () => {
             cancelMatterCommission: (relay) => relay.cancelMatterCommission(),
             installRelease: (relay) => relay.installRelease('0.4.10'),
             rollbackRelease: (relay) => relay.rollbackRelease(),
+            installOsRelease: (relay) => relay.installOsRelease(),
             restartService: (relay) => relay.restartService('zigbee'),
             switchReleaseChannel: (relay) =>
                 relay.switchReleaseChannel('canary'),

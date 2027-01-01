@@ -344,6 +344,7 @@ impl UpdaterControl for SwitchingUpdater {
         let channel = self.channel.lock().unwrap().clone();
         Ok(ReleaseStatus {
             platform_version: "0.4.10".to_string(),
+            os: None,
             canary_convex_site_url: (channel == "canary")
                 .then(|| self.canary_convex_site_url.clone()),
             channel,

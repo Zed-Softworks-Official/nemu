@@ -1,15 +1,17 @@
 use std::path::Path;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::build_identity::decline_build;
 use crate::files;
 use crate::gate_service::{GateService, healthy_services};
-use crate::host_lock::{HostJob, HostLock};
+use crate::host_lock::{HostJob, HostLock, HostLockError};
 use crate::install::{CoreHealth, DATA_SERVICES, HEALTH_GATE_SECS, InstallEnv, maintenance_mode};
 use crate::os_release::read_identity;
 use crate::os_update::{
-    self, FallBackReason, GateFailure, OsUpdate, OsUpdateEnv, OsUpdateResult, OsUpdateStep,
-    TrialStart,
+    self, FallBackReason, GateFailure, Offered, OsUpdate, OsUpdateEnv, OsUpdateOutcome,
+    OsUpdateStep, TrialStart,
 };
 use crate::rollback::rollback_stuck;
 use crate::system_slot::{RunningSlot, SystemSlot};
@@ -23,54 +25,215 @@ const SERVICES_START_WITHIN: Duration = Duration::from_secs(60);
 const CONTROLLER_RESTARTS_WITHIN: Duration = Duration::from_secs(5 * 60);
 const TRIED_AGAIN: u8 = 1;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OsInstallRefusalReason {
+    UpdateRunning,
+    OsUpdateRunning,
+    BackupRunning,
+    RestoreRunning,
+    RestartRunning,
+    HostBusy,
+    UpdateUnfinished,
+    RollbackUnfinished,
+    InMaintenance,
+    Commissioning,
+    CheckFailed,
+    NothingToInstall,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsInstallRefusal {
+    pub reason: Option<OsInstallRefusalReason>,
+    pub message: String,
+}
+
+impl OsInstallRefusal {
+    fn new(reason: OsInstallRefusalReason, message: impl Into<String>) -> Self {
+        Self {
+            reason: Some(reason),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn while_busy(controller_dir: &Path, message: String) -> Self {
+        match HostLock::look(controller_dir) {
+            Err(error @ HostLockError::Busy(Some(_))) => error.into(),
+            _ => Self::new(OsInstallRefusalReason::HostBusy, message),
+        }
+    }
+}
+
+impl From<HostLockError> for OsInstallRefusal {
+    fn from(error: HostLockError) -> Self {
+        let reason = match &error {
+            HostLockError::Busy(Some(HostJob::Update)) => OsInstallRefusalReason::UpdateRunning,
+            HostLockError::Busy(Some(HostJob::OsUpdate)) => OsInstallRefusalReason::OsUpdateRunning,
+            HostLockError::Busy(Some(HostJob::Backup)) => OsInstallRefusalReason::BackupRunning,
+            HostLockError::Busy(Some(HostJob::Restore)) => OsInstallRefusalReason::RestoreRunning,
+            HostLockError::Busy(Some(HostJob::Restart)) => OsInstallRefusalReason::RestartRunning,
+            HostLockError::Busy(None) => OsInstallRefusalReason::HostBusy,
+            HostLockError::Unavailable(message) => {
+                return Self {
+                    reason: None,
+                    message: message.clone(),
+                };
+            }
+        };
+        Self::new(reason, error.to_string())
+    }
+}
+
+impl From<OsInstallRefusal> for String {
+    fn from(refusal: OsInstallRefusal) -> Self {
+        refusal.message
+    }
+}
+
+fn refuse_if_blocked(
+    controller_dir: &Path,
+    health: &dyn CoreHealth,
+) -> Result<(), OsInstallRefusal> {
+    use OsInstallRefusalReason as Reason;
+    let refused = |reason, message: &str| Err(OsInstallRefusal::new(reason, message));
+    if os_update::trial_start_underway(controller_dir) {
+        return refused(
+            Reason::OsUpdateRunning,
+            "an OS update is running, try again after it",
+        );
+    }
+    if rollback_stuck(controller_dir) {
+        return refused(Reason::RollbackUnfinished, "a Rollback is not finished yet");
+    }
+    if update::record(controller_dir).is_some() {
+        return refused(
+            Reason::UpdateUnfinished,
+            "an Update that was cut off is not finished yet",
+        );
+    }
+    if maintenance_mode(controller_dir) {
+        return refused(Reason::InMaintenance, "the Home is in Maintenance mode");
+    }
+    if health.before_install().commissioning {
+        return refused(Reason::Commissioning, "a device is being added");
+    }
+    Ok(())
+}
+
+fn hold_host(controller_dir: &Path, health: &dyn CoreHealth) -> Result<HostLock, OsInstallRefusal> {
+    let host = HostLock::try_acquire(controller_dir, HostJob::OsUpdate)?;
+    refuse_if_blocked(controller_dir, health)?;
+    Ok(host)
+}
+
+#[derive(Debug)]
+pub(crate) enum InstallNow {
+    Start(Box<Accepted>),
+    WhenWritten,
+}
+
 #[derive(Debug)]
 pub(crate) struct Accepted {
     _host: HostLock,
+    release: Release,
+}
+
+#[derive(Debug)]
+enum Release {
+    Ready(Ready),
+    Offered(Offered),
+}
+
+#[derive(Debug)]
+struct Ready {
     update: OsUpdate,
     slot: SystemSlot,
     interrupted_starts: u8,
 }
 
-pub(crate) fn accept(controller_dir: &Path, health: &dyn CoreHealth) -> Result<Accepted, String> {
-    let host = HostLock::try_acquire(controller_dir, HostJob::OsUpdate)
-        .map_err(|error| error.to_string())?;
-    let refused = |reason: &str| Err(reason.to_string());
-    if os_update::trial_start_underway(controller_dir) {
-        return refused("an OS update is running, try again after it");
-    }
-    if rollback_stuck(controller_dir) {
-        return refused("a Rollback is not finished yet");
-    }
-    if update::record(controller_dir).is_some() {
-        return refused("an Update that was cut off is not finished yet");
-    }
-    if maintenance_mode(controller_dir) {
-        return refused("the Home is in Maintenance mode");
-    }
-    let Some(update) = os_update::record(controller_dir) else {
-        return refused("no OS release is ready to install");
-    };
-    let OsUpdateStep::ReadyToRestart {
-        slot,
-        interrupted_starts,
-    } = update.step
-    else {
-        return refused("no OS release is ready to install");
-    };
-    if health.before_install().commissioning {
-        return refused("a device is being added");
-    }
+pub(crate) fn accept(
+    controller_dir: &Path,
+    health: &dyn CoreHealth,
+) -> Result<Accepted, OsInstallRefusal> {
+    let host = hold_host(controller_dir, health)?;
+    let ready = Ready::read(controller_dir).ok_or_else(|| {
+        OsInstallRefusal::new(
+            OsInstallRefusalReason::NothingToInstall,
+            "no OS release is ready to install",
+        )
+    })?;
     Ok(Accepted {
         _host: host,
-        update,
-        slot,
-        interrupted_starts,
+        release: Release::Ready(ready),
     })
+}
+
+pub(crate) fn accept_now(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<InstallNow, OsInstallRefusal> {
+    if os_update::is_being_written(controller_dir) {
+        refuse_if_blocked(controller_dir, env.health)?;
+        return Ok(InstallNow::WhenWritten);
+    }
+    let host = hold_host(controller_dir, env.health)?;
+    let release = match Ready::read(controller_dir) {
+        Some(ready) => Release::Ready(ready),
+        None => Release::Offered(
+            os_update::offered(controller_dir, env)
+                .map_err(|error| OsInstallRefusal::new(OsInstallRefusalReason::CheckFailed, error))?
+                .ok_or_else(|| {
+                    OsInstallRefusal::new(
+                        OsInstallRefusalReason::NothingToInstall,
+                        "there is no OS release to install",
+                    )
+                })?,
+        ),
+    };
+    Ok(InstallNow::Start(Box::new(Accepted {
+        _host: host,
+        release,
+    })))
 }
 
 impl Accepted {
     pub(crate) fn install(self, controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), String> {
         let os = env.os.as_ref().ok_or("this host does not run Nemu OS")?;
+        let ready = match self.release {
+            Release::Ready(ready) => ready,
+            Release::Offered(offered) => {
+                os_update::write_offered(controller_dir, env, os, &offered)?;
+                refuse_if_blocked(controller_dir, env.health)?;
+                Ready::read(controller_dir).ok_or("the OS release was not written")?
+            }
+        };
+        ready.install(controller_dir, env, os)
+    }
+}
+
+impl Ready {
+    fn read(controller_dir: &Path) -> Option<Self> {
+        let update = os_update::record(controller_dir)?;
+        let OsUpdateStep::ReadyToRestart {
+            slot,
+            interrupted_starts,
+        } = update.step
+        else {
+            return None;
+        };
+        Some(Self {
+            update,
+            slot,
+            interrupted_starts,
+        })
+    }
+
+    fn install(
+        self,
+        controller_dir: &Path,
+        env: &InstallEnv<'_>,
+        os: &OsUpdateEnv<'_>,
+    ) -> Result<(), String> {
         let begun = self.begin(os, env).and_then(|start| {
             os_update::clear_result(controller_dir)?;
             Ok(start)
@@ -87,7 +250,7 @@ impl Accepted {
             Err(error) => {
                 os_update::start_failed(
                     controller_dir,
-                    self.update.target_os_version,
+                    &self.update,
                     error.clone(),
                     env.clock.now(),
                 )?;
@@ -236,7 +399,7 @@ impl Trial<'_> {
         self.bring_services_back()?;
         os_update::start_failed(
             self.controller_dir,
-            self.update.target_os_version,
+            &self.update,
             error.clone(),
             self.env.clock.now(),
         )?;
@@ -361,20 +524,16 @@ impl Trial<'_> {
     fn fell_back(self, reason: FallBackReason) -> Result<(), String> {
         self.bring_services_back()?;
         decline_build(self.controller_dir, &self.update.target_build)?;
-        self.finish(&OsUpdateResult::FellBack {
-            os_version: self.update.target_os_version,
-            reason,
-        })
+        self.finish(OsUpdateOutcome::FellBack { reason })
     }
 
     fn installed(&self) -> Result<(), String> {
-        self.finish(&OsUpdateResult::Installed {
-            os_version: self.update.target_os_version,
-        })
+        self.finish(OsUpdateOutcome::Installed)
     }
 
-    fn finish(&self, result: &OsUpdateResult) -> Result<(), String> {
-        os_update::write_result(self.controller_dir, result)?;
+    fn finish(&self, outcome: OsUpdateOutcome) -> Result<(), String> {
+        let result = self.update.ended(outcome, self.env.clock.now());
+        os_update::write_result(self.controller_dir, &result)?;
         os_update::clear(self.controller_dir)
     }
 
