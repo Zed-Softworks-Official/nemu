@@ -43,7 +43,7 @@ describe('The operating system in Release status', () => {
         })
     }
 
-    it('is absent when the host does not run Nemu OS', () => {
+    it('is absent when the host does not run NemuOS', () => {
         assert.equal(updateStatusResponseSchema.parse(release).os, undefined)
     })
 

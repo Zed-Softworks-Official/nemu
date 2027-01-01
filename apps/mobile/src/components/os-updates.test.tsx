@@ -572,7 +572,7 @@ describe.each([
 
         function keepStatusBehind(controller: FakeController): () => void {
             const os = controller.releaseStatus?.os
-            if (!os) throw new Error('not Nemu OS')
+            if (!os) throw new Error('not NemuOS')
             let reported = os.updateWindow
             let latest = reported
             Object.defineProperty(os, 'updateWindow', {
@@ -630,7 +630,7 @@ describe.each([
             const controller = nothingWaits()
             await openApp(controller, '/settings')
             const os = controller.releaseStatus?.os
-            if (!os) throw new Error('not Nemu OS')
+            if (!os) throw new Error('not NemuOS')
             os.updateWindow = { ...os.updateWindow, start: '01:00' }
             await comeBackAfter(0)
             await pass()
@@ -680,12 +680,12 @@ describe.each([
         })
     })
 
-    it('leaves out Nemu OS on other Controllers', async () => {
+    it('leaves out NemuOS on other Controllers', async () => {
         const controller = lake()
         if (controller.releaseStatus) controller.releaseStatus.os = undefined
         await openApp(controller, '/settings')
         expect(screen.getByText(UP_TO_DATE)).toBeTruthy()
-        expect(screen.queryByText('Nemu OS')).toBeNull()
+        expect(screen.queryByText('NemuOS')).toBeNull()
         expect(screen.queryByText('Update window')).toBeNull()
     })
 })

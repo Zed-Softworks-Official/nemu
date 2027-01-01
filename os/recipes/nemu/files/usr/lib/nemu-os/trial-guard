@@ -3,15 +3,8 @@
 # loader then starts the previous System slot.
 set -euo pipefail
 
-# "trial", "confirmed", or nothing while Rugix Ctrl can't say.
-start_state() {
-  timeout 30 rugix-ctrl system info --json 2>/dev/null | jq -r '.boot
-    | select(.activeGroup and .defaultGroup)
-    | if .activeGroup == .defaultGroup then "confirmed" else "trial" end' || true
-}
-
 while true; do
-  state=$(start_state)
+  state=$(/usr/lib/nemu-os/start-state)
   [ "$state" != confirmed ] || exit 0
   [ "$state" != trial ] || [ "$(cut -d. -f1 /proc/uptime)" -lt "$GUARD_S" ] || break
   sleep 5

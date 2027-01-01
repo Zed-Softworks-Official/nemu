@@ -5,7 +5,7 @@ set -euo pipefail
 apt-get install -y -q \
   /var/cache/nemu-debs/*.deb \
   avahi-daemon bluez curl dbus dosfstools e2fsprogs fdisk iproute2 jq \
-  libnss-mdns network-manager openssl procps systemd-timesyncd \
+  libnss-mdns network-manager openssh-server openssl polkitd procps systemd-timesyncd \
   wireless-regdb wpasupplicant
 rm -rf /var/cache/nemu-debs
 
@@ -27,5 +27,12 @@ useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent \
 
 systemctl "$RECIPE_PARAM_BLUETOOTHD" bluetooth.service
 systemctl mask getty@.service serial-getty@.service console-getty.service
+# Support access has a unit, settings and a host key of its own (recipes/nemu).
+# These would run an SSH server at every start, with one key for all images.
+rm -f /etc/ssh/ssh_host_*
+systemctl disable ssh.service ssh.socket sshd-keygen.service
+systemctl mask ssh.service ssh.socket
+mkdir -p /etc/systemd/system-generators
+ln -s /dev/null /etc/systemd/system-generators/systemd-ssh-generator
 # Packages change only with the System slot.
 systemctl disable apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer

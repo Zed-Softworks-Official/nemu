@@ -1,7 +1,7 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { type LucideIcon, TriangleAlert } from 'lucide-react-native'
 import type { ReactNode } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { ActivityIndicator, View, type ViewProps } from 'react-native'
 
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
@@ -35,6 +35,7 @@ export function Notice({
     children,
     className,
     announce = true,
+    accessibilityLiveRegion = tone === 'destructive' ? 'assertive' : 'polite',
 }: {
     tone?: NoticeTone
     icon?: LucideIcon
@@ -44,6 +45,7 @@ export function Notice({
     children?: ReactNode
     className?: string
     announce?: boolean
+    accessibilityLiveRegion?: ViewProps['accessibilityLiveRegion']
 }) {
     useSpokenAlert(
         announce && tone !== 'neutral',
@@ -53,9 +55,7 @@ export function Notice({
 
     return (
         <View
-            accessibilityLiveRegion={
-                tone === 'destructive' ? 'assertive' : 'polite'
-            }
+            accessibilityLiveRegion={accessibilityLiveRegion}
             accessibilityRole={tone === 'destructive' ? 'alert' : undefined}
             className={cn(
                 'flex-row gap-3 rounded-sm border p-4',

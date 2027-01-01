@@ -1,6 +1,6 @@
-# Nemu OS
+# NemuOS
 
-The recipe for the Nemu OS image ([ADR-0054](../docs/adr/0054-run-controllers-on-nemu-os-with-two-system-slots.md)):
+The recipe for the NemuOS image ([ADR-0054](../docs/adr/0054-run-controllers-on-nemu-os-with-two-system-slots.md)):
 Debian 13 with two System slots, updated by [Rugix](https://rugix.org) (provisional).
 Every input is pinned in [lock.json](lock.json), except the Matter roots, which
 [matter-roots.sha256](matter-roots.sha256) pins.
@@ -38,7 +38,7 @@ is `git rev-parse HEAD:os`.
 
 A weekly workflow does this and opens a pull request with the package changes and the
 security advisories they fix
-([Security fixes for Nemu OS](../docs/deployment/os-security-fixes.md)). It leaves new
+([Security fixes for NemuOS](../docs/deployment/os-security-fixes.md)). It leaves new
 major versions to you.
 
 By hand, edit [lock.json](lock.json), then build and check both boards. Put the difference
@@ -85,14 +85,14 @@ again at the next start. A new run:
 | What the image carries for it: the release key, the Matter roots, Zigbee settings and units | [/usr/share/nemu-os/first-start](recipes/nemu/files/usr/share/nemu-os/first-start) |
 | How far it is | `/opt/nemu/.first-start/`. With the file `finished` in it, first start never runs again |
 | Its line for the screen | `/run/nemu-os/first-start` |
-| The Release channel for a new Home | `/run/nemu-os/channel`, written before first start by whatever wants another than Stable: one word, `stable` or `canary` |
+| The Release channel for a new Home | `/run/nemu-os/channel`, written by local recovery when a USB stick asks for one: one word, `stable` or `canary` |
 
 A key that is already in `/opt/nemu/updater/release-public-key` stays, so an OS update
 that carries an older key can't undo a change of key.
 
 [nemu-screen.service](recipes/nemu/files/usr/lib/systemd/system/nemu-screen.service)
-keeps the Controller's name, its address and one line of state on the screen. There is no
-login prompt. No screen has been connected to a Raspberry Pi 5 to see it.
+keeps the Controller's name, its address, one line of state and what local recovery did on
+the screen. There is no login prompt. No screen has been connected to a Raspberry Pi 5 to see it.
 
 ```sh
 os/first-start.test.sh    # in a container, with Docker and systemd replaced, about a minute
@@ -101,11 +101,61 @@ os/first-start.test.sh    # in a container, with Docker and systemd replaced, ab
 It cuts the power before every command of first start in turn, and checks that the next
 start ends with the same Home.
 
+## Local recovery
+
+[nemu-local-recovery.service](recipes/nemu/files/usr/lib/systemd/system/nemu-local-recovery.service)
+runs [local-recovery](recipes/nemu/files/usr/lib/nemu-os/local-recovery) at every start,
+before Docker, first start and Nemu's host daemons. It looks for `nemu-setup.json` on a
+removable USB drive that isn't the one the system runs from, and does what the file asks for.
+[Reset a Controller or open support access with a USB stick](../docs/deployment/usb-stick.md)
+describes the file.
+
+Without a stick it gives up after 5 seconds (`WAIT_S`, provisional), and a test holds it under
+6. A USB drive that the kernel has seen but that isn't ready gets 20 seconds. Whatever
+happens, systemd lets the Home start after a minute.
+
+| What | Where |
+|---|---|
+| Its lines for the screen | `/run/nemu-os/local-recovery` |
+| Support access is on, with the key it accepts | `/run/nemu-os/support-access`. The Updater reports it as `supportAccess` |
+| How far a Factory reset is | `nemu-reset` on the boot-selection partition, which a reset keeps |
+| Which reset a stick has had | `nemu-reset-done.txt` on the stick |
+
+A Factory reset goes in this order, so that a power cut anywhere leaves either everything as
+it was or a reset that finishes at the next start, with or without the stick:
+
+1. It writes the mark to the stick under another name. If that fails, it refuses.
+2. It notes `asked ID` in `nemu-reset`. From here the reset will be done.
+3. `rugix-ctrl data wipe` leaves a marker on the same partition.
+4. It notes `erased ID`, renames the mark on the stick, and restarts the Controller.
+5. Rugix formats the data partition before it mounts it, and then removes its marker. If the
+   power goes, it does so again.
+
+A start that finds `asked` goes on from step 1. One that finds `erased` with the ID on the
+stick says that the reset is done, so this Controller never uses an ID twice in a row, not
+even when the stick lost its mark. It doesn't use `rugix-ctrl state reset`, which deletes the files one by
+one, its own marker among them, and so could leave half a Home.
+
+When the data partition doesn't mount, Rugix starts the confirmed system without it
+instead. Local recovery still runs then, so a stick can repair the Controller.
+
+Support access is [nemu-support-access.service](recipes/nemu/files/usr/lib/systemd/system/nemu-support-access.service),
+which nothing but local recovery starts. Debian's own SSH units are masked, and so is the
+part of systemd that starts an SSH server whenever one is installed. The image has no host key:
+each start of support access makes one.
+
+```sh
+os/local-recovery.test.sh    # in a container, with the drives, Rugix and systemd replaced
+```
+
+It cuts the power before every command of a Factory reset in turn, with the stick left in and
+pulled out. No USB stick has been plugged into a Raspberry Pi 5 to try any of this.
+
 ## Change the image
 
 | Where | What |
 |---|---|
-| [recipes/nemu/files](recipes/nemu/files) | Nemu's own scripts and units. Every unit in it is enabled. Local recovery (NEM-589) goes here too |
+| [recipes/nemu/files](recipes/nemu/files) | Nemu's own scripts and units. Every unit in it that has an `[Install]` section is enabled |
 | [recipes/system](recipes/system) | Host services, users and settings |
 | [state.toml](recipes/system/files/etc/rugix/state.toml) | What survives a restart. Everything else is thrown away |
 | [recipes/board](recipes/board) | What differs between the boards. The other half is `target` in [rugix-bakery.toml](rugix-bakery.toml) |
@@ -122,6 +172,8 @@ own links to `/usr/lib/systemd/system`.
 os/build.sh vm && os/check.sh vm
 os/vm/test.sh            # starts out/vm/ and tests it
 os/vm/test.sh updates    # tests only this checkout's Updater, after a fresh start
+os/vm/test.sh recovery   # tests only what a USB stick does, after a fresh start
+os/vm/network-test.sh    # tests this checkout's Controller Wi-Fi with a simulated radio
 ```
 
 On a Mac with Apple silicon and QEMU (`brew install qemu`), the machine runs at the Mac's own
@@ -129,7 +181,7 @@ speed, and `updates` takes about 20 minutes. Anywhere else, CI included, QEMU ru
 in a container and emulates every instruction, which needs only Docker and takes hours.
 `NEMU_VM_EMULATE=1` does that on a Mac too.
 
-A pull request doesn't run it. The weekly refresh does, and so does **Actions → Nemu OS**
+A pull request doesn't run it. The weekly refresh does, and so does **Actions → NemuOS**
 when you start it by hand. Run it before you cut an OS release.
 
 [vm/vm.sh](vm/vm.sh) starts, stops and cuts the power of the same machine by hand, and

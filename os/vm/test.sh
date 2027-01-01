@@ -3,11 +3,12 @@
 # with and without a network, the layout, what survives a restart, what
 # listens, the trial guard, and how this checkout's Updater installs an OS
 # release or goes back. The Home is the live Stable Release, so this needs the
-# internet. "test.sh updates" checks only the Updater, after a fresh start.
+# internet. After a fresh start, "test.sh updates" checks only the Updater, and
+# "test.sh recovery" only what a USB stick does.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-case "${1:-}" in '' | updates) only=${1:-} ;; *) echo "Usage: os/vm/test.sh [updates]" >&2; exit 2 ;; esac
+case "${1:-}" in '' | updates | recovery) only=${1:-} ;; *) echo "Usage: os/vm/test.sh [updates|recovery]" >&2; exit 2 ;; esac
 
 # Shorter than the image's, and long enough to check a Trial start. The
 # Updater's health gate needs the image's own.
@@ -209,10 +210,13 @@ EOF
   healthy "restart"
 
   echo "== the Update window opens, and the power is cut during the health check"
+  reset_stick trial
   update_window in
   os_becomes "the Updater checks the good bundle's health" "$START_S" '.update.step == "checkingHealth"'
   started "Trial start"
   slots "slot b runs on trial" b a
+  recovery_says "Trial start" "Reset refused while an OS update is being checked. Restart the Controller later"
+  vm/vm.sh stick out
   update_window out
   os_becomes "the health check goes on" 60 '.update.step == "checkingHealth"'
   vm/vm.sh cut
@@ -250,10 +254,157 @@ timeout 150 bash -c 'until jq -e ".lastHourlyCheck > 0" installed-release.json; 
 EOF
 }
 
+canary_stick() { vm/vm.sh stick in <<<'{"version":1,"channel":"canary"}'; }
+# reset_stick ID [KIND]
+reset_stick() { vm/vm.sh stick in "${2:-fat}" <<<"{\"version\":1,\"factoryReset\":{\"id\":\"$1\"}}"; }
+on_canary() {
+  check "$1: the Home is on Canary" <<<'jq -e ".channel == \"canary\"" /opt/nemu/updater/installed-release.json'
+}
+# recovery_says WHAT LINE: local recovery said this at this start, and nothing
+# else.
+recovery_says() { check "$1: local recovery says \"$2\"" <<<"diff /run/nemu-os/local-recovery - <<<\"$2\""; }
+# recovery_again WHAT LINE: without a restart, for a stick that is refused.
+recovery_again() {
+  check "$1: local recovery runs again" <<<'systemctl restart nemu-local-recovery'
+  recovery_says "$1" "$2"
+}
+no_ssh() {
+  check "$1: no SSH server runs and nothing would start one" <<'EOF'
+! pgrep -a sshd && [ ! -e /run/nemu-os/support-access ] && ! ss --no-header --listening --numeric --tcp 'sport = :22' | grep . &&
+  ! ss --no-header --listening --unix | grep -i ssh && ! systemctl list-units --plain --no-legend '*ssh*' | grep .
+EOF
+}
+support_access() {
+  check "$1: the Updater reports support access: $2" 90 <<EOF
+timeout 60 bash -c 'until [ -S /opt/nemu/run/updater.sock ]; do sleep 1; done'
+$ask_updater '{"op":"localStatus"}' | tee /dev/stderr | jq -e '.status.os.supportAccess == $2'
+EOF
+}
+
+# recovery: a Home on Canary runs.
+recovery() {
+  local id tries
+  vm/vm.sh stick out
+  vm/test-source.sh offer good
+  vm/test-source.sh inject || die "this checkout's Updater doesn't run in the VM"
+  update_window out
+  id=$(guest <<<"$identify | jq -r .controllerId")
+
+  echo "== support access"
+  vm/vm.sh stick in exfat </dev/null
+  check "a USB stick with a key, and a channel for the Home that is there" <<'EOF'
+set -e
+cd /opt/nemu
+ssh-keygen -q -t ed25519 -N '' -f named
+ssh-keygen -q -t ed25519 -N '' -f other
+timeout 20 bash -c 'until [ -b /dev/sda ]; do sleep 0.2; done'
+mount -t exfat /dev/sda /mnt
+jq -n --arg key "$(cat named.pub)" '{version: 1, supportAccess: {publicKey: $key}, channel: "stable"}' >/mnt/nemu-setup.json
+umount /mnt
+EOF
+  restart
+  started "support access"
+  recovery_says "support access" "Support access is on"
+  screen "support access" "Support access is on"
+  check "the named key signs in as root" <<'EOF'
+ssh -i /opt/nemu/named -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 id -u | grep -x 0
+EOF
+  check "another key can't, and no password is asked for" <<'EOF'
+if answer=$(ssh -i /opt/nemu/other -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  root@127.0.0.1 id 2>&1 </dev/null); then exit 1; fi
+echo "$answer"
+grep -F 'Permission denied (publickey).' <<<"$answer"
+EOF
+  check "another user can't either" <<'EOF'
+! ssh -i /opt/nemu/named -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null nemu-core@127.0.0.1 id
+EOF
+  support_access "support access" true
+  answers "support access"
+  on_canary "the stick asked for Stable"
+  vm/vm.sh stick out
+  restart
+  started "without the stick"
+  no_ssh "without the stick"
+  support_access "without the stick" false
+  check "without a stick, local recovery takes less than 6 seconds" <<'EOF'
+at() { systemctl show --property "ExecMain${1}TimestampMonotonic" --value nemu-local-recovery; }
+took=$((($(at Exit) - $(at Start)) / 1000))
+echo "$took ms"
+[ "$took" -gt 0 ] && [ "$took" -lt 6000 ]
+EOF
+
+  echo "== a Factory reset that is refused"
+  check "files that a reset must erase" <<'EOF'
+set -e
+echo kept >/opt/nemu/test
+touch /etc/NetworkManager/system-connections/test
+sync
+EOF
+  reset_stick one read-only
+  recovery_again "a read-only stick" "Reset refused: the USB stick can't be written"
+  vm/vm.sh stick in <<<'{"version":2,"factoryReset":{"id":"one"}}'
+  recovery_again "version 2" "nemu-setup.json refused: its version is unknown to this NemuOS"
+  restart
+  started "refused"
+  answers "refused"
+  check "refused: nothing was erased" <<<"$identify | jq -e '.controllerId == \"$id\"' && cat /opt/nemu/test"
+
+  echo "== a Factory reset, and the power is cut"
+  reset_stick one
+  restart
+  for ((tries = 0; tries < START_S * 2; tries++)); do
+    ! vm/vm.sh log | grep -aF $'Resetting\e[K' >/dev/null || break
+    sleep 0.5
+  done
+  vm/vm.sh cut
+  screen "Factory reset" "Resetting"
+  vm/vm.sh tear
+  vm/vm.sh on "$GUARD_S"
+  started "Factory reset"
+  recovery_says "Factory reset" "Reset done, remove the USB stick"
+  screen "Factory reset" "Reset done, remove the USB stick"
+  check "everything on the data partition is gone" <<'EOF'
+! ls /opt/nemu/test /etc/NetworkManager/system-connections/test && [ "$(journalctl --list-boots --no-pager --quiet | wc -l)" -eq 1 ] &&
+  findmnt --noheadings --output SOURCE /run/rugix/mounts/data | grep -x /dev/vda6
+EOF
+  check "the request is marked done on the stick" <<'EOF'
+mount -o ro /dev/sda1 /mnt && grep -x one /mnt/nemu-reset-done.txt
+status=$?
+umount /mnt
+exit $status
+EOF
+  slots "slot a still runs and is confirmed" a a
+  ready "Factory reset"
+  check "it is another Controller, on Stable" <<EOF
+$identify | tee /dev/stderr | jq -e '.controllerId != "$id"' && jq -e '.channel == "stable"' /opt/nemu/updater/installed-release.json
+EOF
+  id=$(guest <<<"$identify | jq -r .controllerId")
+  restart
+  started "the same stick"
+  recovery_says "the same stick" "Reset done, remove the USB stick"
+  answers "the same stick"
+  check "the same stick changes nothing" <<<"$identify | jq -e '.controllerId == \"$id\"'"
+
+  echo "== a Factory reset when the data partition is broken"
+  vm/vm.sh cut
+  vm/vm.sh tear
+  reset_stick two
+  vm/vm.sh on "$GUARD_S"
+  for ((tries = 0; tries < START_S / 2; tries++)); do
+    ! guest 5 >/dev/null 2>&1 <<<'grep -x "erased two" /run/rugix/mounts/config/nemu-reset && grep "^Reset done" /run/nemu-os/local-recovery' || break
+    sleep 2
+  done
+  recovery_says "broken data partition" "Reset done, remove the USB stick"
+  check "first start runs on a new data partition" <<'EOF'
+findmnt --noheadings --output SOURCE /opt/nemu | grep '^/dev/vda6\[' && systemctl is-active nemu-first-start
+EOF
+}
+
 vm/test-source.sh build
 vm/test-source.sh bundle good
-vm/test-source.sh bundle no-docker
+[ "$only" = recovery ] || vm/test-source.sh bundle no-docker
 vm/vm.sh new
+[ "$only" != recovery ] || canary_stick
 if [ "$only" = updates ]; then vm/vm.sh on; else vm/vm.sh on "$GUARD_S"; fi
 
 echo "== fresh start"
@@ -269,10 +420,10 @@ for domain in convex.site convex.cloud; do
   [ "$(getent ahosts "nemu-os-test.$domain" | cut -d' ' -f1 | sort -u)" = 10.0.2.2 ] || exit 1
 done
 EOF
-if [ "$only" = updates ]; then
-  updates
-  exit $failed
-fi
+case "$only" in
+  updates) updates; exit $failed ;;
+  recovery) on_canary "fresh start"; recovery; exit $failed ;;
+esac
 first_id=$(guest <<<"$identify | jq -r .controllerId")
 if vm/vm.sh convex | awk -v id="$first_id" \
   '/^\/controllers\/register / && index($0, id) { registered = 1 }
@@ -340,7 +491,8 @@ EOF
 check "NetworkManager, Avahi, time sync and D-Bus run" <<<'systemctl is-active NetworkManager avahi-daemon systemd-timesyncd dbus'
 check "the clock zone is UTC" <<<'[ "$(date +%Z)" = UTC ]'
 check "user 10001 has a name" <<<'getent passwd 10001 | grep ^nemu-core:'
-check "no SSH server and no login prompt" <<<'! command -v sshd && ! pgrep -a "sshd|getty|login$"'
+check "no login prompt" <<<'! pgrep -a "getty|login$"'
+no_ssh "fresh start"
 check "a kernel panic restarts the Controller" <<<'grep -E "panic=[1-9]" /proc/cmdline'
 
 check "nothing unexpected listens" <<'EOF'
@@ -408,6 +560,7 @@ survived "two OS updates"
 
 echo "== a second Controller, with no network"
 vm/vm.sh new
+canary_stick
 vm/vm.sh on "$GUARD_S"
 vm/vm.sh cable out
 started "no network"
@@ -436,6 +589,7 @@ vm/vm.sh on "$GUARD_S"
 started "power cut"
 ready "power cut"
 check "two Controllers have two IDs" <<<"$identify | tee /dev/stderr | jq -e '.controllerId != \"$first_id\"'"
+on_canary "a USB stick asked for it"
 
 echo "== restart with no network"
 vm/vm.sh cable out
@@ -444,5 +598,7 @@ started "restart with no network"
 check "there is no network" <<<'! ip -4 route | grep default'
 answers "restart with no network"
 host_daemons "restart with no network"
+vm/vm.sh cable in
+recovery
 
 exit $failed

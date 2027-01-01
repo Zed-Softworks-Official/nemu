@@ -221,7 +221,7 @@ pub(crate) fn install_remembered(
 
 impl Accepted {
     pub(crate) fn install(self, controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), String> {
-        let os = env.os.as_ref().ok_or("this host does not run Nemu OS")?;
+        let os = env.os.as_ref().ok_or("this host does not run NemuOS")?;
         let ready = match self.release {
             Release::Ready(ready) => ready,
             Release::Offered(offered) => {

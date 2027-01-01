@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::de::value::StrDeserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
@@ -10,6 +12,7 @@ use nemu_home::automations;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::cloud_backups;
 use nemu_home::commands::execute_set;
+use nemu_home::controller_network::{self, WifiPassword};
 use nemu_home::events::DeviceEvent;
 use nemu_home::home_backups;
 use nemu_home::members::{invite_member, list_household_members, remove_member};
@@ -237,6 +240,23 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "requestId")]
         request_id: String,
     },
+    #[serde(rename = "getControllerNetwork")]
+    GetControllerNetwork,
+    #[serde(rename = "listControllerWifiNetworks")]
+    ListControllerWifiNetworks,
+    #[serde(rename = "joinControllerWifi")]
+    JoinControllerWifi {
+        ssid: String,
+        #[serde(default)]
+        password: Option<WifiPassword>,
+    },
+    #[serde(rename = "confirmControllerWifi")]
+    ConfirmControllerWifi {
+        #[serde(rename = "changeId")]
+        change_id: String,
+    },
+    #[serde(rename = "forgetControllerWifi")]
+    ForgetControllerWifi,
     #[serde(rename = "openUpdaterLink")]
     OpenUpdaterLink { offer: String },
     #[serde(rename = "getHomeTimezone")]
@@ -386,6 +406,8 @@ impl ControllerRequest {
                 | ControllerRequest::TailServiceLog { .. }
                 | ControllerRequest::EndServiceLogTail { .. }
                 | ControllerRequest::OpenUpdaterLink { .. }
+                | ControllerRequest::GetControllerNetwork
+                | ControllerRequest::ListControllerWifiNetworks
                 | ControllerRequest::GetHomeTimezone
                 | ControllerRequest::GetHomeLocation
                 | ControllerRequest::GetUpdateWindow
@@ -406,6 +428,16 @@ impl ControllerRequest {
 
     pub(crate) fn is_command(&self) -> bool {
         matches!(self, ControllerRequest::Command { .. })
+    }
+
+    pub(crate) fn hashed_body<'a>(&self, plaintext: &'a [u8]) -> Cow<'a, [u8]> {
+        match self {
+            ControllerRequest::JoinControllerWifi { ssid, .. } => {
+                let without_password = json!({ "type": "joinControllerWifi", "ssid": ssid });
+                Cow::Owned(without_password.to_string().into_bytes())
+            }
+            _ => Cow::Borrowed(plaintext),
+        }
     }
 
     pub(crate) fn outcome_to_store(is_recovery_key: bool, reply: &JsonValue) -> JsonValue {
@@ -443,6 +475,10 @@ pub(crate) enum LocalLinkOnly {
     BeginRestore,
     UploadRestorePiece,
     RestoreCloudBackup,
+    ListControllerWifiNetworks,
+    JoinControllerWifi,
+    ConfirmControllerWifi,
+    ForgetControllerWifi,
 }
 
 impl LocalLinkOnly {
@@ -481,6 +517,13 @@ impl LocalLinkOnly {
                     "Restoring a Home needs this device on the Home network.",
                 )
             }
+            Self::ListControllerWifiNetworks
+            | Self::JoinControllerWifi
+            | Self::ConfirmControllerWifi
+            | Self::ForgetControllerWifi => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "Changing the Controller's Wi-Fi needs this device on the Home network.",
+            ),
             Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 &format!(
@@ -1060,6 +1103,26 @@ pub(crate) async fn dispatch(
                 .end(auth.access_client_id, &request_id)
                 .await
         }
+        ControllerRequest::GetControllerNetwork => body_outcome(
+            "controllerNetwork",
+            controller_network::read_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::ListControllerWifiNetworks => body_outcome(
+            "controllerWifiNetworks",
+            controller_network::list_wifi_networks(&state.home, auth).await,
+        ),
+        ControllerRequest::JoinControllerWifi { ssid, password } => body_outcome(
+            "controllerNetwork",
+            controller_network::join_wifi(&state.home, auth, ssid, password).await,
+        ),
+        ControllerRequest::ConfirmControllerWifi { change_id } => body_outcome(
+            "controllerNetwork",
+            controller_network::confirm_wifi(&state.home, auth, &change_id).await,
+        ),
+        ControllerRequest::ForgetControllerWifi => body_outcome(
+            "controllerNetwork",
+            controller_network::forget_wifi(&state.home, auth).await,
+        ),
         ControllerRequest::OpenUpdaterLink { offer } => match path {
             RequestPath::LocalLink(_) => body_outcome(
                 "updaterLink",
@@ -1196,6 +1259,10 @@ mod tests {
             "readLocalBackup",
             "beginRestore",
             "uploadRestorePiece",
+            "listControllerWifiNetworks",
+            "joinControllerWifi",
+            "confirmControllerWifi",
+            "forgetControllerWifi",
         ] {
             let only = LocalLinkOnly::of(name).expect(name);
             assert_eq!(only.action(), name);
@@ -1207,5 +1274,6 @@ mod tests {
         }
         assert_eq!(LocalLinkOnly::of("getRooms"), None);
         assert_eq!(LocalLinkOnly::of("getBackupKey"), None);
+        assert_eq!(LocalLinkOnly::of("getControllerNetwork"), None);
     }
 }

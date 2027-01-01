@@ -1,3 +1,5 @@
+mod controller_network;
+
 use std::sync::Arc;
 
 use serde_json::{Value as JsonValue, json};
@@ -437,6 +439,8 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         updater: Arc::new(MissingUpdater),
         archiver: Arc::new(crate::archiver_control::MissingArchiver),
         restarter: Arc::new(crate::restarter_control::MissingRestarter),
+        controller_network: Arc::new(crate::controller_network::MissingControllerNetwork),
+        controller_wifi: Arc::default(),
         backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
@@ -456,6 +460,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
     }
 }
 
+pub use controller_network::FakeControllerNetwork;
 pub use nemu_db::{HOME_TABLES, test_pool, unreachable_pool};
 
 pub static COMMAND_LEDGER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

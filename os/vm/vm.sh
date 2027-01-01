@@ -15,7 +15,15 @@ Usage: os/vm/vm.sh COMMAND
   run [SECONDS]  run the shell script on stdin as root in the VM [60]
   cable in|out   plug the network cable in or pull it out. It is in after
                  "new" and "on"
+  stick in [KIND]
+                 plug in a USB stick with the nemu-setup.json on stdin, on or
+                 off. KIND is fat, read-only, which is a FAT stick that can't
+                 be written, or exfat, which has no partitions and no file: the
+                 guest has to write it [fat]
+  stick out      pull it out
   cut            cut the power: kill QEMU without telling the guest
+  tear           destroy the start of the data partition of a VM that is off, as
+                 a power cut can while it is formatted
   log            print the serial console, across restarts
   convex         print what the Home asked of the stand-in for Convex
   down           stop the VM and remove the container and the disk
@@ -52,6 +60,30 @@ running='running() {
 }'
 running="VM_NAME=$name; $running"
 cut='if pid=$(running); then kill -9 "$pid"; while running >/dev/null; do sleep 0.1; done; fi'
+
+# The drive with a stick in it, and the arguments that plug it in at a start.
+# Its path is absolute, because QEMU leaves the directory once it has started.
+stick_drive='stick_drive() {
+  echo "if=none,id=stick,format=raw,file=$PWD/stick.img,cache=unsafe$([ ! -e stick.read-only ] || echo ,readonly=on)"
+}'
+stick_device=usb-storage,id=stick,drive=stick,removable=on
+monitor() { beside_qemu 'exec python3 "$@"' "$scripts/monitor.py" "$1"; }
+
+# In the container, which has the tools in both cases.
+make_stick() {
+  in_container 'cd /vm
+    cat >setup.json
+    rm -f stick.img stick.read-only
+    truncate -s 64M stick.img
+    if [ "$1" = exfat ]; then
+      mkfs.exfat -q stick.img
+    else
+      printf "label: dos\n2048,,c\n" | sfdisk -q stick.img
+      mkfs.vfat -F 32 --offset 2048 stick.img $((63 * 1024)) >/dev/null
+      mcopy -i stick.img@@1M setup.json ::nemu-setup.json
+    fi
+    [ "$1" != read-only ] || touch stick.read-only' "$1"
+}
 
 down() {
   if [ "$disk" = "$name" ]; then
@@ -90,6 +122,10 @@ case "${1:-}" in
     # start.
     in_container '[ "$(getent ahosts nemu-os-test.convex.site | cut -d" " -f1 | sort -u)" = 10.0.2.2 ]' ||
       { echo "the container doesn't stand in for Nemu's Convex" >&2; exit 1; }
+    stick=()
+    if beside_qemu '[ -e stick.img ]'; then
+      stick=(-drive "$(beside_qemu "$stick_drive; stick_drive")" -device "$stick_device")
+    fi
     guard=()
     [ -z "${2:-}" ] || guard=(-smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.nemu-trial-guard.service=$(
       printf '[Service]\nEnvironment=GUARD_S=%s\n' "$2" | base64 | tr -d '\n')")
@@ -104,6 +140,7 @@ case "${1:-}" in
       -netdev "stream,id=net,server=off,addr.type=inet,addr.host=${hub%:*},addr.port=${hub##*:}" \
       -device virtio-net-pci,netdev=net,romfile= \
       -device virtio-rng-pci -device virtio-serial-pci \
+      -device qemu-xhci ${stick[@]+"${stick[@]}"} \
       -chardev socket,id=shell,path=shell.sock,server=on,wait=off \
       -device virtserialport,chardev=shell,name=nemu-test \
       -smbios type=11,path=shell.txt -smbios type=11,path=start-shell.txt -smbios type=11,path=first-start.txt \
@@ -114,9 +151,35 @@ case "${1:-}" in
   run) beside_qemu 'exec python3 "$@"' "$scripts/run.py" "${2:-60}" ;;
   cable)
     case "${2:-}" in in) link=on ;; out) link=off ;; *) usage >&2; exit 2 ;; esac
-    beside_qemu 'exec python3 "$@"' "$scripts/monitor.py" "set_link net $link"
+    monitor "set_link net $link"
+    ;;
+  stick)
+    on() { beside_qemu 'running >/dev/null'; }
+    pull() {
+      beside_qemu '[ -e stick.img ]' || return 0
+      if on; then
+        monitor "device_del stick"
+        # The guest lets go of it first.
+        for _ in {1..50}; do monitor "info block" | grep -q "^stick" || break; sleep 0.2; done
+      fi
+      beside_qemu 'rm -f stick.img stick.read-only'
+    }
+    case "${2:-}" in
+      in)
+        pull
+        make_stick "${3:-fat}"
+        ! on || { monitor "drive_add 0 $(beside_qemu "$stick_drive; stick_drive")" >/dev/null; monitor "device_add $stick_device"; }
+        ;;
+      out) pull ;;
+      *) usage >&2; exit 2 ;;
+    esac
     ;;
   cut) beside_qemu "$cut" ;;
+  tear)
+    beside_qemu '! running >/dev/null'
+    in_container 'start=$(sfdisk -J /vm/disk.img | jq ".partitiontable.partitions[5].start")
+      dd if=/dev/zero of=/vm/disk.img bs=512 seek="$start" count=16384 conv=notrunc status=none'
+    ;;
   log) beside_qemu 'cat serial.log' ;;
   convex) in_container 'cat /convex/calls.log' ;;
   down) down ;;

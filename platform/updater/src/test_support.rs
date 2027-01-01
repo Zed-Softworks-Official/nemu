@@ -1000,6 +1000,7 @@ type FetchHook = Box<dyn Fn() + Send + Sync>;
 
 pub(crate) struct FakeOs {
     pub(crate) identity_file: PathBuf,
+    pub(crate) support_access_file: PathBuf,
     pub(crate) served: Mutex<Result<Option<Vec<u8>>, ManifestHostError>>,
     pub(crate) on_fetch: Mutex<Option<FetchHook>>,
     pub(crate) slots: FakeSlots,
@@ -1017,6 +1018,7 @@ impl FakeOs {
         slots.on_call(move |call| noted.note(&format!("slots {call}")));
         Self {
             identity_file: home.join("nemu-os-release.json"),
+            support_access_file: home.join("nemu-os-support-access"),
             served: Mutex::new(Ok(None)),
             on_fetch: Mutex::new(None),
             slots,
@@ -1031,6 +1033,7 @@ impl FakeOs {
     pub(crate) fn host(&self) -> OsHost<'_> {
         OsHost {
             identity_file: &self.identity_file,
+            support_access_file: &self.support_access_file,
             manifests: self,
         }
     }
@@ -1176,9 +1179,12 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn local_status(&self) -> Result<crate::ReleaseStatus, String> {
         match &self.os {
-            Some(os) => {
-                crate::os_release::local_status(&self.home, &os.identity_file, self.trusted_now())
-            }
+            Some(os) => crate::os_release::local_status(
+                &self.home,
+                &os.identity_file,
+                &os.support_access_file,
+                self.trusted_now(),
+            ),
             None => crate::local_status(&self.home),
         }
         .map_err(|error| error.to_string())

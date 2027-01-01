@@ -1,0 +1,6 @@
+#!/bin/bash
+# Prints "trial", "confirmed", or nothing while Rugix Ctrl can't say.
+set -uo pipefail
+timeout 30 rugix-ctrl system info --json 2>/dev/null | jq -r '.boot
+  | select(.activeGroup and .defaultGroup)
+  | if .activeGroup == .defaultGroup then "confirmed" else "trial" end' || true

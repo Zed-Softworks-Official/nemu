@@ -115,7 +115,7 @@ try {
     )
 } catch (error) {
     console.error(
-        `::error title=Nemu OS refresh::${error.message.replace(/\s+/g, ' ')}`
+        `::error title=NemuOS refresh::${error.message.replace(/\s+/g, ' ')}`
     )
     process.exit(1)
 }

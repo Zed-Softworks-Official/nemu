@@ -14,6 +14,7 @@ mod lan_tests;
 mod listen;
 mod local_link;
 mod log_reader;
+mod network_manager;
 mod restarter_control;
 mod retention;
 mod tls_provider;
@@ -204,6 +205,11 @@ async fn main() {
         restarter: Arc::new(restarter_control::SocketRestarter::new(
             config.restarter_socket.clone(),
         )),
+        controller_network: match config.system_bus_socket.as_deref() {
+            Some(socket) => Arc::new(network_manager::NetworkManager::new(socket)),
+            None => Arc::new(nemu_home::controller_network::MissingControllerNetwork),
+        },
+        controller_wifi: Arc::default(),
         backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),

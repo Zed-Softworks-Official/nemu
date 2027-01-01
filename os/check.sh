@@ -37,10 +37,19 @@ carried=/usr/share/nemu-os/first-start
 # debugfs can fail after printing the whole file.
 from_system() { debugfs -R "cat $1" system.img 2>/dev/null || true; }
 in_system() { debugfs -R "stat $1" system.img 2>&1 | grep -q '^Inode:'; }
-masked() { debugfs -R "stat $units/$1" system.img 2>&1 | grep -q 'Fast link dest: "/dev/null"'; }
-empty() { [ -z "$(debugfs -R "ls -p $1" system.img 2>/dev/null | cut -s -d/ -f6 | grep -vxE '\.{1,2}')" ]; }
+links_to_null() { debugfs -R "stat $1" system.img 2>&1 | grep -q 'Fast link dest: "/dev/null"'; }
+masked() { links_to_null "$units/$1"; }
+list() { debugfs -R "ls -p $1" system.img 2>/dev/null | cut -s -d/ -f6 | grep -vxE '\.{1,2}'; }
+names() { list "$1" | grep -xE "$2"; }
+empty() { [ -z "$(list "$1")" ]; }
 # holds FILE LINE: the system partition's file has a line that matches.
 holds() { from_system "$1" | grep -xE "$2"; }
+# As a module or built in.
+kernel_has() {
+  local modules
+  modules=/usr/lib/modules/$(list /usr/lib/modules | head -n 1)
+  { from_system "$modules/modules.dep" | cut -d: -f1; from_system "$modules/modules.builtin"; } | grep -E "/$1\.ko(\.xz)?$"
+}
 # same PARTITION PAYLOAD: the image's partition starts with the bundle's.
 same() { cmp -n "$(stat -c %s "$2")" --ignore-initial="$(jq ".[$1 - 1].start * 512" partitions)":0 disk.img "$2"; }
 matter_roots() {
@@ -78,9 +87,15 @@ check "systemd feeds the hardware watchdog" holds /usr/lib/systemd/system.conf.d
 check "the trial guard starts early" in_system $units/sysinit.target.wants/nemu-trial-guard.service
 check "the trial guard waits 10 minutes" holds $units/nemu-trial-guard.service Environment=GUARD_S=600
 for unit in getty@.service serial-getty@.service console-getty.service; do check "$unit is masked" masked $unit; done
-check "there is no SSH server" not in_system /usr/sbin/sshd
+for unit in ssh.service ssh.socket; do check "$unit is masked" masked $unit; done
+check "systemd starts no SSH server by itself" links_to_null /etc/systemd/system-generators/systemd-ssh-generator
+check "the image has no SSH host key" not names /etc/ssh 'ssh_host_.*'
+check "only local recovery can start support access" not holds $units/nemu-support-access.service '\[Install\]'
+check "support access accepts nothing but a key" holds /usr/share/nemu-os/support-access/sshd_config 'AuthenticationMethods publickey'
+check "local recovery is the recipe's" cmp "$project"/recipes/nemu/files/usr/lib/nemu-os/local-recovery <(from_system /usr/lib/nemu-os/local-recovery)
+for module in usb-storage uas sd_mod vfat exfat; do check "the kernel has $module, for USB sticks" kernel_has $module; done
 check "root has no password" holds /etc/shadow 'root:[*!]+:.*'
-for unit in nemu-first-start nemu-screen; do
+for unit in nemu-local-recovery nemu-first-start nemu-screen; do
   check "$unit is enabled" in_system $units/multi-user.target.wants/$unit.service
 done
 check "first start is the recipe's" cmp "$project"/recipes/nemu/files/usr/lib/nemu-os/first-start <(from_system /usr/lib/nemu-os/first-start)

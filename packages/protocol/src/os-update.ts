@@ -81,6 +81,7 @@ export const osStatusSchema = z.object({
     lastUpdateResult: osUpdateResultSchema.optional().catch(undefined),
     updateWindow: updateWindowSchema.extend({ timezone: z.string() }),
     restartExpectedAt: instantSchema.optional(),
+    supportAccess: z.boolean().optional(),
 })
 export type OsStatus = z.infer<typeof osStatusSchema>
 

@@ -793,6 +793,28 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
     })
 
+    it('keeps the Controller Wi-Fi countdown when the Controller drops away', async () => {
+        const controller = home()
+        controller.useNemuOsNetwork()
+        controller.startWifiChange({ ssid: 'Hearth' })
+        renderSettings(controller)
+        expect(await screen.findByText('Joining Hearth…')).toBeInTheDocument()
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeInTheDocument()
+        expect(
+            within(card('Controller network')).getByText('Joining Hearth…')
+        ).toBeInTheDocument()
+        expect(
+            within(card('Controller network')).getAllByText(
+                /It goes back by itself in \d+ s\./
+            )
+        ).not.toHaveLength(0)
+    })
+
     it('offers to read the people again when the first read fails', async () => {
         const controller = home()
         const members = controller.members

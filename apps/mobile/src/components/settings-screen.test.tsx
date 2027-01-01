@@ -9,6 +9,7 @@ import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: () => {} }),
+    useIsFocused: () => true,
     useSegments: () => [],
 }))
 

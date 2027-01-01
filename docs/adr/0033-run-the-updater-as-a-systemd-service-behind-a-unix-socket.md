@@ -2,7 +2,7 @@
 
 ADR-0043 adds a read-only LAN endpoint for Update status.
 
-Amended on 2026-12-30 by ADR-0054: the Updater also installs OS releases. On Nemu OS its unit lasts across Controller restarts and System slot switches because `/etc/systemd/system` is on the data partition (provisional until NEM-570).
+Amended on 2026-12-30 by ADR-0054: the Updater also installs OS releases. On NemuOS its unit lasts across Controller restarts and System slot switches because `/etc/systemd/system` is on the data partition (provisional until NEM-570).
 
 The Updater (ADR-0028) runs on the Controller host as `nemu-updater.service`. systemd starts the Updater wrapper, and the wrapper runs the installed Updater binary as a long-lived daemon. If that binary fails its startup check or crash-loops, the wrapper starts the previous binary. The daemon runs the hourly Release check and listens on a Unix socket under the Controller directory (`/opt/nemu/run/updater.sock`). Only `nemu-core` bind-mounts that socket. Owner status, install, rollback, and Release channel requests reach the Updater through Core over LAN or Relay. Members cannot make them.
 

@@ -1,6 +1,6 @@
-# Security fixes for Nemu OS (maintainers)
+# Security fixes for NemuOS (maintainers)
 
-On Ubuntu, the distribution's own fixes reach a Home's disk within about a day. On Nemu OS, no fix reaches a Home until Nemu publishes an OS release. This page is how that happens.
+On Ubuntu, the distribution's own fixes reach a Home's disk within about a day. On NemuOS, no fix reaches a Home until Nemu publishes an OS release. This page is how that happens.
 
 Nothing here has run on a Raspberry Pi 5 yet. Publish no OS release until the hardware proof (NEM-570) ends in a go. The weekly pull request can be merged before that.
 
@@ -14,7 +14,7 @@ The weekly run alone can't meet it. It runs once a week, and takes Debian as it 
 
 ## The weekly pull request
 
-**Nemu OS refresh** ([workflow](../../.github/workflows/nemu-os-refresh.yml)) runs every Monday. It moves [`os/lock.json`](../../os/lock.json) to the newest Debian snapshot and the newest version of every other pinned package. If a package in the `pi5` image changes, it opens a pull request into `canary` from the branch `refresh/nemu-os`, or updates the one that is still open. It never merges and never publishes.
+**NemuOS refresh** ([workflow](../../.github/workflows/nemu-os-refresh.yml)) runs every Monday. It moves [`os/lock.json`](../../os/lock.json) to the newest Debian snapshot and the newest version of every other pinned package. If a package in the `pi5` image changes, it opens a pull request into `canary` from the branch `refresh/nemu-os`, or updates the one that is still open. It never merges and never publishes.
 
 1. **Read the top.** It says "Contains security fixes" or "No security fixes". "URGENT" means that the target above applies.
 2. **Judge what the sources don't.** Read the urgent list first, exploited flaws before the rest. A rating describes the software, not a Controller: a flaw in a file system that no Home mounts can be rated as reachable. Expect "URGENT" on almost every pull request that moves the kernel. If you decide that a flaw doesn't touch a Controller, say why in a comment. Then read the list "For a person to judge".
@@ -61,7 +61,7 @@ Start with the refresh pull request that has the fix.
    ```
 
    If the refresh is merged already, take the file from `origin/canary`.
-2. Open a pull request into `master`. It builds `pi5` only, so also start **Actions → Nemu OS** by hand on your branch. Wait for `pi5` and `vm`, and merge it with a merge commit.
+2. Open a pull request into `master`. It builds `pi5` only, so also start **Actions → NemuOS** by hand on your branch. Wait for `pi5` and `vm`, and merge it with a merge commit.
 3. Run **Publish OS release** on `master` with the action `urgent`. It goes to Stable without having run on a Canary Home.
 4. Merge the sync pull request into `canary` that the run opens. OS versions that were cut earlier can't be promoted any more, so cut a new one from `canary`.
 

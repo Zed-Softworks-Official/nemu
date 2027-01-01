@@ -1,7 +1,7 @@
-# Builds the Raspberry Pi 5 images of the Nemu OS proof (NEM-569) from pinned
+# Builds the Raspberry Pi 5 images of the NemuOS proof (NEM-569) from pinned
 # inputs and checks them without a board. Runs only when started by hand. Goes
 # away with infra/nemu-os-proof (NEM-595).
-name: Nemu OS proof
+name: NemuOS proof
 
 on:
   workflow_dispatch:

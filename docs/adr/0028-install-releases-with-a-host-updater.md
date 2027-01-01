@@ -1,6 +1,6 @@
 # Install Releases with a host Updater
 
-The Platform version and publishing rules below are amended by ADR-0035. ADR-0043 moves image pulls before Maintenance mode. Amended on 2026-12-30 by ADR-0054: the Updater also installs OS releases, from a separate signed manifest, so it is no longer responsible only for Releases as ADR-0042 and ADR-0053 say. On Nemu OS, first start runs the installer, and nobody re-runs it by hand.
+The Platform version and publishing rules below are amended by ADR-0035. ADR-0043 moves image pulls before Maintenance mode. Amended on 2026-12-30 by ADR-0054: the Updater also installs OS releases, from a separate signed manifest, so it is no longer responsible only for Releases as ADR-0042 and ADR-0053 say. On NemuOS, first start runs the installer, and nobody re-runs it by hand.
 
 A Home installs one Release at a time from its Release channel. The Updater is a host process outside the compose stack, supervised by a small wrapper that can start the previous Updater binary. It replaces Watchtower. A signed Release manifest names one Platform version, the digest of every service image, the stack files, and the Updater binary for each supported architecture. The Home installs those digests. Moving image tags do not install a Release.
 

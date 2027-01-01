@@ -17,6 +17,7 @@ use crate::version::PlatformVersion;
 use crate::{ReleaseChannel, ReleaseStatus, StatusError, read_stored_release};
 
 pub(crate) const OS_IDENTITY_FILE: &str = "/etc/nemu-os/release.json";
+pub(crate) const SUPPORT_ACCESS_FILE: &str = "/run/nemu-os/support-access";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +41,7 @@ pub struct OsStatus {
     pub update_window: UpdateWindow,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_expected_at: Option<DateTime<Utc>>,
+    pub support_access: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,7 @@ pub(crate) struct OsOffer {
 
 pub(crate) struct OsHost<'a> {
     pub(crate) identity_file: &'a Path,
+    pub(crate) support_access_file: &'a Path,
     pub(crate) manifests: &'a dyn ManifestHost,
 }
 
@@ -118,10 +121,16 @@ pub(crate) fn status(
 ) -> Result<ReleaseStatus, StatusError> {
     std::thread::scope(|scope| {
         let os = scope.spawn(|| {
-            os_status(controller_dir, os.identity_file, trusted_now, |running| {
-                check(controller_dir, running, os.manifests, release_key)
-                    .unwrap_or_else(|error| OsReleaseCheck::Failed { error })
-            })
+            os_status(
+                controller_dir,
+                os.identity_file,
+                os.support_access_file,
+                trusted_now,
+                |running| {
+                    check(controller_dir, running, os.manifests, release_key)
+                        .unwrap_or_else(|error| OsReleaseCheck::Failed { error })
+                },
+            )
         });
         let report = crate::status(controller_dir, releases, release_key, arch);
         let os = os.join().expect("the OS release check does not panic");
@@ -132,12 +141,17 @@ pub(crate) fn status(
 pub(crate) fn local_status(
     controller_dir: &Path,
     identity_file: &Path,
+    support_access_file: &Path,
     trusted_now: Option<DateTime<Utc>>,
 ) -> Result<ReleaseStatus, StatusError> {
     Ok(ReleaseStatus {
-        os: os_status(controller_dir, identity_file, trusted_now, |_| {
-            OsReleaseCheck::NotChecked
-        }),
+        os: os_status(
+            controller_dir,
+            identity_file,
+            support_access_file,
+            trusted_now,
+            |_| OsReleaseCheck::NotChecked,
+        ),
         ..crate::local_status(controller_dir)?
     })
 }
@@ -145,6 +159,7 @@ pub(crate) fn local_status(
 fn os_status(
     controller_dir: &Path,
     identity_file: &Path,
+    support_access_file: &Path,
     trusted_now: Option<DateTime<Utc>>,
     check: impl FnOnce(&OsIdentity) -> OsReleaseCheck,
 ) -> Option<Box<OsStatus>> {
@@ -172,6 +187,7 @@ fn os_status(
         last_update_result: os_update::last_result(controller_dir),
         update_window,
         restart_expected_at,
+        support_access: support_access_file.exists(),
     }))
 }
 
@@ -438,6 +454,10 @@ mod tests {
         home.path().join("nemu-os-release.json")
     }
 
+    fn support_access_file(home: &TempHome) -> PathBuf {
+        home.path().join("nemu-os-support-access")
+    }
+
     fn status_of(home: &TempHome, manifests: &dyn ManifestHost) -> Value {
         let key = release_signing_key().verifying_key();
         let releases = host_for(signed_with(
@@ -449,6 +469,7 @@ mod tests {
             &releases,
             &OsHost {
                 identity_file: &identity_file(home),
+                support_access_file: &support_access_file(home),
                 manifests,
             },
             Some(&key),
@@ -603,6 +624,7 @@ mod tests {
                     "releaseNotes": "- Kernel fixes",
                 },
                 "updateWindow": { "start": "03:00", "end": "05:00", "timezone": "UTC" },
+                "supportAccess": false,
             })
         );
     }
@@ -646,7 +668,13 @@ mod tests {
     fn the_local_status_names_the_running_os_without_checking_the_channel() {
         let host = NemuOs::serving(Ok(None));
 
-        let report = local_status(host.home.path(), &identity_file(&host.home), None).unwrap();
+        let report = local_status(
+            host.home.path(),
+            &identity_file(&host.home),
+            &support_access_file(&host.home),
+            None,
+        )
+        .unwrap();
 
         assert_eq!(
             serde_json::to_value(report).unwrap()["os"],
@@ -655,8 +683,29 @@ mod tests {
                 "board": "pi5",
                 "osRelease": { "result": "notChecked" },
                 "updateWindow": { "start": "03:00", "end": "05:00", "timezone": "UTC" },
+                "supportAccess": false,
             })
         );
+    }
+
+    #[test]
+    fn support_access_is_reported_while_its_file_is_there() {
+        let host = NemuOs::serving(Ok(None));
+        let reported = || {
+            let local = local_status(
+                host.home.path(),
+                &identity_file(&host.home),
+                &support_access_file(&host.home),
+                None,
+            );
+            let local = serde_json::to_value(local.unwrap()).unwrap();
+            [host.status(), local].map(|status| status["os"]["supportAccess"].clone())
+        };
+        assert_eq!(reported(), [false, false]);
+
+        std::fs::write(support_access_file(&host.home), "ssh-ed25519 key").unwrap();
+
+        assert_eq!(reported(), [true, true]);
     }
 
     #[test]

@@ -22,8 +22,11 @@ import {
     type CommissioningProgress,
     type CommissionRequest,
     type CommissionResponse,
+    type ControllerNetwork,
     type ControllerRequest,
+    type ControllerWifiNetwork,
     type CreateRoomRequest,
+    controllerNetworkErrorCode,
     type Device,
     type DeviceCommand,
     type DeviceEvent,
@@ -38,6 +41,7 @@ import {
     type HouseholdMember,
     type IdentifyResponse,
     type InstallOsReleaseErrorCode,
+    type JoinControllerWifiRequest,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
     type LocalBackupPiece,
@@ -86,6 +90,8 @@ import {
     type UpdateStep,
     type UpdateWindow,
     updateWindowErrorCode,
+    type WifiChange,
+    type WifiChangeFailure,
 } from '@nemu/protocol'
 import {
     b64urlDecode,
@@ -151,6 +157,11 @@ export type FakeClientNetwork = {
 type RestoreKeyFields = Omit<
     BeginRestoreRequest,
     'confirm' | 'previousControllerRetired'
+>
+
+type AvailableControllerNetwork = Extract<
+    ControllerNetwork,
+    { available: true }
 >
 
 export class FakeController {
@@ -256,6 +267,12 @@ export class FakeController {
     }
     cloudBackupNightsWithoutSuccess = 0
     updateWindow: UpdateWindow = { start: '03:00', end: '05:00' }
+    controllerNetwork: ControllerNetwork = { available: false }
+    wifiInReach: (ControllerWifiNetwork & { password?: string })[] = []
+    deviceBeingAdded = false
+    readonly wifiConfirmations: string[] = []
+    private wifiChanges = 0
+    private wifiPassword: string | undefined
     cloudRestoreProgress: CloudRestoreProgress | null = null
     backupTransfers = {
         download: null as { id: string; offset: number } | null,
@@ -836,7 +853,7 @@ export class FakeController {
 
     private requireOs(): OsStatus {
         const { os } = this.requireReleaseStatus()
-        if (!os) throw new ApiError('no_os_release', 'Not Nemu OS', 409)
+        if (!os) throw new ApiError('no_os_release', 'Not NemuOS', 409)
         return os
     }
 
@@ -1060,6 +1077,192 @@ export class FakeController {
                 503
             )
         }
+    }
+
+    useNemuOsNetwork(): void {
+        this.controllerNetwork = {
+            available: true,
+            connections: [
+                {
+                    kind: 'ethernet',
+                    interface: 'end0',
+                    connected: true,
+                    addresses: ['192.168.1.20'],
+                },
+                {
+                    kind: 'wifi',
+                    interface: 'wlan0',
+                    connected: false,
+                    addresses: [],
+                    ssid: null,
+                    signal: null,
+                },
+            ],
+            savedWifi: null,
+            change: null,
+            lastChange: null,
+        }
+        this.wifiInReach = [
+            {
+                ssid: 'Hearth',
+                signal: 82,
+                needsPassword: true,
+                password: 'warm-embers',
+            },
+            { ssid: 'Porch guest', signal: 41, needsPassword: false },
+        ]
+    }
+
+    requireControllerNetwork(): AvailableControllerNetwork {
+        if (!this.controllerNetwork.available) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.unavailable,
+                'Nemu only manages the network of a Controller on NemuOS.'
+            )
+        }
+        return this.controllerNetwork
+    }
+
+    unplugEthernet(): void {
+        const network = this.requireControllerNetwork()
+        for (const connection of network.connections) {
+            if (connection.kind !== 'ethernet') continue
+            connection.connected = false
+            connection.addresses = []
+        }
+        if (network.savedWifi) network.savedWifi.canForget = false
+    }
+
+    plugEthernetIn(): void {
+        const network = this.requireControllerNetwork()
+        for (const connection of network.connections) {
+            if (connection.kind !== 'ethernet') continue
+            connection.connected = true
+            connection.addresses = ['192.168.1.20']
+        }
+        if (network.savedWifi) network.savedWifi.canForget = true
+    }
+
+    startWifiChange({ ssid, password }: JoinControllerWifiRequest): void {
+        const network = this.requireControllerNetwork()
+        if (this.deviceBeingAdded) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.deviceBeingAdded,
+                'A Device is being added.'
+            )
+        }
+        if (network.change) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.changeRunning,
+                'The Controller is already joining a network.'
+            )
+        }
+        if (password !== undefined && password.length < 8) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.invalidPassword,
+                'A Wi-Fi password has at least 8 characters.'
+            )
+        }
+        this.wifiChanges += 1
+        this.wifiPassword = password
+        network.change = {
+            id: `wifi-change-${this.wifiChanges}`,
+            ssid,
+            step: 'joining',
+            secondsLeft: 90,
+        }
+        network.lastChange = null
+    }
+
+    finishWifiJoin(): void {
+        const change = this.requireWifiChange()
+        const found = this.wifiInReach.find(({ ssid }) => ssid === change.ssid)
+        if (!found) this.rollBackWifi('networkNotFound')
+        else if (found.password !== this.wifiPassword) {
+            this.rollBackWifi('wrongPassword')
+        } else {
+            change.step = 'awaitingConfirmation'
+            change.secondsLeft = 60
+        }
+    }
+
+    rollBackWifi(reason: WifiChangeFailure): void {
+        const { id, ssid } = this.requireWifiChange()
+        const network = this.requireControllerNetwork()
+        network.change = null
+        network.lastChange = { id, ssid, outcome: 'rolledBack', reason }
+    }
+
+    keepWifi(changeId: string): void {
+        const network = this.requireControllerNetwork()
+        const change = network.change
+        if (change?.id !== changeId) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.noSuchChange,
+                'That change has ended.'
+            )
+        }
+        if (change.step !== 'awaitingConfirmation') {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.notJoinedYet,
+                'The Controller hasn’t joined yet.'
+            )
+        }
+        this.wifiConfirmations.push(changeId)
+        const { id, ssid } = change
+        network.change = null
+        network.lastChange = { id, ssid, outcome: 'joined' }
+        network.savedWifi = {
+            ssid,
+            canForget: network.connections.some(
+                ({ kind, connected }) => kind === 'ethernet' && connected
+            ),
+        }
+        for (const connection of network.connections) {
+            if (connection.kind !== 'wifi') continue
+            connection.connected = true
+            connection.ssid = ssid
+            connection.addresses = ['192.168.1.57']
+            connection.signal =
+                this.wifiInReach.find((near) => near.ssid === ssid)?.signal ??
+                null
+        }
+    }
+
+    forgetWifi(): void {
+        const network = this.requireControllerNetwork()
+        if (network.change) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.changeRunning,
+                'The Controller is joining a network.'
+            )
+        }
+        if (!network.savedWifi) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.nothingSaved,
+                'No Wi-Fi network is saved.'
+            )
+        }
+        if (!network.savedWifi.canForget) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.onlyConnection,
+                'It is the Controller’s only connection.'
+            )
+        }
+        network.savedWifi = null
+        for (const connection of network.connections) {
+            if (connection.kind !== 'wifi') continue
+            connection.connected = false
+            connection.ssid = null
+            connection.signal = null
+            connection.addresses = []
+        }
+    }
+
+    private requireWifiChange(): WifiChange {
+        const { change } = this.requireControllerNetwork()
+        if (!change) throw new Error('No Wi-Fi change is running')
+        return change
     }
 
     takeServiceDown(service: string): void {
@@ -1746,6 +1949,44 @@ export class FakeTransport implements ControllerTransport {
         const os = this.controller.releaseStatus?.os
         if (os) os.updateWindow = { ...os.updateWindow, ...window }
         return { ...window }
+    }
+
+    async getControllerNetwork(): Promise<ControllerNetwork> {
+        this.authorize()
+        this.controller.requireActiveMembership()
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
+    async listControllerWifiNetworks(): Promise<ControllerWifiNetwork[]> {
+        this.ownerRequest('listControllerWifiNetworks')
+        this.controller.requireControllerNetwork()
+        return this.controller.wifiInReach.map(
+            ({ ssid, signal, needsPassword }) => ({
+                ssid,
+                signal,
+                needsPassword,
+            })
+        )
+    }
+
+    async joinControllerWifi(
+        request: JoinControllerWifiRequest
+    ): Promise<ControllerNetwork> {
+        this.ownerRequest('joinControllerWifi')
+        this.controller.startWifiChange(request)
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
+    async confirmControllerWifi(changeId: string): Promise<ControllerNetwork> {
+        this.ownerRequest('confirmControllerWifi')
+        this.controller.keepWifi(changeId)
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
+    async forgetControllerWifi(): Promise<ControllerNetwork> {
+        this.ownerRequest('forgetControllerWifi')
+        this.controller.forgetWifi()
+        return structuredClone(this.controller.controllerNetwork)
     }
 
     async backUpNow(): Promise<CloudBackupStatus> {

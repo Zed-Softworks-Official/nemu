@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
-use crate::os_release::{OS_IDENTITY_FILE, OsHost};
+use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
 use crate::os_trial::{self, InstallNow, OsInstallRefusal, OsInstallRefusalReason};
 use crate::update_window::{restart_when_due, trusted_now};
 use crate::{
@@ -453,6 +453,7 @@ impl UpdaterOps for HostOps {
             &manifests,
             &OsHost {
                 identity_file: Path::new(OS_IDENTITY_FILE),
+                support_access_file: Path::new(SUPPORT_ACCESS_FILE),
                 manifests: &os_manifests,
             },
             key.as_ref(),
@@ -464,8 +465,13 @@ impl UpdaterOps for HostOps {
 
     fn local_status(&self) -> Result<ReleaseStatus, String> {
         let now = trusted_now(&SystemClock, &KernelClockSync);
-        crate::os_release::local_status(&self.controller_dir, Path::new(OS_IDENTITY_FILE), now)
-            .map_err(|error| error.to_string())
+        crate::os_release::local_status(
+            &self.controller_dir,
+            Path::new(OS_IDENTITY_FILE),
+            Path::new(SUPPORT_ACCESS_FILE),
+            now,
+        )
+        .map_err(|error| error.to_string())
     }
 
     fn maintenance_mode(&self) -> bool {

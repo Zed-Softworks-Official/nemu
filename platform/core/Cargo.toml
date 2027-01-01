@@ -19,6 +19,7 @@ chrono.workspace = true
 deadpool-diesel.workspace = true
 diesel.workspace = true
 dotenvy.workspace = true
+futures-util.workspace = true
 hex.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
@@ -33,6 +34,7 @@ tower.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 archiver = { path = "../archiver" }
@@ -45,7 +47,6 @@ nemu-db = { workspace = true, features = ["test-support"] }
 nemu-home = { workspace = true, features = ["test-support"] }
 nemu-relay = { workspace = true, features = ["test-support"] }
 ed25519-dalek.workspace = true
-futures-util.workspace = true
 rand.workspace = true
 ring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
