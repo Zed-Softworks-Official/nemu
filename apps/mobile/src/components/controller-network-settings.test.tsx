@@ -154,7 +154,7 @@ describe('the connections', () => {
         expect(screen.getAllByText(copy.connected)).toHaveLength(2)
     })
 
-    it('says when the saved network isn’t connected', async () => {
+    it('says when the saved network isn’t connected, until a join starts', async () => {
         const controller = onWifi(lake())
         const network = controller.requireControllerNetwork()
         for (const connection of network.connections) {
@@ -163,6 +163,13 @@ describe('the connections', () => {
         await openSettings(controller)
         expect(screen.getByText(copy.savedNotConnected('Hearth'))).toBeTruthy()
         expect(screen.queryByText(JOINED)).toBeNull()
+
+        await press(copy.change)
+        await press(HEARTH)
+        await typePassword(PASSWORD)
+        await press(copy.joinAction)
+        expect(screen.getByText('Joining Hearth…')).toBeTruthy()
+        expect(screen.queryByText(copy.savedNotConnected('Hearth'))).toBeNull()
     })
 
     it('shows nothing when Nemu doesn’t manage the network', async () => {

@@ -125,7 +125,7 @@ function LoadedNetwork({
                     />
                 ))}
             </View>
-            {savedWifi && savedWifi.ssid !== joinedSsid ? (
+            {savedWifi && savedWifi.ssid !== joinedSsid && !change ? (
                 <Text className="text-muted-foreground text-sm leading-relaxed">
                     {controllerNetworkCopy.savedNotConnected(savedWifi.ssid)}
                 </Text>
