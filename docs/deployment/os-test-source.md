@@ -24,7 +24,7 @@ scripts/os-test-source.sh build 0.1.7 no-start    # the kernel panics
 
 Each command prints the directory with the files.
 
-You can also use the `nemu-os-pi5` artifact of a dry run of **Publish OS release**. Unpack it into a directory of its own. The Updater never installs the build that it already runs, so a dry run of an unchanged recipe is not offered.
+You can also use the `nemu-os-pi5` artifact of a dry run of **Publish OS release**. Unpack it into a directory of its own, and keep the `.rugixb-hash` file beside the bundle. The test source refuses a bundle without it. The Updater never installs the build that it already runs, so a dry run of an unchanged recipe is not offered.
 
 ## 2. Serve it
 
@@ -69,7 +69,15 @@ NEMU_RELEASE_BASE_URL="$url" /opt/nemu/updater/wrapper status
 
 `os.osRelease.result` must be `available`, with the OS version you serve. It is `noneToInstall` when you withdrew that version. If it is `failed` with a signature error, the key is wrong.
 
-## 4. Point the Controller back
+## 4. Wait for the bundle to be written
+
+The Controller downloads the bundle and writes it to its spare System slot by itself, at its next hourly check. Run `status` again to follow it. `os.update.step` goes from `downloading` to `writing` to `readyToRestart`, and `slot` names the slot that holds the bundle. The Controller doesn't restart into it yet.
+
+If it fails, `os.lastUpdateResult.error` says why, and the Controller tries again at the next hourly check. While it runs, the Controller refuses an Update, a Home backup and a Home restore.
+
+If you withdraw the version or serve another bundle, the Controller drops the one it wrote at its next hourly check. If you only stop the command, it keeps it.
+
+## 5. Point the Controller back
 
 Run this on the Controller as root.
 
@@ -82,7 +90,7 @@ systemctl restart nemu-updater
 /opt/nemu/updater/wrapper status
 ```
 
-`os.osRelease.result` must not be `failed`.
+`os.osRelease.result` must not be `failed`. If a test bundle was waiting for a restart, `os.update` goes away at the next hourly check.
 
 A Controller that kept a test bundle still runs it. It takes no OS release from the live channel until the channel offers a newer OS version. To return it to a published OS release at once, write the image to its drive again.
 
