@@ -27,6 +27,8 @@ pub struct OsStatus {
     pub update_window: OsUpdateWindow,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_expected_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub support_access: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

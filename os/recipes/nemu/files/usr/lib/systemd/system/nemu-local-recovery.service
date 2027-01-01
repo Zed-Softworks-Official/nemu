@@ -1,0 +1,20 @@
+[Unit]
+Description=NemuOS local recovery
+# A reset is settled before anything uses what it erases. The last four come
+# from a Release.
+Before=containerd.service docker.service nemu-first-start.service
+Before=nemu-updater.service nemu-archiver.service nemu-restarter.service nemu-logs.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# How long a start waits for a USB stick when there is none. Provisional: USB
+# has not been timed on a Raspberry Pi 5.
+Environment=WAIT_S=5
+ExecStart=/usr/lib/nemu-os/local-recovery
+# A stick that hangs doesn't keep the Home down.
+TimeoutStartSec=60
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

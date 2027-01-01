@@ -16,7 +16,7 @@ use crate::install::{
     InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
-use crate::os_release::{OS_IDENTITY_FILE, OsHost};
+use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
 use crate::os_update::{Downloads, OsUpdateEnv};
 use crate::system_slot::RugixSlots;
 
@@ -262,6 +262,7 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
         os: Some(OsUpdateEnv {
             host: OsHost {
                 identity_file: Path::new(OS_IDENTITY_FILE),
+                support_access_file: Path::new(SUPPORT_ACCESS_FILE),
                 manifests: &os_manifests,
             },
             slots: &slots,

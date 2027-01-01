@@ -1,7 +1,7 @@
-# Builds the Nemu OS image from os/lock.json. A pull request builds pi5 only.
+# Builds the NemuOS image from os/lock.json. A pull request builds pi5 only.
 # A run started by hand, or by the weekly refresh, also builds vm and starts it,
 # which takes hours. Nothing here is signed or published.
-name: Nemu OS
+name: NemuOS
 
 on:
   pull_request:
@@ -47,6 +47,9 @@ jobs:
 
       - name: Test first start
         run: os/first-start.test.sh
+
+      - name: Test local recovery
+        run: os/local-recovery.test.sh
 
       - name: Build the image and the bundle
         run: os/build.sh ${{ matrix.board }}

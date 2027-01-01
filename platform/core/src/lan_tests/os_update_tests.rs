@@ -127,6 +127,7 @@ fn idle() -> OsStatus {
         last_update_result: None,
         update_window: UpdateWindow::parse("23:30", "01:00", "Europe/London").unwrap(),
         restart_expected_at: None,
+        support_access: false,
     }
 }
 
@@ -196,6 +197,13 @@ fn cases() -> Vec<(&'static str, OsStatus)> {
     };
     vec![
         ("upToDate", idle()),
+        (
+            "supportAccess",
+            OsStatus {
+                support_access: true,
+                ..idle()
+            },
+        ),
         ("checkFailed", check_failed),
         ("waiting", waiting),
         ("downloading", running(OsUpdateStep::Downloading, 40, 100)),

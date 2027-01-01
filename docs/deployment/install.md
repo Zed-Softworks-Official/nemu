@@ -242,7 +242,7 @@ Postgres, Mosquitto, and Zigbee2MQTT are pinned by digest. They do not receive `
 
 Each `v0.*` GitHub release carries its own immutable `release-manifest.json`. The channel manifests are mutable pointers, so they are served from the install host instead: `https://get.nemu.sh/releases/canary.json` and `https://get.nemu.sh/releases/stable.json`. The workflow writes them to the `nemu-release-channels` Vercel Blob store on the `nemu-web` project, with a 60-second cache, so a promotion shows up within a few minutes. The host is not trusted. The installer and Updater verify the signature against the pinned release key, and the Updater refuses a Platform version older than the installed one.
 
-OS releases have their own signed OS manifest per channel, at `https://get.nemu.sh/releases/os/canary.json` and `https://get.nemu.sh/releases/os/stable.json`, in the same Blob store and signed with the same release key (ADR-0054). It names its channel, when it was issued (`issuedAt`, in Unix seconds), the OS version, the update bundle and flashable image for each board, the hash that Rugix checks the bundle with (`slotHash`), the oldest Release that may install it (`minPlatformVersion`), and withdrawn OS versions. On Nemu OS the Updater downloads the OS release its channel offers after its hourly check, and writes it to the spare System slot. It restarts into it by itself inside the Update window, 03:00 to 05:00 in the Home timezone unless an Owner sets another, or at once when an Owner asks for it. Core takes that request on a Local link and over the Relay, but no app has a screen for it or for the window yet. It keeps the OS release only if the services that worked before work again, and returns to the previous System slot otherwise. The signature covers the manifest's bytes as served, so it must be published exactly as signed. The Updater refuses a manifest of another channel, and one issued before the newest it accepted from that channel. If the host can't be reached, it uses the newest it accepted. It ignores fields it doesn't know there. A Release manifest with an unknown field is rejected, so nothing about OS releases may go in `releases/<channel>.json`. Until an OS release is published, both paths answer 404, which the Updater reads as no OS release.
+OS releases have their own signed OS manifest per channel, at `https://get.nemu.sh/releases/os/canary.json` and `https://get.nemu.sh/releases/os/stable.json`, in the same Blob store and signed with the same release key (ADR-0054). It names its channel, when it was issued (`issuedAt`, in Unix seconds), the OS version, the update bundle and flashable image for each board, the hash that Rugix checks the bundle with (`slotHash`), the oldest Release that may install it (`minPlatformVersion`), and withdrawn OS versions. On NemuOS the Updater downloads the OS release its channel offers after its hourly check, and writes it to the spare System slot. It restarts into it by itself inside the Update window, 03:00 to 05:00 in the Home timezone unless an Owner sets another, or at once when an Owner asks for it. Core takes that request on a Local link and over the Relay, but no app has a screen for it or for the window yet. It keeps the OS release only if the services that worked before work again, and returns to the previous System slot otherwise. The signature covers the manifest's bytes as served, so it must be published exactly as signed. The Updater refuses a manifest of another channel, and one issued before the newest it accepted from that channel. If the host can't be reached, it uses the newest it accepted. It ignores fields it doesn't know there. A Release manifest with an unknown field is rejected, so nothing about OS releases may go in `releases/<channel>.json`. Until an OS release is published, both paths answer 404, which the Updater reads as no OS release.
 
 `core-v*` and `matter-v*` do not publish a platform Release.
 
@@ -262,9 +262,9 @@ Security controls: [github-release-protections.md](github-release-protections.md
 
 ## Publishing an OS release (maintainers)
 
-An OS release is one publication of Nemu OS (ADR-0054). It ships separately from Releases, and every OS release is an explicit run of **Actions → Publish OS release**. A push never cuts one, because each one restarts every Home on its channel. The image has not run on a Raspberry Pi 5 yet. Publish nothing until the hardware proof (NEM-570) ends in a go. Dry runs are fine.
+An OS release is one publication of NemuOS (ADR-0054). It ships separately from Releases, and every OS release is an explicit run of **Actions → Publish OS release**. A push never cuts one, because each one restarts every Home on its channel. The image has not run on a Raspberry Pi 5 yet. Publish nothing until the hardware proof (NEM-570) ends in a go. Dry runs are fine.
 
-When to publish one, and how a security fix gets from upstream to Homes: [Security fixes for Nemu OS](os-security-fixes.md).
+When to publish one, and how a security fix gets from upstream to Homes: [Security fixes for NemuOS](os-security-fixes.md).
 
 | Action | Branch | Inputs |
 | --- | --- | --- |
@@ -273,7 +273,7 @@ When to publish one, and how a security fix gets from upstream to Homes: [Securi
 | Publish an urgent fix to Stable | `master` | action `urgent`, minimum Platform version |
 | Withdraw an OS release | `canary` or `master` | action `withdraw`, OS version |
 
-**Before you cut.** Run the virtual machine test on the commit you are about to publish: **Actions → Nemu OS → Run workflow**, on the same branch, and wait for `vm`. It takes over an hour. A pull request doesn't run it, and **Publish OS release** doesn't check that it passed. Skip it only if `vm` already passed on the same `os/`. To run it on your computer, see [the image recipe](../../os/README.md#the-virtual-machine). An urgent fix needs it too.
+**Before you cut.** Run the virtual machine test on the commit you are about to publish: **Actions → NemuOS → Run workflow**, on the same branch, and wait for `vm`. It takes over an hour. A pull request doesn't run it, and **Publish OS release** doesn't check that it passed. Skip it only if `vm` already passed on the same `os/`. To run it on your computer, see [the image recipe](../../os/README.md#the-virtual-machine). An urgent fix needs it too.
 
 `get.nemu.sh` is deployed from `master`. Before the first cut, check that `master` has the `/releases/os/` rewrite in [`apps/web/vercel.json`](../../apps/web/vercel.json). Without it, no Controller can read the manifest and the run fails after it publishes.
 
@@ -311,7 +311,7 @@ To offer a bundle to one test Controller without publishing it, use [a private t
 
 ## Related
 
-- [Security fixes for Nemu OS](os-security-fixes.md)
+- [Security fixes for NemuOS](os-security-fixes.md)
 - [Subdomain cutover](subdomain-cutover.md)
 - [GitHub release protections](github-release-protections.md)
 - [Architecture overview](../architecture/overview.md)

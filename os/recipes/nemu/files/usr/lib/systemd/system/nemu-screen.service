@@ -1,5 +1,5 @@
 [Unit]
-Description=Nemu OS screen
+Description=NemuOS screen
 
 [Service]
 ExecStart=/usr/lib/nemu-os/screen

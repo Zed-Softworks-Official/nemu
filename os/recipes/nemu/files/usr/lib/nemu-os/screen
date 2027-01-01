@@ -1,5 +1,6 @@
 #!/bin/bash
-# Keeps the Controller's name, its address and one line of state on the screen.
+# Keeps the Controller's name, its address, one line of state and what local
+# recovery did on the screen.
 set -uo pipefail
 
 first_start_state() { cat /run/nemu-os/first-start 2>/dev/null || echo "Setting up"; }
@@ -24,7 +25,9 @@ while true; do
   fi
 
   # Over what is there, not after a clear, so the screen doesn't flicker.
-  printf '\e[?25l\e[H%s\e[K\n%s\e[K\n%s\e[K\n\e[J' \
+  printf '\e[?25l\e[H%s\e[K\n%s\e[K\n%s\e[K\n' \
     "Nemu Controller${name:+: $name}" "Address: ${address:-none yet}" "$state"
+  sed 's/$/\x1b[K/' /run/nemu-os/local-recovery 2>/dev/null
+  printf '\e[J'
   sleep 5
 done

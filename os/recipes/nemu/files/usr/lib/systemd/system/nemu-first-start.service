@@ -1,5 +1,5 @@
 [Unit]
-Description=Nemu OS first start
+Description=NemuOS first start
 ConditionPathExists=!/opt/nemu/.first-start/finished
 Wants=docker.service
 After=docker.service
