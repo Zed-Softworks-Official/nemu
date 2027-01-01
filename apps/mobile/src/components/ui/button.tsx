@@ -3,6 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { Pressable, type PressableProps } from 'react-native'
 
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 
 const buttonVariants = cva(
     'items-center justify-center rounded-sm border border-transparent px-5',
@@ -47,11 +48,11 @@ const buttonTextVariants = cva('text-center font-sans-medium text-sm', {
 type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>['variant']>
 
 const buttonTextFallback: Record<ButtonVariant, string> = {
-    default: '#030303',
-    outline: '#f0f2f5',
-    secondary: '#e9ebee',
-    ghost: '#f0f2f5',
-    destructive: '#ff6568',
+    default: colors.primaryForeground,
+    outline: colors.foreground,
+    secondary: colors.secondaryForeground,
+    ghost: colors.foreground,
+    destructive: colors.destructive,
 }
 
 type ButtonProps = PressableProps &

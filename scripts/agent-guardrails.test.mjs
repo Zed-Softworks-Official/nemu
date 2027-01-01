@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
     checkDashboardWidths,
+    checkDesignTokens,
     checkDocLinks,
     checkInstructionFiles,
     checkMobileLayout,
@@ -207,6 +208,48 @@ describe('trial guard', () => {
             assert.equal(errors.length, 1)
             assert.match(errors[0], /GUARD_S/)
         }
+    })
+})
+
+describe('design tokens', () => {
+    const TOKENS = 'packages/ui/src/styles/tokens.css'
+    const MOBILE = 'apps/mobile/src/global.css'
+    const COLORS = 'apps/mobile/src/constants/colors.ts'
+    const dark = '--background: oklch(0.2 0.002 256.84);'
+    const matching = {
+        [TOKENS]: `:root { --background: oklch(1 0 0); }\n.dark { ${dark} }`,
+        [MOBILE]: `:root { ${dark} }`,
+        [COLORS]: "export const colors = { background: '#151617' }",
+    }
+    const check = (files) => checkDesignTokens(repo(files), Object.keys(files))
+
+    it('accept one palette on every surface', () => {
+        assert.deepEqual(check(matching), [])
+    })
+
+    it('report an app stylesheet that overrides a token', () => {
+        const file = 'apps/dashboard/src/styles/globals.css'
+        assert.match(
+            check({ ...matching, [file]: `.dark {\n    ${dark}\n}` }).join(),
+            /globals\.css redefines --background/
+        )
+    })
+
+    it('report a mobile token that is missing or different', () => {
+        assert.match(
+            check({ ...matching, [MOBILE]: ':root { }' }).join(),
+            /sets --background to undefined/
+        )
+    })
+
+    it('report a mobile hex color that differs from its token', () => {
+        assert.match(
+            check({
+                ...matching,
+                [COLORS]: "export const colors = { background: '#171819' }",
+            }).join(),
+            /sets background to #171819.*#151617/
+        )
     })
 })
 

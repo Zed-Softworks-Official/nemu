@@ -163,6 +163,7 @@ export function agentFacingDocs(tracked) {
             f.endsWith('.md') &&
             (/(^|\/)(AGENTS|CLAUDE)\.md$/.test(f) ||
                 f === 'CODING_STANDARDS.md' ||
+                f === 'DESIGN.md' ||
                 f.startsWith('docs/agents/') ||
                 REPO_OWNED_SKILLS.some((s) =>
                     f.startsWith(`.agents/skills/${s}/`)
@@ -234,6 +235,83 @@ export function checkDashboardWidths(root, tracked) {
     return errors
 }
 
+const TOKENS = 'packages/ui/src/styles/tokens.css'
+const MOBILE_CSS = 'apps/mobile/src/global.css'
+const MOBILE_COLORS = 'apps/mobile/src/constants/colors.ts'
+
+function cssVars(text, selector) {
+    const start = text.indexOf(`${selector} {`)
+    if (start === -1) return {}
+    const block = text.slice(start, text.indexOf('}', start))
+    return Object.fromEntries(
+        [...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, k, v]) => [k, v])
+    )
+}
+
+export function oklchToHex(value) {
+    const [l, c, h] = value.match(/[\d.]+/g).map(Number)
+    const a = c * Math.cos((h * Math.PI) / 180)
+    const b = c * Math.sin((h * Math.PI) / 180)
+    const long = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    const medium = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    const short = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+    const channels = [
+        4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short,
+        -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short,
+        -0.0041960863 * long - 0.7034186147 * medium + 1.707614701 * short,
+    ].map((linear) => {
+        const x = Math.min(1, Math.max(0, linear))
+        const srgb = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055
+        return Math.round(srgb * 255)
+            .toString(16)
+            .padStart(2, '0')
+    })
+    return `#${channels.join('')}`
+}
+
+export function checkDesignTokens(root, tracked) {
+    if (!tracked.includes(TOKENS)) return []
+    const errors = []
+    const read = (file) => readFileSync(join(root, file), 'utf8')
+    const dark = cssVars(read(TOKENS), '.dark')
+    for (const file of tracked) {
+        if (!/^(apps|packages)\/.*\.css$/.test(file) || file === TOKENS)
+            continue
+        if (file === MOBILE_CSS || !existsSync(join(root, file))) continue
+        for (const [, name] of read(file).matchAll(/^\s*--([\w-]+):/gm)) {
+            if (name in dark) {
+                errors.push(
+                    `${file} redefines --${name}: change it in ${TOKENS}, so every surface keeps one palette`
+                )
+            }
+        }
+    }
+    if (tracked.includes(MOBILE_CSS)) {
+        const mobile = cssVars(read(MOBILE_CSS), ':root')
+        for (const [name, value] of Object.entries(dark)) {
+            if (mobile[name] !== value) {
+                errors.push(
+                    `${MOBILE_CSS} sets --${name} to ${mobile[name]}, but .dark in ${TOKENS} says ${value}: copy the value from ${TOKENS}`
+                )
+            }
+        }
+    }
+    if (tracked.includes(MOBILE_COLORS)) {
+        for (const [, key, hex] of read(MOBILE_COLORS).matchAll(
+            /(\w+): '(#[0-9a-f]+)'/gi
+        )) {
+            const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+            const want = dark[name] && oklchToHex(dark[name])
+            if (hex !== want) {
+                errors.push(
+                    `${MOBILE_COLORS} sets ${key} to ${hex}, but --${name} in ${TOKENS} is ${want ?? 'not defined'}: use that value`
+                )
+            }
+        }
+    }
+    return errors
+}
+
 export function checkTrialGuard(root) {
     const gate = join(root, TRIAL_GATE)
     const guard = join(root, TRIAL_GUARD)
@@ -271,6 +349,7 @@ export function runAll(root) {
         ...checkDocLinks(root, tracked),
         ...checkMobileLayout(tracked),
         ...checkDashboardWidths(root, tracked),
+        ...checkDesignTokens(root, tracked),
         ...checkTrialGuard(root),
     ]
 }
