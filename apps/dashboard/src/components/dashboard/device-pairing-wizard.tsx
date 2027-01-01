@@ -253,7 +253,7 @@ function ChooseProtocolStep({
     return (
         <div className="grid gap-4 md:grid-cols-2">
             <button
-                className="flex flex-col items-start rounded-sm border bg-card p-6 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex flex-col items-start rounded-sm border bg-card p-6 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring"
                 onClick={onChooseMatter}
                 type="button"
             >
@@ -269,7 +269,7 @@ function ChooseProtocolStep({
                 </p>
             </button>
             <button
-                className="flex flex-col items-start rounded-sm border bg-card p-6 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="flex flex-col items-start rounded-sm border bg-card p-6 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring"
                 onClick={onChooseZigbee}
                 type="button"
             >

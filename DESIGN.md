@@ -84,8 +84,8 @@ Manrope is the only brand typeface. Use the system monospace face for IDs, versi
 - The steps are `gap-1` from a title to its detail, `gap-2` between buttons, `gap-3` inside a block, `gap-4` between cards, and `gap-6` between sections.
 - Dashboard cards use the padding of `Card`, with `size="sm"` for tiles. On mobile, cards use `p-4`, screens `p-8` and sheets `p-6`.
 - Dashboard pages are `Page`, then `PageHeader`, then content. The `(app)` layout owns page width.
-- Every mobile target is at least 44pt on iOS and 48dp on Android. `Button` draws smaller than that, so pass it `hitSlop`. Android clips `hitSlop` to the parent, so leave padding around the control.
-- On native, 1rem is 14, not 16, so a class draws 12.5% smaller than it does on web: `h-11` is 38.5. Use the classes here as written, and do the arithmetic only for touch targets.
+- Every mobile target is at least 44pt on iOS and 48dp on Android. `Button` and `Input` already meet this. For anything smaller, add `hitSlop` and leave padding around the control, because Android clips `hitSlop` to the parent.
+- A size class draws the same size on every surface. `font-size: 16px` in the mobile `:root` keeps it so, because NativeWind otherwise uses 14.
 
 ## Shapes and depth
 
@@ -137,7 +137,7 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | Busy button | Spinner beside the changed label: "Saving…" |
 | Missing value | "Unknown" in a sentence or statistic, "—" in a table cell |
 
-- **Notice.** Use `rounded-sm border p-4` with a 20px icon, a title, one sentence and an `outline` action. The tone sets the edge and fill: `border-warning/20 bg-warning/5` or `border-destructive/20 bg-destructive/5`. Failures are `role="alert"`. A screen shows one notice per cause, so a section adds none when the screen already has it.
+- **Notice.** Use `Notice` with a tone, a title, one sentence and an `outline` action. It owns the edge, fill, icon and announcement. A screen shows one notice per cause, so a section adds none when the screen already has it.
 - **Command.** A control shows the reported state and then the outcome of the Command: sending, accepted, then one of confirmed, rejected, failed or unconfirmed. Accepted is not confirmed ([ADR 0015](docs/adr/0015-distinguish-command-acceptance-from-confirmation.md)). Unconfirmed is `warning`, because the Device may have acted. An unreachable Controller disables controls, and nothing is queued ([ADR 0029](docs/adr/0029-use-mobile-first-control-and-dashboard-management-surfaces.md)).
 - **Confirmation.** Any action that the person cannot undo asks first: delete, revoke, leave, roll back, or dismiss for good. The title is a question that names the object, the body says what is lost, and the button repeats the title's verb. Web uses `AlertDialog` as it is built. Mobile expands in place, with the action on the left and a `ghost` Cancel after it. Both use the same words.
 
@@ -169,12 +169,15 @@ Rules:
 | --- | --- | --- |
 | Action | `Button` | `Button` from `~/components/ui/button` |
 | Text | HTML elements | `Text` from `~/components/ui/text` |
-| Surface | `Card` | `View` with `rounded-sm border border-border bg-card p-4` |
-| On or off | `Switch` | `NativeToggle`. Its tint must be `primary`, and it has none yet |
-| Level | `Slider` | `LevelSlider`. Same tint rule |
+| Surface | `Card` | `Card` from `~/components/ui/card` |
+| On or off | `Switch` | `NativeToggle` |
+| Level | `Slider` | `LevelSlider` |
 | Choice | `Select` | `NativePicker` |
 | Status | `Badge` | `Text` in the status color, with the same word and icon |
-| Empty | `Empty` | The same content, stacked and centered |
+| Text entry | `Input` | `Input` from `~/components/ui/input` |
+| Notice | `Notice` | `Notice` from `~/components/ui/notice` |
+| Empty | `Empty` | `Empty` from `~/components/ui/empty` |
+| Device icon | `DeviceIcon` in a tile | `DeviceIconTile` |
 | Detail or edit | `Dialog`, or a page | `ControllerSheet` with `SheetSection` |
 | Header | `PageHeader` | `ScreenHeader` |
 | Chart | `ChartContainer` | None. Mobile shows today's figures ([ADR 0031](docs/adr/0031-shape-surface-overviews-around-their-roles.md)) |

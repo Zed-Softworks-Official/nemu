@@ -86,7 +86,7 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
             <CardContent>
                 <Link
                     aria-label={`Open ${device.name}`}
-                    className="block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+                    className="block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset"
                     href={`/devices/${device.id}`}
                 >
                     {device.name}

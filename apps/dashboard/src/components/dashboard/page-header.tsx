@@ -18,7 +18,7 @@ type PageHeaderProps = {
 export function BackLink({ href, label, onNavigate }: BackLinkProps) {
     return (
         <Link
-            className="inline-flex w-fit items-center gap-1.5 rounded-sm text-muted-foreground text-sm outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="inline-flex w-fit items-center gap-1.5 rounded-sm text-muted-foreground text-sm outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring"
             href={href}
             onNavigate={onNavigate}
         >

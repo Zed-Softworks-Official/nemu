@@ -36,7 +36,7 @@ export function FallbackNotice({
                 <p>{osUpdateResultCopy(result)}</p>
                 {result.reason ? (
                     <details className="text-muted-foreground">
-                        <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+                        <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring">
                             Details
                         </summary>
                         <p className="mt-1">

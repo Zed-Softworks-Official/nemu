@@ -117,7 +117,7 @@ export function WeekdayPicker({
                 return (
                     <label
                         className={cn(
-                            'flex h-9 min-w-12 cursor-pointer items-center justify-center rounded-sm border px-3 text-muted-foreground text-sm transition-colors hover:text-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50',
+                            'flex h-9 min-w-12 cursor-pointer items-center justify-center rounded-sm border px-3 text-muted-foreground text-sm transition-colors hover:text-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring',
                             checked &&
                                 'border-primary/40 bg-primary/15 text-foreground'
                         )}
@@ -167,7 +167,7 @@ export function PartFieldset({
             </legend>
             {onRemove ? (
                 <button
-                    className="absolute top-4 right-4 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="absolute top-4 right-4 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring"
                     onClick={onRemove}
                     type="button"
                 >
