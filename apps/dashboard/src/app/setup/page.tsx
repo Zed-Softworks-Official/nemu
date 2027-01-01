@@ -4,16 +4,20 @@ import { useAuth } from '@clerk/nextjs'
 import { api, useConvex, useQuery } from '@nemu/cloud'
 import {
     type AccessClientPairingState,
+    awaitingApprovalDetail,
     type CloudBackupSource,
     type ControllerOnYourNetwork,
     claimLinkControllerId,
     controllersOnYourNetwork,
     convexLocalLinkSetup,
     createAccessClientPairing,
+    failureTitle,
     getRememberedControllerId,
     openWebRtcLink,
-    type PairAgainReason,
+    pairAgainDetail,
+    pairingCopy,
     pairOverLocalLink,
+    recoveryKeyCopy,
     setRememberedControllerId,
     useController,
 } from '@nemu/controller'
@@ -36,10 +40,14 @@ import {
 } from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
-import { ClockIcon, LoaderCircleIcon, ServerIcon } from 'lucide-react'
+import {
+    ClockIcon,
+    KeyRoundIcon,
+    RefreshCwIcon,
+    ServerIcon,
+} from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-
 import { cloudBackupApi } from '~/components/backups/backups-page'
 import { RestoreHome } from '~/components/backups/restore-home'
 import { BackLink } from '~/components/dashboard/page-header'
@@ -50,6 +58,7 @@ import {
 } from '~/lib/access-client-keys'
 import { useCloudBackupConvex } from '~/lib/cloud-backup-convex'
 import { CONVEX_SITE_URL, localLinkSetupApi } from '~/lib/local-link'
+import { setupNotice } from '~/lib/setup-notice'
 
 type Target = {
     controllerId: string
@@ -97,21 +106,13 @@ async function waitForHome(
     )
 }
 
-const PAIR_AGAIN_MESSAGES: Record<PairAgainReason, string> = {
-    not_paired:
-        'This browser’s keys for your Home are gone. Pair it again at home.',
-    unknown_access_client:
-        'This browser no longer has access to your Home. It may have been removed. Pair it again at home.',
-    tombstoned_access_client:
-        'This browser was removed from your Home. Pair it again at home.',
-    membership_ended:
-        'You are no longer a Member of this Home. Ask an Owner for a new Invitation.',
-}
-
 function pairAgainMessage(reason: string | null): string | null {
     if (!reason) return null
     return isPairAgainReason(reason)
-        ? PAIR_AGAIN_MESSAGES[reason]
+        ? pairAgainDetail(reason, {
+              accessClient: 'browser',
+              home: 'your Home',
+          })
         : 'Pair this browser again at home.'
 }
 
@@ -142,37 +143,25 @@ function PairingProgress(props: {
     switch (state.phase) {
         case 'idle':
         case 'discovering':
-            return (
-                <output className="block text-muted-foreground text-sm">
-                    Looking for {target.name} on this network…
-                </output>
-            )
+            return <Notice busy title={pairingCopy.looking(target.name)} />
         case 'verifyingController':
-            return (
-                <output className="block text-muted-foreground text-sm">
-                    Checking {state.controllerName} with Nemu cloud…
-                </output>
-            )
+            return <Notice busy title={pairingCopy.checking(target.name)} />
         case 'pairing':
-            return (
-                <output className="block text-muted-foreground text-sm">
-                    Pairing with {target.name}…
-                </output>
-            )
+            return <Notice busy title={pairingCopy.pairing(target.name)} />
         case 'awaitingApproval':
             return (
                 <Notice
-                    description={`Approve this browser from another phone or browser signed in to ${target.name}, or ask an Owner. This page continues on its own once it is approved. The request expires at ${formatTime(state.expiresAt)}.`}
+                    description={awaitingApprovalDetail({
+                        accessClient: 'browser',
+                        home: target.name,
+                        expiresAt: formatTime(state.expiresAt),
+                    })}
                     icon={ClockIcon}
-                    title="Waiting for approval"
+                    title={pairingCopy.waiting}
                 />
             )
         case 'paired':
-            return (
-                <output className="block text-muted-foreground text-sm">
-                    Paired. Opening your Home…
-                </output>
-            )
+            return <Notice busy title="Paired. Opening your Home…" />
         default:
             return null
     }
@@ -186,27 +175,22 @@ function RecoveryKeyNotice(props: {
         <div className="space-y-4">
             <Card>
                 <CardHeader>
-                    <CardTitle>Your Recovery Key</CardTitle>
+                    <CardTitle>{recoveryKeyCopy.title}</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                     <p className="select-all break-all font-mono text-base">
                         {props.recoveryKey}
                     </p>
                     <p className="text-muted-foreground text-sm leading-relaxed">
-                        If you lose every device paired with this Home, this key
-                        lets you pair a new one as its Owner from the Home
-                        network, and it unlocks your Home’s backups. Write it
-                        down or print it now: Nemu shows it only this once and
-                        can’t show it again.
+                        {recoveryKeyCopy.description}
                     </p>
                     <p className="text-muted-foreground text-sm leading-relaxed">
-                        Store it apart from your backups and your devices, so
-                        one loss can’t take both.
+                        {recoveryKeyCopy.storage}
                     </p>
                 </CardContent>
             </Card>
             <Button className="w-full" onClick={props.onStored} type="button">
-                I’ve stored my Recovery Key
+                {recoveryKeyCopy.stored}
             </Button>
         </div>
     )
@@ -216,6 +200,7 @@ const NEW_CONTROLLER_NAME = 'your new Controller'
 
 function OnYourNetworkList(props: {
     listing: OnYourNetwork
+    primary: boolean
     disabled: boolean
     hideWhenEmpty: boolean
     onClaim: (target: Target) => void
@@ -224,11 +209,7 @@ function OnYourNetworkList(props: {
 }) {
     const { listing } = props
     if (listing.kind === 'looking') {
-        return (
-            <output className="block text-muted-foreground text-sm">
-                Looking for Controllers on this network…
-            </output>
-        )
+        return <Notice busy title="Looking for Controllers on this network…" />
     }
     if (listing.kind === 'failed') {
         return (
@@ -240,6 +221,7 @@ function OnYourNetworkList(props: {
                         type="button"
                         variant="outline"
                     >
+                        <RefreshCwIcon data-icon="inline-start" />
                         Try again
                     </Button>
                 }
@@ -258,7 +240,7 @@ function OnYourNetworkList(props: {
                         <ServerIcon />
                     </EmptyMedia>
                     <EmptyTitle>
-                        No Controller on this network is waiting to be claimed
+                        No Controller on this network is waiting to be set up
                     </EmptyTitle>
                     <EmptyDescription>
                         Open the claim link the installer printed, on a phone or
@@ -283,13 +265,13 @@ function OnYourNetworkList(props: {
     return (
         <div className="space-y-2">
             <p className="font-medium text-sm">On your network</p>
-            {listing.controllers.map((controller) => (
+            {listing.controllers.map((controller, index) => (
                 <Card key={controller.controllerId} size="sm">
                     <CardContent className="flex flex-wrap items-center justify-between gap-3">
                         <div className="min-w-0">
                             <p className="font-medium">{controller.name}</p>
                             <p className="text-muted-foreground text-xs">
-                                Waiting to be claimed
+                                Ready to set up
                             </p>
                         </div>
                         <div className="flex shrink-0 gap-2">
@@ -302,12 +284,17 @@ function OnYourNetworkList(props: {
                                 Restore a Home
                             </Button>
                             <Button
-                                aria-label={`Claim ${controller.name}`}
+                                aria-label={`Set up ${controller.name}`}
                                 disabled={props.disabled}
                                 onClick={() => props.onClaim(controller)}
                                 type="button"
+                                variant={
+                                    props.primary && index === 0
+                                        ? 'default'
+                                        : 'outline'
+                                }
                             >
-                                Claim
+                                Set up
                             </Button>
                         </div>
                     </CardContent>
@@ -343,6 +330,7 @@ export default function SetupPage() {
     } | null>(null)
     const [openHomeName, setOpenHomeName] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [removedNotice, setRemovedNotice] = useState<string | null>(null)
     const [pairAgain, setPairAgain] = useState<string | null>(null)
     const [pairedId, setPairedId] = useState<string | null>(null)
     const [browserSupported, setBrowserSupported] = useState<boolean | null>(
@@ -353,6 +341,11 @@ export default function SetupPage() {
     )
     const getTokenRef = useRef(getToken)
     getTokenRef.current = getToken
+
+    useEffect(() => {
+        const text = setupNotice.take()
+        if (text) setRemovedNotice(text)
+    }, [])
 
     useEffect(() => {
         let live = true
@@ -433,7 +426,7 @@ export default function SetupPage() {
             } catch (err) {
                 setFinishId(controllerId)
                 setPhase('finish')
-                setError(err instanceof Error ? err.message : 'Pairing failed')
+                setError(err instanceof Error ? err.message : String(err))
             }
         },
         [convex, reprobe, router]
@@ -527,6 +520,14 @@ export default function SetupPage() {
             home.controllerId !== pairedId && !invitedIds.has(home.controllerId)
     )
     const hasOtherWayIn = homesToPair.length > 0 || invitedIds.size > 0
+    const primary =
+        claim?.kind === 'link'
+            ? 'claim'
+            : homesToPair.length > 0
+              ? 'home'
+              : invitedIds.size > 0
+                ? 'invitation'
+                : 'network'
 
     const pairingFailed = pairing.phase === 'failed'
     const canCancel =
@@ -552,13 +553,21 @@ export default function SetupPage() {
                 </p>
             </div>
 
+            {removedNotice ? <Notice title={removedNotice} /> : null}
+
             {pairAgain ? (
-                <Notice description={pairAgain} tone="warning" />
+                <Notice
+                    description={pairAgain}
+                    icon={KeyRoundIcon}
+                    title="This browser can’t open your Home"
+                    tone="warning"
+                />
             ) : null}
 
             {browserSupported === false ? (
                 <Notice
                     description={UNSUPPORTED_BROWSER_MESSAGE}
+                    title="This browser can’t pair with a Home"
                     tone="destructive"
                 />
             ) : null}
@@ -575,11 +584,14 @@ export default function SetupPage() {
                     {claim?.kind === 'link' ? (
                         <Card size="sm">
                             <CardHeader>
-                                <CardTitle>Claim your new Controller</CardTitle>
+                                <CardTitle>
+                                    Set up your new Controller
+                                </CardTitle>
                                 <CardDescription className="leading-relaxed">
-                                    Claim the Controller the installer named to
-                                    make it your Home and become its Owner. Stay
-                                    on the same network as the Controller.
+                                    {pairingCopy.setUp(
+                                        'browser',
+                                        'your new Home'
+                                    )}
                                 </CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-2">
@@ -596,7 +608,7 @@ export default function SetupPage() {
                                         })
                                     }
                                 >
-                                    Claim Controller
+                                    Set up Controller
                                 </Button>
                                 <Button
                                     className="w-full"
@@ -614,14 +626,15 @@ export default function SetupPage() {
                             </CardContent>
                         </Card>
                     ) : null}
-                    {homesToPair.map((home) => (
+                    {homesToPair.map((home, index) => (
                         <Card key={home.controllerId} size="sm">
                             <CardHeader>
                                 <CardTitle>{home.name}</CardTitle>
                                 <CardDescription className="leading-relaxed">
-                                    Pair this browser at home: join that Home’s
-                                    Wi-Fi network, then pair. It pairs right
-                                    away.
+                                    {pairingCopy.pairAtHome(
+                                        'browser',
+                                        home.name
+                                    )}
                                 </CardDescription>
                             </CardHeader>
                             <CardContent>
@@ -634,34 +647,28 @@ export default function SetupPage() {
                                         })
                                     }
                                     type="button"
+                                    variant={
+                                        primary === 'home' && index === 0
+                                            ? 'default'
+                                            : 'outline'
+                                    }
                                 >
                                     Pair with {home.name}
                                 </Button>
                             </CardContent>
                         </Card>
                     ))}
-                    {claim?.kind === 'none' ? (
-                        <OnYourNetworkList
-                            disabled={!label.trim()}
-                            hideWhenEmpty={hasOtherWayIn}
-                            listing={listing}
-                            onClaim={startPairing}
-                            onLookAgain={() => void lookOnYourNetwork()}
-                            onRestore={startRestore}
-                        />
-                    ) : null}
-                    {invitations?.map((invitation) => (
+                    {invitations?.map((invitation, index) => (
                         <Card
                             key={`${invitation.controllerId}/${invitation.invitationId}`}
                             size="sm"
                         >
                             <CardHeader>
                                 <CardTitle>
-                                    You’re invited to {invitation.homeName}
+                                    {pairingCopy.invited(invitation.homeName)}
                                 </CardTitle>
                                 <CardDescription className="leading-relaxed">
-                                    Accept it at home: join that Home’s Wi-Fi
-                                    network, then join. No code is needed.
+                                    {pairingCopy.join}
                                 </CardDescription>
                             </CardHeader>
                             <CardContent>
@@ -675,12 +682,28 @@ export default function SetupPage() {
                                         })
                                     }
                                     type="button"
+                                    variant={
+                                        primary === 'invitation' && index === 0
+                                            ? 'default'
+                                            : 'outline'
+                                    }
                                 >
                                     Join {invitation.homeName}
                                 </Button>
                             </CardContent>
                         </Card>
                     ))}
+                    {claim?.kind === 'none' ? (
+                        <OnYourNetworkList
+                            disabled={!label.trim()}
+                            hideWhenEmpty={hasOtherWayIn}
+                            listing={listing}
+                            onClaim={startPairing}
+                            onLookAgain={() => void lookOnYourNetwork()}
+                            onRestore={startRestore}
+                            primary={primary === 'network'}
+                        />
+                    ) : null}
                     <div className="space-y-2">
                         <label
                             className="font-medium text-sm"
@@ -725,13 +748,13 @@ export default function SetupPage() {
                     {pairing.phase === 'failed' ? (
                         <Notice
                             description={pairing.message}
-                            title="Couldn’t pair this browser"
+                            title={failureTitle.pairThisAccessClient('browser')}
                             tone="destructive"
                         />
                     ) : null}
                     {pairing.phase === 'cancelled' ? (
                         <output className="block text-muted-foreground text-sm">
-                            Pairing was cancelled.
+                            {`${pairingCopy.cancelled}. ${pairingCopy.cancelledDetail('browser')}`}
                         </output>
                     ) : null}
                     <div className="flex gap-2">
@@ -792,23 +815,16 @@ export default function SetupPage() {
                             Back
                         </Button>
                         <Button
+                            busy={phase === 'saving'}
                             className="flex-1"
                             disabled={phase === 'saving' || !finishId}
                             onClick={() => {
                                 if (finishId) void finish(finishId)
                             }}
                         >
-                            {phase === 'saving' ? (
-                                <>
-                                    <LoaderCircleIcon
-                                        className="animate-spin"
-                                        data-icon="inline-start"
-                                    />
-                                    Finishing…
-                                </>
-                            ) : (
-                                'Finish pairing'
-                            )}
+                            {phase === 'saving'
+                                ? 'Finishing…'
+                                : 'Finish pairing'}
                         </Button>
                     </div>
                 </div>

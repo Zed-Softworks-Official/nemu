@@ -2,6 +2,7 @@
 
 import {
     lastBackupSummary,
+    noCloudBackupTitle,
     useController,
     useControllerSession,
 } from '@nemu/controller'
@@ -55,7 +56,7 @@ export function CloudBackupBanner() {
             }
             aria-label="Cloud backup"
             description={`Last backup: ${lastBackupSummary(backup.lastBackup)}`}
-            title={`No Cloud backup has succeeded for ${backup.nightsWithoutSuccess} nights in a row`}
+            title={noCloudBackupTitle(backup.nightsWithoutSuccess)}
             tone="destructive"
         />
     )

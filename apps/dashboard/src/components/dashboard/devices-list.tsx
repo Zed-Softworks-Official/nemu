@@ -1,6 +1,17 @@
 'use client'
 
-import { useCapabilityState, useController, useDevices } from '@nemu/controller'
+import {
+    DEVICES_NOT_RETURNED,
+    type DeviceKind,
+    deviceKind,
+    deviceKindLabel,
+    deviceStatus,
+    failureTitle,
+    noDevicesCopy,
+    useDevices,
+    useKnownCapabilities,
+} from '@nemu/controller'
+import type { CapabilityCurrentState, Device } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import { Card, CardContent } from '@nemu/ui/components/card'
@@ -13,60 +24,44 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@nemu/ui/components/dropdown-menu'
-import {
-    Empty,
-    EmptyContent,
-    EmptyDescription,
-    EmptyHeader,
-    EmptyMedia,
-    EmptyTitle,
-} from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
-import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     ArrowUpRightIcon,
     LampIcon,
     ListFilterIcon,
     PlusIcon,
-    RefreshCwIcon,
     SearchIcon,
     SearchXIcon,
-    ServerOffIcon,
-    TriangleAlertIcon,
 } from 'lucide-react'
 import Link from 'next/link'
-import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
+import { TryAgain } from '~/components/states'
+import { DeviceBattery, DeviceIcon } from './device-icon'
 import {
-    type DeviceCategory,
-    getCategoryLabel,
-    presentDevice,
-} from '~/lib/device-presentation'
-import { DeviceIcon } from './device-icon'
+    isConnected,
+    LastKnownNotice,
+    StateCard,
+    UnreachableCard,
+} from './device-states'
 
 type StatusFilter = 'all' | 'online' | 'offline'
-type CategoryFilter = 'all' | DeviceCategory
+type CategoryFilter = 'all' | DeviceKind
 
-const categories: DeviceCategory[] = ['light', 'climate', 'sensor', 'outlet']
+const categories = Object.keys(deviceKindLabel) as DeviceKind[]
 
 export function DevicesList() {
     const { devices, error, refresh, status } = useDevices()
-    const { view } = useCapabilityState()
-    const { reprobe } = useController()
+    const { capabilities } = useKnownCapabilities()
     const [query, setQuery] = useState('')
     const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
     const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all')
     const deferredQuery = useDeferredValue(query)
 
-    const presentedDevices = useMemo(
-        () =>
-            devices?.map((device) => presentDevice(device, view?.capabilities)),
-        [devices, view]
-    )
     const filteredDevices = useMemo(() => {
         const normalizedQuery = deferredQuery.trim().toLowerCase()
 
-        return (presentedDevices ?? []).filter((device) => {
+        return (devices ?? []).filter((device) => {
             const matchesSearch =
                 normalizedQuery.length === 0 ||
                 [device.name, device.type, device.model, device.id].some(
@@ -76,14 +71,14 @@ export function DevicesList() {
                 statusFilter === 'all' ||
                 device.online === (statusFilter === 'online')
             const matchesCategory =
-                categoryFilter === 'all' || device.category === categoryFilter
+                categoryFilter === 'all' ||
+                deviceKind(device) === categoryFilter
 
             return matchesSearch && matchesStatus && matchesCategory
         })
-    }, [presentedDevices, deferredQuery, statusFilter, categoryFilter])
+    }, [devices, deferredQuery, statusFilter, categoryFilter])
 
-    const stale =
-        error !== null || (status.mode !== 'lan' && status.mode !== 'relay')
+    const stale = error !== null || !isConnected(status)
     const activeFilterCount =
         Number(statusFilter !== 'all') + Number(categoryFilter !== 'all')
     const hasFilters =
@@ -109,10 +104,9 @@ export function DevicesList() {
                     />
                 </div>
                 <div className="flex items-center gap-2">
-                    {presentedDevices ? (
+                    {devices ? (
                         <span className="mr-auto text-muted-foreground text-sm tabular-nums">
-                            {filteredDevices.length} of{' '}
-                            {presentedDevices.length}
+                            {filteredDevices.length} of {devices.length}
                         </span>
                     ) : null}
                     {hasFilters ? (
@@ -170,7 +164,7 @@ export function DevicesList() {
                                         key={category}
                                         value={category}
                                     >
-                                        {getCategoryLabel(category)}
+                                        {deviceKindLabel[category]}
                                     </DropdownMenuRadioItem>
                                 ))}
                             </DropdownMenuRadioGroup>
@@ -179,33 +173,23 @@ export function DevicesList() {
                 </div>
             </div>
 
-            {status.mode === 'offline' && presentedDevices ? (
-                <Notice
-                    action={<TryAgain onClick={() => void reprobe()} />}
-                    description="What you see may be out of date. Nothing is saved to send later."
-                    icon={ServerOffIcon}
-                    title="Can’t reach the Controller"
-                    tone="warning"
-                />
-            ) : error && presentedDevices ? (
-                <Notice
-                    action={<TryAgain onClick={() => void refresh()} />}
-                    description="What you see may be out of date."
-                    title="Couldn’t refresh the Devices"
-                    tone="destructive"
+            {devices ? (
+                <LastKnownNotice
+                    failure={error ? failureTitle.refreshDevices : null}
+                    onRefresh={refresh}
                 />
             ) : null}
 
             {renderDeviceContent({
+                capabilities,
                 devices: filteredDevices,
                 error,
                 hasFilters,
-                hasLoaded: presentedDevices !== undefined,
-                isEmpty: presentedDevices?.length === 0,
+                hasLoaded: devices !== undefined,
+                isEmpty: devices?.length === 0,
                 isOffline: status.mode === 'offline',
                 onClearFilters: clearFilters,
                 onRefresh: refresh,
-                onReprobe: reprobe,
                 stale,
             })}
         </div>
@@ -213,6 +197,7 @@ export function DevicesList() {
 }
 
 function renderDeviceContent({
+    capabilities,
     devices,
     error,
     hasFilters,
@@ -221,10 +206,10 @@ function renderDeviceContent({
     isOffline,
     onClearFilters,
     onRefresh,
-    onReprobe,
     stale,
 }: {
-    devices: ReturnType<typeof presentDevice>[]
+    capabilities: readonly CapabilityCurrentState[]
+    devices: Device[]
     error: Error | null
     hasFilters: boolean
     hasLoaded: boolean
@@ -232,28 +217,21 @@ function renderDeviceContent({
     isOffline: boolean
     onClearFilters: () => void
     onRefresh: () => Promise<void>
-    onReprobe: () => Promise<void>
     stale: boolean
 }) {
-    if (!hasLoaded && error && !isOffline) {
-        return (
-            <DeviceState
-                action={<TryAgain onClick={() => void onRefresh()} />}
-                description="The Controller didn’t return its Devices."
-                icon={TriangleAlertIcon}
-                title="Couldn’t load the Devices"
-            />
-        )
+    if (!hasLoaded && isOffline) {
+        return <UnreachableCard what="Devices" />
     }
 
-    if (!hasLoaded && isOffline) {
+    if (!hasLoaded && error) {
         return (
-            <DeviceState
-                action={<TryAgain onClick={() => void onReprobe()} />}
-                description="Devices appear here once it can be reached."
-                icon={ServerOffIcon}
-                title="Can’t reach the Controller"
-            />
+            <StateCard
+                description={DEVICES_NOT_RETURNED}
+                failed
+                title={failureTitle.loadDevices}
+            >
+                <TryAgain onClick={onRefresh} />
+            </StateCard>
         )
     }
 
@@ -263,49 +241,47 @@ function renderDeviceContent({
 
     if (isEmpty) {
         return (
-            <DeviceState
-                action={
-                    <Button asChild size="sm" variant="outline">
-                        <Link href="/devices/add">
-                            <PlusIcon data-icon="inline-start" />
-                            Add Device
-                        </Link>
-                    </Button>
-                }
-                description="Add a Device to see and control it here."
-                icon={LampIcon}
-                title="No Devices yet"
-            />
+            <StateCard icon={LampIcon} {...noDevicesCopy}>
+                <Button asChild size="sm" variant="outline">
+                    <Link href="/devices/add">
+                        <PlusIcon data-icon="inline-start" />
+                        Add Device
+                    </Link>
+                </Button>
+            </StateCard>
         )
     }
 
     if (devices.length === 0 && hasFilters) {
         return (
-            <DeviceState
-                action={
-                    <Button
-                        onClick={onClearFilters}
-                        size="sm"
-                        variant="outline"
-                    >
-                        Clear filters
-                    </Button>
-                }
+            <StateCard
                 description="Try a different name, status or type."
                 icon={SearchXIcon}
                 title="No matching Devices"
-            />
+            >
+                <Button onClick={onClearFilters} size="sm" variant="outline">
+                    Clear filters
+                </Button>
+            </StateCard>
         )
     }
 
-    return <DevicesTable devices={devices} stale={stale} />
+    return (
+        <DevicesTable
+            capabilities={capabilities}
+            devices={devices}
+            stale={stale}
+        />
+    )
 }
 
 function DevicesTable({
+    capabilities,
     devices,
     stale,
 }: {
-    devices: ReturnType<typeof presentDevice>[]
+    capabilities: readonly CapabilityCurrentState[]
+    devices: Device[]
     stale: boolean
 }) {
     return (
@@ -319,15 +295,21 @@ function DevicesTable({
             <CardContent className="divide-y p-0">
                 {devices.map((device) => (
                     <div
-                        className="grid gap-3 px-6 py-4 transition-colors hover:bg-muted/30 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_2rem] md:items-center md:gap-4"
+                        className="relative grid gap-3 px-6 py-4 transition-colors hover:bg-muted/30 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_2rem] md:items-center md:gap-4"
                         key={device.id}
                     >
-                        <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex min-w-0 items-center gap-3 pr-10 md:pr-0">
                             <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                                <DeviceIcon category={device.category} />
+                                <DeviceIcon category={deviceKind(device)} />
                             </div>
                             <div className="min-w-0">
-                                <p className="truncate font-medium">
+                                <p
+                                    className={
+                                        stale || !device.online
+                                            ? 'truncate font-medium text-muted-foreground'
+                                            : 'truncate font-medium'
+                                    }
+                                >
                                     {device.name}
                                 </p>
                                 <p className="truncate text-muted-foreground text-xs first-letter:uppercase">
@@ -350,7 +332,7 @@ function DevicesTable({
                                           : 'bg-warning'
                                 }`}
                             />
-                            <div>
+                            <div className="min-w-0 flex-1 space-y-1">
                                 <p
                                     className={
                                         stale || !device.online
@@ -358,14 +340,22 @@ function DevicesTable({
                                             : undefined
                                     }
                                 >
-                                    {device.summary}
+                                    {deviceStatus(device, { capabilities })}
                                 </p>
-                                <p className="text-muted-foreground text-xs">
-                                    {stale ? 'Last known' : device.lastSeen}
-                                </p>
+                                {stale || device.online ? (
+                                    <p className="text-muted-foreground text-xs">
+                                        {stale ? 'Last known' : 'Live now'}
+                                    </p>
+                                ) : null}
+                                <DeviceBattery device={device} />
                             </div>
                         </div>
-                        <Button asChild size="icon-sm" variant="ghost">
+                        <Button
+                            asChild
+                            className="absolute top-4 right-4 md:static"
+                            size="icon-sm"
+                            variant="ghost"
+                        >
                             <Link
                                 aria-label={`Open ${device.name}`}
                                 href={`/devices/${device.id}`}
@@ -401,41 +391,5 @@ function DevicesSkeleton() {
                 ))}
             </CardContent>
         </Card>
-    )
-}
-
-function DeviceState({
-    title,
-    description,
-    action,
-    icon: Icon,
-}: {
-    title: string
-    description: string
-    action: ReactNode
-    icon: typeof LampIcon
-}) {
-    return (
-        <Card>
-            <Empty>
-                <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                        <Icon />
-                    </EmptyMedia>
-                    <EmptyTitle>{title}</EmptyTitle>
-                    <EmptyDescription>{description}</EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>{action}</EmptyContent>
-            </Empty>
-        </Card>
-    )
-}
-
-function TryAgain({ onClick }: { onClick: () => void }) {
-    return (
-        <Button onClick={onClick} size="sm" variant="outline">
-            <RefreshCwIcon data-icon="inline-start" />
-            Try again
-        </Button>
     )
 }

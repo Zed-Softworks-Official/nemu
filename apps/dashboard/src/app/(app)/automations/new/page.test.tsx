@@ -11,6 +11,7 @@ import {
     PORCH_LIGHT_ID,
     STRIP_ID,
 } from '~/components/automations/test-home'
+import { Reconnect } from '~/test/reconnect'
 import { renderWithController } from '~/test/render-with-controller'
 import { chooseOption, optionNames } from '~/test/select-testing'
 import NewAutomationPage from './page'
@@ -40,7 +41,7 @@ function part(name: string): HTMLElement {
 }
 
 function saveButton(): HTMLElement {
-    return screen.getByRole('button', { name: 'Save Automation' })
+    return screen.getByRole('button', { name: 'Create Automation' })
 }
 
 async function nameAndAction(user: UserEvent, name = 'Porch on') {
@@ -49,9 +50,7 @@ async function nameAndAction(user: UserEvent, name = 'Porch on') {
     expect(within(action).getByLabelText('Device')).toHaveTextContent(
         'Porch Light'
     )
-    expect(within(action).getByLabelText('On/off value')).toHaveTextContent(
-        'On'
-    )
+    expect(within(action).getByLabelText('On/off')).toHaveTextContent('On')
 }
 
 async function save(
@@ -71,7 +70,7 @@ async function save(
 async function chooseTrigger(user: UserEvent, kind: string) {
     await chooseOption(
         user,
-        within(part('Trigger 1')).getByLabelText('Kind'),
+        within(part('Trigger 1')).getByLabelText('Type'),
         kind
     )
 }
@@ -140,7 +139,7 @@ describe('The trigger editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        await chooseTrigger(user, 'One-off date and time')
+        await chooseTrigger(user, 'Once')
 
         const trigger = part('Trigger 1')
         const date = within(trigger).getByLabelText('Date')
@@ -157,7 +156,7 @@ describe('The trigger editor', () => {
 
     it('offers sunrise and sunset only once the Home location is set', async () => {
         const user = await renderEditor(automationHome())
-        const kinds = within(part('Trigger 1')).getByLabelText('Kind')
+        const kinds = within(part('Trigger 1')).getByLabelText('Type')
         expect(await optionNames(user, kinds)).not.toContain(
             'Sunrise or sunset'
         )
@@ -176,9 +175,15 @@ describe('The trigger editor', () => {
             within(trigger).getByLabelText('Event'),
             'Sunset'
         )
-        const offset = within(trigger).getByLabelText('Offset (minutes)')
-        await user.clear(offset)
-        await user.type(offset, '-30')
+        expect(within(trigger).queryByLabelText('Minutes')).toBeNull()
+        await chooseOption(
+            user,
+            within(trigger).getByLabelText('Offset'),
+            'Before'
+        )
+        const minutes = within(trigger).getByLabelText('Minutes')
+        await user.clear(minutes)
+        await user.type(minutes, '30')
 
         expect((await save(user, controller)).triggers).toMatchObject([
             { kind: 'sun', event: 'sunset', offsetMinutes: -30 },
@@ -191,11 +196,15 @@ describe('The trigger editor', () => {
         const user = await renderEditor(controller)
         await nameAndAction(user)
         await chooseTrigger(user, 'Sunrise or sunset')
-        const offset = within(part('Trigger 1')).getByLabelText(
-            'Offset (minutes)'
+        const trigger = part('Trigger 1')
+        await chooseOption(
+            user,
+            within(trigger).getByLabelText('Offset'),
+            'After'
         )
-        await user.clear(offset)
-        await user.type(offset, '200')
+        const minutes = within(trigger).getByLabelText('Minutes')
+        await user.clear(minutes)
+        await user.type(minutes, '200')
 
         expect(
             screen.getByText(
@@ -213,7 +222,7 @@ describe('The trigger editor', () => {
 
         const trigger = part('Trigger 1')
         const match = within(trigger).getByLabelText('Match')
-        expect(await optionNames(user, match)).toEqual(['is'])
+        expect(await optionNames(user, match)).toEqual(['Equal to'])
         const value = within(trigger).getByLabelText('Value')
         expect(await optionNames(user, value)).toEqual(['Closed', 'Open'])
         await chooseOption(user, value, 'Open')
@@ -243,7 +252,7 @@ describe('The trigger editor', () => {
         await chooseOption(
             user,
             within(trigger).getByLabelText('Match'),
-            'goes above'
+            'Above'
         )
         const threshold = within(trigger).getByLabelText('Value (W)')
         await user.clear(threshold)
@@ -337,7 +346,7 @@ describe('The trigger editor', () => {
             screen.getByRole('button', { name: 'Add trigger' })
         ).toBeDisabled()
         expect(
-            screen.getByText('An Automation can have at most 10 triggers.')
+            screen.getByText('An Automation can have up to 10 triggers.')
         ).toBeInTheDocument()
     })
 })
@@ -347,7 +356,7 @@ describe('The condition editor', () => {
         await user.click(screen.getByRole('button', { name: 'Add condition' }))
         await chooseOption(
             user,
-            within(part('Condition 1')).getByLabelText('Kind'),
+            within(part('Condition 1')).getByLabelText('Type'),
             kind
         )
         return part('Condition 1')
@@ -493,7 +502,7 @@ describe('The action editor', () => {
         ])
         const user = await renderEditor(controller)
 
-        const value = within(part('Action 1')).getByLabelText('On/off value')
+        const value = within(part('Action 1')).getByLabelText('On/off')
         expect(await optionNames(user, value)).toEqual(['On', 'Off'])
     })
 
@@ -503,7 +512,7 @@ describe('The action editor', () => {
         await nameAndAction(user)
         const action = part('Action 1')
         await user.click(within(action).getByLabelText('Set Brightness'))
-        const brightness = within(action).getByLabelText('Brightness value')
+        const brightness = within(action).getByLabelText('Brightness')
         await user.clear(brightness)
         await user.type(brightness, '300')
 
@@ -539,7 +548,7 @@ describe('The action editor', () => {
         expect(within(action).getByLabelText('Set Outlet 1')).not.toBeChecked()
         await chooseOption(
             user,
-            within(action).getByLabelText('Outlet 2 value'),
+            within(action).getByLabelText('Outlet 2'),
             'Off'
         )
         expect((await save(user, controller)).actions).toMatchObject([
@@ -557,7 +566,7 @@ describe('The action editor', () => {
             screen.getByRole('button', { name: 'Add action' })
         ).toBeDisabled()
         expect(
-            screen.getByText('An Automation can have at most 25 actions.')
+            screen.getByText('An Automation can have up to 25 actions.')
         ).toBeInTheDocument()
     })
 })
@@ -584,7 +593,7 @@ describe('Saving an Automation', () => {
         const user = await renderEditor(controller)
         await nameAndAction(user)
 
-        const kinds = within(part('Trigger 1')).getByLabelText('Kind')
+        const kinds = within(part('Trigger 1')).getByLabelText('Type')
         expect(await optionNames(user, kinds)).toEqual(['Device state'])
         expect(
             screen.getByRole('link', { name: 'Home settings' })
@@ -593,7 +602,7 @@ describe('Saving an Automation', () => {
 
         await user.click(screen.getByRole('button', { name: 'Add condition' }))
         const conditionKinds = within(part('Condition 1')).getByLabelText(
-            'Kind'
+            'Type'
         )
         expect(await optionNames(user, conditionKinds)).toEqual([
             'Device state',
@@ -605,7 +614,7 @@ describe('Saving an Automation', () => {
         await renderEditor(controller)
 
         expect(
-            screen.getByText('Times are in the Home timezone, Asia/Tokyo.')
+            screen.getByText(/Times are in Asia\/Tokyo\./)
         ).toBeInTheDocument()
     })
 
@@ -644,8 +653,36 @@ describe('Saving an Automation', () => {
 
         expect(
             await screen.findByText(
-                "Porch Light doesn't accept that value for on/off."
+                'Porch Light doesn’t accept that value for on/off.'
             )
         ).toBeInTheDocument()
+    })
+
+    it('keeps what was typed while the Controller can’t be reached', async () => {
+        const controller = automationHome()
+        const user = userEvent.setup()
+        renderWithController(
+            <>
+                <Reconnect />
+                {await NewAutomationPage()}
+            </>,
+            controller
+        )
+        await screen.findByRole('group', { name: 'Trigger 1' })
+        await nameAndAction(user)
+
+        controller.goOffline()
+        await user.click(screen.getByRole('button', { name: /^Reconnect/ }))
+
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeInTheDocument()
+        expect(screen.getByLabelText('Name')).toHaveValue('Porch on')
+        expect(saveButton()).toBeDisabled()
+
+        controller.lanReachable = true
+        await user.click(screen.getByRole('button', { name: 'Try again' }))
+        await waitFor(() => expect(saveButton()).toBeEnabled())
+        expect((await save(user, controller)).name).toBe('Porch on')
     })
 })

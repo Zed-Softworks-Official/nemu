@@ -1,14 +1,16 @@
 import { FakeController } from '@nemu/controller/testing'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
 } from '~/test/render-with-controller'
 import { RoomsManager } from './rooms-manager'
 
-function rooms(options: { lanReachable?: boolean } = {}) {
+function rooms(
+    options: { lanReachable?: boolean; relayReachable?: boolean } = {}
+) {
     const controller = new FakeController({
         controllerId: 'lake',
         acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
@@ -19,20 +21,37 @@ function rooms(options: { lanReachable?: boolean } = {}) {
     return controller
 }
 
-it('asks for the Home network only once it knows it is away', async () => {
-    rooms({ lanReachable: false })
+afterEach(() => {
+    vi.useRealTimers()
+})
+
+it('keeps the last known Rooms and turns changes off when the Controller is lost', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const controller = rooms()
+    await screen.findByText('Den')
+    controller.goOffline()
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+
     expect(
-        screen.queryByText('Connect to your Home network')
-    ).not.toBeInTheDocument()
+        await screen.findByText('Can’t reach the Controller')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Den')).toHaveClass('text-muted-foreground')
+    for (const name of ['Rename', 'Delete', 'Create Room']) {
+        expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+})
+
+it('says the Rooms can’t be shown when none were ever loaded', async () => {
+    rooms({ lanReachable: false, relayReachable: false })
     expect(
-        await screen.findByText('Connect to your Home network')
+        await screen.findByText('Rooms appear here once it can be reached.')
     ).toBeInTheDocument()
 })
 
 it('says when a change went through but the Rooms could not be refreshed', async () => {
     const controller = rooms()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('New Room name'), 'Attic')
+    await user.type(await screen.findByLabelText('Room name'), 'Attic')
     controller.roomsAvailable = false
     await user.click(screen.getByRole('button', { name: 'Create Room' }))
 

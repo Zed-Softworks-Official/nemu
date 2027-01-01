@@ -20,16 +20,16 @@ describe('Connection badge', () => {
         })
         renderWithController(<ConnectionBadge />, controller)
 
-        expect(badgeIcon('Connecting')).toHaveClass('animate-spin')
+        expect(badgeIcon('Connecting…')).toHaveClass('animate-spin')
 
-        await screen.findByText('Home')
-        expect(badgeIcon('Home')).not.toHaveClass('animate-spin')
+        await screen.findByText('Home network')
+        expect(badgeIcon('Home network')).not.toHaveClass('animate-spin')
     })
 
     for (const { name, label, lanReachable, relayReachable, variant } of [
         {
             name: 'shows Relay as an ordinary path',
-            label: 'Remote',
+            label: 'Relay',
             lanReachable: false,
             relayReachable: true,
             variant: 'outline',

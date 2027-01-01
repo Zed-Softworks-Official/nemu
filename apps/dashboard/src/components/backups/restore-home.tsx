@@ -5,14 +5,18 @@ import {
     backupKeyFor,
     type CloudBackupSource,
     cloudBackupKeyFor,
+    failureTitle,
+    NO_CLOUD_BACKUPS,
     newerReleaseToInstall,
     type OpenHomeRestoreLink,
     type OwnedHomeCloudBackups,
     type RestoreKey,
     readBackupHeader,
+    restoreCopy,
     restoreHomeFromCloudBackup,
     restoreHomeOverLocalLink,
 } from '@nemu/controller'
+import { formatBytes } from '@nemu/controller/system'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -23,27 +27,17 @@ import {
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
-import { LoaderCircleIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { TryAgain } from '~/components/states'
 import { readFile } from '~/lib/read-file'
-import { formatBytes } from './backup-format'
 import { RetirementConfirmation } from './retirement-confirmation'
 
-type Choice =
-    | {
-          kind: 'file'
-          file: Uint8Array
-          name: string
-          homeControllerId: string
-          storedKey: RestoreKey | null
-      }
-    | {
-          kind: 'cloud'
-          backupId: string
-          homeControllerId: string
-          keyGeneration: number
-          storedKey: RestoreKey | null
-      }
+type KeyLookup = { storedKey: RestoreKey | null; lookupFailed: boolean }
+
+type Choice = { homeControllerId: string } & KeyLookup &
+    ({ kind: 'file'; file: Uint8Array } | { kind: 'cloud'; backupId: string })
+
+type Problem = { title: string; detail: string }
 
 export type RestoreHomeProps = {
     controllerId: string
@@ -54,10 +48,8 @@ export type RestoreHomeProps = {
     onCancel: () => void
 }
 
-function errorText(error: unknown): string {
-    return error instanceof Error && error.message
-        ? error.message
-        : 'Couldn’t restore the Home.'
+function errorText(error: unknown, fallback: string): string {
+    return error instanceof Error && error.message ? error.message : fallback
 }
 
 export function RestoreHome(props: RestoreHomeProps) {
@@ -70,7 +62,9 @@ export function RestoreHome(props: RestoreHomeProps) {
     const [recoveryKey, setRecoveryKey] = useState('')
     const [retired, setRetired] = useState(false)
     const [running, setRunning] = useState<string | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const [problem, setProblem] = useState<Problem | null>(null)
+    const fileInput = useRef<HTMLInputElement>(null)
+    const latestPick = useRef(0)
 
     useEffect(() => {
         if (!cloud) return
@@ -89,24 +83,52 @@ export function RestoreHome(props: RestoreHomeProps) {
         }
     }, [cloud, listAttempt])
 
+    async function lookUpKey(
+        lookup: (store: BackupKeyStore) => Promise<RestoreKey | null>
+    ): Promise<KeyLookup> {
+        try {
+            return {
+                storedKey: backupKeyStore ? await lookup(backupKeyStore) : null,
+                lookupFailed: false,
+            }
+        } catch {
+            return { storedKey: null, lookupFailed: true }
+        }
+    }
+
     async function pickFile(file: File | undefined) {
-        setError(null)
+        const pick = ++latestPick.current
+        setProblem(null)
+        setChoice((was) => (file || was?.kind === 'file' ? null : was))
         if (!file) return
-        const bytes = await readFile(file)
-        const header = readBackupHeader(bytes)
-        if (!header) {
-            setChoice(null)
-            setError('That file isn’t a Nemu Home backup.')
+        let bytes: Uint8Array
+        try {
+            bytes = await readFile(file)
+        } catch (caught) {
+            if (pick === latestPick.current) {
+                setProblem({
+                    title: `Couldn’t read ${file.name}`,
+                    detail: errorText(caught, 'This browser gave no reason.'),
+                })
+            }
             return
         }
+        if (pick !== latestPick.current) return
+        const header = readBackupHeader(bytes)
+        if (!header) {
+            setProblem({
+                title: 'That file isn’t a Nemu Home backup',
+                detail: 'Choose a file that Nemu saved as a backup.',
+            })
+            return
+        }
+        const key = await lookUpKey((store) => backupKeyFor(bytes, store))
+        if (pick !== latestPick.current) return
         setChoice({
             kind: 'file',
             file: bytes,
-            name: file.name,
             homeControllerId: header.controllerId,
-            storedKey: backupKeyStore
-                ? await backupKeyFor(bytes, backupKeyStore)
-                : null,
+            ...key,
         })
     }
 
@@ -114,19 +136,24 @@ export function RestoreHome(props: RestoreHomeProps) {
         home: OwnedHomeCloudBackups,
         backup: OwnedHomeCloudBackups['backups'][number]
     ) {
-        setError(null)
-        const source = {
-            controllerId: home.controllerId,
-            keyGeneration: backup.keyGeneration,
-        }
+        const pick = ++latestPick.current
+        setProblem(null)
+        if (fileInput.current) fileInput.current.value = ''
+        const key = await lookUpKey((store) =>
+            cloudBackupKeyFor(
+                {
+                    controllerId: home.controllerId,
+                    keyGeneration: backup.keyGeneration,
+                },
+                store
+            )
+        )
+        if (pick !== latestPick.current) return
         setChoice({
             kind: 'cloud',
             backupId: backup.backupId,
             homeControllerId: home.controllerId,
-            keyGeneration: backup.keyGeneration,
-            storedKey: backupKeyStore
-                ? await cloudBackupKeyFor(source, backupKeyStore)
-                : null,
+            ...key,
         })
     }
 
@@ -135,15 +162,15 @@ export function RestoreHome(props: RestoreHomeProps) {
         const key: RestoreKey | null =
             choice.storedKey ??
             (recoveryKey.trim() ? { recoveryKey: recoveryKey.trim() } : null)
-        setError(null)
+        setProblem(null)
         setRunning(
             choice.kind === 'file'
                 ? 'Sending the backup to the Controller…'
-                : 'The Controller is downloading the Cloud backup…'
+                : restoreCopy.downloading('The Controller')
         )
         const onStarted = () =>
             setRunning(
-                'Restoring the Home. The Controller restarts; this can take a few minutes.'
+                'The Controller restarts, so this can take a few minutes.'
             )
         try {
             const result =
@@ -173,18 +200,23 @@ export function RestoreHome(props: RestoreHomeProps) {
                 props.onRestored(choice.homeControllerId)
                 return
             }
-            setError(
-                result.platformVersion
-                    ? `This backup comes from Release ${result.platformVersion}, newer than this Controller runs. Update the Controller to that Release, then restore again.`
-                    : `The restore failed: ${result.message}`
-            )
+            setProblem({
+                title: failureTitle.restoreBackup,
+                detail: result.platformVersion
+                    ? restoreCopy.newerRelease(
+                          result.platformVersion,
+                          'this Controller'
+                      )
+                    : result.message,
+            })
         } catch (caught) {
             const release = newerReleaseToInstall(caught)
-            setError(
-                release
-                    ? `This backup comes from Release ${release}, newer than this Controller runs. Update the Controller to that Release, then restore again.`
-                    : errorText(caught)
-            )
+            setProblem({
+                title: failureTitle.restoreBackup,
+                detail: release
+                    ? restoreCopy.newerRelease(release, 'this Controller')
+                    : errorText(caught, 'The Controller gave no reason.'),
+            })
         } finally {
             setRunning(null)
         }
@@ -226,6 +258,7 @@ export function RestoreHome(props: RestoreHomeProps) {
                         onChange={(event) =>
                             void pickFile(event.target.files?.[0])
                         }
+                        ref={fileInput}
                         type="file"
                     />
                 </label>
@@ -242,24 +275,19 @@ export function RestoreHome(props: RestoreHomeProps) {
                         ) : homes === 'failed' ? (
                             <Notice
                                 action={
-                                    <Button
+                                    <TryAgain
                                         onClick={() =>
                                             setListAttempt((was) => was + 1)
                                         }
-                                        size="sm"
-                                        type="button"
-                                        variant="outline"
-                                    >
-                                        Try again
-                                    </Button>
+                                    />
                                 }
                                 description="You can still restore from a backup file."
-                                title="Couldn’t list your Cloud backups"
+                                title={failureTitle.listCloudBackups}
                                 tone="destructive"
                             />
                         ) : cloudBackups.length === 0 ? (
                             <p className="text-muted-foreground text-xs">
-                                None of your Homes has a Cloud backup.
+                                {NO_CLOUD_BACKUPS}.
                             </p>
                         ) : (
                             cloudBackups.map(({ home, backup }) => (
@@ -302,6 +330,14 @@ export function RestoreHome(props: RestoreHomeProps) {
                             </p>
                         ) : (
                             <div className="space-y-1">
+                                {choice.lookupFailed ? (
+                                    <Notice
+                                        className="mb-3"
+                                        description="Enter the Recovery Key, or choose the backup again."
+                                        title="Couldn’t look up this browser’s key for the backup"
+                                        tone="destructive"
+                                    />
+                                ) : null}
                                 <label
                                     className="block text-muted-foreground text-xs"
                                     htmlFor="restore-home-recovery-key"
@@ -319,10 +355,12 @@ export function RestoreHome(props: RestoreHomeProps) {
                                     value={recoveryKey}
                                 />
                                 <span className="block text-muted-foreground text-xs">
-                                    This browser doesn’t hold the key for this
-                                    backup. Use the Recovery Key from when it
-                                    was made, or restore from the Nemu app on an
-                                    Owner’s phone.
+                                    {choice.lookupFailed
+                                        ? null
+                                        : `${restoreCopy.keyMissing('browser')} `}
+                                    Use the Recovery Key from when it was made,
+                                    or restore from the Nemu app on an Owner’s
+                                    phone.
                                 </span>
                             </div>
                         )}
@@ -334,31 +372,28 @@ export function RestoreHome(props: RestoreHomeProps) {
                 ) : null}
 
                 {running ? (
-                    <output className="block text-xs">{running}</output>
+                    <Notice
+                        busy
+                        description={running}
+                        title="Restoring the Home…"
+                    />
                 ) : null}
-                {error ? (
-                    <p className="text-destructive text-xs" role="alert">
-                        {error}
-                    </p>
+                {problem ? (
+                    <Notice
+                        description={problem.detail}
+                        title={problem.title}
+                        tone="destructive"
+                    />
                 ) : null}
 
                 <div className="flex gap-2">
                     <Button
+                        busy={running !== null}
                         disabled={!canRestore}
                         onClick={() => void restore()}
                         type="button"
                     >
-                        {running ? (
-                            <>
-                                <LoaderCircleIcon
-                                    className="animate-spin"
-                                    data-icon="inline-start"
-                                />
-                                Restoring…
-                            </>
-                        ) : (
-                            'Restore this Home'
-                        )}
+                        {running ? 'Restoring…' : 'Restore this Home'}
                     </Button>
                     <Button
                         disabled={running !== null}

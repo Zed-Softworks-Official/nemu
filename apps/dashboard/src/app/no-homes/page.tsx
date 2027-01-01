@@ -2,6 +2,7 @@
 
 import thisIsFine from '@nemu/assets/emotes/this-is-fine.png'
 import { Button } from '@nemu/ui/components/button'
+import { RefreshCwIcon } from 'lucide-react'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 
@@ -40,6 +41,7 @@ export default function NoHomesPage() {
                 )}
                 <div className="mt-8 flex w-full flex-col gap-3 sm:flex-row sm:justify-center">
                     <Button onClick={() => router.replace('/')} type="button">
+                        <RefreshCwIcon data-icon="inline-start" />
                         Try again
                     </Button>
                     <Button

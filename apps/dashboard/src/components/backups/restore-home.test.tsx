@@ -163,4 +163,67 @@ describe('Restore a Home', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(/0\.9\.0/)
         expect(onRestored).not.toHaveBeenCalled()
     })
+
+    it('says why a file couldn’t be read, and offers no restore', async () => {
+        setup()
+        const file = backupFile('lake')
+        file.arrayBuffer = () =>
+            Promise.reject(new Error('The file is no longer there'))
+
+        fireEvent.change(screen.getByLabelText('Backup file'), {
+            target: { files: [file] },
+        })
+
+        const notice = await screen.findByRole('alert')
+        expect(notice).toHaveTextContent(/Couldn’t read lake\.nemubackup/)
+        expect(notice).toHaveTextContent(/The file is no longer there/)
+        expect(screen.queryByLabelText('Recovery Key')).toBeNull()
+        expect(
+            screen.getByRole('button', { name: 'Restore this Home' })
+        ).toBeDisabled()
+    })
+
+    for (const from of ['file', 'cloud'] as const) {
+        it(`takes the Recovery Key when the key for a ${from} backup can’t be looked up`, async () => {
+            const cloud = new FakeCloud({ plan: 'supporter' })
+            cloud.store('lake', new Uint8Array(16))
+            const { backupKeyStore } = setup({ cloud })
+            backupKeyStore.load = () =>
+                Promise.reject(new Error('The database is locked'))
+
+            if (from === 'file') {
+                fireEvent.change(screen.getByLabelText('Backup file'), {
+                    target: { files: [backupFile('lake')] },
+                })
+            } else {
+                fireEvent.click(
+                    await screen.findByRole('radio', { name: /lake/ })
+                )
+            }
+
+            expect(
+                await screen.findByText(
+                    'Couldn’t look up this browser’s key for the backup'
+                )
+            ).toBeInTheDocument()
+            expect(
+                screen.queryByText(/This browser doesn’t hold the key/)
+            ).toBeNull()
+            expect(screen.getByLabelText('Recovery Key')).toBeEnabled()
+        })
+    }
+
+    it('forgets the chosen file when the file dialog is cancelled', async () => {
+        setup()
+        const input = screen.getByLabelText('Backup file')
+        fireEvent.change(input, { target: { files: [backupFile('lake')] } })
+        await screen.findByLabelText('Recovery Key')
+
+        fireEvent.change(input, { target: { files: [] } })
+
+        expect(screen.queryByLabelText('Recovery Key')).toBeNull()
+        expect(
+            screen.getByRole('button', { name: 'Restore this Home' })
+        ).toBeDisabled()
+    })
 })

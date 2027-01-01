@@ -1,76 +1,53 @@
-import assert from 'node:assert/strict'
-import { deviceSchema } from '@nemu/protocol'
-import { describe, it } from 'vitest'
-import { presentDevice } from './device-presentation.ts'
+import type { CapabilityCurrentState, Device } from '@nemu/protocol'
+import { expect, it } from 'vitest'
+import { presentDevice } from './device-presentation'
 
-const categoryOf = ({
-    type,
-    name,
-    model,
-}: {
-    type: string
-    name: string
-    model?: string
-}) =>
-    presentDevice(
-        deviceSchema.parse({ id: 'd1', name, type, model, online: true })
-    ).category
+const STRIP: Device = {
+    id: 'strip',
+    name: 'Strip',
+    type: 'strip',
+    protocol: 'matter',
+    externalId: '7',
+    online: true,
+    state: { outlets: [{ id: '1', name: 'Kettle', state: 'ON' }] },
+}
 
-describe('Device category', () => {
-    it('comes from the Device type', () => {
-        assert.equal(categoryOf({ type: 'light', name: 'Hall' }), 'light')
-        assert.equal(
-            categoryOf({ type: 'switch', name: 'Hall lamp' }),
-            'outlet'
-        )
-        assert.equal(categoryOf({ type: 'strip', name: 'Desk' }), 'outlet')
-        assert.equal(
-            categoryOf({ type: 'climate', name: 'Bedroom' }),
-            'climate'
-        )
-        assert.equal(
-            categoryOf({ type: 'contact', name: 'Front door light' }),
-            'sensor'
-        )
-        assert.equal(categoryOf({ type: 'occupancy', name: 'Hall' }), 'sensor')
-        assert.equal(
-            categoryOf({ type: 'sensor', name: 'Kitchen plug' }),
-            'sensor'
-        )
-    })
+function measured(
+    kind: CapabilityCurrentState['kind'],
+    value: number,
+    componentId?: string
+): CapabilityCurrentState {
+    return {
+        capabilityId: `${kind}-${componentId}`,
+        device: { protocol: 'matter', externalId: '7' },
+        physicalScope: componentId
+            ? { kind: 'component', componentId }
+            : { kind: 'device' },
+        kind,
+        value: { value, scale: 0 },
+        availability: { status: 'available' },
+        revision: 1,
+    } as CapabilityCurrentState
+}
 
-    it('falls back to the name and model for Other', () => {
-        assert.equal(categoryOf({ type: 'other', name: 'Desk lamp' }), 'light')
-        assert.equal(
-            categoryOf({ type: 'other', name: 'Hall', model: 'Smart plug' }),
-            'outlet'
-        )
-        assert.equal(categoryOf({ type: 'other', name: 'Hall' }), 'sensor')
-    })
-
-    it('treats a Device type the dashboard does not know as Other', () => {
-        assert.equal(
-            categoryOf({ type: 'thermometer', name: 'Bedroom thermostat' }),
-            'climate'
-        )
+it('gives a Device and each outlet its own meter, with energy in kWh', () => {
+    expect(
+        presentDevice(STRIP, [
+            measured('power', 40),
+            measured('importedEnergy', 1500),
+            measured('power', 12, '1'),
+        ])
+    ).toMatchObject({
+        category: 'outlet',
+        power: 40,
+        energy: 1.5,
+        outlets: [{ name: 'Kettle', power: 12, energy: undefined }],
     })
 })
 
-describe('Device summary', () => {
-    const summaryOf = (type: string, state: Record<string, unknown>) =>
-        presentDevice(
-            deviceSchema.parse({
-                id: 'd1',
-                name: 'Hall',
-                type,
-                online: true,
-                state,
-            })
-        ).summary
-
-    it('says Off only when the Device reports it', () => {
-        assert.equal(summaryOf('light', { state: 'OFF' }), 'Off')
-        assert.equal(summaryOf('light', {}), 'Online')
-        assert.equal(summaryOf('contact', { contact: true }), 'Online')
-    })
+it('shows no figure rather than choosing between two meters', () => {
+    expect(
+        presentDevice(STRIP, [measured('power', 40), measured('power', 41)])
+            .power
+    ).toBeUndefined()
 })

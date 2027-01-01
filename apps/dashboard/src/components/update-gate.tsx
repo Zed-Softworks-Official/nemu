@@ -6,33 +6,28 @@ import {
     webFallbackDismissalStore,
 } from '@nemu/controller'
 import {
+    CONTROLS_PAUSED,
     isShownUpdate,
     type OsUpdateView,
     osUpdateNotice,
+    RESTARTING_AFTER_UPDATE,
+    RESTARTING_TITLE,
+    releaseUpdateTarget,
+    releaseUpdateTitle,
+    rollbackStuckCopy,
     type ShownUpdate,
     stepMeasured,
     stepPercent,
     stepProgressCopy,
+    UPDATE_NOTICE_MS,
     updateFinishedNotice,
     updateStepLabel,
 } from '@nemu/controller/update-copy'
 import { UpdatesProvider, useOsUpdatingPage } from '@nemu/controller/updates'
-import type { StepProgress, UpdateKind, UpdateStep } from '@nemu/protocol'
+import type { StepProgress, UpdateStep } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import {
-    CircleCheckIcon,
-    InfoIcon,
-    LoaderCircleIcon,
-    XIcon,
-} from 'lucide-react'
+import { CircleCheckIcon, InfoIcon, LoaderCircleIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
-
-const FINISHED_NOTICE_MS = 10_000
-
-const UPDATE_KIND_TITLES: Record<UpdateKind, string> = {
-    install: 'Installing an update',
-    rollback: 'Rolling back to the previous Release',
-}
 
 export function UpdateGate({ children }: { children: React.ReactNode }) {
     const [dismissals] = useState(webFallbackDismissalStore)
@@ -77,11 +72,10 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
             {update.phase === 'rollbackStuck' ? (
                 <div className="space-y-2">
                     <h1 className="font-semibold text-2xl tracking-tight">
-                        The rollback is stuck
+                        {rollbackStuckCopy.title}
                     </h1>
                     <p className="text-muted-foreground text-sm">
-                        The Controller couldn’t finish rolling back and is
-                        retrying.
+                        {rollbackStuckCopy.retrying}
                     </p>
                 </div>
             ) : (
@@ -90,13 +84,18 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
                         <Spinner />
                         <div className="space-y-1">
                             <h1 className="font-semibold text-2xl tracking-tight">
-                                {UPDATE_KIND_TITLES[update.kind]}
+                                {releaseUpdateTitle[update.kind]}
                             </h1>
                             {update.phase === 'updating' &&
                             update.ownerDetails?.targetPlatformVersion ? (
-                                <p className="font-mono text-muted-foreground text-xs">
-                                    Platform{' '}
-                                    {update.ownerDetails.targetPlatformVersion}
+                                <p className="text-muted-foreground text-xs">
+                                    {releaseUpdateTarget[update.kind]}{' '}
+                                    <span className="font-mono">
+                                        {
+                                            update.ownerDetails
+                                                .targetPlatformVersion
+                                        }
+                                    </span>
                                 </p>
                             ) : null}
                         </div>
@@ -109,13 +108,16 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
                             stepNumber={update.steps.indexOf(update.step) + 1}
                         />
                     ) : (
-                        <p className="font-medium text-sm">Restarting…</p>
+                        <div className="space-y-1 text-sm">
+                            <p className="font-medium">{RESTARTING_TITLE}</p>
+                            <p className="text-muted-foreground">
+                                {RESTARTING_AFTER_UPDATE}
+                            </p>
+                        </div>
                     )}
                 </>
             )}
-            <p className="text-muted-foreground text-sm">
-                Controls are paused until the update finishes.
-            </p>
+            <p className="text-muted-foreground text-sm">{CONTROLS_PAUSED}</p>
         </PageFrame>
     )
 }
@@ -233,7 +235,7 @@ function FinishedNotice({
     const Icon = result.outcome === 'installed' ? CircleCheckIcon : InfoIcon
 
     useEffect(() => {
-        const timer = setTimeout(() => setDismissed(result), FINISHED_NOTICE_MS)
+        const timer = setTimeout(() => setDismissed(result), UPDATE_NOTICE_MS)
         return () => clearTimeout(timer)
     }, [result])
 
@@ -244,12 +246,11 @@ function FinishedNotice({
                 <Icon aria-hidden className="size-4 shrink-0" />
                 <output className="max-w-md">{children}</output>
                 <Button
-                    aria-label="Dismiss"
                     onClick={() => setDismissed(result)}
-                    size="icon-sm"
-                    variant="ghost"
+                    size="sm"
+                    variant="outline"
                 >
-                    <XIcon />
+                    Dismiss
                 </Button>
             </div>
         </div>

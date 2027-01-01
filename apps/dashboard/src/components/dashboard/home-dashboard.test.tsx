@@ -1,6 +1,6 @@
 import { FakeController } from '@nemu/controller/testing'
 import type { Device } from '@nemu/protocol'
-import { act, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -19,12 +19,16 @@ const lamp = (index: number, roomId: string | null): Device => ({
     state: { state: 'ON' },
 })
 
-function home(devices: Device[]) {
+function home(devices: Device[], lanReachable = true) {
     const controller = new FakeController({
         controllerId: 'lake',
         acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
         devices,
-        rooms: [{ id: 'den', name: 'Den', sortOrder: 0 }],
+        rooms: [
+            { id: 'den', name: 'Den', sortOrder: 0 },
+            { id: 'attic', name: 'Attic', sortOrder: 1 },
+        ],
+        lanReachable,
     })
     renderWithController(<HomeDashboard />, controller)
     return controller
@@ -58,7 +62,12 @@ it('keeps the last values and turns controls off when the Controller is lost', a
     ).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Den' })).toBeInTheDocument()
     expect(screen.getByText('Last known · On')).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Toggle Lamp 1' })).toBeDisabled()
+    expect(screen.getByText('1 / 1')).toHaveClass('text-muted-foreground')
+    expect(screen.getByText('1', { selector: '.text-2xl' })).toHaveClass(
+        'text-muted-foreground'
+    )
+    expect(screen.getByText('Offline')).not.toHaveClass('text-muted-foreground')
+    expect(screen.getByRole('switch', { name: 'Lamp 1 Power' })).toBeDisabled()
 })
 
 it('says so and turns controls off when a refresh fails', async () => {
@@ -71,5 +80,43 @@ it('says so and turns controls off when a refresh fails', async () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
         'Couldn’t refresh the Devices'
     )
-    expect(screen.getByRole('switch', { name: 'Toggle Lamp 1' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'Lamp 1 Power' })).toBeDisabled()
+})
+
+it.each([
+    ['the Home network', true],
+    ['Relay', false],
+])('shows a Room without Devices over %s', async (_name, lanReachable) => {
+    home([lamp(1, 'den')], lanReachable)
+    const attic = await screen.findByRole('heading', { name: 'Attic' })
+    expect(
+        within(attic.closest('.space-y-3') as HTMLElement).getByText(
+            'No Devices in this Room.'
+        )
+    ).toBeInTheDocument()
+})
+
+it('shows the Rooms of a Home without Devices', async () => {
+    home([])
+    expect(await screen.findByText('No Devices yet')).toBeInTheDocument()
+    expect(
+        await screen.findByRole('heading', { name: 'Attic' })
+    ).toBeInTheDocument()
+})
+
+it('shows Devices without their Rooms until the Rooms load', async () => {
+    const controller = home([lamp(1, 'den')])
+    controller.roomsAvailable = false
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Couldn’t load the Rooms'
+    )
+    expect(screen.getByRole('heading', { name: 'Devices' })).toBeInTheDocument()
+
+    controller.roomsAvailable = true
+    await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    })
+    expect(
+        await screen.findByRole('heading', { name: 'Den' })
+    ).toBeInTheDocument()
 })

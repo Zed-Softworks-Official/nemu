@@ -98,7 +98,7 @@ describe('Editing an Automation', () => {
             'Heater Plug (removed)'
         )
         expect(
-            screen.getByText("Action 1: Heater Plug can't be set.")
+            screen.getByText('Action 1: Heater Plug can’t be set.')
         ).toBeInTheDocument()
 
         await chooseOption(
@@ -117,6 +117,65 @@ describe('Editing an Automation', () => {
         ])
     })
 
+    it('says a Device that is still in the Home has nothing to set', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(DOOR_OPEN)
+        controller.automations.stateFields.set(HEATER_PLUG_ID, [])
+        await renderEdit(controller, created.id)
+
+        expect(
+            within(
+                screen.getByRole('group', { name: 'Action 1' })
+            ).getByLabelText('Device')
+        ).toHaveTextContent('Heater Plug (nothing to set)')
+    })
+
+    it('shows the other person’s sun offset on the side they chose', async () => {
+        const sunset = (offsetMinutes: number) => ({
+            ...MORNING_LIGHT,
+            triggers: [
+                {
+                    kind: 'sun' as const,
+                    event: 'sunset' as const,
+                    offsetMinutes,
+                },
+            ],
+        })
+        const controller = automationHome()
+        controller.automations.location = { latitude: 51.5, longitude: -0.12 }
+        const created = controller.automations.create(sunset(30))
+        const user = await renderEdit(controller, created.id)
+        const offset = () => screen.getByLabelText('Offset')
+        expect(offset()).toHaveTextContent('After')
+
+        for (const [theirs, side] of [
+            [-45, 'Before'],
+            [0, 'At'],
+        ] as const) {
+            act(() => {
+                controller.automations.update(created.id, sunset(theirs))
+            })
+            await user.click(
+                await screen.findByRole('button', {
+                    name: 'Load their version',
+                })
+            )
+            await waitFor(() => expect(offset()).toHaveTextContent(side))
+        }
+        expect(screen.queryByLabelText('Minutes')).toBeNull()
+
+        await chooseOption(user, offset(), 'Before')
+        await user.type(screen.getByLabelText('Minutes'), '{Backspace}20')
+        expect(offset()).toHaveTextContent('Before')
+        await user.click(
+            screen.getByRole('button', { name: 'Save Automation' })
+        )
+        await waitFor(() => expect(push).toHaveBeenCalled())
+        expect(
+            controller.automations.get(created.id).triggers[0]
+        ).toMatchObject({ offsetMinutes: -20 })
+    })
+
     it('warns when someone changes it while it is open', async () => {
         const controller = automationHome()
         const created = controller.automations.create(MORNING_LIGHT)
@@ -132,7 +191,7 @@ describe('Editing an Automation', () => {
 
         expect(
             await screen.findByText(
-                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+                'Someone changed this Automation since you opened it'
             )
         ).toBeInTheDocument()
         await user.click(
@@ -200,7 +259,7 @@ describe('Editing an Automation', () => {
 
         expect(
             await screen.findByText(
-                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                'Someone deleted this Automation since you opened it'
             )
         ).toBeInTheDocument()
         expect(
@@ -238,7 +297,7 @@ describe('Editing an Automation', () => {
         })
         expect(
             await screen.findByText(
-                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+                'Someone changed this Automation since you opened it'
             )
         ).toBeInTheDocument()
 
@@ -249,7 +308,7 @@ describe('Editing an Automation', () => {
         })
         expect(
             await screen.findByText(
-                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                'Someone deleted this Automation since you opened it'
             )
         ).toBeInTheDocument()
     })
@@ -265,5 +324,20 @@ describe('Editing an Automation', () => {
 
         await waitFor(() => expect(push).toHaveBeenCalled())
         expect(screen.queryByText(/since you opened it/)).toBeNull()
+    })
+
+    it('says so when it was already deleted', async () => {
+        const controller = automationHome()
+        renderWithController(
+            await EditAutomationPage({
+                params: Promise.resolve({ id: crypto.randomUUID() }),
+            }),
+            controller
+        )
+
+        expect(
+            await screen.findByText('This Automation was deleted')
+        ).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     })
 })

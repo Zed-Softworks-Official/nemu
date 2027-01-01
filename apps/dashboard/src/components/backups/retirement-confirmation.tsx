@@ -1,3 +1,4 @@
+import { restoreCopy } from '@nemu/controller'
 import { Notice } from '@nemu/ui/components/notice'
 
 export function RetirementConfirmation(props: {
@@ -6,7 +7,10 @@ export function RetirementConfirmation(props: {
 }) {
     return (
         <Notice
-            description="Once it is restored here, this Controller becomes that Home and the old Controller stops working for good, even if it is turned on again."
+            description={restoreCopy.retire({
+                home: 'that Home',
+                controller: 'This Controller',
+            })}
             role="group"
             title="This backup is from another Controller"
             tone="destructive"
@@ -18,7 +22,7 @@ export function RetirementConfirmation(props: {
                     onChange={(event) => props.onChange(event.target.checked)}
                     type="checkbox"
                 />
-                <span>The old Controller is turned off for good.</span>
+                <span>{restoreCopy.retired}</span>
             </label>
         </Notice>
     )

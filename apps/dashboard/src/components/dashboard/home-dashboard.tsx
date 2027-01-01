@@ -1,290 +1,180 @@
 'use client'
 
-import { useCapabilityState, useController, useDevices } from '@nemu/controller'
-import type { ConnectionStatus, Room } from '@nemu/protocol'
-import { Button } from '@nemu/ui/components/button'
-import { Card } from '@nemu/ui/components/card'
 import {
-    Empty,
-    EmptyContent,
-    EmptyDescription,
-    EmptyHeader,
-    EmptyMedia,
-    EmptyTitle,
-} from '@nemu/ui/components/empty'
+    connectionCopy,
+    EMPTY_ROOM,
+    failureTitle,
+    isAnyOn,
+    NO_ROOM,
+    noDevicesCopy,
+    ROOMS_MISSING_DETAIL,
+    STALE_VALUES,
+    useDevices,
+    useKnownCapabilities,
+} from '@nemu/controller'
+import type { CapabilityCurrentState, Device, Room } from '@nemu/protocol'
+import { Button } from '@nemu/ui/components/button'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
-import {
-    ArrowRightIcon,
-    LampIcon,
-    PlusIcon,
-    RefreshCwIcon,
-    ServerOffIcon,
-    TriangleAlertIcon,
-} from 'lucide-react'
+import { cn } from '@nemu/ui/lib/utils'
+import { ArrowUpRightIcon, LampIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useMemo, useState } from 'react'
-import { presentDevice } from '~/lib/device-presentation'
+import { type ReactNode, useMemo } from 'react'
+import { TryAgain } from '~/components/states'
 import { DeviceCard } from './device-card'
+import {
+    isConnected,
+    LastKnownNotice,
+    StateCard,
+    UnreachableCard,
+} from './device-states'
 import { Page } from './page'
 import { PageHeader } from './page-header'
 import { StatStrip } from './stat-strip'
+import { useRooms } from './use-rooms'
 
-const DESCRIPTION = 'See what’s on and control your Devices.'
+const SHOWN_PER_ROOM = 6
+const SHOWN_WITHOUT_ROOMS = 12
 
-const CONNECTION_DETAIL: Record<ConnectionStatus['mode'], string> = {
-    lan: 'Connected directly on the Home network',
-    relay: 'Connected through the encrypted Relay',
-    probing: 'Looking for the Controller',
-    offline: 'The Controller can’t be reached',
+type Section = {
+    id: string
+    name: string
+    devices: Device[]
+    shown: number
+}
+
+function sectionsByRoom(
+    devices: Device[],
+    rooms: Room[] | undefined
+): Section[] {
+    if (!rooms || rooms.length === 0) {
+        return devices.length === 0
+            ? []
+            : [
+                  {
+                      id: 'all',
+                      name: 'Devices',
+                      devices,
+                      shown: SHOWN_WITHOUT_ROOMS,
+                  },
+              ]
+    }
+    const roomIds = new Set(rooms.map((room) => room.id))
+    const unassigned = devices.filter(
+        (device) => !device.roomId || !roomIds.has(device.roomId)
+    )
+    return [
+        ...rooms.map((room) => ({
+            id: room.id,
+            name: room.name,
+            devices: devices.filter((device) => device.roomId === room.id),
+            shown: SHOWN_PER_ROOM,
+        })),
+        ...(unassigned.length > 0
+            ? [
+                  {
+                      id: 'unassigned',
+                      name: NO_ROOM,
+                      devices: unassigned,
+                      shown: SHOWN_PER_ROOM,
+                  },
+              ]
+            : []),
+    ]
 }
 
 export function HomeDashboard() {
     const { devices, error, refresh, status } = useDevices()
-    const { view } = useCapabilityState()
-    const { getRooms, reprobe } = useController()
-    const [rooms, setRooms] = useState<Room[]>([])
-    const [roomsError, setRoomsError] = useState<Error | null>(null)
+    const { capabilities } = useKnownCapabilities()
+    const { rooms, error: roomsError, refresh: refreshRooms } = useRooms()
+    const connected = isConnected(status)
 
-    useEffect(() => {
-        if (status.mode !== 'lan') {
-            if (status.mode === 'relay') setRooms([])
-            setRoomsError(null)
-            return
-        }
-
-        let cancelled = false
-        void getRooms()
-            .then((next) => {
-                if (!cancelled) {
-                    setRooms(next)
-                    setRoomsError(null)
-                }
-            })
-            .catch((nextError) => {
-                if (!cancelled) {
-                    setRooms([])
-                    setRoomsError(
-                        nextError instanceof Error
-                            ? nextError
-                            : new Error(String(nextError))
-                    )
-                }
-            })
-
-        return () => {
-            cancelled = true
-        }
-    }, [getRooms, status.mode])
-
-    const presentedDevices = useMemo(
-        () =>
-            devices?.map((device) =>
-                presentDevice(device, view?.capabilities)
-            ) ?? [],
-        [devices, view]
+    const sections = useMemo(
+        () => sectionsByRoom(devices ?? [], rooms),
+        [devices, rooms]
     )
-
-    const onlineDevices = presentedDevices.filter((device) => device.online)
-    const offlineCount = presentedDevices.length - onlineDevices.length
-    const activeDevices = presentedDevices.filter(
-        (device) => device.online && device.enabled
-    )
-
-    const roomSections = useMemo(() => {
-        if (rooms.length === 0) {
-            return [
-                {
-                    id: 'all',
-                    name: 'Devices',
-                    devices: presentedDevices.slice(0, 12),
-                    total: presentedDevices.length,
-                },
-            ]
-        }
-
-        const roomIds = new Set(rooms.map((room) => room.id))
-        const sortedRooms = [...rooms].sort(
-            (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
-        )
-        const sections = sortedRooms.map((room) => {
-            const inRoom = presentedDevices.filter(
-                (device) => device.roomId === room.id
-            )
-            return {
-                id: room.id,
-                name: room.name,
-                devices: inRoom.slice(0, 6),
-                total: inRoom.length,
-            }
-        })
-        const unassigned = presentedDevices.filter(
-            (device) => !device.roomId || !roomIds.has(device.roomId)
-        )
-        if (unassigned.length > 0) {
-            sections.push({
-                id: 'unassigned',
-                name: 'No Room',
-                devices: unassigned.slice(0, 6),
-                total: unassigned.length,
-            })
-        }
-        return sections.filter((section) => section.devices.length > 0)
-    }, [presentedDevices, rooms])
-
-    const stale =
-        error !== null || (status.mode !== 'lan' && status.mode !== 'relay')
-
-    if (!devices && error && status.mode !== 'offline') {
-        return (
-            <Page>
-                <PageHeader description={DESCRIPTION} title="Home" />
-                <Card>
-                    <Empty>
-                        <EmptyHeader>
-                            <EmptyMedia variant="icon">
-                                <TriangleAlertIcon />
-                            </EmptyMedia>
-                            <EmptyTitle>Couldn’t load the Devices</EmptyTitle>
-                            <EmptyDescription>{error.message}</EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent>
-                            <Button
-                                onClick={() => void refresh()}
-                                size="sm"
-                                variant="outline"
-                            >
-                                <RefreshCwIcon data-icon="inline-start" />
-                                Try again
-                            </Button>
-                        </EmptyContent>
-                    </Empty>
-                </Card>
-            </Page>
-        )
-    }
-
-    if (!devices && status.mode === 'offline') {
-        return (
-            <Page>
-                <PageHeader description={DESCRIPTION} title="Home" />
-                <Card>
-                    <Empty>
-                        <EmptyHeader>
-                            <EmptyMedia variant="icon">
-                                <ServerOffIcon />
-                            </EmptyMedia>
-                            <EmptyTitle>Can’t reach the Controller</EmptyTitle>
-                            <EmptyDescription>
-                                Devices appear here once it can be reached.
-                            </EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent>
-                            <Button
-                                onClick={() => void reprobe()}
-                                size="sm"
-                                variant="outline"
-                            >
-                                <RefreshCwIcon data-icon="inline-start" />
-                                Try again
-                            </Button>
-                        </EmptyContent>
-                    </Empty>
-                </Card>
-            </Page>
-        )
-    }
 
     if (!devices) {
         return (
-            <Page>
-                <PageHeader description={DESCRIPTION} title="Home" />
-                <Skeleton className="h-28" />
-                <Skeleton className="h-64" />
-            </Page>
+            <HomePage>
+                {status.mode === 'offline' ? (
+                    <UnreachableCard what="Devices" />
+                ) : error && connected ? (
+                    <StateCard
+                        description={error.message}
+                        failed
+                        title={failureTitle.loadDevices}
+                    >
+                        <TryAgain onClick={refresh} />
+                    </StateCard>
+                ) : (
+                    <>
+                        <Skeleton className="h-28" />
+                        <Skeleton className="h-64" />
+                    </>
+                )}
+            </HomePage>
         )
     }
 
-    return (
-        <Page>
-            <PageHeader
-                actions={
-                    <Button asChild>
-                        <Link href="/devices/add">
-                            <PlusIcon data-icon="inline-start" />
-                            Add Device
-                        </Link>
-                    </Button>
-                }
-                description={DESCRIPTION}
-                title="Home"
-            />
+    const onlineDevices = devices.filter((device) => device.online)
+    const offlineCount = devices.length - onlineDevices.length
+    const activeDevices = onlineDevices.filter(isAnyOn)
+    const stale = error !== null || !connected
 
-            {status.mode === 'offline' ? (
-                <Notice
-                    action={
-                        <Button
-                            onClick={() => void reprobe()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Try again
-                        </Button>
-                    }
-                    description="What you see may be out of date, and controls are off. Nothing is saved to send later."
-                    icon={ServerOffIcon}
-                    title="Can’t reach the Controller"
-                    tone="warning"
-                />
-            ) : error ? (
-                <Notice
-                    action={
-                        <Button
-                            onClick={() => void refresh()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Try again
-                        </Button>
-                    }
-                    description="What you see may be out of date, and controls are off."
-                    title="Couldn’t refresh the Devices"
-                    tone="destructive"
-                />
-            ) : null}
+    return (
+        <HomePage
+            actions={
+                <Button asChild>
+                    <Link href="/devices/add">
+                        <PlusIcon data-icon="inline-start" />
+                        Add Device
+                    </Link>
+                </Button>
+            }
+        >
+            <LastKnownNotice
+                failure={error ? failureTitle.refreshDevices : null}
+                onRefresh={refresh}
+            />
 
             <StatStrip
                 stats={[
                     {
                         label: 'Devices online',
-                        value: `${onlineDevices.length} / ${presentedDevices.length}`,
+                        value: `${onlineDevices.length} / ${devices.length}`,
                         detail: stale
                             ? 'Last known'
                             : offlineCount === 0
                               ? 'None offline'
                               : `${offlineCount} offline`,
+                        stale,
                     },
                     {
-                        label: 'Currently active',
+                        label: 'Currently on',
                         value: String(activeDevices.length),
                         detail: stale
                             ? 'Last known'
                             : `Out of ${onlineDevices.length} online`,
+                        stale,
                     },
                     {
                         label: 'Connection',
-                        value: status.label,
-                        detail: CONNECTION_DETAIL[status.mode],
+                        value: connectionCopy[status.mode].label,
+                        detail: connectionCopy[status.mode].detail,
                     },
                 ]}
             />
 
-            {roomsError ? (
+            {roomsError && !stale ? (
                 <Notice
-                    description="Devices are shown without their Rooms."
-                    title="Couldn’t load the Rooms"
+                    action={<TryAgain onClick={refreshRooms} />}
+                    description={rooms ? STALE_VALUES : ROOMS_MISSING_DETAIL}
+                    title={
+                        rooms
+                            ? failureTitle.refreshRooms
+                            : failureTitle.loadRooms
+                    }
                     tone="destructive"
                 />
             ) : null}
@@ -296,7 +186,9 @@ export function HomeDashboard() {
                             Your Rooms
                         </h2>
                         <p className="text-muted-foreground text-sm">
-                            Turn Devices on and off.
+                            {stale
+                                ? 'Last known Rooms and Devices.'
+                                : 'Turn Devices on and off.'}
                         </p>
                     </div>
                     <div className="flex gap-2">
@@ -306,68 +198,105 @@ export function HomeDashboard() {
                         <Button asChild size="sm" variant="ghost">
                             <Link href="/devices">
                                 View all
-                                <ArrowRightIcon data-icon="inline-end" />
+                                <ArrowUpRightIcon data-icon="inline-end" />
                             </Link>
                         </Button>
                     </div>
                 </div>
 
-                {presentedDevices.length === 0 ? (
-                    <Card>
-                        <Empty>
-                            <EmptyHeader>
-                                <EmptyMedia variant="icon">
-                                    <LampIcon />
-                                </EmptyMedia>
-                                <EmptyTitle>No Devices yet</EmptyTitle>
-                                <EmptyDescription>
-                                    Add a Device to see and control it here.
-                                </EmptyDescription>
-                            </EmptyHeader>
-                            <EmptyContent>
-                                <Button asChild size="sm" variant="outline">
-                                    <Link href="/devices/add">
-                                        <PlusIcon data-icon="inline-start" />
-                                        Add Device
-                                    </Link>
-                                </Button>
-                            </EmptyContent>
-                        </Empty>
-                    </Card>
+                {devices.length === 0 ? (
+                    <StateCard icon={LampIcon} {...noDevicesCopy}>
+                        <Button asChild size="sm" variant="outline">
+                            <Link href="/devices/add">
+                                <PlusIcon data-icon="inline-start" />
+                                Add Device
+                            </Link>
+                        </Button>
+                    </StateCard>
+                ) : null}
+
+                {rooms === undefined && !roomsError && connected ? (
+                    <Skeleton className="h-64" />
                 ) : (
                     <div className="grid gap-x-4 gap-y-6 xl:grid-cols-2">
-                        {roomSections.map((room) => (
-                            <div className="space-y-3" key={room.id}>
-                                <div className="flex items-baseline gap-2">
-                                    <h3 className="font-heading font-medium">
-                                        {room.name}
-                                    </h3>
-                                    <span className="text-muted-foreground text-xs tabular-nums">
-                                        {room.total > room.devices.length
-                                            ? `${room.devices.length} of ${room.total}`
-                                            : room.total}
-                                    </span>
-                                </div>
-                                {room.devices.length === 0 ? (
-                                    <p className="text-muted-foreground text-sm">
-                                        No Devices in this Room yet.
-                                    </p>
-                                ) : (
-                                    <div className="grid gap-4 sm:grid-cols-2">
-                                        {room.devices.map((device) => (
-                                            <DeviceCard
-                                                device={device}
-                                                key={device.id}
-                                                refreshFailed={error !== null}
-                                            />
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                        {sections.map((section) => (
+                            <RoomSection
+                                capabilities={capabilities}
+                                key={section.id}
+                                refreshFailed={error !== null}
+                                section={section}
+                                stale={stale || roomsError !== null}
+                            />
                         ))}
                     </div>
                 )}
             </section>
+        </HomePage>
+    )
+}
+
+function HomePage({
+    actions,
+    children,
+}: {
+    actions?: ReactNode
+    children: ReactNode
+}) {
+    return (
+        <Page>
+            <PageHeader
+                actions={actions}
+                description="See what’s on and control your Devices."
+                title="Home"
+            />
+            {children}
         </Page>
+    )
+}
+
+function RoomSection({
+    capabilities,
+    section,
+    stale,
+    refreshFailed,
+}: {
+    capabilities: readonly CapabilityCurrentState[]
+    section: Section
+    stale: boolean
+    refreshFailed: boolean
+}) {
+    const shown = section.devices.slice(0, section.shown)
+    return (
+        <div className="space-y-3">
+            <div className="flex items-baseline gap-2">
+                <h3
+                    className={cn(
+                        'font-heading font-medium',
+                        stale && 'text-muted-foreground'
+                    )}
+                >
+                    {section.name}
+                </h3>
+                <span className="text-muted-foreground text-xs tabular-nums">
+                    {section.devices.length > shown.length
+                        ? `${shown.length} of ${section.devices.length}`
+                        : section.devices.length}
+                </span>
+            </div>
+            {shown.length === 0 ? (
+                <p className="text-muted-foreground text-sm">{EMPTY_ROOM}</p>
+            ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                    {shown.map((device) => (
+                        <DeviceCard
+                            capabilities={capabilities}
+                            device={device}
+                            key={device.id}
+                            refreshFailed={refreshFailed}
+                        />
+                    ))}
+                </div>
+            )}
+        </div>
     )
 }

@@ -3,6 +3,7 @@
 import { ALL_WEEKDAYS } from '@nemu/controller/automation-draft'
 import { WEEKDAYS } from '@nemu/controller/automation-text'
 import type { Weekday } from '@nemu/protocol'
+import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
 import {
     Select,
@@ -43,17 +44,20 @@ export function SelectField({
     onChange,
     options,
     placeholder,
+    disabled,
 }: {
     label: string
     value: string
     onChange: (value: string) => void
     options: { value: string; label: string; disabled?: boolean }[]
     placeholder?: string
+    disabled?: boolean
 }) {
     return (
         <LabeledField label={label}>
             {(id) => (
                 <Select
+                    disabled={disabled}
                     onValueChange={(next) => {
                         if (next !== '') onChange(next)
                     }}
@@ -166,13 +170,16 @@ export function PartFieldset({
                 {legend}
             </legend>
             {onRemove ? (
-                <button
-                    className="absolute top-4 right-4 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring"
+                <Button
+                    aria-label={removeLabel}
+                    className="absolute top-2.5 right-2.5"
                     onClick={onRemove}
+                    size="sm"
                     type="button"
+                    variant="ghost"
                 >
-                    {removeLabel}
-                </button>
+                    Remove
+                </Button>
             ) : null}
             <div className="clear-both space-y-3">{children}</div>
         </fieldset>

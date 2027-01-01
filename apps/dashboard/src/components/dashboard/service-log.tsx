@@ -4,8 +4,12 @@ import { type ServiceLogTail, useController } from '@nemu/controller'
 import {
     SERVICE_LOG_MAX_LINES,
     type ServiceLogFailure,
+    type ServiceLogPause,
     serviceLabel,
+    serviceLogFailureCopy,
     serviceLogFailureOf,
+    serviceLogPauseCopy,
+    serviceLogTruncatedCopy,
 } from '@nemu/controller/system'
 import type {
     LoggedService,
@@ -14,31 +18,30 @@ import type {
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { Card, CardContent } from '@nemu/ui/components/card'
-import {
-    Empty,
-    EmptyContent,
-    EmptyDescription,
-    EmptyHeader,
-    EmptyMedia,
-    EmptyTitle,
-} from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     CircleStopIcon,
     DownloadIcon,
-    LockIcon,
+    HouseIcon,
+    LogsIcon,
+    type LucideIcon,
     PauseIcon,
     PlayIcon,
     RefreshCwIcon,
     ScissorsIcon,
     SearchIcon,
     TimerOffIcon,
-    TriangleAlertIcon,
     WifiOffIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import {
+    EmptyState,
+    LoadFailed,
+    OwnersOnly,
+    UnreachableEmpty,
+} from '~/components/states'
 import { Page } from './page'
 import { PageHeader } from './page-header'
 
@@ -261,6 +264,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                     {SINCE_RANGES.map((choice) => (
                         <Button
                             aria-pressed={choice === range}
+                            disabled={!connected && loaded !== null}
                             key={choice.label}
                             onClick={() => setRange(choice)}
                             size="sm"
@@ -281,27 +285,38 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                     }
                     service={service}
                 />
+            ) : !loaded && mode === 'offline' ? (
+                <UnreachableEmpty what="The latest lines of this log" />
             ) : (
                 <Card>
                     <CardContent className="flex flex-col gap-3">
                         {loaded ? (
                             <>
                                 {loaded.feed.kind === 'ended' ? (
-                                    <EndedNotice
+                                    <PauseNotice
+                                        disabled={
+                                            !connected &&
+                                            loaded.feed.reason !== 'lanLost'
+                                        }
                                         onResume={
                                             loaded.feed.reason === 'lanLost'
                                                 ? reconnectAndReadAgain
                                                 : readAgain
                                         }
-                                        reason={loaded.feed.reason}
-                                        service={service}
+                                        pause={loaded.feed.reason}
+                                    />
+                                ) : loaded.feed.kind === 'snapshot' ? (
+                                    <PauseNotice
+                                        disabled={!connected}
+                                        onResume={readAgain}
+                                        pause="relaySnapshot"
                                     />
                                 ) : null}
                                 {loaded.truncated ? (
                                     <Notice
-                                        description="This snapshot hit its size limit, so it holds only the most recent lines. A shorter range may show them all."
+                                        description={`${serviceLogTruncatedCopy.description} A shorter range may show them all.`}
                                         icon={ScissorsIcon}
-                                        title="Older lines were left out"
+                                        title={serviceLogTruncatedCopy.title}
                                         tone="warning"
                                     />
                                 ) : null}
@@ -323,6 +338,16 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                     <p className="text-muted-foreground text-sm">
                                         No loaded line contains “{search}”.
                                     </p>
+                                ) : loaded.lines.length === 0 ? (
+                                    <EmptyState
+                                        description={
+                                            following
+                                                ? 'New lines appear here as the service writes them.'
+                                                : 'This service wrote nothing in this range.'
+                                        }
+                                        icon={LogsIcon}
+                                        title="No lines yet"
+                                    />
                                 ) : (
                                     <ol
                                         aria-label="Log lines"
@@ -375,11 +400,6 @@ function FeedControls({
 }) {
     switch (feed.kind) {
         case 'snapshot':
-            return (
-                <p className="text-muted-foreground text-xs">
-                    Snapshot. Live tail works on your Home network.
-                </p>
-            )
         case 'ended':
             return null
         case 'live':
@@ -413,50 +433,40 @@ function FeedControls({
     }
 }
 
-function EndedNotice({
-    reason,
-    service,
+const PAUSE_ICON: Record<ServiceLogPause, LucideIcon> = {
+    relaySnapshot: HouseIcon,
+    lanLost: WifiOffIcon,
+    idle: TimerOffIcon,
+    closed: CircleStopIcon,
+}
+
+function PauseNotice({
+    pause,
+    disabled,
     onResume,
 }: {
-    reason: ServiceLogTailEndReason
-    service: LoggedService
+    pause: ServiceLogPause
+    disabled: boolean
     onResume: () => void
 }) {
-    const label = serviceLabel(service)
-    const copy = {
-        lanLost: {
-            icon: WifiOffIcon,
-            title: 'Live tail needs the Home network',
-            description:
-                'This browser lost its connection to your Controller on the Home network, so these lines stopped updating.',
-            action: 'Try again',
-        },
-        idle: {
-            icon: TimerOffIcon,
-            title: 'Live tail stopped after 30 minutes without activity',
-            description:
-                'Nemu ends a live tail nobody is using, so these lines stopped updating.',
-            action: 'Resume live tail',
-        },
-        closed: {
-            icon: CircleStopIcon,
-            title: 'Live tail ended',
-            description: `The ${label} log stopped, for example because the service restarted, so these lines stopped updating.`,
-            action: 'Resume live tail',
-        },
-    }[reason]
+    const { title, description, action } = serviceLogPauseCopy(pause, 'browser')
     return (
         <Notice
             action={
-                <Button onClick={onResume} size="sm" variant="outline">
+                <Button
+                    disabled={disabled}
+                    onClick={onResume}
+                    size="sm"
+                    variant="outline"
+                >
                     <RefreshCwIcon data-icon="inline-start" />
-                    {copy.action}
+                    {action}
                 </Button>
             }
-            description={copy.description}
-            icon={copy.icon}
-            title={copy.title}
-            tone="warning"
+            description={description}
+            icon={PAUSE_ICON[pause]}
+            title={title}
+            tone={pause === 'relaySnapshot' ? 'neutral' : 'warning'}
         />
     )
 }
@@ -470,61 +480,15 @@ function FailureNotice({
     service: LoggedService
     onRetry: () => void
 }) {
-    const label = serviceLabel(service)
-    const copy = {
-        ownerRequired: {
-            icon: LockIcon,
-            title: 'Only Owners can read Service logs',
-            description:
-                'Ask an Owner of this Home to read it, or to check the service for you.',
-            retry: false,
-        },
-        logReaderUnavailable: {
-            icon: TriangleAlertIcon,
-            title: 'The Log reader can’t be reached',
-            description: `Nemu reads every Service log through the Log reader, so this says nothing about ${label} itself. ${label}’s own status is on the System page.`,
-            retry: true,
-        },
-        tailLimitReached: {
-            icon: TriangleAlertIcon,
-            title: '4 Service logs are already live on this Controller',
-            description:
-                'A Controller runs at most 4 live tails at once. Close a Service log open in another tab or browser, then try again.',
-            retry: true,
-        },
-        tailNeedsLan: {
-            icon: WifiOffIcon,
-            title: 'Live tail needs the Home network',
-            description:
-                'This browser is no longer reaching your Controller on the Home network. Try again to read a snapshot instead.',
-            retry: true,
-        },
-        unreadable: {
-            icon: TriangleAlertIcon,
-            title: `Couldn’t read the ${label} log`,
-            description: 'Your Controller didn’t return this Service log.',
-            retry: true,
-        },
-    }[failure]
-    const Icon = copy.icon
-    return (
-        <Empty className="min-h-80 border" role="alert">
-            <EmptyHeader>
-                <EmptyMedia variant="icon">
-                    <Icon />
-                </EmptyMedia>
-                <EmptyTitle>{copy.title}</EmptyTitle>
-                <EmptyDescription>{copy.description}</EmptyDescription>
-            </EmptyHeader>
-            {copy.retry ? (
-                <EmptyContent>
-                    <Button onClick={onRetry} size="sm" variant="outline">
-                        <RefreshCwIcon data-icon="inline-start" />
-                        Try again
-                    </Button>
-                </EmptyContent>
-            ) : null}
-        </Empty>
+    const { title, description } = serviceLogFailureCopy(
+        failure,
+        serviceLabel(service),
+        'browser'
+    )
+    return failure === 'ownerRequired' ? (
+        <OwnersOnly description={description} title={title} />
+    ) : (
+        <LoadFailed error={description} onRetry={onRetry} title={title} />
     )
 }
 

@@ -1,5 +1,6 @@
 import {
     ControllerConnection,
+    createMemoryAttentionDismissalStore,
     OS_UPDATE_SILENCE_LIMIT_MS,
     UPDATE_POLL_MS,
 } from '@nemu/controller'
@@ -7,11 +8,14 @@ import {
     FakeController,
     type FakeOsUpdateEnding,
 } from '@nemu/controller/testing'
+import { MAINTENANCE_MODE } from '@nemu/controller/update-copy'
+import { UpdatesProvider } from '@nemu/controller/updates'
 import type { OsStatus } from '@nemu/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdateGate } from '~/components/update-gate'
+import { Reconnect } from '~/test/reconnect'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
@@ -46,7 +50,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 const MINUTE = 60_000
-const UP_TO_DATE = 'Your Controller is up to date.'
+const UP_TO_DATE = 'Your Controller is up to date'
 const FELL_BACK = /^The update didn’t work, so your Controller went back/
 const WHY = 'Zigbee didn’t work on the new version.'
 
@@ -177,7 +181,7 @@ describe('What waits', () => {
         renderApp(osHome({ restartExpectedAt: '2999-01-01T03:00:00Z' }))
 
         expect(
-            await screen.findByText('An update is waiting.')
+            await screen.findByText('An update is waiting')
         ).toBeInTheDocument()
         expect(
             screen.getByText(
@@ -213,7 +217,7 @@ describe('What waits', () => {
         renderApp(controller)
 
         expect(
-            await screen.findByText('An update is waiting.')
+            await screen.findByText('An update is waiting')
         ).toBeInTheDocument()
         expect(screen.getByText('2026.11.0')).toBeInTheDocument()
         expect(screen.getByText('0.3.0')).toBeInTheDocument()
@@ -258,6 +262,43 @@ describe('What waits', () => {
         expect(
             screen.queryByRole('button', { name: 'Install now' })
         ).not.toBeInTheDocument()
+    })
+})
+
+describe('Updates while the Controller can’t be reached', () => {
+    it('keeps the last known versions with the controls off', async () => {
+        const controller = offerRelease(osHome())
+        release(controller).rollbackSnapshotAvailable = true
+        renderWithController(
+            <UpdateGate>
+                <Reconnect />
+                <UpdatesCard controllerId="lake" />
+            </UpdateGate>,
+            controller
+        )
+        await screen.findByRole('button', { name: 'Install now' })
+        await screen.findByRole('button', { name: 'Check' })
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+        await screen.findByRole('button', { name: 'Reconnect via offline' })
+
+        expect(screen.getByText('0.3.0')).toBeInTheDocument()
+        for (const name of ['Install now', 'Check', 'Canary', 'Roll back']) {
+            expect(screen.getByRole('button', { name })).toBeDisabled()
+        }
+    })
+
+    it('says where updates will appear when none were read', async () => {
+        const controller = home()
+        controller.goOffline()
+        renderApp(controller)
+
+        expect(
+            await screen.findByText(
+                'Updates appear here once it can be reached.'
+            )
+        ).toBeInTheDocument()
     })
 })
 
@@ -381,7 +422,7 @@ describe('Install now', () => {
         const controller = offerRelease(osHome())
         renderApp(controller)
         expect(
-            await screen.findByText('Updates are waiting.')
+            await screen.findByText('Updates are waiting')
         ).toBeInTheDocument()
 
         fireEvent.click(
@@ -465,7 +506,7 @@ describe('An OS update that fell back', () => {
         site.pathname = '/settings'
         renderApp(controller)
         await pass(UPDATE_POLL_MS)
-        expect(screen.getByText('An update is waiting.')).toBeInTheDocument()
+        expect(screen.getByText('An update is waiting')).toBeInTheDocument()
         expect(screen.queryByText(FELL_BACK)).not.toBeInTheDocument()
     })
 
@@ -760,7 +801,7 @@ describe('The Release channel, rollback and last Release update', () => {
         finishCheck()
 
         expect(
-            await screen.findByText('An update is waiting.')
+            await screen.findByText('An update is waiting')
         ).toBeInTheDocument()
         expect(
             screen.getByRole('button', { name: 'Install now' })
@@ -957,6 +998,22 @@ describe('The Release channel, rollback and last Release update', () => {
                 expect.objectContaining({ type: 'rollback' })
             )
         )
+    })
+
+    it('explains Maintenance mode and turns the Release controls off', async () => {
+        const controller = home()
+        release(controller).maintenanceMode = true
+        release(controller).rollbackSnapshotAvailable = true
+        renderWithController(
+            <UpdatesProvider dismissals={createMemoryAttentionDismissalStore()}>
+                <UpdatesCard controllerId="lake" />
+            </UpdatesProvider>,
+            controller
+        )
+
+        expect(await screen.findByText(MAINTENANCE_MODE)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Roll back' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Canary' })).toBeDisabled()
     })
 
     it('asks before trying a stuck rollback again', async () => {

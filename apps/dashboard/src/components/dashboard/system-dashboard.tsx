@@ -1,9 +1,10 @@
 'use client'
 
 import {
+    failureTitle,
     type HomeNetworkReach,
+    unreachableDetail,
     useController,
-    useControllerSession,
 } from '@nemu/controller'
 import {
     offersServiceRestart,
@@ -33,17 +34,6 @@ import type {
     SystemStatus,
     ZigbeeCoordinator,
 } from '@nemu/protocol'
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@nemu/ui/components/alert-dialog'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -53,28 +43,16 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
-import {
-    Empty,
-    EmptyContent,
-    EmptyDescription,
-    EmptyHeader,
-    EmptyMedia,
-    EmptyTitle,
-} from '@nemu/ui/components/empty'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
-import {
-    LoaderCircleIcon,
-    LogsIcon,
-    RefreshCwIcon,
-    RotateCwIcon,
-    ServerOffIcon,
-    TriangleAlertIcon,
-} from 'lucide-react'
+import { LoaderCircleIcon, LogsIcon, RotateCwIcon } from 'lucide-react'
 import Link from 'next/link'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { ConfirmButton } from '~/components/confirm-button'
+import { LoadFailed, TryAgain, UnreachableNotice } from '~/components/states'
 import { lastUpdatedLabel } from '~/lib/system-presentation'
+import { useLastKnownSession } from '~/lib/use-last-known'
 import { Page } from './page'
 import { PageHeader } from './page-header'
 import { SystemHealthTrend } from './system-health-trend'
@@ -84,11 +62,13 @@ export const SYSTEM_STATUS_POLL_MS = 5_000
 type Snapshot = { status: SystemStatus; readAt: number }
 
 export function SystemDashboard() {
-    const { status, unreachable, getSystemStatus, reprobe } = useController()
+    const { status, unreachable, getSystemStatus } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'
-    const isOwner = useIsOwner()
+    const isOwner = useLastKnownSession()?.role === 'owner'
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
-    const [readFailed, setReadFailed] = useState(false)
+    const [failure, setFailure] = useState<string | null>(null)
+    const offline =
+        unreachable !== null || (status.mode === 'offline' && snapshot === null)
     const reads = useRef({ issued: 0, settled: 0 })
     const now = useNow(SYSTEM_STATUS_POLL_MS)
 
@@ -104,9 +84,10 @@ export function SystemDashboard() {
             const next = await getSystemStatus()
             if (!settle()) return
             setSnapshot({ status: next, readAt: Date.now() })
-            setReadFailed(false)
-        } catch {
-            if (settle()) setReadFailed(true)
+            setFailure(null)
+        } catch (cause) {
+            if (!settle()) return
+            setFailure(cause instanceof Error ? cause.message : String(cause))
         }
     }, [getSystemStatus])
 
@@ -121,7 +102,7 @@ export function SystemDashboard() {
         }
     }, [connected, read])
 
-    const stale = !connected || unreachable !== null || readFailed
+    const stale = !connected || offline || failure !== null
 
     return (
         <Page>
@@ -134,40 +115,43 @@ export function SystemDashboard() {
                 description="Your Controller’s own health. Readings refresh every 5 seconds while this page is open."
                 title="System"
             />
-            {unreachable ? (
-                <UnreachableBanner
-                    homeNetwork={unreachable.homeNetwork}
-                    lastUpdated={
-                        snapshot ? lastUpdatedLabel(snapshot.readAt, now) : null
+            {offline ? (
+                <UnreachableNotice
+                    description={
+                        snapshot
+                            ? `These readings are not live: ${lastUpdatedLabel(snapshot.readAt, now)}.`
+                            : unreachableDetail.nothingLoaded('Readings')
                     }
-                    onRetry={() => void reprobe()}
-                    relay={unreachable.relay}
-                />
-            ) : readFailed ? (
+                >
+                    {unreachable ? (
+                        <ul className="mt-2 flex flex-wrap gap-2">
+                            <Reachability
+                                label="Home network"
+                                reachable={unreachable.homeNetwork}
+                            />
+                            <Reachability
+                                label="Relay"
+                                reachable={
+                                    unreachable.relay ? 'reached' : 'unreached'
+                                }
+                            />
+                        </ul>
+                    ) : null}
+                </UnreachableNotice>
+            ) : failure !== null && connected ? (
                 snapshot ? (
                     <Notice
-                        action={<TryAgain onClick={() => void read()} />}
-                        description={`Showing readings ${lastUpdatedLabel(snapshot.readAt, now)}.`}
-                        title="Couldn’t refresh the System status"
+                        action={<TryAgain onClick={read} />}
+                        description={`Showing readings ${lastUpdatedLabel(snapshot.readAt, now)}. ${failure}`}
+                        title={failureTitle.refreshSystemStatus}
                         tone="destructive"
                     />
                 ) : (
-                    <Empty className="min-h-80 border" role="alert">
-                        <EmptyHeader>
-                            <EmptyMedia variant="icon">
-                                <TriangleAlertIcon />
-                            </EmptyMedia>
-                            <EmptyTitle>
-                                Couldn’t load the System status
-                            </EmptyTitle>
-                            <EmptyDescription>
-                                Your Controller didn’t return its readings.
-                            </EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent>
-                            <TryAgain onClick={() => void read()} />
-                        </EmptyContent>
-                    </Empty>
+                    <LoadFailed
+                        error={failure}
+                        onRetry={read}
+                        title={failureTitle.loadSystemStatus}
+                    />
                 )
             ) : stale && snapshot ? (
                 <p className="text-muted-foreground text-sm">
@@ -181,9 +165,7 @@ export function SystemDashboard() {
                     stale={stale}
                     status={snapshot.status}
                 />
-            ) : unreachable ||
-              readFailed ||
-              status.mode === 'offline' ? null : (
+            ) : offline || (failure !== null && connected) ? null : (
                 <SystemSkeleton />
             )}
             {connected || snapshot ? (
@@ -195,15 +177,6 @@ export function SystemDashboard() {
             ) : null}
         </Page>
     )
-}
-
-function useIsOwner(): boolean {
-    const role = useControllerSession()?.role
-    const [isOwner, setIsOwner] = useState(false)
-    useEffect(() => {
-        if (role) setIsOwner(role === 'owner')
-    }, [role])
-    return isOwner
 }
 
 function SystemReadings({
@@ -556,7 +529,7 @@ function ServiceRow({
             {refusal && report.status === 'down' ? (
                 <Notice
                     description={refusal.message}
-                    title={`Couldn’t restart ${label}`}
+                    title={failureTitle.restartService(label)}
                     tone="destructive"
                 >
                     {refusal.command ? (
@@ -579,42 +552,19 @@ function RestartButton({
     asking: boolean
     onConfirm: () => void
 }) {
-    const { title, body, action } = serviceRestartConfirmation(service)
+    const confirmation = serviceRestartConfirmation(service)
     return (
-        <AlertDialog>
-            <AlertDialogTrigger asChild>
-                <Button
-                    aria-label={
-                        asking ? undefined : `Restart ${serviceLabel(service)}`
-                    }
-                    disabled={asking}
-                    size="sm"
-                    variant="outline"
-                >
-                    {asking ? (
-                        <LoaderCircleIcon
-                            className="animate-spin"
-                            data-icon="inline-start"
-                        />
-                    ) : (
-                        <RotateCwIcon data-icon="inline-start" />
-                    )}
-                    {asking ? 'Starting…' : 'Restart'}
-                </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>{title}</AlertDialogTitle>
-                    <AlertDialogDescription>{body}</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={onConfirm}>
-                        {action}
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmButton
+            actionVariant="default"
+            aria-label={asking ? undefined : `Restart ${serviceLabel(service)}`}
+            busy={asking}
+            confirmation={confirmation}
+            onConfirm={onConfirm}
+            variant="outline"
+        >
+            <RotateCwIcon data-icon="inline-start" />
+            {confirmation.action}
+        </ConfirmButton>
     )
 }
 
@@ -684,40 +634,6 @@ function ServiceBadge({ report }: { report: ServiceReport }) {
     )
 }
 
-function UnreachableBanner({
-    homeNetwork,
-    relay,
-    lastUpdated,
-    onRetry,
-}: {
-    homeNetwork: HomeNetworkReach
-    relay: boolean
-    lastUpdated: string | null
-    onRetry: () => void
-}) {
-    return (
-        <Notice
-            action={<TryAgain onClick={onRetry} />}
-            description={
-                lastUpdated
-                    ? `These readings are not live: ${lastUpdated}.`
-                    : 'Nemu has no readings from this Controller yet.'
-            }
-            icon={ServerOffIcon}
-            title="Can’t reach the Controller"
-            tone="warning"
-        >
-            <ul className="mt-2 flex flex-wrap gap-2">
-                <Reachability label="Home network" reachable={homeNetwork} />
-                <Reachability
-                    label="Relay"
-                    reachable={relay ? 'reached' : 'unreached'}
-                />
-            </ul>
-        </Notice>
-    )
-}
-
 const reachabilityLabel = {
     reached: 'reachable from this browser',
     unreached: 'not reachable from this browser',
@@ -734,20 +650,12 @@ function Reachability({
     return (
         <li>
             <Badge
+                className="h-auto min-h-6 max-w-full whitespace-normal"
                 variant={reachable === 'unreached' ? 'warning-soft' : 'outline'}
             >
                 {label}: {reachabilityLabel[reachable]}
             </Badge>
         </li>
-    )
-}
-
-function TryAgain({ onClick }: { onClick: () => void }) {
-    return (
-        <Button onClick={onClick} size="sm" variant="outline">
-            <RefreshCwIcon data-icon="inline-start" />
-            Try again
-        </Button>
     )
 }
 

@@ -1,8 +1,9 @@
-import { FakeController } from '@nemu/controller/testing'
-import type { HouseholdMember } from '@nemu/protocol'
+import { FakeController, FakeTransport } from '@nemu/controller/testing'
+import { ApiError, type HouseholdMember } from '@nemu/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdateGate } from '~/components/update-gate'
+import { setupNotice } from '~/lib/setup-notice'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
@@ -185,7 +186,7 @@ describe('Settings page', () => {
 
         expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
         expect(
-            within(card('Updates')).getByText('An update is waiting.')
+            within(card('Updates')).getByText('An update is waiting')
         ).toBeInTheDocument()
         expect(
             await screen.findByRole('button', { name: 'Install now' })
@@ -200,7 +201,10 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
         expect(
             within(people).getAllByRole('button', { name: 'Remove' })
-        ).toHaveLength(2)
+        ).toHaveLength(1)
+        expect(
+            within(people).getAllByRole('button', { name: 'Leave' })
+        ).toHaveLength(1)
 
         const accessClients = card('Access Clients')
         expect(
@@ -286,6 +290,68 @@ describe('Settings page', () => {
         })
     }
 
+    it('says which answer is being sent, and nothing about waiting phones before the first read', async () => {
+        const controller = home()
+        controller.requestApproval({
+            approvalId: 'apr_phone',
+            membershipId: 'mem_ben',
+            email: 'ben@example.com',
+            label: 'Ben’s new phone',
+            createdAt: '2026-11-29T10:00:00.000Z',
+            expiresAt: '2999-01-01T00:00:00.000Z',
+            state: 'pending',
+        })
+        let list = () => {}
+        const listed = new Promise<void>((resolve) => {
+            list = resolve
+        })
+        let answer = () => {}
+        const answered = new Promise<void>((resolve) => {
+            answer = resolve
+        })
+        const read = FakeTransport.prototype.listAccessClientApprovals
+        const decide = FakeTransport.prototype.decideAccessClientApproval
+        vi.spyOn(
+            FakeTransport.prototype,
+            'listAccessClientApprovals'
+        ).mockImplementation(async function (this: FakeTransport) {
+            await listed
+            return read.call(this)
+        })
+        vi.spyOn(
+            FakeTransport.prototype,
+            'decideAccessClientApproval'
+        ).mockImplementation(async function (this: FakeTransport, ...request) {
+            await answered
+            return decide.apply(this, request)
+        })
+        renderSettings(controller)
+        await screen.findByText('Ben Okafor')
+        const approvals = card('Approval requests')
+        expect(
+            within(approvals).queryByText(/^No phones or browsers are waiting/)
+        ).toBeNull()
+
+        list()
+        fireEvent.click(
+            await within(approvals).findByRole('button', { name: 'Approve' })
+        )
+        expect(
+            await within(approvals).findByRole('button', { name: 'Approving…' })
+        ).toBeDisabled()
+        expect(
+            within(approvals).getByRole('button', { name: 'Deny' })
+        ).toBeDisabled()
+
+        answer()
+        expect(
+            await within(approvals).findByText(
+                'No phones or browsers are waiting for approval.'
+            )
+        ).toBeInTheDocument()
+        vi.restoreAllMocks()
+    })
+
     it('shows a request as soon as the LAN announces it', async () => {
         const controller = home()
         renderSettings(controller)
@@ -368,7 +434,7 @@ describe('Settings page', () => {
         ).toBeNull()
         const removeCleo = within(people).getAllByRole('button', {
             name: 'Remove',
-        })[1]
+        })[0]
         if (!removeCleo) throw new Error('No Remove button for Cleo')
         fireEvent.click(removeCleo)
         await cancel('Remove Cleo Vance from Lake House?')
@@ -509,7 +575,10 @@ describe('Settings page', () => {
             within(people).getByText('ada@example.com · Member')
         ).toBeInTheDocument()
         expect(
-            within(people).getAllByRole('button', { name: 'Remove' })
+            within(people).queryByRole('button', { name: 'Remove' })
+        ).toBeNull()
+        expect(
+            within(people).getAllByRole('button', { name: 'Leave' })
         ).toHaveLength(1)
         expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
         expect(
@@ -528,7 +597,7 @@ describe('Settings page', () => {
 
         expect(
             await screen.findByText(
-                'Commands pass through the Relay, encrypted end to end.'
+                'Connected through the Relay, encrypted end to end.'
             )
         ).toBeInTheDocument()
         expect(
@@ -536,28 +605,74 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
     })
 
-    it('removes this dashboard only once confirmed', async () => {
+    const removeButton = () =>
+        screen.getByRole('button', { name: 'Remove this browser' })
+    const leaveButton = () =>
+        within(card('This browser')).getByRole('button', {
+            name: 'Leave Lake House',
+        })
+
+    it('removes this browser only once confirmed', async () => {
         const controller = home()
         renderSettings(controller)
         await within(card('People')).findByText('Ada Lovelace')
 
-        const remove = screen.getByRole('button', {
-            name: 'Remove this dashboard',
-        })
-        fireEvent.click(remove)
-        await cancel('Remove this dashboard from Lake House?')
+        fireEvent.click(removeButton())
+        await cancel('Remove this browser from Lake House?')
         expect(keys.clear).not.toHaveBeenCalled()
 
-        fireEvent.click(remove)
+        fireEvent.click(removeButton())
         const dialog = await confirm(
-            'Remove this dashboard from Lake House?',
+            'Remove this browser from Lake House?',
             'Remove'
         )
         expect(dialog).toHaveTextContent(/Only this browser loses access/)
         await waitFor(() =>
             expect(router.replace).toHaveBeenCalledWith('/setup')
         )
+        expect(controller.revokedVia).toEqual(['lan'])
         expect(keys.clear).toHaveBeenCalledWith('lake')
+    })
+
+    it('keeps this browser paired and says why when the Controller refuses to remove it', async () => {
+        const controller = home()
+        controller.revokeCurrent = () => {
+            throw new ApiError(
+                'busy',
+                'The Controller is restoring a Home',
+                409
+            )
+        }
+        renderSettings(controller)
+        await within(card('People')).findByText('Ada Lovelace')
+
+        fireEvent.click(removeButton())
+        await confirm('Remove this browser from Lake House?', 'Remove')
+
+        const notice = await within(card('This browser')).findByRole('alert')
+        expect(notice).toHaveTextContent(/Couldn’t remove this browser/)
+        expect(notice).toHaveTextContent(/The Controller is restoring a Home/)
+        expect(keys.clear).not.toHaveBeenCalled()
+        expect(router.replace).not.toHaveBeenCalled()
+        expect(removeButton()).toBeEnabled()
+    })
+
+    it('clears this browser when the Controller had already removed it', async () => {
+        const controller = home()
+        controller.revokeCurrent = () => {
+            throw new ApiError('not_found', 'No such Access Client', 404)
+        }
+        renderSettings(controller)
+        await within(card('People')).findByText('Ada Lovelace')
+
+        fireEvent.click(removeButton())
+        await confirm('Remove this browser from Lake House?', 'Remove')
+
+        await waitFor(() => expect(keys.clear).toHaveBeenCalledWith('lake'))
+        expect(router.replace).toHaveBeenCalledWith('/setup')
+        expect(setupNotice.take()).toBe(
+            'This browser was already removed from Lake House.'
+        )
     })
 
     it('leaves the Home only once confirmed', async () => {
@@ -565,73 +680,144 @@ describe('Settings page', () => {
         renderSettings(controller)
         await within(card('People')).findByText('Ada Lovelace')
 
-        const leave = screen.getByRole('button', { name: 'Leave this Home' })
-        fireEvent.click(leave)
+        fireEvent.click(leaveButton())
         await cancel('Leave Lake House?')
-        expect(controller.members).toContainEqual(ADA)
+        expect(controller.leftVia).toEqual([])
         expect(router.replace).not.toHaveBeenCalled()
 
-        fireEvent.click(leave)
+        fireEvent.click(leaveButton())
         const dialog = await confirm('Leave Lake House?', 'Leave')
         expect(dialog).toHaveTextContent(/Your Membership in Lake House ends/)
         await waitFor(() =>
             expect(router.replace).toHaveBeenCalledWith('/setup')
         )
-        expect(controller.members).not.toContainEqual(ADA)
+        expect(controller.leftVia).toEqual(['lan'])
         expect(keys.clear).toHaveBeenCalledWith('lake')
     })
 
-    it('keeps this browser paired when the Controller refuses Leave', async () => {
-        const controller = home()
+    it('leaves the Home when a person removes themselves from People', async () => {
+        const controller = home({ members: [ADA, CLEO] })
         renderSettings(controller)
-        await within(card('People')).findByText('Ada Lovelace')
+        const people = card('People')
+        await within(people).findByText('Ada Lovelace')
 
-        fireEvent.click(screen.getByRole('button', { name: 'Leave this Home' }))
+        fireEvent.click(within(people).getByRole('button', { name: 'Leave' }))
         await confirm('Leave Lake House?', 'Leave')
 
-        const notice = await screen.findByRole('alert')
-        expect(notice).toHaveTextContent(/Couldn’t leave Lake House/)
-        expect(notice).toHaveTextContent(/needs at least one Owner/)
-        expect(controller.members).toContainEqual(ADA)
-        expect(keys.clear).not.toHaveBeenCalled()
-        expect(router.replace).not.toHaveBeenCalled()
+        await waitFor(() =>
+            expect(router.replace).toHaveBeenCalledWith('/setup')
+        )
+        expect(controller.leftVia).toEqual(['lan'])
+        expect(keys.clear).toHaveBeenCalledWith('lake')
     })
 
-    it('offers Leave only while the Controller can be reached', async () => {
+    for (const from of ['This browser', 'People']) {
+        it(`keeps this browser paired when the Controller refuses Leave from ${from}`, async () => {
+            const controller = home()
+            controller.lastOwner = true
+            renderSettings(controller)
+            await within(card('People')).findByText('Ada Lovelace')
+
+            fireEvent.click(
+                within(card(from)).getByRole('button', { name: /^Leave/ })
+            )
+            await confirm('Leave Lake House?', 'Leave')
+
+            const notice = await within(card(from)).findByRole('alert')
+            expect(notice).toHaveTextContent(/Couldn’t leave Lake House/)
+            expect(notice).toHaveTextContent(
+                /You are the only Owner of Lake House/
+            )
+            expect(controller.leftVia).toEqual([])
+            expect(keys.clear).not.toHaveBeenCalled()
+            expect(router.replace).not.toHaveBeenCalled()
+        })
+    }
+
+    it('only clears this browser while the Controller can’t be reached, and offers no Leave', async () => {
         const controller = home({ lanReachable: false })
         controller.relayReachable = false
         renderSettings(controller)
 
         expect(
-            await screen.findByText('The Controller can’t be reached.')
+            await screen.findByText('Can’t reach the Controller')
         ).toBeInTheDocument()
-        expect(
-            screen.getByRole('button', { name: 'Leave this Home' })
-        ).toBeDisabled()
+        expect(leaveButton()).toBeDisabled()
 
-        fireEvent.click(
-            screen.getByRole('button', { name: 'Remove this dashboard' })
+        fireEvent.click(removeButton())
+        const dialog = await confirm(
+            'Remove this browser from Lake House?',
+            'Remove'
         )
-        expect(
-            await screen.findByRole('alertdialog', {
-                name: 'Remove this dashboard from Lake House?',
-            })
-        ).toHaveTextContent(/still trusts this browser/)
+        expect(dialog).toHaveTextContent(
+            /this only clears Lake House from this browser/
+        )
+        await waitFor(() => expect(keys.clear).toHaveBeenCalledWith('lake'))
+        expect(controller.revokedVia).toEqual([])
+        expect(router.replace).toHaveBeenCalledWith('/setup')
     })
 
     it('says why a person couldn’t be removed', async () => {
-        renderSettings(home())
+        const controller = home()
+        renderSettings(controller)
         const people = card('People')
-        await within(people).findByText('Ada Lovelace')
-        const [removeMe] = within(people).getAllByRole('button', {
-            name: 'Remove',
-        })
-        if (!removeMe) throw new Error('No Remove button for Ada')
-        fireEvent.click(removeMe)
-        await confirm('Remove yourself from Lake House?', 'Remove')
+        await within(people).findByText('Ben Okafor')
+        controller.members = [ADA]
+        fireEvent.click(within(people).getByRole('button', { name: 'Remove' }))
+        await confirm('Remove Ben Okafor from Lake House?', 'Remove')
 
-        const notice = await screen.findByRole('alert')
+        const notice = await within(people).findByRole('alert')
         expect(notice).toHaveTextContent(/Couldn’t remove this person/)
-        expect(notice).toHaveTextContent(/needs at least one Owner/)
+        expect(notice).toHaveTextContent(/No such member/)
+    })
+
+    it('keeps the last known people with their controls off after the connection drops', async () => {
+        const controller = home()
+        renderSettings(controller)
+        const people = card('People')
+        await within(people).findByText('Ben Okafor')
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeInTheDocument()
+        expect(within(people).getByText('Ben Okafor')).toBeInTheDocument()
+        expect(within(people).getByText('Last known')).toBeInTheDocument()
+        expect(
+            within(people).getByRole('button', { name: 'Remove' })
+        ).toBeDisabled()
+        expect(
+            within(card('Access Clients')).getByText('Ada’s laptop')
+        ).toBeInTheDocument()
+    })
+
+    it('offers to read the people again when the first read fails', async () => {
+        const controller = home()
+        const members = controller.members
+        Object.defineProperty(controller, 'members', {
+            configurable: true,
+            get: () => {
+                throw new Error('The Controller is busy')
+            },
+        })
+        renderSettings(controller)
+
+        const notice = await screen.findByText(
+            'Couldn’t load the people and Access Clients'
+        )
+        expect(screen.queryByText('No people yet.')).toBeNull()
+
+        Object.defineProperty(controller, 'members', { value: members })
+        const alert = notice.closest('[role="alert"]')
+        if (!(alert instanceof HTMLElement)) throw new Error('No alert')
+        fireEvent.click(
+            within(alert).getByRole('button', { name: 'Try again' })
+        )
+
+        expect(
+            await within(card('People')).findByText('Ada Lovelace')
+        ).toBeInTheDocument()
     })
 })

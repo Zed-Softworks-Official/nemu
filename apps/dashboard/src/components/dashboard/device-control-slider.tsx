@@ -1,95 +1,80 @@
 'use client'
 
+import type { LevelControl } from '@nemu/controller'
 import { Slider } from '@nemu/ui/components/slider'
-import { useEffect, useRef, useState } from 'react'
+import { cn } from '@nemu/ui/lib/utils'
+import { useRef, useState } from 'react'
 
-type DeviceControlSliderProps = {
-    value: number
-    min: number
-    max: number
-    step?: number
-    disabled?: boolean
-    commitOnRelease: boolean
-    ariaLabel: string
-    onCommit: (value: number) => void
-    formatValue?: (value: number) => string
-    label: string
-}
+const WARM_TO_COOL =
+    '[&_[data-slot=slider-range]]:bg-transparent [&_[data-slot=slider-track]]:bg-[linear-gradient(90deg,#ff9329,#fff1e0,#bcd4ff)]'
+const COLOR_TEMP_STEP_KELVIN = 50
 
 export function DeviceControlSlider({
-    value,
-    min,
-    max,
-    step = 1,
+    control,
+    current,
     disabled,
-    commitOnRelease,
-    ariaLabel,
-    onCommit,
-    formatValue = String,
-    label,
-}: DeviceControlSliderProps) {
-    const [draft, setDraft] = useState(value)
-    const draftRef = useRef(draft)
-    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-    const draggingRef = useRef(false)
+    onRelease,
+}: {
+    control: LevelControl
+    current: boolean
+    disabled: boolean
+    onRelease: (value: number) => void
+}) {
+    const { value, min, max, label, format, snap } = control
+    const warmToCool = control.track === 'warmToCool'
+    const [dragged, setDragged] = useState<number | null>(null)
+    const keyHeld = useRef(false)
+    const shown = disabled || dragged === null ? value : snap(dragged)
 
-    useEffect(() => {
-        if (!draggingRef.current) {
-            setDraft(value)
-            draftRef.current = value
-        }
-    }, [value])
-
-    useEffect(() => {
-        return () => {
-            if (debounceRef.current) clearTimeout(debounceRef.current)
-        }
-    }, [])
-
-    function scheduleCommit(next: number) {
-        if (commitOnRelease) return
-        if (debounceRef.current) clearTimeout(debounceRef.current)
-        debounceRef.current = setTimeout(() => {
-            onCommit(next)
-        }, 120)
-    }
-
-    function commitNow() {
-        if (debounceRef.current) {
-            clearTimeout(debounceRef.current)
-            debounceRef.current = null
-        }
-        onCommit(draftRef.current)
+    function release(next: number) {
+        setDragged(null)
+        if (snap(next) !== value) onRelease(snap(next))
     }
 
     return (
         <div className="space-y-3">
             <div className="flex items-center justify-between text-sm">
                 <span className="font-medium">{label}</span>
-                <span className="text-muted-foreground tabular-nums">
-                    {formatValue(draft)}
+                <span
+                    className={cn(
+                        'tabular-nums',
+                        !current && 'text-muted-foreground'
+                    )}
+                >
+                    {format(shown)}
                 </span>
             </div>
             <Slider
-                aria-label={ariaLabel}
+                aria-label={label}
+                aria-valuetext={format(shown)}
+                className={warmToCool ? WARM_TO_COOL : undefined}
                 disabled={disabled}
                 max={max}
                 min={min}
-                onValueChange={(next) => {
-                    const resolved = next[0] ?? min
-                    draggingRef.current = true
-                    draftRef.current = resolved
-                    setDraft(resolved)
-                    scheduleCommit(resolved)
+                onBlur={() => {
+                    keyHeld.current = false
+                    setDragged(null)
                 }}
-                onValueCommit={() => {
-                    draggingRef.current = false
-                    if (commitOnRelease) {
-                        commitNow()
-                    }
+                onKeyDown={() => {
+                    keyHeld.current = true
                 }}
-                step={step}
-                value={[draft]}
+                onKeyUp={() => {
+                    keyHeld.current = false
+                    if (dragged !== null && !disabled) release(dragged)
+                }}
+                onPointerUp={() => setDragged(null)}
+                onValueChange={([next]) => {
+                    if (next !== undefined) setDragged(next)
+                }}
+                onValueCommit={([next]) => {
+                    if (!keyHeld.current && next !== undefined) release(next)
+                }}
+                step={warmToCool ? COLOR_TEMP_STEP_KELVIN : 1}
+                value={[
+                    disabled || dragged === null
+                        ? Math.min(max, Math.max(min, value))
+                        : dragged,
+                ]}
             />
         </div>
     )

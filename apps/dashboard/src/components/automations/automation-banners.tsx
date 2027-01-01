@@ -3,26 +3,17 @@
 import {
     attentionBannerText,
     attentionItemKey,
+    dismissAutomationNoticeConfirmation,
     useAutomationAttention,
     webAttentionDismissalStore,
 } from '@nemu/controller'
 import type { AttentionItem } from '@nemu/protocol'
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
 import { Notice } from '@nemu/ui/components/notice'
-import { ClockAlertIcon, XIcon } from 'lucide-react'
+import { ClockAlertIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
+import { ConfirmButton } from '~/components/confirm-button'
 
 export function AutomationBanners() {
     const [store] = useState(webAttentionDismissalStore)
@@ -63,37 +54,18 @@ function Banner({
                                 View Automation
                             </Link>
                         </Button>
-                        <AlertDialog>
-                            <AlertDialogTrigger asChild>
-                                <Button
-                                    aria-label={`Dismiss: ${title}`}
-                                    size="icon-sm"
-                                    variant="ghost"
-                                >
-                                    <XIcon />
-                                </Button>
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                                <AlertDialogHeader>
-                                    <AlertDialogTitle>
-                                        Dismiss “{title}”?
-                                    </AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                        This notice won’t come back on this
-                                        browser. The Automation still shows what
-                                        happened.
-                                    </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                    <AlertDialogCancel>
-                                        Cancel
-                                    </AlertDialogCancel>
-                                    <AlertDialogAction onClick={onDismiss}>
-                                        Dismiss
-                                    </AlertDialogAction>
-                                </AlertDialogFooter>
-                            </AlertDialogContent>
-                        </AlertDialog>
+                        <ConfirmButton
+                            actionVariant="default"
+                            aria-label={`Dismiss: ${title}`}
+                            confirmation={dismissAutomationNoticeConfirmation(
+                                title,
+                                'browser'
+                            )}
+                            onConfirm={onDismiss}
+                            variant="ghost"
+                        >
+                            Dismiss
+                        </ConfirmButton>
                     </>
                 ) : undefined
             }

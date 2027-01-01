@@ -1,9 +1,12 @@
 'use client'
 
 import {
+    type Confirmation,
     type FollowedUpdate,
+    failureTitle,
+    ROLL_BACK_CONFIRMATION,
+    unreachableDetail,
     useController,
-    useControllerSession,
 } from '@nemu/controller'
 import {
     backgroundUpdateCopy,
@@ -11,9 +14,12 @@ import {
     INSTALL_ACCEPTED,
     INSTALL_CONFIRMATION,
     installOsReleaseRefusalCopy,
+    LAST_RELEASE_UPDATE,
     lastUpdateCopy,
+    MAINTENANCE_MODE,
     osUpdateResultCopy,
     rollbackReasonCopy,
+    rollbackStuckCopy,
     UPDATE_WINDOW_DETAIL,
     updateWindowOptions,
     updateWindowProblem,
@@ -38,7 +44,6 @@ import {
     AlertDialogDescription,
     AlertDialogFooter,
     AlertDialogHeader,
-    AlertDialogMedia,
     AlertDialogTitle,
     AlertDialogTrigger,
 } from '@nemu/ui/components/alert-dialog'
@@ -53,32 +58,40 @@ import {
 } from '@nemu/ui/components/card'
 import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
-import {
-    LoaderCircleIcon,
-    RefreshCwIcon,
-    TriangleAlertIcon,
-} from 'lucide-react'
+import { RefreshCwIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { SelectField } from '~/components/automations/form-controls'
+import { ConfirmButton } from '~/components/confirm-button'
+import { TryAgain } from '~/components/states'
 import { FallbackNotice } from '~/components/updates/fallback-notice'
 import { currentPath, handOffToOtherDashboard } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
+import { useLastKnownSession } from '~/lib/use-last-known'
+import { useConnected } from '~/lib/use-on-reconnect'
 
 const UPDATE_NOT_STARTED = 'The Controller did not start the update'
 const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
+
+const CANARY_CONFIRMATION: Confirmation = {
+    title: 'Switch to the Canary channel?',
+    body: 'Canary is the development channel, and its Releases may break things in this Home. Switching may install the latest Canary Release right away, and switching back to Stable does not undo it. Stay on Stable for a Home people rely on.',
+    action: 'Switch to Canary',
+    busy: 'Switching…',
+}
 
 export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
     const { status, followedUpdate } = useController()
     const { read, refresh, lastOsResult, fallback, dismissFallback } =
         useUpdates()
-    const connected = status.mode === 'lan' || status.mode === 'relay'
-    const role = useControllerSession()?.role
-    const isOwner = role === 'owner' && connected
+    const connected = useConnected()
+    const role = useLastKnownSession()?.role
+    const isOwner = role === 'owner'
     const checked = read.kind === 'read' ? read.installed : null
     const installed =
         read.kind === 'checking' || read.kind === 'read' ? read.installed : null
     const background = backgroundUpdateCopy(followedUpdate)
-    const checking = read.kind === 'reading' || read.kind === 'checking'
+    const checking =
+        connected && (read.kind === 'reading' || read.kind === 'checking')
 
     return (
         <Card>
@@ -90,42 +103,28 @@ export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
                 {isOwner && read.kind !== 'error' ? (
                     <CardAction>
                         <Button
-                            disabled={checking}
+                            busy={checking}
+                            disabled={checking || !connected}
                             onClick={() => void refresh()}
                             size="sm"
                             variant="outline"
                         >
-                            {checking ? (
-                                <Busy />
-                            ) : (
-                                <RefreshCwIcon data-icon="inline-start" />
-                            )}
+                            <RefreshCwIcon data-icon="inline-start" />
                             {checking ? 'Checking…' : 'Check'}
                         </Button>
                     </CardAction>
                 ) : null}
             </CardHeader>
             <CardContent className="space-y-6">
-                {!connected ? (
+                {!installed && status.mode === 'offline' ? (
                     <p className="text-muted-foreground text-sm">
-                        Connect to the Controller to see updates.
+                        {unreachableDetail.nothingLoaded('Updates')}
                     </p>
-                ) : read.kind === 'error' ? (
+                ) : read.kind === 'error' && connected ? (
                     <Notice
-                        action={
-                            isOwner ? (
-                                <Button
-                                    onClick={() => void refresh()}
-                                    size="sm"
-                                    variant="outline"
-                                >
-                                    <RefreshCwIcon data-icon="inline-start" />
-                                    Try again
-                                </Button>
-                            ) : null
-                        }
+                        action={<TryAgain onClick={refresh} />}
                         description={failure(read.error)}
-                        title="Couldn’t check for updates"
+                        title={failureTitle.checkForUpdates}
                         tone="destructive"
                     />
                 ) : background || !installed ? (
@@ -215,12 +214,6 @@ function Problem({
     ) : null
 }
 
-function Busy() {
-    return (
-        <LoaderCircleIcon className="animate-spin" data-icon="inline-start" />
-    )
-}
-
 function Waiting({
     installed,
     checked,
@@ -231,6 +224,7 @@ function Waiting({
     isOwner: boolean
 }) {
     const { followedUpdate, installRelease, installOsRelease } = useController()
+    const connected = useConnected()
     const [acceptedIn, setAcceptedIn] = useState<
         FollowedUpdate['phase'] | null
     >(null)
@@ -268,6 +262,7 @@ function Waiting({
                 {isOwner && offer ? (
                     <InstallNow
                         busy={busy}
+                        disabled={!connected}
                         onInstall={() => void startInstall(offer)}
                         releaseNotes={
                             offer === 'release'
@@ -277,7 +272,7 @@ function Waiting({
                     />
                 ) : null}
             </div>
-            <Problem title="Couldn’t start the update">{error}</Problem>
+            <Problem title={failureTitle.startUpdate}>{error}</Problem>
         </div>
     )
 }
@@ -290,18 +285,19 @@ function osReleaseNotes(os: OsStatus | undefined): string | null {
 
 function InstallNow({
     busy,
+    disabled,
     releaseNotes,
     onInstall,
 }: {
     busy: boolean
+    disabled: boolean
     releaseNotes: string | null | undefined
     onInstall: () => void
 }) {
     return (
         <AlertDialog>
             <AlertDialogTrigger asChild>
-                <Button disabled={busy} size="sm">
-                    {busy ? <Busy /> : null}
+                <Button busy={busy} disabled={busy || disabled} size="sm">
                     {busy ? 'Starting…' : 'Install now'}
                 </Button>
             </AlertDialogTrigger>
@@ -357,7 +353,7 @@ function Versions({
             ) : null}
             {lastUpdateResult ? (
                 <>
-                    <dt>Last Release update</dt>
+                    <dt>{LAST_RELEASE_UPDATE}</dt>
                     <dd>
                         <p>{lastUpdateCopy(lastUpdateResult)}</p>
                         {reason ? <p>{rollbackReasonCopy[reason]}</p> : null}
@@ -376,6 +372,7 @@ function UpdateWindowForm({
     onSaved: () => void
 }) {
     const { connection } = useController()
+    const connected = useConnected()
     const { start, end } = reported
     const [draft, setDraft] = useState<UpdateWindow | null>(null)
     const [current, setCurrent] = useState<UpdateWindow>({ start, end })
@@ -402,36 +399,42 @@ function UpdateWindowForm({
             <div className="space-y-1">
                 <p className="font-medium text-sm">Update window</p>
                 <p className="text-muted-foreground text-sm leading-relaxed">
-                    {UPDATE_WINDOW_DETAIL} {homeTimezoneCopy(reported.timezone)}
+                    {UPDATE_WINDOW_DETAIL}{' '}
+                    {homeTimezoneCopy(reported.timezone, 'browser')}
                 </p>
             </div>
             <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,10rem)_minmax(0,10rem)_auto] sm:justify-start">
                 <SelectField
+                    disabled={!connected}
                     label="Start"
                     onChange={(start) => change({ start })}
                     options={updateWindowOptions(shown.start)}
                     value={shown.start}
                 />
                 <SelectField
+                    disabled={!connected}
                     label="End"
                     onChange={(end) => change({ end })}
                     options={updateWindowOptions(shown.end)}
                     value={shown.end}
                 />
                 <Button
+                    busy={busy}
                     className="w-fit"
                     disabled={
-                        busy || problem !== null || sameWindow(shown, current)
+                        busy ||
+                        !connected ||
+                        problem !== null ||
+                        sameWindow(shown, current)
                     }
                     onClick={() => void save()}
                     variant="outline"
                 >
-                    {busy ? <Busy /> : null}
                     {busy ? 'Saving…' : 'Save'}
                 </Button>
             </div>
             {problem ? <Notice title={problem} tone="destructive" /> : null}
-            <Problem title="Couldn’t save the Update window">
+            <Problem title={failureTitle.saveUpdateWindow}>
                 {problem ? null : error}
             </Problem>
             {saved && !draft ? (
@@ -457,10 +460,20 @@ function ReleaseControls({
     refresh: () => Promise<void>
 }) {
     const { rollbackRelease, switchReleaseChannel } = useController()
+    const connected = useConnected()
     const switching = useRequest()
     const rollback = useRequest()
-    const busy = switching.busy || rollback.busy
-    const { channel, rollbackStuck, rollbackSnapshotAvailable } = installed
+    const {
+        channel,
+        maintenanceMode,
+        rollbackStuck,
+        rollbackSnapshotAvailable,
+    } = installed
+    const blocked =
+        switching.busy ||
+        rollback.busy ||
+        !connected ||
+        (maintenanceMode && !rollbackStuck)
 
     const switchTo = (next: ReleaseChannel) =>
         void switching.run(async () => {
@@ -481,67 +494,49 @@ function ReleaseControls({
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-muted-foreground text-sm">Release channel</p>
                 <div className="flex gap-2">
-                    <ChannelButton
-                        busy={busy}
-                        chosen={channel === 'stable'}
+                    <Button
+                        {...choice(channel === 'stable')}
+                        busy={channel === 'canary' && switching.busy}
+                        disabled={blocked || channel === 'stable'}
                         onClick={() => switchTo('stable')}
+                        size="sm"
                     >
-                        Stable
-                    </ChannelButton>
-                    <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                            <ChannelButton
-                                busy={busy}
-                                chosen={channel === 'canary'}
-                            >
-                                Canary
-                            </ChannelButton>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                            <AlertDialogHeader>
-                                <AlertDialogMedia>
-                                    <TriangleAlertIcon />
-                                </AlertDialogMedia>
-                                <AlertDialogTitle>
-                                    Switch to the Canary channel?
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                    Canary is the development channel, and its
-                                    Releases may break things in this Home.
-                                    Switching may install the latest Canary
-                                    Release right away, and switching back to
-                                    Stable does not undo it. Stay on Stable for
-                                    a Home people rely on.
-                                </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                <AlertDialogAction
-                                    onClick={() => switchTo('canary')}
-                                    variant="destructive"
-                                >
-                                    Switch to Canary
-                                </AlertDialogAction>
-                            </AlertDialogFooter>
-                        </AlertDialogContent>
-                    </AlertDialog>
+                        {channel === 'canary' && switching.busy
+                            ? CANARY_CONFIRMATION.busy
+                            : 'Stable'}
+                    </Button>
+                    <ConfirmButton
+                        {...choice(channel === 'canary')}
+                        busy={channel === 'stable' && switching.busy}
+                        confirmation={CANARY_CONFIRMATION}
+                        disabled={blocked || channel === 'canary'}
+                        onConfirm={() => switchTo('canary')}
+                    >
+                        Canary
+                    </ConfirmButton>
                 </div>
             </div>
             <Problem title="Couldn’t switch the Release channel">
                 {switching.error}
             </Problem>
+            {maintenanceMode && !rollbackStuck ? (
+                <output className="block text-sm">{MAINTENANCE_MODE}</output>
+            ) : null}
             {rollbackStuck ? (
                 <Notice
                     action={
-                        <RollBack
+                        <ConfirmButton
                             busy={rollback.busy}
-                            disabled={busy}
-                            label="Try again"
+                            confirmation={ROLL_BACK_CONFIRMATION}
+                            disabled={blocked}
                             onConfirm={rollBack}
-                        />
+                            variant="outline"
+                        >
+                            Try again
+                        </ConfirmButton>
                     }
-                    description="The Controller keeps trying, or you can try again now."
-                    title="The rollback is stuck"
+                    description={rollbackStuckCopy.tryAgain}
+                    title={rollbackStuckCopy.title}
                     tone="destructive"
                 />
             ) : rollbackSnapshotAvailable ? (
@@ -549,76 +544,26 @@ function ReleaseControls({
                     <p className="text-muted-foreground text-sm">
                         Previous Release
                     </p>
-                    <RollBack
+                    <ConfirmButton
                         busy={rollback.busy}
-                        disabled={busy}
-                        label="Roll back"
+                        confirmation={ROLL_BACK_CONFIRMATION}
+                        disabled={blocked}
                         onConfirm={rollBack}
-                    />
+                        variant="outline"
+                    >
+                        Roll back
+                    </ConfirmButton>
                 </div>
             ) : null}
-            <Problem title="Couldn’t roll back">{rollback.error}</Problem>
+            <Problem title={failureTitle.rollBack}>{rollback.error}</Problem>
         </div>
     )
 }
 
-function RollBack({
-    label,
-    busy,
-    disabled,
-    onConfirm,
-}: {
-    label: string
-    busy: boolean
-    disabled: boolean
-    onConfirm: () => void
-}) {
-    return (
-        <AlertDialog>
-            <AlertDialogTrigger asChild>
-                <Button disabled={disabled} size="sm" variant="outline">
-                    {busy ? <Busy /> : null}
-                    {busy ? 'Starting…' : label}
-                </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>
-                        Roll back to the previous Release?
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                        The Controller restarts and goes back to the previous
-                        Release with the Home data saved before the last update.
-                        Changes made since then are lost.
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                        onClick={onConfirm}
-                        variant="destructive"
-                    >
-                        Roll back
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
-    )
-}
-
-function ChannelButton({
-    chosen,
-    busy,
-    ...props
-}: { chosen: boolean; busy: boolean } & React.ComponentProps<typeof Button>) {
-    return (
-        <Button
-            {...props}
-            aria-pressed={chosen}
-            className={chosen ? 'disabled:opacity-100' : undefined}
-            disabled={busy || chosen}
-            size="sm"
-            variant={chosen ? 'secondary' : 'outline'}
-        />
-    )
+function choice(chosen: boolean) {
+    return {
+        'aria-pressed': chosen,
+        className: chosen ? 'disabled:opacity-100' : undefined,
+        variant: chosen ? ('secondary' as const) : ('outline' as const),
+    }
 }

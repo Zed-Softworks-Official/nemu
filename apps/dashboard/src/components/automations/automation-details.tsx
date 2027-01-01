@@ -1,6 +1,11 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import {
+    deleteAutomationConfirmation,
+    failureTitle,
+    STALE_CONTROLS,
+    useController,
+} from '@nemu/controller'
 import { mergeRuns } from '@nemu/controller/automation-draft'
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
@@ -8,12 +13,13 @@ import {
     rereadsAutomationRuns,
 } from '@nemu/controller/automation-pushes'
 import {
-    accountText,
     actionText,
+    automationAuthorText,
+    automationCopy,
     commandOutcomeText,
     conditionText,
     instantText,
-    needsAttentionText,
+    needsAttentionReason,
     runResultText,
     startedByText,
     triggerText,
@@ -24,17 +30,6 @@ import {
     type Automation,
     type AutomationRun,
 } from '@nemu/protocol'
-import {
-    AlertDialog,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogMedia,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -46,25 +41,24 @@ import {
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
-import {
-    LoaderCircleIcon,
-    PencilIcon,
-    PlayIcon,
-    Trash2Icon,
-} from 'lucide-react'
+import { cn } from '@nemu/ui/lib/utils'
+import { PencilIcon, PlayIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useId, useState } from 'react'
+import { ConfirmButton } from '~/components/confirm-button'
 import { PageColumns } from '~/components/dashboard/page'
 import { BackLink, PageHeader } from '~/components/dashboard/page-header'
+import { EmptyState, LoadFailed, TryAgain } from '~/components/states'
+import { useConnected, useOnConnect } from '~/lib/use-on-reconnect'
 import {
     failureText,
-    LoadFailed,
     useAutomationEvents,
     useHomeClock,
 } from './automations-gate'
 
 type Runs = { runs: AutomationRun[]; nextCursor: string | null }
+type Failure = { title: string; message: string; retry?: () => Promise<void> }
 
 const ALL_AUTOMATIONS = { href: '/automations', label: 'All Automations' }
 
@@ -72,15 +66,15 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     const { getAutomation, listAutomationRuns } = useController()
     const [automation, setAutomation] = useState<Automation | null>(null)
     const [gone, setGone] = useState(false)
+    const connected = useConnected()
     const [error, setError] = useState<string | null>(null)
-    const [stale, setStale] = useState(false)
     const [runs, setRuns] = useState<Runs | null>(null)
+    const [runsError, setRunsError] = useState<Failure | null>(null)
 
     const load = useCallback(async () => {
         try {
             setAutomation(await getAutomation(automationId))
             setError(null)
-            setStale(false)
         } catch (cause) {
             if (
                 cause instanceof ApiError &&
@@ -89,7 +83,6 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                 setGone(true)
             } else {
                 setError(failureText(cause))
-                setStale(true)
             }
         }
     }, [automationId, getAutomation])
@@ -101,15 +94,21 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                 runs: mergeRuns(page.runs, was?.runs ?? []),
                 nextCursor: was ? was.nextCursor : page.nextCursor,
             }))
+            setRunsError(null)
         } catch (cause) {
-            setError(failureText(cause))
+            setRunsError({
+                title: failureTitle.loadRunHistory,
+                message: failureText(cause),
+                retry: loadNewestRuns,
+            })
         }
     }, [automationId, listAutomationRuns])
 
-    useEffect(() => {
-        void load()
-        void loadNewestRuns()
+    const loadAll = useCallback(async () => {
+        await Promise.all([load(), loadNewestRuns()])
     }, [load, loadNewestRuns])
+
+    useOnConnect(loadAll)
 
     useAutomationEvents((event) => {
         if (
@@ -128,23 +127,22 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
         return (
             <div className="space-y-4">
                 <BackLink {...ALL_AUTOMATIONS} />
-                <p className="text-muted-foreground text-sm">
-                    This Automation was deleted.
-                </p>
+                <EmptyState
+                    icon={WorkflowIcon}
+                    title={automationCopy.deleted}
+                />
             </div>
         )
     }
     if (automation === null) {
+        if (!connected) return <BackLink {...ALL_AUTOMATIONS} />
         return error ? (
             <div className="space-y-4">
                 <BackLink {...ALL_AUTOMATIONS} />
                 <LoadFailed
                     error={error}
-                    onRetry={() => {
-                        void load()
-                        void loadNewestRuns()
-                    }}
-                    title="Couldn’t load this Automation"
+                    onRetry={loadAll}
+                    title={failureTitle.loadAutomation}
                 />
             </div>
         ) : (
@@ -152,18 +150,25 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
         )
     }
 
+    const stale = !connected || error !== null
+
     const loadOlder = async () => {
         if (!runs?.nextCursor) return
         try {
             const page = await listAutomationRuns(automationId, {
                 cursor: runs.nextCursor,
             })
-            setRuns({
-                runs: mergeRuns(runs.runs, page.runs),
+            setRuns((was) => ({
+                runs: mergeRuns(was?.runs ?? [], page.runs),
                 nextCursor: page.nextCursor,
-            })
+            }))
+            setRunsError(null)
         } catch (cause) {
-            setError(failureText(cause))
+            setRunsError({
+                title: failureTitle.loadOlderRuns,
+                message: failureText(cause),
+                retry: loadOlder,
+            })
         }
     }
 
@@ -173,35 +178,25 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                 automation={automation}
                 onChange={setAutomation}
                 onRun={(run) =>
-                    setRuns((was) => ({
-                        runs: mergeRuns([run], was?.runs ?? []),
-                        nextCursor: was?.nextCursor ?? null,
-                    }))
+                    setRuns(
+                        (was) =>
+                            was && { ...was, runs: mergeRuns([run], was.runs) }
+                    )
                 }
                 stale={stale}
             />
-            {error ? (
+            {error && connected ? (
                 <Notice
-                    action={
-                        <Button
-                            onClick={() => {
-                                void load()
-                                void loadNewestRuns()
-                            }}
-                            size="sm"
-                            variant="outline"
-                        >
-                            Try again
-                        </Button>
-                    }
-                    description={error}
-                    title="Couldn’t update this Automation"
+                    action={<TryAgain onClick={loadAll} />}
+                    description={`${STALE_CONTROLS} ${error}`}
+                    title={failureTitle.refreshAutomation}
                     tone="destructive"
                 />
             ) : null}
             <PageColumns>
-                <AutomationParts automation={automation} />
+                <AutomationParts automation={automation} stale={stale} />
                 <RunHistory
+                    error={runsError}
                     onOlder={loadOlder}
                     runs={runs}
                     triggers={automation.triggers}
@@ -209,6 +204,14 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
             </PageColumns>
         </div>
     )
+}
+
+type Action = 'enable' | 'run' | 'delete'
+
+const FAILED: Record<Action, string> = {
+    enable: failureTitle.changeAutomation,
+    run: failureTitle.runAutomation,
+    delete: failureTitle.deleteAutomation,
 }
 
 function AutomationHeader({
@@ -226,20 +229,17 @@ function AutomationHeader({
         useController()
     const router = useRouter()
     const switchId = useId()
-    const [busy, setBusy] = useState<'enable' | 'run' | 'delete' | null>(null)
-    const [error, setError] = useState<string | null>(null)
-    const [confirming, setConfirming] = useState(false)
+    const [busy, setBusy] = useState<Action | null>(null)
+    const [error, setError] = useState<Failure | null>(null)
+    const disabled = busy !== null || stale
 
-    const act = async (
-        what: 'enable' | 'run' | 'delete',
-        work: () => Promise<void>
-    ) => {
+    const act = async (what: Action, work: () => Promise<void>) => {
         setBusy(what)
         setError(null)
         try {
             await work()
         } catch (cause) {
-            setError(failureText(cause))
+            setError({ title: FAILED[what], message: failureText(cause) })
         } finally {
             setBusy(null)
         }
@@ -253,7 +253,7 @@ function AutomationHeader({
                         <div className="mr-2 flex items-center gap-2">
                             <Switch
                                 checked={automation.enabled}
-                                disabled={busy !== null || stale}
+                                disabled={disabled}
                                 id={switchId}
                                 onCheckedChange={(enabled) =>
                                     void act('enable', async () =>
@@ -267,164 +267,124 @@ function AutomationHeader({
                                 }
                             />
                             <label className="text-sm" htmlFor={switchId}>
-                                Enabled
+                                {automationCopy.enabled}
                             </label>
                         </div>
                         <Button
-                            disabled={busy !== null || stale}
+                            busy={busy === 'run'}
+                            disabled={disabled}
                             onClick={() =>
                                 void act('run', async () =>
                                     onRun(await runAutomationNow(automation.id))
                                 )
                             }
                             size="sm"
-                            variant="outline"
                         >
-                            {busy === 'run' ? (
-                                <>
-                                    <LoaderCircleIcon
-                                        className="animate-spin"
-                                        data-icon="inline-start"
-                                    />
-                                    Running…
-                                </>
-                            ) : (
-                                <>
-                                    <PlayIcon data-icon="inline-start" />
-                                    Run now
-                                </>
-                            )}
+                            <PlayIcon data-icon="inline-start" />
+                            {busy === 'run'
+                                ? automationCopy.runNow.busy
+                                : automationCopy.runNow.action}
                         </Button>
-                        <Button asChild size="sm" variant="outline">
-                            <Link href={`/automations/${automation.id}/edit`}>
+                        {disabled ? (
+                            <Button disabled size="sm" variant="outline">
                                 <PencilIcon data-icon="inline-start" />
                                 Edit
-                            </Link>
-                        </Button>
-                        <AlertDialog
-                            onOpenChange={(open) => {
-                                if (busy !== 'delete') setConfirming(open)
-                            }}
-                            open={confirming}
-                        >
-                            <AlertDialogTrigger asChild>
-                                <Button
-                                    disabled={busy !== null || stale}
-                                    size="sm"
-                                    variant="destructive"
+                            </Button>
+                        ) : (
+                            <Button asChild size="sm" variant="outline">
+                                <Link
+                                    href={`/automations/${automation.id}/edit`}
                                 >
-                                    <Trash2Icon data-icon="inline-start" />
-                                    Delete
-                                </Button>
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                                <AlertDialogHeader>
-                                    <AlertDialogMedia>
-                                        <Trash2Icon />
-                                    </AlertDialogMedia>
-                                    <AlertDialogTitle>
-                                        Delete {automation.name}?
-                                    </AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                        It stops running and its run history is
-                                        deleted too, for everyone in the Home.
-                                    </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                    <AlertDialogCancel
-                                        disabled={busy === 'delete'}
-                                    >
-                                        Cancel
-                                    </AlertDialogCancel>
-                                    <Button
-                                        disabled={busy === 'delete'}
-                                        onClick={() =>
-                                            void act('delete', async () => {
-                                                await deleteAutomation(
-                                                    automation.id
-                                                )
-                                                setConfirming(false)
-                                                router.push('/automations')
-                                            })
-                                        }
-                                        variant="destructive"
-                                    >
-                                        {busy === 'delete' ? (
-                                            <>
-                                                <LoaderCircleIcon
-                                                    className="animate-spin"
-                                                    data-icon="inline-start"
-                                                />
-                                                Deleting…
-                                            </>
-                                        ) : (
-                                            'Delete'
-                                        )}
-                                    </Button>
-                                </AlertDialogFooter>
-                            </AlertDialogContent>
-                        </AlertDialog>
+                                    <PencilIcon data-icon="inline-start" />
+                                    Edit
+                                </Link>
+                            </Button>
+                        )}
+                        <ConfirmButton
+                            busy={busy === 'delete'}
+                            confirmation={deleteAutomationConfirmation(
+                                automation.name
+                            )}
+                            disabled={disabled}
+                            onConfirm={() =>
+                                void act('delete', async () => {
+                                    await deleteAutomation(automation.id)
+                                    router.push('/automations')
+                                })
+                            }
+                            variant="destructive"
+                        >
+                            <Trash2Icon data-icon="inline-start" />
+                            Delete Automation
+                        </ConfirmButton>
                     </>
                 }
                 back={ALL_AUTOMATIONS}
-                description={
-                    <>
-                        <p>Created by {accountText(automation.createdBy)}</p>
-                        {automation.lastEditedBy ? (
-                            <p>
-                                Last edited by{' '}
-                                {accountText(automation.lastEditedBy)}
-                            </p>
-                        ) : null}
-                    </>
-                }
+                description={automationAuthorText(automation).map((line) => (
+                    <p key={line}>{line}</p>
+                ))}
                 title={automation.name}
             />
             {automation.needsAttention ? (
                 <Notice
-                    description={needsAttentionText(automation.needsAttention)}
+                    description={needsAttentionReason(
+                        automation.needsAttention
+                    )}
+                    title={automationCopy.needsAttention}
                     tone="warning"
                 />
             ) : null}
             {error ? (
-                <p className="text-destructive text-sm" role="alert">
-                    {error}
-                </p>
+                <Notice
+                    description={error.message}
+                    title={error.title}
+                    tone="destructive"
+                />
             ) : null}
         </div>
     )
 }
 
-function AutomationParts({ automation }: { automation: Automation }) {
+function AutomationParts({
+    automation,
+    stale,
+}: {
+    automation: Automation
+    stale: boolean
+}) {
     const { timezone } = useHomeClock()
     const lookup = { fields: useStateFieldsIfAny() }
     return (
         <Card>
             <CardHeader>
                 <CardTitle>What it does</CardTitle>
-                <CardDescription>
-                    Times are in the Home timezone
-                    {timezone.timezone ? ` (${timezone.timezone})` : ''}.
-                </CardDescription>
+                {timezone.timezone ? (
+                    <CardDescription>
+                        Times are in {timezone.timezone}.
+                    </CardDescription>
+                ) : null}
             </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-                <Part title="When any of these happens">
+            <CardContent
+                className={cn(
+                    'space-y-4 text-sm',
+                    stale && 'text-muted-foreground'
+                )}
+            >
+                <Part title={automationCopy.triggers.title}>
                     {automation.triggers.map((trigger) => (
                         <li key={trigger.id}>{triggerText(trigger, lookup)}</li>
                     ))}
                 </Part>
-                <Part title="Only if all of these hold">
-                    {automation.conditions.length === 0 ? (
-                        <li className="text-muted-foreground">No conditions</li>
-                    ) : (
-                        automation.conditions.map((condition, index) => (
+                {automation.conditions.length > 0 ? (
+                    <Part title={automationCopy.conditions.title}>
+                        {automation.conditions.map((condition, index) => (
                             <li key={index}>
                                 {conditionText(condition, lookup)}
                             </li>
-                        ))
-                    )}
-                </Part>
-                <Part title="Do this">
+                        ))}
+                    </Part>
+                ) : null}
+                <Part title={automationCopy.actions.title}>
                     {automation.actions.map((action, index) => (
                         <li key={index}>{actionText(action, lookup)}</li>
                     ))}
@@ -451,36 +411,56 @@ function Part({
 
 function RunHistory({
     runs,
+    error,
     triggers,
     onOlder,
 }: {
     runs: Runs | null
+    error: Failure | null
     triggers: readonly { id: string }[]
     onOlder: () => Promise<void>
 }) {
     const { timezone } = useHomeClock()
+    const connected = useConnected()
     const [loading, setLoading] = useState(false)
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Run history</CardTitle>
+                <CardTitle>{automationCopy.runHistory.title}</CardTitle>
                 <CardDescription>
-                    Kept for 30 days, up to 200 runs.
+                    {automationCopy.runHistory.description}
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-                {runs === null ? (
+                {error && connected ? (
+                    <Notice
+                        action={
+                            error.retry ? (
+                                <TryAgain onClick={error.retry} />
+                            ) : undefined
+                        }
+                        description={error.message}
+                        title={error.title}
+                        tone="destructive"
+                    />
+                ) : runs === null && connected ? (
                     <Skeleton className="h-16 w-full" />
-                ) : runs.runs.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">No runs yet</p>
                 ) : null}
-                <ul aria-label="Run history" className="divide-y">
+                {runs?.runs.length === 0 ? (
+                    <p className="text-muted-foreground text-sm">
+                        {automationCopy.runHistory.empty}
+                    </p>
+                ) : null}
+                <ul
+                    aria-label={automationCopy.runHistory.title}
+                    className="divide-y"
+                >
                     {runs?.runs.map((run) => (
                         <li className="space-y-1 py-2.5 text-sm" key={run.id}>
+                            <p className="font-medium">{runResultText(run)}</p>
                             <p className="text-muted-foreground text-xs">
                                 {`${instantText(run.ranAt ?? run.dueAt, timezone.timezone)} · ${startedByText(run.startedBy, triggers)}`}
                             </p>
-                            <p className="font-medium">{runResultText(run)}</p>
                             {run.actions.length > 0 ? (
                                 <div className="space-y-0.5 text-muted-foreground text-xs">
                                     {run.actions.map((action) => (
@@ -495,7 +475,8 @@ function RunHistory({
                 </ul>
                 {runs?.nextCursor ? (
                     <Button
-                        disabled={loading}
+                        busy={loading}
+                        disabled={loading || !connected}
                         onClick={async () => {
                             setLoading(true)
                             await onOlder()
@@ -504,17 +485,9 @@ function RunHistory({
                         size="sm"
                         variant="outline"
                     >
-                        {loading ? (
-                            <>
-                                <LoaderCircleIcon
-                                    className="animate-spin"
-                                    data-icon="inline-start"
-                                />
-                                Loading…
-                            </>
-                        ) : (
-                            'Show older runs'
-                        )}
+                        {loading
+                            ? automationCopy.runHistory.older.busy
+                            : automationCopy.runHistory.older.action}
                     </Button>
                 ) : null}
             </CardContent>

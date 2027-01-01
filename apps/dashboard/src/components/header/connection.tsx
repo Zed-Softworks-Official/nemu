@@ -1,53 +1,43 @@
 'use client'
 
-import { useController } from '@nemu/controller'
-import type { ConnectionStatus } from '@nemu/protocol'
+import { connectionCopy, useController } from '@nemu/controller'
+import type { ConnectionMode } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
-import { House, LoaderCircleIcon, ServerOffIcon, WifiIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { cn } from '@nemu/ui/lib/utils'
+import {
+    HouseIcon,
+    LoaderCircleIcon,
+    type LucideIcon,
+    ServerOffIcon,
+    WifiIcon,
+} from 'lucide-react'
 
-type ConnectionData = {
-    status: ConnectionStatus
-    icon: React.ReactNode
-    variant: 'soft' | 'outline' | 'warning-soft'
+const CONNECTION: Record<
+    ConnectionMode,
+    { icon: LucideIcon; variant: 'soft' | 'outline' | 'warning-soft' }
+> = {
+    lan: { icon: HouseIcon, variant: 'soft' },
+    relay: { icon: WifiIcon, variant: 'outline' },
+    probing: { icon: LoaderCircleIcon, variant: 'outline' },
+    offline: { icon: ServerOffIcon, variant: 'warning-soft' },
+}
+
+export function ConnectionIcon({ mode }: { mode: ConnectionMode }) {
+    const { icon: Icon } = CONNECTION[mode]
+    return (
+        <Icon
+            aria-hidden
+            className={cn('size-4', mode === 'probing' && 'animate-spin')}
+        />
+    )
 }
 
 export function ConnectionBadge() {
-    const { status } = useController()
-
-    const connectionData = useMemo<ConnectionData>(() => {
-        switch (status.mode) {
-            case 'lan':
-                return {
-                    status,
-                    icon: <House className="size-4" />,
-                    variant: 'soft',
-                }
-            case 'relay':
-                return {
-                    status,
-                    icon: <WifiIcon className="size-4" />,
-                    variant: 'outline',
-                }
-            case 'probing':
-                return {
-                    status,
-                    icon: <LoaderCircleIcon className="size-4 animate-spin" />,
-                    variant: 'outline',
-                }
-            case 'offline':
-                return {
-                    status,
-                    icon: <ServerOffIcon className="size-4" />,
-                    variant: 'warning-soft',
-                }
-        }
-    }, [status])
-
+    const { mode } = useController().status
     return (
-        <Badge variant={connectionData.variant}>
-            {connectionData.icon}
-            {connectionData.status.label}
+        <Badge variant={CONNECTION[mode].variant}>
+            <ConnectionIcon mode={mode} />
+            {connectionCopy[mode].label}
         </Badge>
     )
 }

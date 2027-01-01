@@ -1,6 +1,12 @@
 'use client'
 
-import { useController, useControllerSession } from '@nemu/controller'
+import {
+    CLEAR_LOCATION_CONFIRMATION,
+    failureTitle,
+    homeTimeAndPlaceCopy,
+    STALE_VALUES,
+    useController,
+} from '@nemu/controller'
 import {
     coordinateText,
     effectiveDay,
@@ -13,19 +19,7 @@ import {
     type HomeLocation,
     type HomeTimezone,
     roundCoordinate,
-    type SessionRole,
 } from '@nemu/protocol'
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -38,82 +32,84 @@ import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
 import { Skeleton } from '@nemu/ui/components/skeleton'
-import { LoaderCircleIcon, LocateFixedIcon } from 'lucide-react'
+import { cn } from '@nemu/ui/lib/utils'
+import { LocateFixedIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
+import { ConfirmButton } from '~/components/confirm-button'
+import { LoadFailed, TryAgain } from '~/components/states'
+import { useLastKnownSession } from '~/lib/use-last-known'
+import { useConnected, useOnReconnect } from '~/lib/use-on-reconnect'
 
 function failure(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
 }
 
 export function HomeTimeAndPlace() {
-    const session = useControllerSession()
-    const [attempt, setAttempt] = useState(0)
+    const session = useLastKnownSession()
     if (!session?.features.includes('automations')) return null
+    return <TimeAndPlace owner={session.role === 'owner'} />
+}
+
+function TimeAndPlace({ owner }: { owner: boolean }) {
+    const connected = useConnected()
+    const { loaded, error, reload, setLoaded } = useHomeTimeAndPlace()
+    useOnReconnect(reload)
+    if (loaded === null && !connected) return null
+
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Home time and place</CardTitle>
+                <CardTitle>{homeTimeAndPlaceCopy.title}</CardTitle>
                 <CardDescription>
-                    Schedules run in the Home timezone. Sunrise and sunset use
-                    the Home location, rounded to about 1 km. Both stay on the
-                    Controller.
+                    {homeTimeAndPlaceCopy.description}
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-                <TimeAndPlace
-                    key={attempt}
-                    onRetry={() => setAttempt((was) => was + 1)}
-                    role={session.role}
-                />
+                {loaded === null ? (
+                    error ? (
+                        <LoadFailed
+                            error={failure(error)}
+                            onRetry={reload}
+                            title={failureTitle.loadHomeTimeAndPlace}
+                        />
+                    ) : (
+                        <Skeleton className="h-24 w-full" />
+                    )
+                ) : (
+                    <>
+                        {error && connected ? (
+                            <Notice
+                                action={<TryAgain onClick={reload} />}
+                                description={`${STALE_VALUES} ${failure(error)}`}
+                                title={failureTitle.refreshHomeTimeAndPlace}
+                                tone="destructive"
+                            />
+                        ) : null}
+                        {owner ? (
+                            <OwnerForm
+                                connected={connected}
+                                current={loaded}
+                                onLocation={(location) =>
+                                    setLoaded((was) =>
+                                        was ? { ...was, location } : was
+                                    )
+                                }
+                                onTimezone={(timezone) =>
+                                    setLoaded((was) =>
+                                        was ? { ...was, timezone } : was
+                                    )
+                                }
+                            />
+                        ) : (
+                            <MemberView
+                                loaded={loaded}
+                                stale={!connected || error !== null}
+                            />
+                        )}
+                    </>
+                )}
             </CardContent>
         </Card>
-    )
-}
-
-function TimeAndPlace({
-    role,
-    onRetry,
-}: {
-    role: SessionRole
-    onRetry: () => void
-}) {
-    const { loaded, error, setLoaded } = useHomeTimeAndPlace()
-
-    if (error) {
-        return (
-            <Notice
-                action={
-                    <Button onClick={onRetry} size="sm" variant="outline">
-                        Try again
-                    </Button>
-                }
-                description={failure(error)}
-                title="Couldn’t load the Home time and place"
-                tone="destructive"
-            />
-        )
-    }
-    if (loaded === null) return <Skeleton className="h-24 w-full" />
-    return role === 'owner' ? (
-        <OwnerForm
-            current={loaded}
-            onLocation={(location) => setLoaded({ ...loaded, location })}
-            onTimezone={(timezone) => setLoaded({ ...loaded, timezone })}
-        />
-    ) : (
-        <MemberView loaded={loaded} />
-    )
-}
-
-function Saving() {
-    return (
-        <>
-            <LoaderCircleIcon
-                className="animate-spin"
-                data-icon="inline-start"
-            />
-            Saving…
-        </>
     )
 }
 
@@ -127,27 +123,31 @@ function PendingChange({ timezone }: { timezone: HomeTimezone }) {
     )
 }
 
-function MemberView({ loaded }: { loaded: Loaded }) {
+function MemberView({ loaded, stale }: { loaded: Loaded; stale: boolean }) {
     const { timezone, location } = loaded
+    const valueClass = cn(
+        'font-medium text-sm',
+        stale && 'text-muted-foreground'
+    )
     return (
         <>
             <div className="space-y-1">
                 <p className="text-muted-foreground text-xs">Home timezone</p>
-                <p className="font-medium text-sm">
-                    {timezone.timezone ?? 'Timezone not set'}
+                <p className={valueClass}>
+                    {timezone.timezone ?? homeTimeAndPlaceCopy.noTimezone}
                 </p>
                 <PendingChange timezone={timezone} />
             </div>
             <div className="space-y-1">
                 <p className="text-muted-foreground text-xs">Home location</p>
-                <p className="font-medium text-sm">
+                <p className={valueClass}>
                     {location
                         ? `${location.latitude}, ${location.longitude}`
-                        : 'Location not set'}
+                        : homeTimeAndPlaceCopy.noLocation}
                 </p>
             </div>
             <p className="text-muted-foreground text-xs">
-                Only Owners can change these.
+                {homeTimeAndPlaceCopy.ownersOnly}
             </p>
         </>
     )
@@ -156,18 +156,37 @@ function MemberView({ loaded }: { loaded: Loaded }) {
 type Action = 'timezone' | 'location' | 'clear' | 'browser'
 
 const FAILED: Record<Action, string> = {
-    timezone: 'Couldn’t save the timezone',
-    location: 'Couldn’t save the location',
-    clear: 'Couldn’t clear the location',
-    browser: 'Couldn’t use this browser’s location',
+    timezone: failureTitle.saveTimezone,
+    location: failureTitle.saveLocation,
+    clear: failureTitle.clearLocation,
+    browser: failureTitle.findThisAccessClient('browser'),
+}
+
+function browserLocation(): Promise<HomeLocation> {
+    return new Promise((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(
+            ({ coords }) =>
+                resolve({
+                    latitude: roundCoordinate(coords.latitude),
+                    longitude: roundCoordinate(coords.longitude),
+                }),
+            (cause) =>
+                reject(
+                    new Error(cause.message || 'The browser didn’t return one.')
+                ),
+            { enableHighAccuracy: false, maximumAge: 600_000 }
+        )
+    )
 }
 
 function OwnerForm({
     current,
+    connected,
     onTimezone,
     onLocation,
 }: {
     current: Loaded
+    connected: boolean
     onTimezone: (timezone: HomeTimezone) => void
     onLocation: (location: HomeLocation | null) => void
 }) {
@@ -175,14 +194,13 @@ function OwnerForm({
         useController()
     const ids = useId()
     const pending = current.timezone
-    const [timezone, setTimezone] = useState(() => formTimezone(pending))
+    const savedTimezone = formTimezone(pending)
+    const savedLatitude = coordinateText(current.location?.latitude)
+    const savedLongitude = coordinateText(current.location?.longitude)
+    const [timezone, setTimezone] = useState(savedTimezone)
     const [searching, setSearching] = useState(false)
-    const [latitude, setLatitude] = useState(
-        coordinateText(current.location?.latitude)
-    )
-    const [longitude, setLongitude] = useState(
-        coordinateText(current.location?.longitude)
-    )
+    const [latitude, setLatitude] = useState(savedLatitude)
+    const [longitude, setLongitude] = useState(savedLongitude)
     const [busy, setBusy] = useState<Action | null>(null)
     const [error, setError] = useState<{
         action: Action
@@ -190,12 +208,11 @@ function OwnerForm({
     } | null>(null)
 
     useEffect(() => {
-        setTimezone(formTimezone(pending))
+        setTimezone(savedTimezone)
         setSearching(false)
-    }, [pending])
+    }, [savedTimezone])
     const matches = searching ? searchTimezones(timezone) : []
-    const choosable =
-        isListedTimezone(timezone) || timezone === formTimezone(pending)
+    const choosable = isListedTimezone(timezone) || timezone === savedTimezone
 
     const run = useCallback(
         async (action: Action, work: () => Promise<void>) => {
@@ -223,16 +240,16 @@ function OwnerForm({
     }
 
     useEffect(() => {
-        setLatitude(coordinateText(current.location?.latitude))
-        setLongitude(coordinateText(current.location?.longitude))
-    }, [current.location])
+        setLatitude(savedLatitude)
+        setLongitude(savedLongitude)
+    }, [savedLatitude, savedLongitude])
 
     const saveLocation = () =>
         run('location', async () => {
             const lat = Number(latitude)
             const lon = Number(longitude)
             if (latitude.trim() === '' || longitude.trim() === '') {
-                throw new Error('Enter both a latitude and a longitude.')
+                throw new Error(homeTimeAndPlaceCopy.bothCoordinates)
             }
             const saved = await setHomeLocation({
                 latitude: roundCoordinate(lat),
@@ -249,29 +266,15 @@ function OwnerForm({
             onLocation(null)
         })
 
-    const fillFromBrowser = () => {
-        if (!navigator.geolocation) {
-            setError({
-                action: 'browser',
-                message: 'This browser can’t share its location.',
-            })
-            return
-        }
-        setError(null)
-        navigator.geolocation.getCurrentPosition(
-            ({ coords }) =>
-                showLocation({
-                    latitude: roundCoordinate(coords.latitude),
-                    longitude: roundCoordinate(coords.longitude),
-                }),
-            (cause) =>
-                setError({
-                    action: 'browser',
-                    message: cause.message || 'The browser didn’t return one.',
-                }),
-            { enableHighAccuracy: false, maximumAge: 600_000 }
-        )
-    }
+    const fillFromBrowser = () =>
+        run('browser', async () => {
+            if (!navigator.geolocation) {
+                throw new Error('This browser can’t share its location.')
+            }
+            showLocation(await browserLocation())
+        })
+
+    const disabled = busy !== null || !connected
 
     return (
         <>
@@ -294,12 +297,13 @@ function OwnerForm({
                         value={timezone}
                     />
                     <Button
-                        disabled={busy !== null || !choosable}
+                        busy={busy === 'timezone'}
+                        disabled={disabled || !choosable}
                         onClick={() => void saveTimezone()}
                         size="sm"
                         variant="outline"
                     >
-                        {busy === 'timezone' ? <Saving /> : 'Save timezone'}
+                        {busy === 'timezone' ? 'Saving…' : 'Save timezone'}
                     </Button>
                 </div>
                 {matches.length > 0 ? (
@@ -325,12 +329,12 @@ function OwnerForm({
                 ) : null}
                 {choosable ? null : (
                     <p className="text-muted-foreground text-xs">
-                        Pick a timezone from the list.
+                        {homeTimeAndPlaceCopy.pickTimezone}
                     </p>
                 )}
                 {pending.timezone === null ? (
                     <p className="text-muted-foreground text-xs">
-                        Not set yet. The first timezone applies at once.
+                        {homeTimeAndPlaceCopy.firstTimezone}
                     </p>
                 ) : (
                     <PendingChange timezone={pending} />
@@ -377,58 +381,35 @@ function OwnerForm({
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <Button
-                        onClick={fillFromBrowser}
+                        busy={busy === 'browser'}
+                        disabled={busy !== null}
+                        onClick={() => void fillFromBrowser()}
                         size="sm"
                         variant="outline"
                     >
                         <LocateFixedIcon data-icon="inline-start" />
-                        Use this browser’s location
+                        {busy === 'browser'
+                            ? 'Finding this browser…'
+                            : 'Use this browser’s location'}
                     </Button>
                     <Button
-                        disabled={busy !== null}
+                        busy={busy === 'location'}
+                        disabled={disabled}
                         onClick={() => void saveLocation()}
                         size="sm"
                         variant="outline"
                     >
-                        {busy === 'location' ? <Saving /> : 'Save location'}
+                        {busy === 'location' ? 'Saving…' : 'Save location'}
                     </Button>
-                    <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                            <Button
-                                disabled={
-                                    busy !== null || current.location === null
-                                }
-                                size="sm"
-                                variant="ghost"
-                            >
-                                {busy === 'clear'
-                                    ? 'Clearing…'
-                                    : 'Clear location'}
-                            </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                            <AlertDialogHeader>
-                                <AlertDialogTitle>
-                                    Clear the Home location?
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                    The saved coordinates are deleted.
-                                    Automations that use sunrise or sunset skip
-                                    their runs until you set a location again
-                                    and edit them.
-                                </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                <AlertDialogAction
-                                    onClick={() => void clearLocation()}
-                                    variant="destructive"
-                                >
-                                    Clear
-                                </AlertDialogAction>
-                            </AlertDialogFooter>
-                        </AlertDialogContent>
-                    </AlertDialog>
+                    <ConfirmButton
+                        busy={busy === 'clear'}
+                        confirmation={CLEAR_LOCATION_CONFIRMATION}
+                        disabled={disabled || current.location === null}
+                        onConfirm={() => void clearLocation()}
+                        variant="ghost"
+                    >
+                        Clear location
+                    </ConfirmButton>
                 </div>
             </div>
             {error ? (

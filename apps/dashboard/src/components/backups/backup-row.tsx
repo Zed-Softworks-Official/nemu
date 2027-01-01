@@ -1,7 +1,8 @@
 import type { BackupEntry } from '@nemu/controller'
+import { formatBytes } from '@nemu/controller/system'
 import { Button } from '@nemu/ui/components/button'
 import { DownloadIcon } from 'lucide-react'
-import { formatBytes, formatWhen } from './backup-format'
+import { formatWhen } from './backup-format'
 
 export function BackupRow(props: {
     entry: BackupEntry

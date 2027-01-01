@@ -128,7 +128,7 @@ describe('System page', () => {
 
             const disk = reading('Disk used')
             expect(disk).toHaveAttribute('data-level', 'unavailable')
-            expect(within(disk).getByText('Unavailable')).toBeInTheDocument()
+            expect(within(disk).getByText('Unknown')).toBeInTheDocument()
         })
     }
 
@@ -207,7 +207,7 @@ describe('System page', () => {
         await screen.findByText('12.5%')
         const temperature = reading('CPU temperature')
         expect(temperature).toHaveAttribute('data-level', 'unavailable')
-        expect(within(temperature).getByText('Unavailable')).toBeInTheDocument()
+        expect(within(temperature).getByText('Unknown')).toBeInTheDocument()
         expect(within(temperature).queryByText(/0/)).not.toBeInTheDocument()
     })
 
@@ -655,7 +655,7 @@ describe('System page', () => {
         ).toBeInTheDocument()
     })
 
-    it("shows Home-network reach as unknown when this browser can't tell", async () => {
+    it('shows Home-network reach as unknown when this browser can’t tell', async () => {
         const controller = home()
         controller.lanReachable = false
         controller.relayReachable = false
@@ -777,7 +777,7 @@ describe('System page', () => {
             ).toBeInTheDocument()
             expect(
                 within(trendFigure('CPU temperature trend')).getByText(
-                    'Latest Unavailable'
+                    'Latest Unknown'
                 )
             ).toBeInTheDocument()
             expect(
@@ -875,6 +875,52 @@ describe('System page', () => {
             expect(
                 within(trend).queryByText('Couldn’t load the Health trend')
             ).not.toBeInTheDocument()
+        })
+
+        it('keeps the last Health trend and says so when a later poll fails', async () => {
+            vi.useFakeTimers({
+                toFake: ['Date', 'setInterval', 'clearInterval'],
+            })
+            vi.setSystemTime(new Date('2026-11-30T14:04:30Z'))
+            const controller = home()
+            controller.healthTrend = {
+                samples: [sample('2026-11-30T14:04:00Z', { cpuPercent: 30 })],
+                events: [],
+            }
+            renderWithController(<SystemDashboard />, controller)
+            await within(
+                await screen.findByRole('figure', { name: 'CPU trend' })
+            ).findByText('Latest 30%')
+            const trend = screen.getByRole('region', { name: 'Health trend' })
+
+            const read = vi
+                .spyOn(controller, 'readHealthTrend')
+                .mockImplementation(() => {
+                    throw new Error('The Controller didn’t answer.')
+                })
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+            expect(
+                await within(trend).findByText(
+                    'Couldn’t refresh the Health trend'
+                )
+            ).toBeInTheDocument()
+            expect(
+                within(trendFigure('CPU trend')).getByText('Last known 30%')
+            ).toBeInTheDocument()
+
+            read.mockRestore()
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+            await waitFor(() =>
+                expect(
+                    within(trend).queryByText(
+                        'Couldn’t refresh the Health trend'
+                    )
+                ).toBeNull()
+            )
         })
 
         it('reads the Health trend again on request', async () => {

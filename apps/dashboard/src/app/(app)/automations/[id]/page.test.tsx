@@ -131,7 +131,7 @@ describe.each([
                 : { outcome: 'confirmed', errorCode: null }
         const user = userEvent.setup()
         await renderDetails(controller, automationId)
-        expect(await screen.findByText('No runs yet')).toBeInTheDocument()
+        expect(await screen.findByText('No runs yet.')).toBeInTheDocument()
 
         await user.click(screen.getByRole('button', { name: 'Run now' }))
 
@@ -178,14 +178,18 @@ describe.each([
         const user = userEvent.setup()
         await renderDetails(controller, automationId)
 
-        await user.click(screen.getByRole('button', { name: 'Delete' }))
+        await user.click(
+            screen.getByRole('button', { name: 'Delete Automation' })
+        )
         const dialog = await screen.findByRole('alertdialog', {
             name: 'Delete Morning light?',
         })
         await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
         expect(controller.automations.list()).toHaveLength(1)
 
-        await user.click(screen.getByRole('button', { name: 'Delete' }))
+        await user.click(
+            screen.getByRole('button', { name: 'Delete Automation' })
+        )
         await user.click(
             within(
                 await screen.findByRole('alertdialog', {
@@ -211,7 +215,7 @@ describe('An Automation that couldn’t be read again', () => {
         act(() => controller.emit({ type: 'homeEventsMissed' }))
 
         expect(
-            await screen.findByText('Couldn’t update this Automation')
+            await screen.findByText('Couldn’t refresh this Automation')
         ).toBeInTheDocument()
         expect(screen.getByRole('switch', { name: 'Enabled' })).toBeDisabled()
         expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
@@ -226,7 +230,56 @@ describe('An Automation that couldn’t be read again', () => {
     })
 })
 
+describe('An Automation the Controller refuses to act on', () => {
+    it.each([
+        ['Run now', 'runNow', 'Couldn’t run the Automation'],
+        ['Delete Automation', 'delete', 'Couldn’t delete the Automation'],
+    ] as const)('names what %s couldn’t do', async (button, method, title) => {
+        const { controller, automationId } = morningHome()
+        const user = userEvent.setup()
+        await renderDetails(controller, automationId)
+        vi.spyOn(controller.automations, method).mockImplementation(() => {
+            throw new Error('The Controller refused.')
+        })
+
+        await user.click(screen.getByRole('button', { name: button }))
+        const dialog = screen.queryByRole('alertdialog')
+        if (dialog) {
+            await user.click(
+                within(dialog).getByRole('button', { name: 'Delete' })
+            )
+        }
+
+        const notice = await screen.findByRole('alert')
+        expect(within(notice).getByText(title)).toBeInTheDocument()
+        expect(
+            within(notice).getByText('The Controller refused.')
+        ).toBeInTheDocument()
+        expect(push).not.toHaveBeenCalled()
+    })
+})
+
 describe('An Automation’s run history', () => {
+    it('says when it couldn’t be read, apart from the Automation', async () => {
+        const { controller, automationId } = morningHome()
+        const read = vi
+            .spyOn(controller.automations, 'listRuns')
+            .mockImplementation(() => {
+                throw new Error('The Controller didn’t answer.')
+            })
+        await renderDetails(controller, automationId)
+
+        expect(
+            await screen.findByText('Couldn’t load the run history')
+        ).toBeInTheDocument()
+        expect(screen.getByRole('switch', { name: 'Enabled' })).toBeEnabled()
+        expect(screen.queryByText('No runs yet.')).toBeNull()
+
+        read.mockRestore()
+        await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+        expect(await screen.findByText('No runs yet.')).toBeInTheDocument()
+    })
+
     it('says what started each run, when, and why it was skipped, in the Home timezone', async () => {
         const { controller, automationId } = morningHome()
         controller.automations.timezone = 'America/New_York'
@@ -301,7 +354,7 @@ describe('An Automation’s run history', () => {
     it('shows runs and changes from elsewhere as they happen', async () => {
         const { controller, automationId } = morningHome()
         await renderDetails(controller, automationId)
-        expect(await screen.findByText('No runs yet')).toBeInTheDocument()
+        expect(await screen.findByText('No runs yet.')).toBeInTheDocument()
 
         act(() => {
             controller.automations.runNow(automationId)
@@ -321,7 +374,7 @@ describe('An Automation’s run history', () => {
     it('reads everything again when Core says it missed pushes (NEM-440)', async () => {
         const { controller, automationId } = morningHome()
         await renderDetails(controller, automationId)
-        expect(await screen.findByText('No runs yet')).toBeInTheDocument()
+        expect(await screen.findByText('No runs yet.')).toBeInTheDocument()
 
         act(() =>
             controller.automations.losePushes(() => {
@@ -352,7 +405,7 @@ describe('An Automation’s run history', () => {
         act(() => controller.automations.delete(automationId))
 
         expect(
-            await screen.findByText('This Automation was deleted.')
+            await screen.findByText('This Automation was deleted')
         ).toBeInTheDocument()
     })
 })

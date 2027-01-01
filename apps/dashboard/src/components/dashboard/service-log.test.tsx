@@ -14,6 +14,7 @@ import {
 } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Reconnect } from '~/test/reconnect'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
@@ -265,9 +266,7 @@ describe('Service log page', () => {
                 },
             ])
             expect(
-                screen.getByText(
-                    'Snapshot. Live tail works on your Home network.'
-                )
+                screen.getByText('This is a snapshot of the most recent lines.')
             ).toBeInTheDocument()
         })
 
@@ -361,9 +360,7 @@ describe('Service log page', () => {
 
             const alert = await screen.findByRole('alert')
             expect(
-                within(alert).getByText(
-                    '4 Service logs are already live on this Controller'
-                )
+                within(alert).getByText('Four live tails are already open')
             ).toBeInTheDocument()
             expect(screen.getAllByRole('alert')).toHaveLength(1)
             expect(controller.serviceLogTailRequests).toHaveLength(5)
@@ -507,7 +504,7 @@ describe('Service log page', () => {
         ).toBeInTheDocument()
         expect(
             within(alert).getByText(
-                'Nemu reads every Service log through the Log reader, so this says nothing about Zigbee itself. Zigbee’s own status is on the System page.'
+                'Nemu reads every Service log through the Log reader, so this says nothing about Zigbee itself. Zigbee’s own status is in System.'
             )
         ).toBeInTheDocument()
         expect(
@@ -529,13 +526,70 @@ describe('Service log page', () => {
         controller.role = 'member'
         renderWithController(<ServiceLog service="core" />, controller)
 
-        const alert = await screen.findByRole('alert')
         expect(
-            within(alert).getByText('Only Owners can read Service logs')
+            await screen.findByText('Only Owners can read Service logs')
         ).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+        expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('says the Controller can’t be reached instead of waiting forever', async () => {
+        const controller = home()
+        controller.goOffline()
+        controller.serviceLog = { lines: ['back again'], truncated: false }
+        renderWithController(<ServiceLog service="core" />, controller)
+
         expect(
-            within(alert).queryByRole('button', { name: 'Try again' })
-        ).not.toBeInTheDocument()
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeInTheDocument()
+
+        controller.lanReachable = true
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+        expect(await shownLines()).toEqual(['back again'])
+    })
+
+    it('reads a new snapshot over the Relay on request', async () => {
+        const controller = home({ lanReachable: false })
+        controller.serviceLog = { lines: ['first'], truncated: false }
+        renderWithController(<ServiceLog service="core" />, controller)
+        expect(await shownLines()).toEqual(['first'])
+
+        controller.serviceLog = { lines: ['first', 'second'], truncated: false }
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+        await waitFor(async () =>
+            expect(await shownLines()).toEqual(['first', 'second'])
+        )
+    })
+
+    it('keeps the lines and offers no other read while the Controller can’t be reached', async () => {
+        const controller = home({ lanReachable: false })
+        controller.serviceLog = { lines: ['first'], truncated: false }
+        renderWithController(
+            <>
+                <Reconnect />
+                <ServiceLog service="core" />
+            </>,
+            controller
+        )
+        expect(await shownLines()).toEqual(['first'])
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+        await screen.findByRole('button', { name: 'Reconnect via offline' })
+
+        expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: '1 h' })).toBeDisabled()
+        expect(await shownLines()).toEqual(['first'])
+    })
+
+    it('says when the service wrote nothing', async () => {
+        const controller = home()
+        controller.serviceLog = { lines: [], truncated: false }
+        renderWithController(<ServiceLog service="core" />, controller)
+
+        expect(await screen.findByText('No lines yet')).toBeInTheDocument()
     })
 
     describe('download', () => {

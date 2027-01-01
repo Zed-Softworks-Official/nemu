@@ -1,6 +1,6 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import { STALE_VALUES, useController } from '@nemu/controller'
 import {
     formatDuration,
     formatValue,
@@ -12,7 +12,6 @@ import type {
     HealthTrendSample,
     ServiceReport,
 } from '@nemu/protocol'
-import { Button } from '@nemu/ui/components/button'
 import {
     Card,
     CardContent,
@@ -28,22 +27,18 @@ import {
 } from '@nemu/ui/components/chart'
 import {
     Empty,
-    EmptyContent,
     EmptyDescription,
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
-import {
-    type LucideIcon,
-    RefreshCwIcon,
-    ServerIcon,
-    TriangleAlertIcon,
-} from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { ServerIcon, TriangleAlertIcon } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
+import { TryAgain } from '~/components/states'
 import {
     appendHealthTrend,
     HEALTH_TREND_WINDOW_MS,
@@ -130,25 +125,37 @@ export function SystemHealthTrend({
                 {read.kind === 'loading' ? (
                     <Skeleton className="h-64" />
                 ) : read.kind === 'failed' ? (
-                    <TrendNotice
-                        action={
-                            <Button onClick={retry} size="sm" variant="outline">
-                                <RefreshCwIcon data-icon="inline-start" />
-                                Try again
-                            </Button>
-                        }
+                    <Notice
+                        action={<TryAgain onClick={retry} />}
                         description="Nemu also tries by itself every minute."
                         icon={TriangleAlertIcon}
                         title="Couldn’t load the Health trend"
+                        tone="destructive"
                     />
                 ) : (
                     <>
-                        {read.trend.samples.length === 0 ? (
-                            <TrendNotice
-                                description="The Controller records a sample every minute. The trend starts empty after a restore."
-                                icon={ServerIcon}
-                                title="No Health trend yet"
+                        {read.behind && !stale ? (
+                            <Notice
+                                action={<TryAgain onClick={retry} />}
+                                description={`${STALE_VALUES} Nemu also tries by itself every minute.`}
+                                title="Couldn’t refresh the Health trend"
+                                tone="destructive"
                             />
+                        ) : null}
+                        {read.trend.samples.length === 0 ? (
+                            <Empty className="p-6">
+                                <EmptyHeader>
+                                    <EmptyMedia variant="icon">
+                                        <ServerIcon />
+                                    </EmptyMedia>
+                                    <EmptyTitle>No Health trend yet</EmptyTitle>
+                                    <EmptyDescription>
+                                        The Controller records a sample every
+                                        minute. The trend starts empty after a
+                                        restore.
+                                    </EmptyDescription>
+                                </EmptyHeader>
+                            </Empty>
                         ) : (
                             <div className="grid gap-6 md:grid-cols-2">
                                 {SERIES.map((series) => (
@@ -156,7 +163,7 @@ export function SystemHealthTrend({
                                         key={series.key}
                                         samples={read.trend.samples}
                                         series={series}
-                                        stale={stale}
+                                        stale={stale || read.behind}
                                     />
                                 ))}
                             </div>
@@ -176,7 +183,7 @@ export function SystemHealthTrend({
 type TrendRead =
     | { kind: 'loading' }
     | { kind: 'failed' }
-    | { kind: 'loaded'; trend: HealthTrend }
+    | { kind: 'loaded'; trend: HealthTrend; behind: boolean }
 
 function useHealthTrend(): { read: TrendRead; retry: () => void } {
     const { status, getHealthTrend } = useController()
@@ -200,12 +207,15 @@ function useHealthTrend(): { read: TrendRead; retry: () => void } {
                         Date.now()
                     )
                     latest.current = next
-                    setRead({ kind: 'loaded', trend: next })
+                    setRead({ kind: 'loaded', trend: next, behind: false })
                 },
                 () => {
-                    if (!cancelled && latest.current === null) {
-                        setRead({ kind: 'failed' })
-                    }
+                    if (cancelled) return
+                    setRead((was) =>
+                        was.kind === 'loaded'
+                            ? { ...was, behind: true }
+                            : { kind: 'failed' }
+                    )
                 }
             )
         }
@@ -218,31 +228,6 @@ function useHealthTrend(): { read: TrendRead; retry: () => void } {
     }, [attempt, connected, getHealthTrend])
 
     return { read, retry: () => setAttempt((value) => value + 1) }
-}
-
-function TrendNotice({
-    title,
-    description,
-    icon: Icon,
-    action,
-}: {
-    title: string
-    description: string
-    icon: LucideIcon
-    action?: ReactNode
-}) {
-    return (
-        <Empty className="p-6">
-            <EmptyHeader>
-                <EmptyMedia variant="icon">
-                    <Icon />
-                </EmptyMedia>
-                <EmptyTitle>{title}</EmptyTitle>
-                <EmptyDescription>{description}</EmptyDescription>
-            </EmptyHeader>
-            {action ? <EmptyContent>{action}</EmptyContent> : null}
-        </Empty>
-    )
 }
 
 function TrendChart({

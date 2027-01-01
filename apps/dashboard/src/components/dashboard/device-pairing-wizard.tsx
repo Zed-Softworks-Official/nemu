@@ -1,6 +1,18 @@
 'use client'
 
-import { COMMISSIONING_STEP_LABELS, useDevicePairing } from '@nemu/controller'
+import {
+    addDeviceCopy,
+    COMMISSIONING_STEP_LABELS,
+    CONTROLLER_UNREACHABLE,
+    connectionCopy,
+    failureTitle,
+    matterNeedsHomeNetworkCopy,
+    NO_ROOM,
+    readMatterCode,
+    roomChoiceMissing,
+    useController,
+    useDevicePairing,
+} from '@nemu/controller'
 import {
     COMMISSIONING_STEPS,
     type CommissioningProgress,
@@ -25,30 +37,44 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from '@nemu/ui/components/dropdown-menu'
+import {
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyHeader,
+    EmptyMedia,
+    EmptyTitle,
+} from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
 import {
     CheckIcon,
     ChevronDownIcon,
+    CircleCheckIcon,
+    CircleDotIcon,
+    CircleIcon,
+    HouseIcon,
     LightbulbIcon,
     LoaderCircleIcon,
-    QrCodeIcon,
+    type LucideIcon,
     RadioTowerIcon,
     RefreshCwIcon,
-    RouterIcon,
     ScanLineIcon,
+    ServerOffIcon,
     TriangleAlertIcon,
-    WifiIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { TryAgain } from '~/components/states'
 import { presentDevice } from '~/lib/device-presentation'
 import { DeviceIcon } from './device-icon'
+import { isConnected } from './device-states'
 import { Page, PageColumns } from './page'
 import { PageHeader } from './page-header'
 
-const zigbeeStepLabels = ['Prepare', 'Discover', 'Configure'] as const
+const NO_ROOM_VALUE = 'no-room'
+const zigbeeStepLabels = ['Prepare', 'Search', 'Set up'] as const
 
 export function DevicePairingWizard() {
     const pairing = useDevicePairing()
@@ -69,6 +95,7 @@ export function DevicePairingWizard() {
         }
     }, [pairing.selectedDevice])
 
+    const reachable = isConnected(pairing.status)
     const savedWifi = pairing.savedWifi
     const hasSavedWifi = savedWifi?.configured === true
 
@@ -76,11 +103,13 @@ export function DevicePairingWizard() {
         const trimmedName = name.trim()
         if (!trimmedName) return
 
-        const updated = await pairing.configureDevice({
-            name: trimmedName,
-            roomId,
-        })
-        router.push(`/devices/${updated.id}`)
+        try {
+            const updated = await pairing.configureDevice({
+                name: trimmedName,
+                roomId,
+            })
+            router.push(`/devices/${updated.id}`)
+        } catch {}
     }
 
     function startZigbee() {
@@ -88,12 +117,14 @@ export function DevicePairingWizard() {
     }
 
     function beginMatterCommission(includeWifi: boolean) {
+        const reading = readMatterCode(matterCode)
+        if (!reading.ok) return
         const usingSaved = includeWifi && useSavedWifi && hasSavedWifi
         const typedName = wifiName.trim()
         const sendTyped = includeWifi && !usingSaved && typedName.length > 0
         setOfferedWifi(includeWifi)
         const request = {
-            code: matterCode.trim(),
+            code: reading.code,
             wifiSsid: sendTyped ? typedName : undefined,
             wifiPassword: sendTyped ? wifiPassword : undefined,
         }
@@ -116,8 +147,10 @@ export function DevicePairingWizard() {
                     onNavigate: pairing.reset,
                 }}
                 description="Add a Matter or Zigbee Device to this Home."
-                title="Add a Device"
+                title="Add Device"
             />
+
+            <NothingStartsNotice />
 
             {pairing.pairingKind === 'zigbee' && pairing.phase !== 'error' ? (
                 <StepIndicator currentStep={zigbeeStep} />
@@ -132,9 +165,9 @@ export function DevicePairingWizard() {
 
             {pairing.pairingKind === 'zigbee' && pairing.phase === 'idle' ? (
                 <ZigbeePrepareStep
-                    isHome={pairing.status.mode === 'lan'}
                     onBack={pairing.reset}
                     onStart={startZigbee}
+                    reachable={reachable}
                 />
             ) : null}
 
@@ -181,6 +214,7 @@ export function DevicePairingWizard() {
                     onStart={() => beginMatterCommission(true)}
                     onUseSavedChange={setUseSavedWifi}
                     onWifiNameChange={setWifiName}
+                    reachable={reachable}
                     useSaved={useSavedWifi && hasSavedWifi}
                     wifiName={wifiName}
                     wifiPassword={wifiPassword}
@@ -190,6 +224,7 @@ export function DevicePairingWizard() {
             {pairing.phase === 'discovering' &&
             pairing.pairingKind === 'matter' ? (
                 <MatterConnectingStep
+                    onCancel={pairing.reset}
                     progress={pairing.commissioningStep}
                     sendingWifi={offeredWifi}
                 />
@@ -199,7 +234,7 @@ export function DevicePairingWizard() {
             pairing.pairingKind === 'zigbee' ? (
                 <ZigbeeDiscoverStep
                     devices={pairing.discoveredDevices}
-                    isHome={pairing.status.mode === 'lan'}
+                    onCancel={pairing.reset}
                     onSelect={(device) => void pairing.selectDevice(device)}
                     secondsRemaining={pairing.secondsRemaining}
                 />
@@ -213,8 +248,14 @@ export function DevicePairingWizard() {
                     isSaving={pairing.phase === 'saving'}
                     name={name}
                     onNameChange={setName}
+                    onReloadRooms={async () => {
+                        if (pairing.selectedDevice) {
+                            await pairing.selectDevice(pairing.selectedDevice)
+                        }
+                    }}
                     onRoomChange={setRoomId}
                     onSave={() => void saveDevice()}
+                    reachable={reachable}
                     roomId={roomId}
                     rooms={pairing.rooms}
                     roomsError={pairing.roomsError}
@@ -232,14 +273,38 @@ export function DevicePairingWizard() {
                     onReset={pairing.reset}
                     onRetry={() => {
                         if (pairing.pairingKind === 'matter') {
-                            beginMatterCommission(true)
+                            beginMatterCommission(offeredWifi)
                             return
                         }
                         startZigbee()
                     }}
+                    reachable={reachable}
                 />
             ) : null}
         </Page>
+    )
+}
+
+function NothingStartsNotice() {
+    const { reprobe, status } = useController()
+    if (status.mode === 'probing') {
+        return (
+            <Notice
+                busy
+                description={connectionCopy.probing.detail}
+                title={connectionCopy.probing.label}
+            />
+        )
+    }
+    if (status.mode !== 'offline') return null
+    return (
+        <Notice
+            action={<TryAgain onClick={reprobe} />}
+            description="A Device can’t be added until it’s back."
+            icon={ServerOffIcon}
+            title={CONTROLLER_UNREACHABLE}
+            tone="warning"
+        />
     )
 }
 
@@ -258,14 +323,14 @@ function ChooseProtocolStep({
                 type="button"
             >
                 <div className="mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                    <QrCodeIcon className="size-5" />
+                    <ScanLineIcon className="size-5" />
                 </div>
                 <h2 className="font-heading font-medium text-base">
-                    Works with Matter
+                    {addDeviceCopy.matter}
                 </h2>
                 <p className="mt-1 text-muted-foreground text-sm leading-relaxed">
-                    Look for the Matter logo on the box. Scan a code to add
-                    lights, plugs, and power strips.
+                    {addDeviceCopy.matterLogo} Scan a code to add lights, plugs
+                    and power strips.
                 </p>
             </button>
             <button
@@ -276,7 +341,9 @@ function ChooseProtocolStep({
                 <div className="mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                     <RadioTowerIcon className="size-5" />
                 </div>
-                <h2 className="font-heading font-medium text-base">Zigbee</h2>
+                <h2 className="font-heading font-medium text-base">
+                    {addDeviceCopy.zigbee}
+                </h2>
                 <p className="mt-1 text-muted-foreground text-sm leading-relaxed">
                     The Device blinks near the Controller while it joins your
                     Home.
@@ -287,11 +354,11 @@ function ChooseProtocolStep({
 }
 
 function ZigbeePrepareStep({
-    isHome,
+    reachable,
     onStart,
     onBack,
 }: {
-    isHome: boolean
+    reachable: boolean
     onStart: () => void
     onBack: () => void
 }) {
@@ -306,33 +373,16 @@ function ZigbeePrepareStep({
                         <h2>Get the Device ready</h2>
                     </CardTitle>
                     <CardDescription className="mx-auto max-w-sm leading-relaxed">
-                        Reset the Device until its light blinks, then keep it
-                        close to your Controller.
+                        {addDeviceCopy.zigbeeReady}
                     </CardDescription>
                 </CardHeader>
-                <CardContent>
-                    <Notice
-                        description={
-                            isHome
-                                ? 'Keep the Device close while it joins.'
-                                : 'Zigbee Devices can only be added on your Home network.'
-                        }
-                        icon={RouterIcon}
-                        title={
-                            isHome
-                                ? 'On your Home network'
-                                : 'Connect to your Home network'
-                        }
-                        tone={isHome ? 'neutral' : 'warning'}
-                    />
-                </CardContent>
                 <CardFooter className="justify-between border-t">
                     <Button onClick={onBack} variant="ghost">
                         Back
                     </Button>
-                    <Button disabled={!isHome} onClick={onStart}>
+                    <Button disabled={!reachable} onClick={onStart}>
                         <RadioTowerIcon data-icon="inline-start" />
-                        Start discovery
+                        Start searching
                     </Button>
                 </CardFooter>
             </Card>
@@ -346,12 +396,10 @@ function MatterNeedsHomeNetwork({ onBack }: { onBack: () => void }) {
         <Card>
             <CardHeader className="text-center">
                 <CardTitle>
-                    <h2>Connect to your Home network</h2>
+                    <h2>{matterNeedsHomeNetworkCopy.title}</h2>
                 </CardTitle>
                 <CardDescription className="mx-auto max-w-md leading-relaxed">
-                    Matter Devices can only be added on your Home network,
-                    because the pairing code and Wi-Fi details aren’t sent over
-                    Relay.
+                    {matterNeedsHomeNetworkCopy.description}
                 </CardDescription>
             </CardHeader>
             <CardFooter className="border-t">
@@ -409,7 +457,8 @@ function MatterScanStep({
     onContinue: () => void
     onBack: () => void
 }) {
-    const valid = isValidMatterCode(code)
+    const reading = readMatterCode(code)
+    const problem = reading.ok ? null : reading.problem
 
     return (
         <Card>
@@ -426,7 +475,7 @@ function MatterScanStep({
                 </CardDescription>
             </CardHeader>
             <CardContent className="mx-auto w-full max-w-md space-y-4">
-                <div className="flex justify-center">
+                <div className="flex flex-col items-center gap-3">
                     <MatterQrScanButton onCode={onCodeChange} />
                 </div>
                 {manual ? (
@@ -439,9 +488,9 @@ function MatterScanStep({
                         </label>
                         <Input
                             aria-describedby={
-                                code && !valid ? 'matter-code-error' : undefined
+                                problem ? 'matter-code-error' : undefined
                             }
-                            aria-invalid={code !== '' && !valid}
+                            aria-invalid={problem !== null}
                             autoComplete="off"
                             id="matter-code"
                             onChange={(event) =>
@@ -461,16 +510,16 @@ function MatterScanStep({
                         </Button>
                     </div>
                 )}
-                {code && !valid ? (
+                {problem ? (
                     <p
                         className="text-center text-muted-foreground text-sm"
                         id="matter-code-error"
                         role="alert"
                     >
-                        Use the Matter QR code or an 11-digit pairing code.
+                        {problem}
                     </p>
                 ) : null}
-                {valid ? (
+                {reading.ok ? (
                     <p className="text-center text-muted-foreground text-sm">
                         Code ready
                     </p>
@@ -480,7 +529,7 @@ function MatterScanStep({
                 <Button onClick={onBack} variant="ghost">
                     Back
                 </Button>
-                <Button disabled={!valid} onClick={onContinue}>
+                <Button disabled={!reading.ok} onClick={onContinue}>
                     Next
                 </Button>
             </CardFooter>
@@ -494,6 +543,7 @@ function MatterWifiStep({
     useSaved,
     wifiName,
     wifiPassword,
+    reachable,
     onWifiNameChange,
     onPasswordChange,
     onUseSavedChange,
@@ -506,6 +556,7 @@ function MatterWifiStep({
     useSaved: boolean
     wifiName: string
     wifiPassword: string
+    reachable: boolean
     onWifiNameChange: (value: string) => void
     onPasswordChange: (value: string) => void
     onUseSavedChange: (value: boolean) => void
@@ -513,13 +564,13 @@ function MatterWifiStep({
     onSkip: () => void
     onBack: () => void
 }) {
-    const canStart = useSaved || wifiName.trim().length > 0
+    const canStart = reachable && (useSaved || wifiName.trim().length > 0)
 
     return (
         <Card>
             <CardHeader className="text-center">
                 <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                    <WifiIcon className="size-5" />
+                    <HouseIcon className="size-5" />
                 </div>
                 <CardTitle>
                     <h2>Home Wi-Fi</h2>
@@ -601,7 +652,11 @@ function MatterWifiStep({
                     <Button disabled={!canStart} onClick={onStart}>
                         Connect
                     </Button>
-                    <Button onClick={onSkip} variant="ghost">
+                    <Button
+                        disabled={!reachable}
+                        onClick={onSkip}
+                        variant="ghost"
+                    >
                         Already on this network
                     </Button>
                 </div>
@@ -613,7 +668,9 @@ function MatterWifiStep({
 function MatterConnectingStep({
     progress,
     sendingWifi,
+    onCancel,
 }: {
+    onCancel: () => void
     progress: CommissioningProgress | null
     sendingWifi: boolean
 }) {
@@ -637,41 +694,33 @@ function MatterConnectingStep({
     return (
         <Card>
             <CardHeader className="text-center">
+                <LoaderCircleIcon
+                    aria-hidden
+                    className="mx-auto mb-3 size-5 animate-spin text-primary"
+                />
                 <CardTitle>
                     <h2>Connecting…</h2>
                 </CardTitle>
                 <CardDescription>
-                    This can take up to a minute. Keep the Device close and
-                    powered.
+                    This can take up to a minute. {addDeviceCopy.keepNear}
                 </CardDescription>
             </CardHeader>
             <CardContent className="mx-auto w-full max-w-md">
                 <ol className="space-y-4">
                     {steps.map((step, index) => {
-                        const state =
-                            index < currentIndex
-                                ? 'done'
-                                : index === currentIndex
-                                  ? 'active'
-                                  : 'pending'
+                        const state = stepState(index, currentIndex)
                         return (
                             <li
                                 aria-current={
-                                    state === 'active' ? 'step' : undefined
+                                    state === 'current' ? 'step' : undefined
                                 }
                                 className="flex items-center gap-3"
                                 key={step}
                             >
-                                {state === 'done' ? (
-                                    <CheckIcon className="size-5 text-primary" />
-                                ) : state === 'active' ? (
-                                    <LoaderCircleIcon className="size-5 animate-spin text-primary" />
-                                ) : (
-                                    <span className="size-5 rounded-full border border-muted-foreground/40" />
-                                )}
+                                <StepMark state={state} />
                                 <span
                                     className={`text-sm ${
-                                        state === 'pending'
+                                        state === 'upcoming'
                                             ? 'text-muted-foreground'
                                             : 'font-medium'
                                     }`}
@@ -683,32 +732,45 @@ function MatterConnectingStep({
                     })}
                 </ol>
             </CardContent>
+            <CardFooter className="justify-center border-t">
+                <Button onClick={onCancel} variant="outline">
+                    Cancel
+                </Button>
+            </CardFooter>
         </Card>
     )
+}
+
+type StepState = 'done' | 'current' | 'upcoming'
+
+const STEP_ICON: Record<StepState, { icon: LucideIcon; color: string }> = {
+    done: { icon: CircleCheckIcon, color: 'text-primary' },
+    current: { icon: CircleDotIcon, color: 'text-foreground' },
+    upcoming: { icon: CircleIcon, color: 'text-muted-foreground' },
+}
+
+function stepState(index: number, current: number): StepState {
+    if (index < current) return 'done'
+    return index === current ? 'current' : 'upcoming'
+}
+
+function StepMark({ state }: { state: StepState }) {
+    const { icon: Icon, color } = STEP_ICON[state]
+    return <Icon aria-hidden className={`size-5 shrink-0 ${color}`} />
 }
 
 function StepIndicator({ currentStep }: { currentStep: number }) {
     return (
         <ol className="grid grid-cols-3 gap-2">
             {zigbeeStepLabels.map((label, index) => (
-                <li className="flex items-center gap-2" key={label}>
+                <li
+                    aria-current={index === currentStep ? 'step' : undefined}
+                    className="flex items-center gap-2"
+                    key={label}
+                >
+                    <StepMark state={stepState(index, currentStep)} />
                     <span
-                        className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-xs ${
-                            index < currentStep
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : index === currentStep
-                                  ? 'border-primary text-primary'
-                                  : 'border-border text-muted-foreground'
-                        }`}
-                    >
-                        {index < currentStep ? (
-                            <CheckIcon className="size-3.5" />
-                        ) : (
-                            index + 1
-                        )}
-                    </span>
-                    <span
-                        className={`hidden text-sm sm:inline ${
+                        className={`text-sm ${
                             index > currentStep
                                 ? 'text-muted-foreground'
                                 : 'font-medium'
@@ -717,7 +779,7 @@ function StepIndicator({ currentStep }: { currentStep: number }) {
                         {label}
                     </span>
                     {index < zigbeeStepLabels.length - 1 ? (
-                        <span className="ml-auto h-px flex-1 bg-border" />
+                        <span className="ml-auto hidden h-px flex-1 bg-border sm:block" />
                     ) : null}
                 </li>
             ))}
@@ -744,7 +806,8 @@ function getBarcodeDetector(): BarcodeDetectorConstructor | null {
 
 function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
     const [scanning, setScanning] = useState(false)
-    const [supported, setSupported] = useState(false)
+    const [supported, setSupported] = useState<boolean | null>(null)
+    const [problem, setProblem] = useState<string | null>(null)
     const [cameraSupported, setCameraSupported] = useState(false)
     const videoRef = useRef<HTMLVideoElement | null>(null)
     const streamRef = useRef<MediaStream | null>(null)
@@ -773,6 +836,7 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
     async function startCameraScan() {
         if (startingScanRef.current || scanning || streamRef.current) return
         startingScanRef.current = true
+        setProblem(null)
         const Detector = getBarcodeDetector()
         if (!Detector) {
             startingScanRef.current = false
@@ -812,7 +876,10 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
             }, 300)
         } catch {
             stopScan()
-            fileInputRef.current?.click()
+            setCameraSupported(false)
+            setProblem(
+                'The camera isn’t available. Choose a photo of the code or enter it instead.'
+            )
         } finally {
             startingScanRef.current = false
         }
@@ -821,15 +888,30 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
     async function scanFile(file: File) {
         const Detector = getBarcodeDetector()
         if (!Detector) return
-        try {
-            const bitmap = await createImageBitmap(file)
-            const detector = new Detector({ formats: ['qr_code'] })
-            const codes = await detector.detect(bitmap)
-            const match = codes.find((item) =>
-                item.rawValue.toUpperCase().startsWith('MT:')
+        setProblem(null)
+        const codes = await createImageBitmap(file)
+            .then((bitmap) =>
+                new Detector({ formats: ['qr_code'] }).detect(bitmap)
             )
-            if (match) onCode(match.rawValue)
-        } catch {}
+            .catch(() => [])
+        const match = codes.find((item) =>
+            item.rawValue.toUpperCase().startsWith('MT:')
+        )
+        if (match) onCode(match.rawValue)
+        else {
+            setProblem(
+                'No Matter QR code was found in that photo. Try another one or enter the code instead.'
+            )
+        }
+    }
+
+    if (supported === false) {
+        return (
+            <p className="text-center text-muted-foreground text-sm">
+                This browser can’t scan a QR code. Enter the pairing code
+                instead.
+            </p>
+        )
     }
 
     return (
@@ -851,7 +933,7 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
                 <ScanLineIcon data-icon="inline-start" />
                 {scanning
                     ? 'Stop'
-                    : supported
+                    : cameraSupported
                       ? 'Scan QR code'
                       : 'Choose a photo'}
             </Button>
@@ -867,6 +949,14 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
                 ref={fileInputRef}
                 type="file"
             />
+            {problem ? (
+                <p
+                    className="text-center text-muted-foreground text-sm"
+                    role="alert"
+                >
+                    {problem}
+                </p>
+            ) : null}
             {scanning ? (
                 <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-background/95 p-6">
                     <video
@@ -898,12 +988,12 @@ function useCallbackStable(fn: () => void) {
 function ZigbeeDiscoverStep({
     devices,
     secondsRemaining,
-    isHome,
+    onCancel,
     onSelect,
 }: {
     devices: Device[]
     secondsRemaining: number
-    isHome: boolean
+    onCancel: () => void
     onSelect: (device: Device) => void
 }) {
     return (
@@ -911,22 +1001,15 @@ function ZigbeeDiscoverStep({
             <Card className="min-h-96">
                 <CardHeader>
                     <CardTitle>
-                        <h2>Searching nearby…</h2>
+                        <h2>Searching for Devices…</h2>
                     </CardTitle>
-                    <CardDescription>
-                        Keep the Device powered and in pairing mode.
-                    </CardDescription>
+                    <CardDescription>{addDeviceCopy.keepNear}</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-5">
-                    {!isHome ? (
-                        <Notice
-                            description="Reconnect to your Home network, then try again."
-                            title="No longer on your Home network"
-                            tone="warning"
-                        />
-                    ) : null}
                     <p className="text-muted-foreground text-xs tabular-nums">
-                        Search ends in {formatCountdown(secondsRemaining)}
+                        {secondsRemaining > 0
+                            ? `The Controller accepts new Zigbee Devices for ${formatCountdown(secondsRemaining)}.`
+                            : 'Opening the Controller to new Zigbee Devices.'}
                     </p>
                     <div className="divide-y">
                         {devices.map((device) => (
@@ -938,6 +1021,11 @@ function ZigbeeDiscoverStep({
                         ))}
                     </div>
                 </CardContent>
+                <CardFooter className="mt-auto border-t">
+                    <Button onClick={onCancel} variant="outline">
+                        Cancel
+                    </Button>
+                </CardFooter>
             </Card>
             <ZigbeeTips />
         </PageColumns>
@@ -955,8 +1043,12 @@ function ConfigureStep({
     error,
     onNameChange,
     onRoomChange,
+    onReloadRooms,
     onSave,
+    reachable,
 }: {
+    onReloadRooms: () => Promise<void>
+    reachable: boolean
     selectedDevice: Device | null
     rooms: Room[]
     roomsLoading: boolean
@@ -1027,13 +1119,17 @@ function ConfigureStep({
                         <DropdownMenuTrigger asChild>
                             <Button
                                 className="w-full justify-between"
-                                disabled={roomsLoading || isSaving}
+                                disabled={
+                                    roomsLoading ||
+                                    isSaving ||
+                                    roomsError !== null
+                                }
                                 variant="outline"
                             >
                                 {roomsLoading
                                     ? 'Loading Rooms…'
                                     : (selectedRoom?.name ??
-                                      (roomId ? 'Unknown' : 'No Room'))}
+                                      (roomId ? 'Unknown' : NO_ROOM))}
                                 <ChevronDownIcon />
                             </Button>
                         </DropdownMenuTrigger>
@@ -1045,13 +1141,13 @@ function ConfigureStep({
                             <DropdownMenuRadioGroup
                                 onValueChange={(value) =>
                                     onRoomChange(
-                                        value === 'unassigned' ? null : value
+                                        value === NO_ROOM_VALUE ? null : value
                                     )
                                 }
-                                value={roomId ?? 'unassigned'}
+                                value={roomId ?? NO_ROOM_VALUE}
                             >
-                                <DropdownMenuRadioItem value="unassigned">
-                                    No Room
+                                <DropdownMenuRadioItem value={NO_ROOM_VALUE}>
+                                    {NO_ROOM}
                                 </DropdownMenuRadioItem>
                                 {rooms.map((room) => (
                                     <DropdownMenuRadioItem
@@ -1066,8 +1162,9 @@ function ConfigureStep({
                     </DropdownMenu>
                     {roomsError ? (
                         <Notice
-                            description="You can save the Device now and choose its Room later."
-                            title="Couldn’t load the Rooms"
+                            action={<TryAgain onClick={onReloadRooms} />}
+                            description={roomChoiceMissing.later}
+                            title={failureTitle.loadRooms}
                             tone="destructive"
                         />
                     ) : null}
@@ -1076,21 +1173,18 @@ function ConfigureStep({
                 {error ? (
                     <Notice
                         description={error.message}
-                        title="Couldn’t save the Device"
+                        title={failureTitle.saveDevice}
                         tone="destructive"
                     />
                 ) : null}
             </CardContent>
             <CardFooter className="border-t">
-                <Button disabled={!name.trim() || isSaving} onClick={onSave}>
-                    {isSaving ? (
-                        <LoaderCircleIcon
-                            className="animate-spin"
-                            data-icon="inline-start"
-                        />
-                    ) : (
-                        <CheckIcon data-icon="inline-start" />
-                    )}
+                <Button
+                    busy={isSaving}
+                    disabled={!name.trim() || isSaving || !reachable}
+                    onClick={onSave}
+                >
+                    <CheckIcon data-icon="inline-start" />
                     {isSaving ? 'Saving…' : 'Save Device'}
                 </Button>
             </CardFooter>
@@ -1100,33 +1194,42 @@ function ConfigureStep({
 
 function ErrorStep({
     message,
+    reachable,
     onRetry,
     onReset,
 }: {
     message: string
+    reachable: boolean
     onRetry: () => void
     onReset: () => void
 }) {
     return (
         <Card>
-            <CardHeader className="items-center text-center">
-                <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-destructive/10 text-destructive">
-                    <TriangleAlertIcon className="size-5" />
-                </div>
-                <CardTitle>
-                    <h2>Couldn’t add the Device</h2>
-                </CardTitle>
-                <CardDescription>{message}</CardDescription>
-            </CardHeader>
-            <CardFooter className="justify-center gap-2 border-t">
-                <Button onClick={onReset} variant="ghost">
-                    Start over
-                </Button>
-                <Button onClick={onRetry}>
-                    <RefreshCwIcon data-icon="inline-start" />
-                    Try again
-                </Button>
-            </CardFooter>
+            <Empty failed>
+                <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                        <TriangleAlertIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>{failureTitle.addDevice}</EmptyTitle>
+                    <EmptyDescription>{message}</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                    <div className="flex flex-wrap justify-center gap-2">
+                        <Button
+                            disabled={!reachable}
+                            onClick={onRetry}
+                            size="sm"
+                            variant="outline"
+                        >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Try again
+                        </Button>
+                        <Button onClick={onReset} size="sm" variant="ghost">
+                            Start over
+                        </Button>
+                    </div>
+                </EmptyContent>
+            </Empty>
         </Card>
     )
 }
@@ -1151,8 +1254,13 @@ function DiscoveredDevice({
                     {device.model ?? device.type}
                 </p>
             </div>
-            <Button onClick={onSelect} size="sm" variant="outline">
-                Configure
+            <Button
+                aria-label={`Set up ${device.name}`}
+                onClick={onSelect}
+                size="sm"
+                variant="outline"
+            >
+                Set up
             </Button>
         </div>
     )
@@ -1216,15 +1324,6 @@ function Tip({
             </div>
         </div>
     )
-}
-
-function isValidMatterCode(code: string): boolean {
-    const trimmed = code.trim()
-    if (trimmed.toUpperCase().startsWith('MT:')) {
-        return trimmed.length > 3
-    }
-    const digits = trimmed.replace(/\D/g, '')
-    return digits.length === 11 || digits.length === 21
 }
 
 function formatCountdown(seconds: number): string {

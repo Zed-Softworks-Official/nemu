@@ -3,32 +3,34 @@
 import { useUser } from '@clerk/nextjs'
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
+    accessAlreadyRemoved,
+    alreadyRemovedNotice,
+    approvalsCopy,
+    BACKUP_KEY_CHANGED,
     backupKeyChangedSinceSeen,
     clearRememberedControllerId,
+    connectionCopy,
+    failureTitle,
     formatRequestedAt,
     getRememberedControllerId,
-    OLD_FILES_KEEP_OLD_KEY,
+    lastOwnerDetail,
+    leaveHomeConfirmation,
+    leavingNeedsController,
+    removePersonConfirmation,
+    removeThisAccessClientConfirmation,
+    revokeAccessClientConfirmation,
+    thisAccessClientCopy,
+    unreachableDetail,
     useAccessClientApprovalDecisions,
     useController,
     webBackupKeySeenStore,
 } from '@nemu/controller'
-import type {
-    AccessClient,
-    AccessClientApproval,
-    HouseholdMember,
-} from '@nemu/protocol'
 import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@nemu/ui/components/alert-dialog'
-import { Badge } from '@nemu/ui/components/badge'
+    type AccessClient,
+    type AccessClientApproval,
+    ApiError,
+    type HouseholdMember,
+} from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -42,57 +44,57 @@ import {
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
+import { Skeleton } from '@nemu/ui/components/skeleton'
+import { cn } from '@nemu/ui/lib/utils'
 import {
     CopyIcon,
     KeyRoundIcon,
     LaptopIcon,
-    LoaderCircleIcon,
+    type LucideIcon,
     MailIcon,
-    RadioTowerIcon,
     RefreshCwIcon,
+    UserIcon,
     UsersIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import {
-    type ComponentProps,
-    useCallback,
-    useEffect,
-    useMemo,
-    useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ConfirmButton } from '~/components/confirm-button'
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import { Page, PageColumns } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
+import { ConnectionBadge, ConnectionIcon } from '~/components/header/connection'
+import { TryAgain, UnreachableNotice } from '~/components/states'
 import { UpdatesCard } from '~/components/updates/updates-card'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import { setupNotice } from '~/lib/setup-notice'
 
-type HouseholdError = { title: string; detail?: string }
+const THIS_BROWSER = thisAccessClientCopy('browser')
+
+type Failure = { title: string; detail?: string }
+
+type Household = {
+    members: HouseholdMember[]
+    accessClients: AccessClient[]
+}
 
 const ROLE_LABELS: Record<HouseholdMember['role'], string> = {
     owner: 'Owner',
     member: 'Member',
 }
 
-const CONNECTION_BADGE = {
-    lan: 'soft',
-    relay: 'outline',
-    probing: 'outline',
-    offline: 'warning-soft',
-} as const
-
-const CONNECTION_DETAIL = {
-    lan: 'Device traffic stays on your Home network.',
-    relay: 'Commands pass through the Relay, encrypted end to end.',
-    probing: 'Looking for the Controller…',
-    offline: 'The Controller can’t be reached.',
-} as const
-
-function householdFailure(title: string, cause: unknown): HouseholdError {
+function failure(title: string, cause: unknown): Failure {
     return {
         title,
         detail: cause instanceof Error ? cause.message : undefined,
     }
+}
+
+function leaveFailure(homeName: string, cause: unknown): Failure {
+    const title = failureTitle.leaveHome(homeName)
+    return cause instanceof ApiError && cause.code === 'last_owner'
+        ? { title, detail: lastOwnerDetail(homeName) }
+        : failure(title, cause)
 }
 
 export default function SettingsPage() {
@@ -108,6 +110,7 @@ export default function SettingsPage() {
         listAccessClients,
         revokeAccessClient,
         revokeCurrentAccessClient,
+        leaveHome,
     } = useController()
     const { isAuthenticated } = useConvexAuth()
     const controllers = useQuery(
@@ -123,23 +126,31 @@ export default function SettingsPage() {
     const homeName = controller?.name ?? 'this Home'
     const connected = status.mode === 'lan' || status.mode === 'relay'
 
-    const [members, setMembers] = useState<HouseholdMember[]>([])
-    const [accessClients, setAccessClients] = useState<AccessClient[]>([])
-    const [householdError, setHouseholdError] = useState<HouseholdError | null>(
-        null
-    )
+    const [household, setHousehold] = useState<Household | null>(null)
+    const [loadError, setLoadError] = useState<Error | null>(null)
+    const [peopleError, setPeopleError] = useState<Failure | null>(null)
+    const [clientError, setClientError] = useState<Failure | null>(null)
+    const [browserError, setBrowserError] = useState<Failure | null>(null)
     const [backupKeyRotated, setBackupKeyRotated] = useState(false)
     const backupKeySeen = useMemo(() => webBackupKeySeenStore(), [])
-    const [busyRole, setBusyRole] = useState<string | null>(null)
+    const [busyPerson, setBusyPerson] = useState<{
+        id: string
+        action: 'role' | 'remove'
+    } | null>(null)
+    const [busyClient, setBusyClient] = useState<string | null>(null)
     const [inviteEmail, setInviteEmail] = useState('')
     const [inviteHint, setInviteHint] = useState<string | null>(null)
     const [inviteError, setInviteError] = useState<string | null>(null)
     const [busyInvite, setBusyInvite] = useState(false)
     const [busyRemoving, setBusyRemoving] = useState<
-        'dashboard' | 'leave' | null
+        'browser' | 'leave' | null
     >(null)
     const [copied, setCopied] = useState(false)
 
+    const members = household?.members ?? []
+    const accessClients = household?.accessClients ?? []
+    const stale = !connected || loadError !== null
+    const offline = status.mode === 'offline'
     const myEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase()
     const me = members.find(
         (member) =>
@@ -151,11 +162,7 @@ export default function SettingsPage() {
     ).length
 
     const loadHousehold = useCallback(async () => {
-        if (!connected) {
-            setMembers([])
-            setAccessClients([])
-            return
-        }
+        if (!connected) return
         try {
             const [nextMembers, nextAccessClients, keyChanged] =
                 await Promise.all([
@@ -169,17 +176,14 @@ export default function SettingsPage() {
                           })
                         : false,
                 ])
-            setMembers(nextMembers)
-            setAccessClients(nextAccessClients)
+            setHousehold({
+                members: nextMembers,
+                accessClients: nextAccessClients,
+            })
             if (keyChanged) setBackupKeyRotated(true)
-            setHouseholdError(null)
+            setLoadError(null)
         } catch (err) {
-            setHouseholdError(
-                householdFailure(
-                    'Couldn’t load the people and Access Clients',
-                    err
-                )
-            )
+            setLoadError(err instanceof Error ? err : new Error(String(err)))
         }
     }, [
         connected,
@@ -222,7 +226,7 @@ export default function SettingsPage() {
             setInviteError(
                 err instanceof Error
                     ? err.message
-                    : 'Couldn’t send the Invitation.'
+                    : 'The Controller gave no reason.'
             )
         } finally {
             setBusyInvite(false)
@@ -237,14 +241,15 @@ export default function SettingsPage() {
     }
 
     async function handleRemoveMember(member: HouseholdMember) {
-        if (!controllerId) return
+        setBusyPerson({ id: member.id, action: 'remove' })
+        setPeopleError(null)
         try {
             await removeMember(member.id)
             await loadHousehold()
         } catch (err) {
-            setHouseholdError(
-                householdFailure('Couldn’t remove this person', err)
-            )
+            setPeopleError(failure('Couldn’t remove this person', err))
+        } finally {
+            setBusyPerson(null)
         }
     }
 
@@ -252,68 +257,80 @@ export default function SettingsPage() {
         member: HouseholdMember,
         role: HouseholdMember['role']
     ) {
-        setBusyRole(member.id)
+        setBusyPerson({ id: member.id, action: 'role' })
+        setPeopleError(null)
         try {
             await connection.setMemberRole(member.id, role)
             await loadHousehold()
         } catch (err) {
-            setHouseholdError(householdFailure('Couldn’t change the role', err))
+            setPeopleError(failure('Couldn’t change the role', err))
         } finally {
-            setBusyRole(null)
+            setBusyPerson(null)
         }
     }
 
     async function handleRevoke(accessClientId: string) {
+        setBusyClient(accessClientId)
+        setClientError(null)
         try {
             await revokeAccessClient(accessClientId)
             await loadHousehold()
         } catch (err) {
-            setHouseholdError(
-                householdFailure('Couldn’t revoke this Access Client', err)
-            )
+            setClientError(failure('Couldn’t revoke this Access Client', err))
+        } finally {
+            setBusyClient(null)
         }
     }
 
-    async function clearThisBrowser() {
+    async function forgetHome(alreadyRemoved = false) {
+        if (alreadyRemoved) {
+            setupNotice.leave(alreadyRemovedNotice('browser', homeName))
+        }
         if (controllerId) {
             await dashboardKeyStore.clear(controllerId).catch(() => {})
         }
         clearRememberedControllerId()
+        router.replace('/setup')
     }
 
-    async function handleRemoveThisDashboard() {
-        setBusyRemoving('dashboard')
+    async function handleRemoveThisBrowser() {
+        setBusyRemoving('browser')
+        setBrowserError(null)
+        let alreadyRemoved = false
         try {
-            if (connected) {
-                try {
-                    await revokeCurrentAccessClient()
-                } catch {}
+            if (!offline) await revokeCurrentAccessClient()
+        } catch (err) {
+            if (!accessAlreadyRemoved(err)) {
+                setBrowserError(
+                    failure(failureTitle.removeThisAccessClient('browser'), err)
+                )
+                setBusyRemoving(null)
+                return
             }
-            await clearThisBrowser()
-            router.replace('/setup')
-        } catch (err) {
-            setHouseholdError(
-                householdFailure('Couldn’t remove this dashboard', err)
-            )
-        } finally {
-            setBusyRemoving(null)
+            alreadyRemoved = true
         }
+        await forgetHome(alreadyRemoved)
+        setBusyRemoving(null)
     }
 
-    async function handleLeave() {
-        if (!me) return
+    async function handleLeave(report: (failed: Failure) => void) {
         setBusyRemoving('leave')
+        setBrowserError(null)
+        setPeopleError(null)
+        let alreadyRemoved = false
         try {
-            await removeMember(me.id)
-            await clearThisBrowser()
-            router.replace('/setup')
+            await leaveHome()
         } catch (err) {
-            setHouseholdError(
-                householdFailure(`Couldn’t leave ${homeName}`, err)
-            )
-        } finally {
-            setBusyRemoving(null)
+            if (!accessAlreadyRemoved(err)) {
+                report(leaveFailure(homeName, err))
+                setBusyRemoving(null)
+                return
+            }
+            await revokeCurrentAccessClient().catch(() => {})
+            alreadyRemoved = true
         }
+        await forgetHome(alreadyRemoved)
+        setBusyRemoving(null)
     }
 
     return (
@@ -322,6 +339,10 @@ export default function SettingsPage() {
                 description="Manage your Controller, who can open this Home, and this dashboard."
                 title="Settings"
             />
+
+            {offline ? (
+                <UnreachableNotice description={unreachableDetail.controls} />
+            ) : null}
 
             <PageColumns>
                 <div className="space-y-4">
@@ -332,9 +353,7 @@ export default function SettingsPage() {
                                 The Nemu Controller this dashboard connects to.
                             </CardDescription>
                             <CardAction>
-                                <Badge variant={CONNECTION_BADGE[status.mode]}>
-                                    {status.label}
-                                </Badge>
+                                <ConnectionBadge />
                             </CardAction>
                         </CardHeader>
                         <CardContent className="space-y-5">
@@ -351,7 +370,7 @@ export default function SettingsPage() {
                                     value={controller?.name ?? 'Home'}
                                 />
                                 <p className="text-muted-foreground text-xs">
-                                    Shown when pairing a new dashboard.
+                                    Shown when you pair a phone or browser.
                                 </p>
                             </div>
                             <Separator />
@@ -433,16 +452,16 @@ export default function SettingsPage() {
                                     />
                                 ) : null}
                                 {inviteError ? (
-                                    <p
-                                        className="text-destructive text-sm"
-                                        role="alert"
-                                    >
-                                        {inviteError}
-                                    </p>
+                                    <Notice
+                                        description={inviteError}
+                                        title="Couldn’t send the Invitation"
+                                        tone="destructive"
+                                    />
                                 ) : null}
                             </CardContent>
                             <CardFooter className="border-t">
                                 <Button
+                                    busy={busyInvite}
                                     disabled={
                                         busyInvite ||
                                         !connected ||
@@ -450,13 +469,8 @@ export default function SettingsPage() {
                                     }
                                     onClick={() => void handleInvite()}
                                     size="sm"
+                                    variant="outline"
                                 >
-                                    {busyInvite ? (
-                                        <LoaderCircleIcon
-                                            className="animate-spin"
-                                            data-icon="inline-start"
-                                        />
-                                    ) : null}
                                     {busyInvite
                                         ? 'Inviting…'
                                         : 'Send Invitation'}
@@ -476,26 +490,30 @@ export default function SettingsPage() {
                         <CardContent className="space-y-4">
                             <div className="flex items-start gap-3">
                                 <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                                    <RadioTowerIcon className="size-4" />
+                                    <ConnectionIcon mode={status.mode} />
                                 </div>
                                 <div>
                                     <p className="font-medium text-sm">
-                                        {status.label}
+                                        {connectionCopy[status.mode].label}
                                     </p>
                                     <p className="text-muted-foreground text-xs">
-                                        {CONNECTION_DETAIL[status.mode]}
+                                        {connectionCopy[status.mode].detail}
                                     </p>
                                 </div>
                             </div>
-                            <Separator />
-                            <Button
-                                onClick={() => void reprobe()}
-                                size="sm"
-                                variant="outline"
-                            >
-                                <RefreshCwIcon data-icon="inline-start" />
-                                Test connection
-                            </Button>
+                            {offline ? null : (
+                                <>
+                                    <Separator />
+                                    <Button
+                                        onClick={() => void reprobe()}
+                                        size="sm"
+                                        variant="outline"
+                                    >
+                                        <RefreshCwIcon data-icon="inline-start" />
+                                        Test connection
+                                    </Button>
+                                </>
+                            )}
                         </CardContent>
                     </Card>
 
@@ -503,10 +521,19 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="space-y-4">
-                    {householdError ? (
+                    {loadError && connected ? (
                         <Notice
-                            description={householdError.detail}
-                            title={householdError.title}
+                            action={
+                                <TryAgain
+                                    onClick={() => void loadHousehold()}
+                                />
+                            }
+                            description={loadError.message}
+                            title={
+                                household
+                                    ? 'Couldn’t refresh the people and Access Clients'
+                                    : 'Couldn’t load the people and Access Clients'
+                            }
                             tone="destructive"
                         />
                     ) : null}
@@ -520,17 +547,27 @@ export default function SettingsPage() {
                         <CardContent className="space-y-4">
                             {isOwner && backupKeyRotated ? (
                                 <Notice
-                                    description={`New backups use the new key. ${OLD_FILES_KEEP_OLD_KEY}`}
+                                    description={BACKUP_KEY_CHANGED.description}
                                     icon={KeyRoundIcon}
-                                    title="The Home’s Backup key changed"
+                                    title={BACKUP_KEY_CHANGED.title}
                                 />
                             ) : null}
+                            {household && stale ? <LastKnown /> : null}
                             {members.length === 0 ? (
-                                <p className="text-muted-foreground text-sm">
-                                    {connected
-                                        ? 'No people yet.'
-                                        : 'Connect to the Controller to manage people.'}
-                                </p>
+                                <NoRows
+                                    empty="No people yet."
+                                    loading={
+                                        !household && !offline && !loadError
+                                    }
+                                    missing={
+                                        household
+                                            ? null
+                                            : unreachableDetail.nothingLoaded(
+                                                  'People'
+                                              )
+                                    }
+                                    offline={offline}
+                                />
                             ) : (
                                 members.map((member, index) => (
                                     <div key={member.id}>
@@ -538,7 +575,15 @@ export default function SettingsPage() {
                                             <Separator className="mb-4" />
                                         ) : null}
                                         <PersonRow
-                                            busy={busyRole === member.id}
+                                            busy={
+                                                member.id === me?.id &&
+                                                busyRemoving === 'leave'
+                                                    ? 'remove'
+                                                    : busyPerson?.id ===
+                                                        member.id
+                                                      ? busyPerson.action
+                                                      : null
+                                            }
                                             canChangeRole={
                                                 isOwner &&
                                                 member.status === 'active' &&
@@ -548,6 +593,11 @@ export default function SettingsPage() {
                                             canRemove={
                                                 isOwner || member.id === me?.id
                                             }
+                                            disabled={
+                                                stale ||
+                                                busyPerson !== null ||
+                                                busyRemoving !== null
+                                            }
                                             homeName={homeName}
                                             isMe={member.id === me?.id}
                                             member={member}
@@ -555,12 +605,20 @@ export default function SettingsPage() {
                                                 void handleSetRole(member, role)
                                             }
                                             onRemove={() =>
-                                                void handleRemoveMember(member)
+                                                void (member.id === me?.id
+                                                    ? handleLeave(
+                                                          setPeopleError
+                                                      )
+                                                    : handleRemoveMember(
+                                                          member
+                                                      ))
                                             }
+                                            stale={stale}
                                         />
                                     </div>
                                 ))
                             )}
+                            <FailureNotice failed={peopleError} />
                         </CardContent>
                     </Card>
 
@@ -572,12 +630,22 @@ export default function SettingsPage() {
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-4">
+                            {household && stale ? <LastKnown /> : null}
                             {accessClients.length === 0 ? (
-                                <p className="text-muted-foreground text-sm">
-                                    {connected
-                                        ? 'No Access Clients yet.'
-                                        : 'Connect to the Controller to manage Access Clients.'}
-                                </p>
+                                <NoRows
+                                    empty="No Access Clients yet."
+                                    loading={
+                                        !household && !offline && !loadError
+                                    }
+                                    missing={
+                                        household
+                                            ? null
+                                            : unreachableDetail.nothingLoaded(
+                                                  'Access Clients'
+                                              )
+                                    }
+                                    offline={offline}
+                                />
                             ) : (
                                 accessClients.map((client, index) => (
                                     <div key={client.id}>
@@ -585,19 +653,25 @@ export default function SettingsPage() {
                                             <Separator className="mb-4" />
                                         ) : null}
                                         <ClientRow
+                                            busy={busyClient === client.id}
                                             detail={accessClientDetail(
                                                 client,
                                                 members
                                             )}
+                                            disabled={
+                                                stale || busyClient !== null
+                                            }
                                             homeName={homeName}
                                             name={client.label}
                                             onRevoke={() =>
                                                 void handleRevoke(client.id)
                                             }
+                                            stale={stale}
                                         />
                                     </div>
                                 ))
                             )}
+                            <FailureNotice failed={clientError} />
                         </CardContent>
                     </Card>
 
@@ -605,64 +679,47 @@ export default function SettingsPage() {
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>This dashboard</CardTitle>
+                            <CardTitle>{THIS_BROWSER.title}</CardTitle>
                             <CardDescription>
-                                Remove only this browser, or leave the Home.
+                                {THIS_BROWSER.description}
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="flex flex-col gap-2">
                             <ConfirmButton
-                                action="Remove"
-                                body={
-                                    connected
-                                        ? `Only this browser loses access to ${homeName}. Your other phones and browsers keep working.`
-                                        : `The Controller can’t be reached, so this only clears ${homeName} from this browser. ${homeName} still trusts this browser until someone revokes it.`
+                                busy={busyRemoving === 'browser'}
+                                confirmation={removeThisAccessClientConfirmation(
+                                    {
+                                        accessClient: 'browser',
+                                        home: homeName,
+                                        reachable: !offline,
+                                    }
+                                )}
+                                disabled={
+                                    busyRemoving !== null ||
+                                    status.mode === 'probing'
                                 }
-                                disabled={busyRemoving !== null}
-                                onConfirm={() =>
-                                    void handleRemoveThisDashboard()
-                                }
-                                title={`Remove this dashboard from ${homeName}?`}
+                                onConfirm={() => void handleRemoveThisBrowser()}
                                 variant="outline"
                             >
-                                {busyRemoving === 'dashboard' ? (
-                                    <>
-                                        <LoaderCircleIcon
-                                            className="animate-spin"
-                                            data-icon="inline-start"
-                                        />
-                                        Removing…
-                                    </>
-                                ) : (
-                                    'Remove this dashboard'
-                                )}
+                                {THIS_BROWSER.remove}
                             </ConfirmButton>
                             <ConfirmButton
-                                action="Leave"
-                                body={leaveBody(homeName)}
-                                disabled={busyRemoving !== null || !me}
-                                onConfirm={() => void handleLeave()}
-                                title={`Leave ${homeName}?`}
+                                busy={busyRemoving === 'leave'}
+                                confirmation={leaveHomeConfirmation(homeName)}
+                                disabled={busyRemoving !== null || !connected}
+                                onConfirm={() =>
+                                    void handleLeave(setBrowserError)
+                                }
                                 variant="destructive"
                             >
-                                {busyRemoving === 'leave' ? (
-                                    <>
-                                        <LoaderCircleIcon
-                                            className="animate-spin"
-                                            data-icon="inline-start"
-                                        />
-                                        Leaving…
-                                    </>
-                                ) : (
-                                    'Leave this Home'
-                                )}
+                                Leave {homeName}
                             </ConfirmButton>
-                            {connected ? null : (
+                            {offline ? (
                                 <p className="text-muted-foreground text-xs">
-                                    Connect to the Controller to leave this
-                                    Home.
+                                    {leavingNeedsController('browser')}
                                 </p>
-                            )}
+                            ) : null}
+                            <FailureNotice failed={browserError} />
                         </CardContent>
                     </Card>
                 </div>
@@ -671,46 +728,34 @@ export default function SettingsPage() {
     )
 }
 
-function leaveBody(homeName: string): string {
-    return `Your Membership in ${homeName} ends. Every phone and browser you use with ${homeName} loses access, including this one.`
+function FailureNotice({ failed }: { failed: Failure | null }) {
+    return failed ? (
+        <Notice
+            description={failed.detail}
+            title={failed.title}
+            tone="destructive"
+        />
+    ) : null
 }
 
-function ConfirmButton({
-    title,
-    body,
-    action,
-    onConfirm,
-    ...props
-}: Omit<ComponentProps<typeof Button>, 'title' | 'onClick'> & {
-    title: string
-    body: string
-    action: string
-    onConfirm: () => void
+function LastKnown() {
+    return <p className="text-muted-foreground text-xs">Last known</p>
+}
+
+function NoRows({
+    loading,
+    offline,
+    missing,
+    empty,
+}: {
+    loading: boolean
+    offline: boolean
+    missing: string | null
+    empty: string
 }) {
-    return (
-        <AlertDialog>
-            <AlertDialogTrigger asChild>
-                <Button size="sm" {...props} />
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle className="break-words">
-                        {title}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>{body}</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                        onClick={onConfirm}
-                        variant="destructive"
-                    >
-                        {action}
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
-    )
+    if (loading) return <Skeleton className="h-9 w-full" />
+    if (missing && !offline) return null
+    return <p className="text-muted-foreground text-sm">{missing ?? empty}</p>
 }
 
 function accessClientDetail(
@@ -727,9 +772,47 @@ function accessClientDetail(
     return `${who} · ${seen}`
 }
 
+function Row({
+    icon: Icon,
+    title,
+    detail,
+    stale = false,
+    children,
+}: {
+    icon: LucideIcon
+    title: string
+    detail: string
+    stale?: boolean
+    children: React.ReactNode
+}) {
+    return (
+        <div className="flex items-center gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                <Icon className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+                <p
+                    className={cn(
+                        'truncate font-medium text-sm',
+                        stale && 'text-muted-foreground'
+                    )}
+                >
+                    {title}
+                </p>
+                <p className="truncate text-muted-foreground text-xs">
+                    {detail}
+                </p>
+            </div>
+            {children}
+        </div>
+    )
+}
+
 function PersonRow({
     member,
     busy,
+    disabled,
+    stale,
     canChangeRole,
     canRemove,
     homeName,
@@ -738,7 +821,9 @@ function PersonRow({
     onRemove,
 }: {
     member: HouseholdMember
-    busy: boolean
+    busy: 'role' | 'remove' | null
+    disabled: boolean
+    stale: boolean
     canChangeRole: boolean
     canRemove: boolean
     homeName: string
@@ -747,30 +832,22 @@ function PersonRow({
     onRemove: () => void
 }) {
     const name = member.displayName || member.email
-    const removal = isMe
-        ? {
-              title: `Remove yourself from ${homeName}?`,
-              body: leaveBody(homeName),
-          }
-        : {
-              title: `Remove ${name} from ${homeName}?`,
-              body:
-                  member.status === 'pending'
-                      ? 'Their Invitation ends, so they can’t join unless an Owner invites them again.'
-                      : `Their Membership in ${homeName} ends. Every phone and browser they use with ${homeName} loses access.`,
-          }
+    const confirmation = isMe
+        ? leaveHomeConfirmation(homeName)
+        : removePersonConfirmation({
+              name,
+              home: homeName,
+              status: member.status === 'pending' ? 'pending' : 'active',
+          })
     return (
-        <div className="flex items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                <UsersIcon className="size-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-sm">{name}</p>
-                <p className="truncate text-muted-foreground text-xs">
-                    {member.email} · {ROLE_LABELS[member.role]}
-                    {member.status === 'pending' ? ' · pending' : ''}
-                </p>
-            </div>
+        <Row
+            detail={`${member.email} · ${ROLE_LABELS[member.role]}${
+                member.status === 'pending' ? ' · Pending' : ''
+            }`}
+            icon={UserIcon}
+            stale={stale}
+            title={name}
+        >
             {canChangeRole ? (
                 <Button
                     aria-label={
@@ -778,7 +855,8 @@ function PersonRow({
                             ? `Make ${name} a Member`
                             : `Make ${name} an Owner`
                     }
-                    disabled={busy}
+                    busy={busy === 'role'}
+                    disabled={disabled}
                     onClick={() =>
                         onChangeRole(
                             member.role === 'owner' ? 'member' : 'owner'
@@ -787,20 +865,25 @@ function PersonRow({
                     size="sm"
                     variant="ghost"
                 >
-                    {member.role === 'owner' ? 'Make Member' : 'Make Owner'}
+                    {busy === 'role'
+                        ? 'Saving…'
+                        : member.role === 'owner'
+                          ? 'Make Member'
+                          : 'Make Owner'}
                 </Button>
             ) : null}
             {canRemove ? (
                 <ConfirmButton
-                    action="Remove"
+                    busy={busy === 'remove'}
+                    confirmation={confirmation}
+                    disabled={disabled}
                     onConfirm={onRemove}
                     variant="ghost"
-                    {...removal}
                 >
-                    Remove
+                    {confirmation.action}
                 </ConfirmButton>
             ) : null}
-        </div>
+        </Row>
     )
 }
 
@@ -808,34 +891,34 @@ function ClientRow({
     name,
     detail,
     homeName,
+    busy,
+    disabled,
+    stale,
     onRevoke,
 }: {
     name: string
     detail: string
     homeName: string
+    busy: boolean
+    disabled: boolean
+    stale: boolean
     onRevoke: () => void
 }) {
     return (
-        <div className="flex items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                <LaptopIcon className="size-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-sm">{name}</p>
-                <p className="truncate text-muted-foreground text-xs">
-                    {detail}
-                </p>
-            </div>
+        <Row detail={detail} icon={LaptopIcon} stale={stale} title={name}>
             <ConfirmButton
-                action="Revoke"
-                body={`It loses access to ${homeName}, and has to be paired again before it can come back.`}
+                busy={busy}
+                confirmation={revokeAccessClientConfirmation({
+                    name,
+                    home: homeName,
+                })}
+                disabled={disabled}
                 onConfirm={onRevoke}
-                title={`Revoke ${name}?`}
                 variant="ghost"
             >
                 Revoke
             </ConfirmButton>
-        </div>
+        </Row>
     )
 }
 
@@ -846,8 +929,20 @@ function ApprovalsCard({
     connected: boolean
     members: HouseholdMember[]
 }) {
-    const { approvals, error, busyApprovalId, decideError, decide } =
-        useAccessClientApprovalDecisions()
+    const {
+        approvals,
+        loaded,
+        error,
+        refresh,
+        busyApprovalId,
+        busyDecision,
+        decideError,
+        decide,
+    } = useAccessClientApprovalDecisions()
+    const running = (
+        approval: AccessClientApproval,
+        decision: typeof busyDecision
+    ) => busyApprovalId === approval.approvalId && busyDecision === decision
 
     const owner = (approval: AccessClientApproval) => {
         const member = members.find(
@@ -859,38 +954,21 @@ function ApprovalsCard({
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Approval requests</CardTitle>
-                <CardDescription>
-                    A phone or browser on the Home network pairs without
-                    approval. Other requests wait here until someone in the Home
-                    approves them. Requests expire after 5 minutes.
-                </CardDescription>
+                <CardTitle>{approvalsCopy.title}</CardTitle>
+                <CardDescription>{approvalsCopy.description}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-                {approvals.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">
-                        {connected
-                            ? 'No phones or browsers are waiting for approval.'
-                            : 'Connect to the Controller to see approval requests.'}
-                    </p>
-                ) : (
+                {approvals.length > 0 ? (
                     approvals.map((approval, index) => (
                         <div key={approval.approvalId}>
                             {index > 0 ? <Separator className="mb-4" /> : null}
-                            <div className="flex items-center gap-3">
-                                <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                                    <LaptopIcon className="size-4" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <p className="truncate font-medium text-sm">
-                                        {approval.label}
-                                    </p>
-                                    <p className="truncate text-muted-foreground text-xs">
-                                        {owner(approval)} · requested{' '}
-                                        {formatRequestedAt(approval.createdAt)}
-                                    </p>
-                                </div>
+                            <Row
+                                detail={`${owner(approval)} · requested ${formatRequestedAt(approval.createdAt)}`}
+                                icon={LaptopIcon}
+                                title={approval.label}
+                            >
                                 <Button
+                                    busy={running(approval, 'deny')}
                                     disabled={busyApprovalId !== null}
                                     onClick={() =>
                                         void decide(approval, 'deny')
@@ -898,9 +976,12 @@ function ApprovalsCard({
                                     size="sm"
                                     variant="ghost"
                                 >
-                                    Deny
+                                    {running(approval, 'deny')
+                                        ? 'Denying…'
+                                        : 'Deny'}
                                 </Button>
                                 <Button
+                                    busy={running(approval, 'approve')}
                                     disabled={busyApprovalId !== null}
                                     onClick={() =>
                                         void decide(approval, 'approve')
@@ -908,16 +989,36 @@ function ApprovalsCard({
                                     size="sm"
                                     variant="outline"
                                 >
-                                    Approve
+                                    {running(approval, 'approve')
+                                        ? 'Approving…'
+                                        : 'Approve'}
                                 </Button>
-                            </div>
+                            </Row>
                         </div>
                     ))
-                )}
-                {decideError || error ? (
-                    <p className="text-destructive text-sm" role="alert">
-                        {decideError ?? error?.message}
+                ) : error && connected ? null : connected && !loaded ? (
+                    <Skeleton className="h-9 w-full" />
+                ) : (
+                    <p className="text-muted-foreground text-sm">
+                        {connected
+                            ? approvalsCopy.empty
+                            : approvalsCopy.unreachable}
                     </p>
+                )}
+                {error && connected ? (
+                    <Notice
+                        action={<TryAgain onClick={refresh} />}
+                        description={`${error.message} Nemu keeps trying.`}
+                        title={failureTitle.loadApprovals}
+                        tone="destructive"
+                    />
+                ) : null}
+                {decideError ? (
+                    <Notice
+                        description={decideError}
+                        title={failureTitle.answerApproval}
+                        tone="destructive"
+                    />
                 ) : null}
             </CardContent>
         </Card>

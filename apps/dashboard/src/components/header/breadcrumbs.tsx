@@ -2,6 +2,8 @@
 
 import { useController, useControllerFeature } from '@nemu/controller'
 import { rereadsAutomation } from '@nemu/controller/automation-pushes'
+import { automationCopy } from '@nemu/controller/automation-text'
+import { serviceLabel } from '@nemu/controller/system'
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -12,7 +14,7 @@ import {
 } from '@nemu/ui/components/breadcrumb'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 
 function titleCase(segment: string) {
     return segment.charAt(0).toUpperCase() + segment.slice(1)
@@ -46,62 +48,70 @@ function useAutomationName(automationId: string | undefined): string {
     return name && name.id === automationId ? name.name : 'Automation'
 }
 
+type Crumb = { label: string; href?: string }
+
+function crumbsFor(pathname: string, automationName: string): Crumb[] {
+    const [section, second, third, fourth] = pathname.split('/').filter(Boolean)
+    if (!section) return []
+    const first = { label: titleCase(section), href: `/${section}` }
+    if (!second) return [first]
+    const href = `/${section}/${second}`
+    switch (section) {
+        case 'automations':
+            if (second === 'new') {
+                return [first, { label: automationCopy.newAutomation }]
+            }
+            return [
+                first,
+                { label: automationName, href },
+                ...(third ? [{ label: titleCase(third) }] : []),
+            ]
+        case 'devices':
+            return [
+                first,
+                { label: second === 'add' ? 'Add Device' : 'Device' },
+            ]
+        case 'system':
+            return [
+                first,
+                ...(third ? [{ label: serviceLabel(third) }] : []),
+                ...(fourth ? [{ label: titleCase(fourth) }] : []),
+            ]
+        default:
+            return [first, { label: titleCase(second) }]
+    }
+}
+
 export function DashboardBreadcrumbs() {
     const pathname = usePathname()
-    const segments = useMemo(
-        () => pathname.split('/').filter(Boolean),
-        [pathname]
-    )
-    const automationId =
-        segments[0] === 'automations' &&
-        segments[1] !== undefined &&
-        segments[1] !== 'new'
-            ? segments[1]
+    const [section, automationId] = pathname.split('/').filter(Boolean)
+    const automationName = useAutomationName(
+        section === 'automations' && automationId !== 'new'
+            ? automationId
             : undefined
-    const automationName = useAutomationName(automationId)
-    const label = (segment: string, index: number) =>
-        index === 1 && automationId ? automationName : titleCase(segment)
-
-    if (segments.length === 0) {
-        return (
-            <Breadcrumb>
-                <BreadcrumbList>
-                    <BreadcrumbItem>
-                        <BreadcrumbPage>Home</BreadcrumbPage>
-                    </BreadcrumbItem>
-                </BreadcrumbList>
-            </Breadcrumb>
-        )
-    }
+    )
+    const crumbs: Crumb[] = [
+        { label: 'Home', href: '/' },
+        ...crumbsFor(pathname, automationName),
+    ]
 
     return (
         <Breadcrumb>
             <BreadcrumbList>
-                <BreadcrumbItem>
-                    <BreadcrumbLink asChild>
-                        <Link href="/">Home</Link>
-                    </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-                {segments.map((segment, index) => (
-                    <Fragment key={segment}>
+                {crumbs.map(({ label, href }, index) => (
+                    <Fragment key={`${index} ${label}`}>
+                        {index > 0 ? <BreadcrumbSeparator /> : null}
                         <BreadcrumbItem>
-                            {index === segments.length - 1 ? (
-                                <BreadcrumbPage>
-                                    {label(segment, index)}
-                                </BreadcrumbPage>
-                            ) : (
+                            {index === crumbs.length - 1 ? (
+                                <BreadcrumbPage>{label}</BreadcrumbPage>
+                            ) : href ? (
                                 <BreadcrumbLink asChild>
-                                    <Link
-                                        href={`/${segments.slice(0, index + 1).join('/')}`}
-                                    >
-                                        {label(segment, index)}
-                                    </Link>
+                                    <Link href={href}>{label}</Link>
                                 </BreadcrumbLink>
+                            ) : (
+                                label
                             )}
                         </BreadcrumbItem>
-
-                        {index < segments.length - 1 && <BreadcrumbSeparator />}
                     </Fragment>
                 ))}
             </BreadcrumbList>

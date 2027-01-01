@@ -1,6 +1,6 @@
 import { FakeController } from '@nemu/controller/testing'
 import type { Device } from '@nemu/protocol'
-import { act, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -54,4 +54,22 @@ it('offers to add a Device when the Home has none', async () => {
         'href',
         '/devices/add'
     )
+})
+
+it('shows a low battery', async () => {
+    list([{ ...LAMP, state: { state: 'ON', battery: 4, battery_low: true } }])
+    expect(await screen.findByText('Low battery · 4%')).toBeInTheDocument()
+})
+
+it('offers to read the Devices again after the first read failed', async () => {
+    const controller = list([LAMP])
+    controller.devicesAvailable = false
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Couldn’t load the Devices'
+    )
+    controller.devicesAvailable = true
+    await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    })
+    expect(await screen.findByText('Lamp')).toBeInTheDocument()
 })
