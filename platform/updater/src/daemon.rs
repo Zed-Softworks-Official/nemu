@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::os_release::{OS_IDENTITY_FILE, OsHost};
-use crate::{ReleaseChannel, ReleaseStatus, SERIAL_BY_ID, ZigbeeCoordinator};
+use crate::{
+    HostJob, HostLock, HostLockError, ReleaseChannel, ReleaseStatus, SERIAL_BY_ID,
+    ZigbeeCoordinator,
+};
 
 pub const SOCKET_PATH: &str = "run/updater.sock";
 pub const EXIT_RESTART_FOR_BINARY: i32 = 75;
@@ -247,13 +250,23 @@ impl HostOps {
         }
     }
 
+    fn already_running(&self) -> String {
+        match HostLock::look(&self.controller_dir) {
+            Err(HostLockError::Busy(Some(HostJob::OsUpdate))) => {
+                "an OS update is running, try again after it"
+            }
+            _ => "another update operation is already running",
+        }
+        .to_string()
+    }
+
     fn in_background(
         &self,
         name: &'static str,
         work: impl FnOnce(&Path) -> Result<bool, String> + Send + 'static,
     ) -> Result<(), String> {
         if self.busy.swap(true, Ordering::SeqCst) {
-            return Err("another update operation is already running".to_string());
+            return Err(self.already_running());
         }
         let busy = Arc::clone(&self.busy);
         let dir = self.controller_dir.clone();
@@ -373,7 +386,7 @@ impl UpdaterOps for HostOps {
 
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String> {
         if self.busy.load(Ordering::SeqCst) {
-            return Err("another update operation is already running".to_string());
+            return Err(self.already_running());
         }
         let saved = crate::host::with_host_env(&self.controller_dir, |env| {
             crate::channel::save_channel(&self.controller_dir, channel, env)
@@ -415,11 +428,13 @@ impl UpdaterOps for HostOps {
 mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use super::{Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
+    use super::{HostOps, Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
     use crate::link::LinkAnswer;
-    use crate::{AvailableRelease, ReleaseChannel, ReleaseStatus};
+    use crate::test_support::TempHome;
+    use crate::{AvailableRelease, HostJob, HostLock, ReleaseChannel, ReleaseStatus};
 
     #[derive(Default)]
     struct Fake {
@@ -526,6 +541,33 @@ mod tests {
             self.calls.lock().unwrap().push("zigbeeCoordinator".into());
             Some(crate::ZigbeeCoordinator::Unclear)
         }
+    }
+
+    #[test]
+    fn a_request_that_an_os_update_holds_up_says_so() {
+        let home = TempHome::new();
+        let ops = HostOps::new(home.path());
+        ops.busy.store(true, Ordering::SeqCst);
+        let refusals = || {
+            [
+                ops.start_install(None),
+                ops.start_rollback(),
+                ops.switch_channel(ReleaseChannel::Canary).map(|_| ()),
+            ]
+        };
+        let refused = |reason: &str| [(); 3].map(|()| Err(reason.to_string()));
+
+        let os_update = HostLock::acquire(home.path(), HostJob::OsUpdate).unwrap();
+        assert_eq!(
+            refusals(),
+            refused("an OS update is running, try again after it")
+        );
+
+        drop(os_update);
+        assert_eq!(
+            refusals(),
+            refused("another update operation is already running")
+        );
     }
 
     #[test]

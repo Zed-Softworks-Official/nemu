@@ -179,6 +179,7 @@ out="out/$1"
 mkdir -p "$out"
 printf '{"osVersion":"%s","board":"%s","build":"%s"}' "$3" "$1" "$5" >"$out/release.json"
 for kind in img.xz rugixb packages.tsv; do echo "$kind of $3 from $(cat input)" >"$out/nemu-os-$1.$kind"; done
+printf 'sha512-256:%064d\n' "$(cksum <"$out/nemu-os-$1.rugixb" | cut -d' ' -f1)" >"$out/nemu-os-$1.rugixb-hash"
 BUILD
 printf '#!/bin/sh\n' >"$OS_RECIPE/check.sh"
 chmod +x "$OS_RECIPE"/*.sh
@@ -282,6 +283,9 @@ fi
 expect "the manifest links to the release's files" \
   "https://github.com/example/nemu/releases/download/os-v0.1.0/nemu-os-pi5.rugixb" \
   "$(jq -r .manifest.boards.pi5.bundle.url "$assets/os-manifest.json")"
+expect "the manifest has the hash that the System slot wants" \
+  "$(printf 'sha512-256:%064d' "$(cksum <"$assets/$OS_BUNDLE" | cut -d' ' -f1)")" \
+  "$(jq -r .manifest.boards.pi5.bundle.slotHash "$assets/os-manifest.json")"
 expect "the manifest's build is the recipe's tree" "$(git rev-parse HEAD:os)" "$(jq -r .manifest.build "$assets/os-manifest.json")"
 if grep -rqF "$key" "$tmp/work" "$tmp/log" "$tmp/summary.md"; then fail "the signing key was written down"; else ok "the signing key is not written down"; fi
 
@@ -427,6 +431,14 @@ expect "a retry finishes it" "draft os-v0.1.4,release os-v0.1.4,channel os/canar
 
 commit four
 prepare cut
+forget
+cp "$BUILD_DIR/$OS_BUNDLE_HASH" "$tmp/slot-hash"
+: >"$BUILD_DIR/$OS_BUNDLE_HASH"
+FAIL_AT=slot-hash carry_out && fail "a bundle without its slot hash was published"
+expect "a bundle without its slot hash is not published" \
+  "$BUILD_DIR/$OS_BUNDLE_HASH: the hash the System slot checks the bundle with is missing or malformed," \
+  "$(cat "$tmp/log"),$(writes)"
+cp "$tmp/slot-hash" "$BUILD_DIR/$OS_BUNDLE_HASH"
 one=("$COMMIT" "$EXPECTED_VERSION") build=$BUILD_DIR
 mv "$BUILD_DIR" "$tmp/first-build"
 commit five

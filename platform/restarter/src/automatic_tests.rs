@@ -448,7 +448,12 @@ fn services_that_hang_together_are_restarted_one_at_a_time() {
 
 #[test]
 fn a_job_on_the_host_stops_restarts_and_the_time_down_is_counted_afresh() {
-    for job in [HostJob::Update, HostJob::Backup, HostJob::Restore] {
+    for job in [
+        HostJob::Update,
+        HostJob::OsUpdate,
+        HostJob::Backup,
+        HostJob::Restore,
+    ] {
         let mut home = Home::up();
         home.hangs(Service::LogReader);
         home.pass(4);

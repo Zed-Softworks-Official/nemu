@@ -1,9 +1,13 @@
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull, RunningService, ServiceContainer,
 };
+
+use crate::system_slot::{RunningSlot, SystemSlot, SystemSlots};
 
 type PauseHook = Box<dyn Fn(&str) + Send + Sync>;
 
@@ -219,6 +223,113 @@ impl Clock for FakeClock {
     fn wait_until(&self, deadline: u64) -> bool {
         self.now.fetch_max(deadline, Ordering::SeqCst);
         true
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotContent {
+    Bundle(Vec<u8>),
+    HalfWritten,
+}
+
+type SlotHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+pub struct FakeSlots {
+    active: Mutex<SystemSlot>,
+    default: Mutex<SystemSlot>,
+    contents: Mutex<BTreeMap<SystemSlot, SlotContent>>,
+    log: Mutex<Vec<String>>,
+    failing: Mutex<Vec<String>>,
+    hook: Mutex<Option<SlotHook>>,
+}
+
+impl Default for FakeSlots {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeSlots {
+    pub fn new() -> Self {
+        Self {
+            active: Mutex::new(SystemSlot::A),
+            default: Mutex::new(SystemSlot::A),
+            contents: Mutex::default(),
+            log: Mutex::default(),
+            failing: Mutex::default(),
+            hook: Mutex::default(),
+        }
+    }
+
+    pub fn runs(&self, active: SystemSlot, default: SystemSlot) {
+        *self.active.lock().expect("active") = active;
+        *self.default.lock().expect("default") = default;
+    }
+
+    pub fn active_and_default(&self) -> (SystemSlot, SystemSlot) {
+        (
+            *self.active.lock().expect("active"),
+            *self.default.lock().expect("default"),
+        )
+    }
+
+    pub fn content(&self, slot: SystemSlot) -> Option<SlotContent> {
+        self.contents.lock().expect("contents").get(&slot).cloned()
+    }
+
+    pub fn log(&self) -> Vec<String> {
+        self.log.lock().expect("log").clone()
+    }
+
+    pub fn fail_next(&self, call: &str) {
+        self.failing.lock().expect("failing").push(call.to_string());
+    }
+
+    pub fn on_call(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        *self.hook.lock().expect("hook") = Some(Arc::new(hook));
+    }
+
+    fn call(&self, line: String) -> Result<(), String> {
+        self.log.lock().expect("log").push(line.clone());
+        let hook = self.hook.lock().expect("hook").clone();
+        if let Some(hook) = hook {
+            hook(&line);
+        }
+        let mut failing = self.failing.lock().expect("failing");
+        match failing.iter().position(|call| line.starts_with(call)) {
+            Some(index) => {
+                failing.remove(index);
+                Err(format!("{line} failed"))
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn fill(&self, slot: SystemSlot, content: SlotContent) {
+        self.contents
+            .lock()
+            .expect("contents")
+            .insert(slot, content);
+    }
+}
+
+impl SystemSlots for FakeSlots {
+    fn running(&self) -> Result<RunningSlot, String> {
+        self.call("running".to_string())?;
+        let (slot, default) = self.active_and_default();
+        Ok(RunningSlot {
+            slot,
+            trial: slot != default,
+        })
+    }
+
+    fn write_spare(&self, bundle: &Path, slot_hash: &str) -> Result<(), String> {
+        let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+        let spare = self.active_and_default().1.other();
+        self.fill(spare, SlotContent::HalfWritten);
+        self.call(format!("write {slot_hash}"))?;
+        self.fill(spare, SlotContent::Bundle(bytes));
+        Ok(())
     }
 }
 

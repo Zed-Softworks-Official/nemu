@@ -23,11 +23,13 @@ mod os_manifest;
 mod os_publish;
 mod os_release;
 mod os_test_source;
+mod os_update;
 mod publish;
 #[cfg(test)]
 mod recovery_tests;
 mod rollback;
 mod supervise;
+mod system_slot;
 #[cfg(test)]
 mod test_browser;
 #[cfg(test)]
@@ -71,15 +73,19 @@ pub use manifest::{
 };
 
 pub use os_manifest::{
-    OsBoardFiles, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsManifestError, OsVersion,
-    sign_os_cut, sign_os_manifest, verify_os_channel_manifest, verify_os_cut, verify_os_manifest,
+    OsBoardFiles, OsBundle, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsManifestError,
+    OsVersion, sign_os_cut, sign_os_manifest, verify_os_channel_manifest, verify_os_cut,
+    verify_os_manifest,
 };
 pub use os_publish::{
     OsAction, OsBuild, OsChannelMove, OsChannels, OsCut, OsDecision, OsFacts, OsInputs, OsPlan,
-    OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, plan_os_publish,
+    OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, parse_slot_hash,
+    plan_os_publish,
 };
 pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
 pub use os_test_source::{TestSourceError, test_os_manifests, test_release_manifest};
+pub use os_update::{OsUpdate, OsUpdateResult, OsUpdateStep};
+pub use system_slot::SystemSlot;
 
 pub use publish::{
     BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,

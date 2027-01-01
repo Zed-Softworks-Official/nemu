@@ -256,6 +256,7 @@ async fn a_restart_the_restarter_refuses_says_why_and_leaves_no_audit_record() {
     for (refusal, expected) in [
         (RestartRefusal::Unavailable, "restarter_unavailable"),
         (RestartRefusal::UpdateRunning, "update_running"),
+        (RestartRefusal::OsUpdateRunning, "os_update_running"),
         (RestartRefusal::BackupRunning, "backup_running"),
         (RestartRefusal::RestoreRunning, "restore_running"),
         (RestartRefusal::InMaintenance, "maintenance"),

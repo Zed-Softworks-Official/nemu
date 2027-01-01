@@ -1045,6 +1045,9 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
             "A backup, restore, Update or Service restart is already running.".to_string()
         }
         ArchiverError::UpdateRunning => "An Update is running. Try again after it.".to_string(),
+        ArchiverError::OsUpdateRunning => {
+            "An OS update is running. Try again after it.".to_string()
+        }
         ArchiverError::InMaintenance => "The Home is in Maintenance mode.".to_string(),
         ArchiverError::TooLarge => {
             "The backup is larger than 4 GiB. Lower the History budget, then try again.".to_string()
@@ -1064,9 +1067,10 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
         _ => None,
     };
     let error_kind = match error {
-        ArchiverError::Unavailable(_) | ArchiverError::Busy | ArchiverError::UpdateRunning => {
-            crate::error::ErrorKind::ServiceUnavailable
-        }
+        ArchiverError::Unavailable(_)
+        | ArchiverError::Busy
+        | ArchiverError::UpdateRunning
+        | ArchiverError::OsUpdateRunning => crate::error::ErrorKind::ServiceUnavailable,
         ArchiverError::Failed(_)
         | ArchiverError::RolledBack(_)
         | ArchiverError::RollbackFailed(_)

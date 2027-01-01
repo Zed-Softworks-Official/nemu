@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Cursor, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,6 +12,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 
+use crate::fakes::FakeSlots;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
@@ -21,8 +23,10 @@ use crate::manifest::{
     UpdaterBinaries, sign_manifest,
 };
 use crate::os_manifest::{
-    OsBoardFiles, OsChannelManifest, OsFile, OsManifest, OsVersion, sign_os_manifest,
+    OsBoardFiles, OsBundle, OsChannelManifest, OsFile, OsManifest, OsVersion, sign_os_manifest,
 };
+use crate::os_release::OsHost;
+use crate::os_update::{Downloads, OsUpdateEnv};
 use crate::version::PlatformVersion;
 use crate::{RELEASE_SERVICES, ReleaseChannel, installed_release_path};
 
@@ -727,7 +731,10 @@ pub(crate) fn os_manifest(version: &str) -> OsManifest {
         boards: [(
             "pi5".to_string(),
             OsBoardFiles {
-                bundle: file("bundle"),
+                bundle: OsBundle {
+                    file: file("bundle"),
+                    slot_hash: format!("sha512-256:{}", "cd".repeat(32)),
+                },
                 image: file("image"),
             },
         )]
@@ -831,6 +838,7 @@ pub(crate) fn run_install_confirming(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
         confirmed,
     )
@@ -853,6 +861,7 @@ pub(crate) fn run_hourly(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
     )
 }
@@ -874,6 +883,7 @@ pub(crate) fn install_missing(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
     )
 }
@@ -905,8 +915,83 @@ pub(crate) fn run_rollback(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
     )
+}
+
+type FetchHook = Box<dyn Fn() + Send + Sync>;
+
+pub(crate) struct FakeOs {
+    pub(crate) identity_file: PathBuf,
+    pub(crate) served: Mutex<Result<Option<Vec<u8>>, ManifestHostError>>,
+    pub(crate) on_fetch: Mutex<Option<FetchHook>>,
+    pub(crate) slots: FakeSlots,
+    pub(crate) bundle: Mutex<Result<Vec<u8>, String>>,
+    world: Arc<World>,
+}
+
+impl FakeOs {
+    pub(crate) fn new(home: &Path, world: &Arc<World>) -> Self {
+        let slots = FakeSlots::new();
+        let noted = Arc::clone(world);
+        slots.on_call(move |call| noted.note(&format!("slots {call}")));
+        Self {
+            identity_file: home.join("nemu-os-release.json"),
+            served: Mutex::new(Ok(None)),
+            on_fetch: Mutex::new(None),
+            slots,
+            bundle: Mutex::new(Err("no bundle is served".to_string())),
+            world: Arc::clone(world),
+        }
+    }
+
+    pub(crate) fn host(&self) -> OsHost<'_> {
+        OsHost {
+            identity_file: &self.identity_file,
+            manifests: self,
+        }
+    }
+
+    fn env(&self) -> OsUpdateEnv<'_> {
+        OsUpdateEnv {
+            host: self.host(),
+            slots: &self.slots,
+            downloads: self,
+        }
+    }
+}
+
+impl ManifestHost for FakeOs {
+    fn fetch(&self, _channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
+        if let Some(hook) = self.on_fetch.lock().expect("hook").as_ref() {
+            hook();
+        }
+        self.served.lock().expect("served").clone()
+    }
+}
+
+impl Downloads for FakeOs {
+    fn open(&self, url: &str) -> Result<Box<dyn Read>, String> {
+        self.world.note(&format!("download {url}"));
+        let bundle = self.bundle.lock().expect("bundle").clone()?;
+        let (first, second) = bundle.split_at(bundle.len() / 2);
+        let halfway = Halfway(Arc::clone(&self.world));
+        Ok(Box::new(
+            Cursor::new(first.to_vec())
+                .chain(halfway)
+                .chain(Cursor::new(second.to_vec())),
+        ))
+    }
+}
+
+struct Halfway(Arc<World>);
+
+impl Read for Halfway {
+    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.0.note("downloaded half");
+        Ok(0)
+    }
 }
 
 #[derive(Clone)]
@@ -914,6 +999,7 @@ pub(crate) struct FakeDaemon {
     pub(crate) home: PathBuf,
     pub(crate) world: Arc<World>,
     pub(crate) host: Arc<FakeHost>,
+    pub(crate) os: Option<Arc<FakeOs>>,
 }
 
 impl FakeDaemon {
@@ -922,6 +1008,7 @@ impl FakeDaemon {
             home: home.to_path_buf(),
             world,
             host: Arc::new(host),
+            os: None,
         }
     }
 
@@ -935,7 +1022,7 @@ impl FakeDaemon {
         )
     }
 
-    fn with_env<T>(&self, run: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
+    pub(crate) fn with_env<T>(&self, run: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
         let key = release_signing_key().verifying_key();
         run(&InstallEnv {
             manifests: self.host.as_ref(),
@@ -945,6 +1032,7 @@ impl FakeDaemon {
             space: self.world.as_ref(),
             clock: self.world.as_ref(),
             arch: UpdaterArch::Amd64,
+            os: self.os.as_ref().map(|os| os.env()),
         })
     }
 
@@ -956,17 +1044,30 @@ impl FakeDaemon {
 impl crate::UpdaterOps for FakeDaemon {
     fn status(&self) -> Result<crate::ReleaseStatus, String> {
         let key = release_signing_key().verifying_key();
-        crate::status(
-            &self.home,
-            self.host.as_ref(),
-            Some(&key),
-            UpdaterArch::Amd64,
-        )
+        match &self.os {
+            Some(os) => crate::os_release::status(
+                &self.home,
+                self.host.as_ref(),
+                &os.host(),
+                Some(&key),
+                UpdaterArch::Amd64,
+            ),
+            None => crate::status(
+                &self.home,
+                self.host.as_ref(),
+                Some(&key),
+                UpdaterArch::Amd64,
+            ),
+        }
         .map_err(|error| error.to_string())
     }
 
     fn local_status(&self) -> Result<crate::ReleaseStatus, String> {
-        crate::local_status(&self.home).map_err(|error| error.to_string())
+        match &self.os {
+            Some(os) => crate::os_release::local_status(&self.home, &os.identity_file),
+            None => crate::local_status(&self.home),
+        }
+        .map_err(|error| error.to_string())
     }
 
     fn maintenance_mode(&self) -> bool {

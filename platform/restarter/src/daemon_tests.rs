@@ -278,6 +278,7 @@ fn another_job_on_the_host_refuses_a_restart_with_its_name() {
     let daemon = Daemon::start();
     for (job, code) in [
         (HostJob::Update, "updateRunning"),
+        (HostJob::OsUpdate, "osUpdateRunning"),
         (HostJob::Backup, "backupRunning"),
         (HostJob::Restore, "restoreRunning"),
     ] {

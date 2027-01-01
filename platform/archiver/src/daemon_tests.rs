@@ -278,16 +278,25 @@ fn a_damaged_restore_says_so_and_leaves_the_home() {
 }
 
 #[test]
-fn a_backup_during_an_update_is_skipped_with_its_reason() {
-    let world = World::new(b"dump");
-    let _update = HostLock::acquire(&world.dir, HostJob::Update).unwrap();
+fn a_backup_during_an_update_or_an_os_update_is_skipped_with_its_reason() {
+    for (job, code, message) in [
+        (HostJob::Update, "updateRunning", "skipped: Update running"),
+        (
+            HostJob::OsUpdate,
+            "osUpdateRunning",
+            "skipped: OS update running",
+        ),
+    ] {
+        let world = World::new(b"dump");
+        let _held = HostLock::acquire(&world.dir, job).unwrap();
 
-    let (events, data, done) = take_backup(&world, backup_request(&key()));
+        let (events, data, done) = take_backup(&world, backup_request(&key()));
 
-    assert!(events.is_empty() && data.is_empty());
-    assert_eq!(done["ok"], false);
-    assert_eq!(done["error"]["code"], "updateRunning");
-    assert_eq!(done["error"]["message"], "skipped: Update running");
+        assert!(events.is_empty() && data.is_empty());
+        assert_eq!(done["ok"], false);
+        assert_eq!(done["error"]["code"], code);
+        assert_eq!(done["error"]["message"], message);
+    }
 }
 
 #[test]
@@ -556,7 +565,7 @@ fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
 }
 
 #[test]
-fn a_refused_restore_keeps_the_running_restores_carry_over() {
+fn a_refused_restore_keeps_the_last_restores_carry_over() {
     let source = World::new(b"dump");
     let (_, archive, _) = take_backup(&source, backup_request(&key()));
     let target = World::new(b"other home");
@@ -567,14 +576,18 @@ fn a_refused_restore_keeps_the_running_restores_carry_over() {
         serde_json::to_vec(&running).unwrap(),
     )
     .unwrap();
-    let held = HostLock::acquire(&target.dir, HostJob::Restore).unwrap();
+    for (job, code) in [
+        (HostJob::Restore, "busy"),
+        (HostJob::OsUpdate, "osUpdateRunning"),
+    ] {
+        let _held = HostLock::acquire(&target.dir, job).unwrap();
 
-    let refused = restore_over_socket(&target, &archive, 3);
+        let refused = restore_over_socket(&target, &archive, 3);
 
-    assert_eq!(refused["error"]["code"], "busy", "{refused}");
-    let last = ask(&target, json!({ "op": "lastRestore" }));
-    assert_eq!(last["restore"], running);
-    drop(held);
+        assert_eq!(refused["error"]["code"], code, "{refused}");
+        let last = ask(&target, json!({ "op": "lastRestore" }));
+        assert_eq!(last["restore"], running);
+    }
 }
 
 #[test]

@@ -14,6 +14,7 @@ use crate::os_release::OsIdentity;
 use crate::version::PlatformVersion;
 
 const FILE_SIZE_LIMIT: u64 = 2 << 30;
+const SLOT_HASH_PREFIX: &str = "sha512-256:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -159,6 +160,8 @@ pub enum OsPublishError {
     Drifted,
     #[error("the built files are missing")]
     BuildMissing,
+    #[error("the hash the System slot checks the bundle with is missing or malformed")]
+    SlotHash,
     #[error("a built image is not the {0} this run builds")]
     WrongBuild(OsVersion),
     #[error("{0} is 2 GiB or more, which a GitHub release does not take")]
@@ -510,7 +513,7 @@ fn built_manifest(
         if identity.os_version != decision.os_version || identity.build != facts.recipe_tree {
             return Err(OsPublishError::WrongBuild(decision.os_version));
         }
-        for file in [&build.files.bundle, &build.files.image] {
+        for file in [&build.files.bundle.file, &build.files.image] {
             if file.size >= FILE_SIZE_LIMIT {
                 return Err(OsPublishError::TooLarge(file.url.clone()));
             }
@@ -528,6 +531,19 @@ fn built_manifest(
         urgent: facts.inputs.action == OsRequestKind::Urgent,
         release_notes: None,
     })
+}
+
+pub fn parse_slot_hash(text: &str) -> Result<String, OsPublishError> {
+    let hash = text.trim();
+    hash.strip_prefix(SLOT_HASH_PREFIX)
+        .filter(|digits| digits.len() == 64)
+        .filter(|digits| {
+            digits
+                .bytes()
+                .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .map(|_| hash.to_string())
+        .ok_or(OsPublishError::SlotHash)
 }
 
 pub fn describe_file(mut file: impl Read, url: String) -> io::Result<OsFile> {
@@ -554,7 +570,7 @@ pub fn describe_file(mut file: impl Read, url: String) -> io::Result<OsFile> {
 mod tests {
     use super::*;
     use crate::ReleaseChannel::{Canary, Stable};
-    use crate::os_manifest::{verify_os_channel_manifest, verify_os_cut};
+    use crate::os_manifest::{OsBundle, verify_os_channel_manifest, verify_os_cut};
     use crate::test_support::{other_signing_key, release_signing_key};
 
     fn version(text: &str) -> OsVersion {
@@ -572,7 +588,10 @@ mod tests {
             size: 7,
         };
         let files = OsBoardFiles {
-            bundle: file("bundle"),
+            bundle: OsBundle {
+                file: file("bundle"),
+                slot_hash: format!("slot-hash-of-{text}"),
+            },
             image: file("image"),
         };
         let manifest = OsCutManifest {
@@ -1052,7 +1071,7 @@ mod tests {
             let mut image = build("0.1.0");
             image.files.image.size = size;
             let mut bundle = build("0.1.0");
-            bundle.files.bundle.size = size;
+            bundle.files.bundle.file.size = size;
             for build in [image, bundle] {
                 match try_plan(&facts, vec![build]) {
                     Ok(_) => assert!(taken, "{size}"),
@@ -1179,6 +1198,24 @@ mod tests {
             decide_os(&facts(OsRequestKind::Cut, "", &twice)),
             Err(OsPublishError::CutTwice(version("0.1.0")))
         );
+    }
+
+    #[test]
+    fn only_the_slot_hash_the_image_build_writes_is_taken() {
+        let hash = format!("sha512-256:{}", "0a".repeat(32));
+        assert_eq!(parse_slot_hash(&format!("{hash}\n")), Ok(hash.clone()));
+
+        let sha256 = "0a".repeat(32);
+        let shorter = hash[..hash.len() - 1].to_string();
+        let uppercase = hash.to_uppercase();
+        let two = format!("{hash}\n{hash}");
+        for text in ["", "\n", "sha512-256:", &sha256, &shorter, &uppercase, &two] {
+            assert_eq!(
+                parse_slot_hash(text),
+                Err(OsPublishError::SlotHash),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

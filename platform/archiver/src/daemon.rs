@@ -197,7 +197,10 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
             let result = staged(host.controller_dir, &mut input, RESTORE_CAP, |staged| {
                 restore_with(host, request, staged, &mut accepted)
             });
-            if !matches!(result, Err(RestoreError::Busy)) {
+            if !matches!(
+                result,
+                Err(RestoreError::Busy | RestoreError::OsUpdateRunning)
+            ) {
                 let mut outcome = last_restore(&result, started_at, host.clock.now());
                 outcome["carryOver"] = carry_over;
                 write_last_restore(host.controller_dir, &outcome);
@@ -261,6 +264,7 @@ fn done_failure(code: &str, message: &str, platform_version: Option<String>) -> 
 fn backup_code(error: &BackupError) -> &'static str {
     match error {
         BackupError::UpdateRunning => "updateRunning",
+        BackupError::OsUpdateRunning => "osUpdateRunning",
         BackupError::Busy => "busy",
         BackupError::InMaintenance => "inMaintenance",
         BackupError::TooLarge(_) => "tooLarge",
@@ -272,6 +276,7 @@ fn backup_code(error: &BackupError) -> &'static str {
 fn restore_code(error: &RestoreError) -> &'static str {
     match error {
         RestoreError::Busy => "busy",
+        RestoreError::OsUpdateRunning => "osUpdateRunning",
         RestoreError::NewerRelease { .. } => "newerRelease",
         RestoreError::ReleaseUnknown => "releaseUnknown",
         RestoreError::Archive(ArchiveError::WrongKey) => "wrongKey",

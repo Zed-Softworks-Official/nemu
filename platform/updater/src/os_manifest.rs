@@ -60,8 +60,16 @@ pub struct OsFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OsBundle {
+    #[serde(flatten)]
+    pub file: OsFile,
+    pub slot_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OsBoardFiles {
-    pub bundle: OsFile,
+    pub bundle: OsBundle,
     pub image: OsFile,
 }
 
@@ -252,7 +260,12 @@ mod tests {
             "build": "9f2c",
             "boards": {
                 "pi5": {
-                    "bundle": { "url": "https://example.com/b", "sha256": "aa", "size": 3000000000 },
+                    "bundle": {
+                        "url": "https://example.com/b",
+                        "sha256": "aa",
+                        "size": 3000000000,
+                        "slotHash": "sha512-256:cc"
+                    },
                     "image": { "url": "https://example.com/i", "sha256": "bb", "size": 2 }
                 }
             },
@@ -265,11 +278,25 @@ mod tests {
         assert_eq!(manifest.channel, ReleaseChannel::Stable);
         assert_eq!(manifest.issued_at, 1_798_704_000);
         assert_eq!(manifest.os_version.to_string(), "0.4.0");
-        assert_eq!(manifest.boards["pi5"].bundle.size, 3_000_000_000);
+        assert_eq!(manifest.boards["pi5"].bundle.file.size, 3_000_000_000);
+        assert_eq!(manifest.boards["pi5"].bundle.slot_hash, "sha512-256:cc");
         assert_eq!(manifest.boards["pi5"].image.sha256, "bb");
         assert_eq!(manifest.min_platform_version.to_string(), "0.2.0-canary.1");
         assert_eq!(manifest.withdrawn, [OsVersion::parse("0.3.0").unwrap()]);
         assert_eq!(manifest.release_notes, None);
+    }
+
+    #[test]
+    fn a_bundle_without_the_hash_for_the_slot_is_rejected() {
+        let body = body_with(|fields| {
+            let bundle = fields["boards"]["pi5"]["bundle"].as_object_mut().unwrap();
+            bundle.remove("slotHash").unwrap();
+        });
+
+        assert_eq!(
+            verify(&signed_body(&body)),
+            Err(OsManifestError::Unreadable)
+        );
     }
 
     #[test]

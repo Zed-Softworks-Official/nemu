@@ -55,6 +55,7 @@ pub enum RestartAccepted {
 pub enum RestartRefusal {
     Unavailable,
     UpdateRunning,
+    OsUpdateRunning,
     BackupRunning,
     RestoreRunning,
     InMaintenance,
@@ -70,6 +71,10 @@ impl From<RestartRefusal> for Error {
             RestartRefusal::UpdateRunning => conflict(
                 "update_running",
                 "An Update is running. Try again after it.",
+            ),
+            RestartRefusal::OsUpdateRunning => conflict(
+                "os_update_running",
+                "An OS update is running. Try again after it.",
             ),
             RestartRefusal::BackupRunning => conflict(
                 "backup_running",

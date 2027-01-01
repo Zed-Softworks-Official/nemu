@@ -62,6 +62,15 @@ fn replace(path: &Path, bytes: &[u8], owner: Option<&Metadata>, mode: u32) -> Re
     })
 }
 
+pub(crate) fn remove(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(failed("remove", path)(error))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn create_parent(path: &Path) -> Result<(), String> {
     match path.parent() {
         Some(parent) => std::fs::create_dir_all(parent).map_err(failed("create", parent)),

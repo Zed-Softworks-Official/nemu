@@ -162,11 +162,9 @@ fn set_step(controller_dir: &Path, step: UpdateStep, total: u64) -> Result<(), S
 
 pub(crate) fn enter(controller_dir: &Path, step: UpdateStep, total: u64) -> Meter<'_> {
     let _ = set_step(controller_dir, step, total);
-    Meter {
-        controller_dir,
-        done: 0,
-        total,
-    }
+    Meter::new(total, move |done| {
+        let _ = modify(controller_dir, |update| update.step_progress.done = done);
+    })
 }
 
 pub(crate) fn installed(controller_dir: &Path, platform_version: &str) {
@@ -196,12 +194,20 @@ pub(crate) fn stuck(controller_dir: &Path) {
 }
 
 pub(crate) struct Meter<'a> {
-    controller_dir: &'a Path,
+    save: Box<dyn Fn(u64) + 'a>,
     done: u64,
     total: u64,
 }
 
-impl Meter<'_> {
+impl<'a> Meter<'a> {
+    pub(crate) fn new(total: u64, save: impl Fn(u64) + 'a) -> Self {
+        Self {
+            save: Box::new(save),
+            done: 0,
+            total,
+        }
+    }
+
     pub(crate) fn add(&mut self, amount: u64) {
         self.set(self.done.saturating_add(amount));
     }
@@ -215,9 +221,7 @@ impl Meter<'_> {
         let changed = percent(done) != percent(self.done) || done == self.total || done < self.done;
         self.done = done;
         if changed {
-            let _ = modify(self.controller_dir, |update| {
-                update.step_progress.done = done
-            });
+            (self.save)(done);
         }
     }
 
@@ -234,7 +238,7 @@ fn begin(
     started_at: u64,
     reason: Option<RollbackReason>,
 ) -> Result<(), String> {
-    remove(&controller_dir.join(RESULT_FILE))?;
+    files::remove(&controller_dir.join(RESULT_FILE))?;
     write(
         &controller_dir.join(UPDATE_FILE),
         &Update {
@@ -257,7 +261,7 @@ fn finish(controller_dir: &Path, result: &UpdateResult) {
 
 pub(crate) fn close(controller_dir: &Path) -> Result<(), String> {
     crate::set_maintenance_flag(controller_dir, false)?;
-    remove(&controller_dir.join(UPDATE_FILE))
+    files::remove(&controller_dir.join(UPDATE_FILE))
 }
 
 fn modify(controller_dir: &Path, change: impl FnOnce(&mut Update)) -> Result<(), String> {
@@ -271,20 +275,11 @@ fn modify(controller_dir: &Path, change: impl FnOnce(&mut Update)) -> Result<(),
     }
 }
 
-fn remove(path: &Path) -> Result<(), String> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(files::failed("remove", path)(error))
-        }
-        _ => Ok(()),
-    }
-}
-
-fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     files::write(path, bytes)
 }
