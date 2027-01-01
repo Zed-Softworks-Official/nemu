@@ -228,10 +228,15 @@ describe('The Updating page', () => {
     })
 })
 
-describe('During an OS update', () => {
-    it('the app stays open, while it runs and after it ends', async () => {
+describe('During an automatic OS update', () => {
+    it('the app stays open when the Controller stops answering during the download, and says when it ends', async () => {
         vi.useFakeTimers({
-            toFake: ['setTimeout', 'clearTimeout'],
+            toFake: [
+                'setTimeout',
+                'clearTimeout',
+                'setInterval',
+                'clearInterval',
+            ],
             shouldAdvanceTime: true,
         })
         const controller = home('owner')
@@ -263,8 +268,10 @@ describe('During an OS update', () => {
         expect(screen.getByText('Home')).toBeInTheDocument()
 
         controller.finishOsUpdate({ outcome: 'installed' })
-        await act(() => vi.advanceTimersByTimeAsync(4 * UPDATE_POLL_MS))
+        await act(() => vi.advanceTimersByTimeAsync(2 * UPDATE_POLL_MS))
         expect(screen.getByText('Home')).toBeInTheDocument()
-        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Your Controller is up to date.'
+        )
     })
 })
