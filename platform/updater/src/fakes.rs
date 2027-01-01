@@ -140,6 +140,14 @@ impl ContainerRuntime for FakeRuntime {
         Ok(())
     }
 
+    fn running(&self) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    fn host_binary_runs(&self, _binary: crate::HostBinary) -> bool {
+        true
+    }
+
     fn stop(&self, services: &[&str]) -> Result<(), String> {
         self.call(format!("stop {}", services.join(" ")))?;
         let mut stopped = self.stopped.lock().expect("stopped");
@@ -237,6 +245,8 @@ type SlotHook = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct FakeSlots {
     active: Mutex<SystemSlot>,
     default: Mutex<SystemSlot>,
+    next: Mutex<Option<SystemSlot>>,
+    restarting: AtomicBool,
     contents: Mutex<BTreeMap<SystemSlot, SlotContent>>,
     log: Mutex<Vec<String>>,
     failing: Mutex<Vec<String>>,
@@ -254,6 +264,8 @@ impl FakeSlots {
         Self {
             active: Mutex::new(SystemSlot::A),
             default: Mutex::new(SystemSlot::A),
+            next: Mutex::default(),
+            restarting: AtomicBool::new(false),
             contents: Mutex::default(),
             log: Mutex::default(),
             failing: Mutex::default(),
@@ -264,6 +276,22 @@ impl FakeSlots {
     pub fn runs(&self, active: SystemSlot, default: SystemSlot) {
         *self.active.lock().expect("active") = active;
         *self.default.lock().expect("default") = default;
+    }
+
+    pub fn is_restarting(&self) -> bool {
+        self.restarting.load(Ordering::SeqCst)
+    }
+
+    pub fn forget_selection(&self) {
+        *self.next.lock().expect("next") = None;
+    }
+
+    pub fn start_up(&self) -> SystemSlot {
+        self.restarting.store(false, Ordering::SeqCst);
+        let (_, default) = self.active_and_default();
+        let started = self.next.lock().expect("next").take().unwrap_or(default);
+        *self.active.lock().expect("active") = started;
+        started
     }
 
     pub fn active_and_default(&self) -> (SystemSlot, SystemSlot) {
@@ -283,6 +311,10 @@ impl FakeSlots {
 
     pub fn fail_next(&self, call: &str) {
         self.failing.lock().expect("failing").push(call.to_string());
+    }
+
+    pub fn stop_failing(&self) {
+        self.failing.lock().expect("failing").clear();
     }
 
     pub fn on_call(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
@@ -329,6 +361,27 @@ impl SystemSlots for FakeSlots {
         self.fill(spare, SlotContent::HalfWritten);
         self.call(format!("write {slot_hash}"))?;
         self.fill(spare, SlotContent::Bundle(bytes));
+        Ok(())
+    }
+
+    fn restart_into_spare(&self) -> Result<(), String> {
+        self.call("restart into spare".to_string())?;
+        let spare = self.active_and_default().1.other();
+        *self.next.lock().expect("next") = Some(spare);
+        self.restarting.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn confirm(&self) -> Result<(), String> {
+        self.call("confirm".to_string())?;
+        let (active, _) = self.active_and_default();
+        *self.default.lock().expect("default") = active;
+        Ok(())
+    }
+
+    fn restart(&self) -> Result<(), String> {
+        self.call("restart".to_string())?;
+        self.restarting.store(true, Ordering::SeqCst);
         Ok(())
     }
 }

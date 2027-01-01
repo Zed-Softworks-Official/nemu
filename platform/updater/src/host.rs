@@ -9,6 +9,8 @@ use ed25519_dalek::VerifyingKey;
 
 use crate::HostBinary;
 use crate::ReleaseChannel;
+use crate::boot::KernelBoot;
+use crate::command::run_within;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
     InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
@@ -22,6 +24,8 @@ const MANIFEST_DIR: &str = "updater/manifests";
 const OS_FOLDER: &str = "os/";
 const LOG_READER_SOCKET: &str = "run/logs.sock";
 const UNIT_DIR: &str = "/etc/systemd/system";
+const LOOK_WITHIN: Duration = Duration::from_secs(20);
+const SWITCH_WITHIN: Duration = Duration::from_secs(90);
 
 pub struct DirectoryManifestHost {
     controller_dir: PathBuf,
@@ -262,6 +266,7 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
             },
             slots: &slots,
             downloads: &downloads,
+            boot: &KernelBoot,
         }),
     })
 }
@@ -449,6 +454,13 @@ impl DockerComposeRuntime {
         }
     }
 
+    fn compose_within(&self, args: &[&str], within: Duration) -> Result<String, String> {
+        let mut command = Command::new("docker");
+        command.arg("compose").args(args).current_dir(&self.dir);
+        run_within(command, within)
+            .map_err(|error| format!("container runtime is unavailable: {error}"))
+    }
+
     fn compose_on(&self, command: &str, services: &[&str]) -> Result<(), String> {
         if services.is_empty() {
             return Ok(());
@@ -456,6 +468,14 @@ impl DockerComposeRuntime {
         let mut args = vec![command];
         args.extend_from_slice(services);
         self.compose(&args).map(|_| ())
+    }
+
+    fn switch(&self, command: &str, services: &[&str]) -> Result<(), String> {
+        if services.is_empty() {
+            return Ok(());
+        }
+        self.compose_within(&[&[command], services].concat(), SWITCH_WITHIN)
+            .map(|_| ())
     }
 
     fn data_services_that_are(&self, states: &[&str]) -> Result<Vec<&'static str>, String> {
@@ -624,12 +644,24 @@ impl ContainerRuntime for DockerComposeRuntime {
         self.compose_on("unpause", &[service])
     }
 
+    fn running(&self) -> Result<Vec<String>, String> {
+        let listed =
+            self.compose_within(&["ps", "--services", "--status", "running"], LOOK_WITHIN)?;
+        Ok(listed.lines().map(|name| name.trim().to_string()).collect())
+    }
+
+    fn host_binary_runs(&self, binary: HostBinary) -> bool {
+        let mut is_active = Command::new("systemctl");
+        is_active.args(["is-active", "--quiet", binary.unit_name()]);
+        run_within(is_active, LOOK_WITHIN).is_ok()
+    }
+
     fn stop(&self, services: &[&str]) -> Result<(), String> {
-        self.compose_on("stop", services)
+        self.switch("stop", services)
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
-        self.compose_on("start", services)
+        self.switch("start", services)
     }
 
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {

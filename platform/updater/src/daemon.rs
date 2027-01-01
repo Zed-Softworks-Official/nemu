@@ -33,6 +33,7 @@ pub enum Request {
         platform_version: Option<String>,
     },
     Rollback,
+    InstallOsRelease,
     SwitchChannel {
         channel: ReleaseChannel,
     },
@@ -113,6 +114,7 @@ pub trait UpdaterOps: Send + Sync {
     fn maintenance_mode(&self) -> bool;
     fn start_install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn start_rollback(&self) -> Result<(), String>;
+    fn start_os_release_install(&self) -> Result<(), String>;
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String>;
@@ -143,6 +145,10 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
                 started: true,
             }),
         Request::Rollback => ops.start_rollback().map(|()| Response::Started {
+            ok: true,
+            started: true,
+        }),
+        Request::InstallOsRelease => ops.start_os_release_install().map(|()| Response::Started {
             ok: true,
             started: true,
         }),
@@ -252,12 +258,9 @@ impl HostOps {
 
     fn already_running(&self) -> String {
         match HostLock::look(&self.controller_dir) {
-            Err(HostLockError::Busy(Some(HostJob::OsUpdate))) => {
-                "an OS update is running, try again after it"
-            }
-            _ => "another update operation is already running",
+            Err(error @ HostLockError::Busy(Some(HostJob::OsUpdate))) => error.to_string(),
+            _ => "another update operation is already running".to_string(),
         }
-        .to_string()
     }
 
     fn in_background(
@@ -265,7 +268,9 @@ impl HostOps {
         name: &'static str,
         work: impl FnOnce(&Path) -> Result<bool, String> + Send + 'static,
     ) -> Result<(), String> {
-        if self.busy.swap(true, Ordering::SeqCst) {
+        if crate::os_update::trial_start_underway(&self.controller_dir)
+            || self.busy.swap(true, Ordering::SeqCst)
+        {
             return Err(self.already_running());
         }
         let busy = Arc::clone(&self.busy);
@@ -284,7 +289,10 @@ impl HostOps {
 
     pub fn spawn_hourly(self: &Arc<Self>) {
         let ops = Arc::clone(self);
+        ops.busy.store(true, Ordering::SeqCst);
         std::thread::spawn(move || {
+            ops.resume_os_update();
+            ops.busy.store(false, Ordering::SeqCst);
             ops.install_missing_host_binaries();
             loop {
                 ops.follow_zigbee_coordinator();
@@ -292,6 +300,15 @@ impl HostOps {
                 std::thread::sleep(Duration::from_secs(HOURLY_TICK_SECS));
             }
         });
+    }
+
+    fn resume_os_update(&self) {
+        let resumed = crate::host::with_host_env(&self.controller_dir, |env| {
+            crate::os_trial::resume(&self.controller_dir, env)
+        });
+        if let Err(error) = resumed {
+            eprintln!("updater: could not finish an OS update yet: {error}");
+        }
     }
 
     fn install_missing_host_binaries(&self) {
@@ -381,6 +398,13 @@ impl UpdaterOps for HostOps {
             crate::host::run_rollback(dir)
                 .map(|()| true)
                 .map_err(|error| error.to_string())
+        })
+    }
+
+    fn start_os_release_install(&self) -> Result<(), String> {
+        let accepted = crate::os_trial::accept(&self.controller_dir)?;
+        self.in_background("OS update", move |dir| {
+            crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
         })
     }
 
@@ -496,6 +520,11 @@ mod tests {
         fn start_rollback(&self) -> Result<(), String> {
             self.calls.lock().unwrap().push("rollback".into());
             Err("no Rollback snapshot".into())
+        }
+
+        fn start_os_release_install(&self) -> Result<(), String> {
+            self.calls.lock().unwrap().push("installOsRelease".into());
+            Ok(())
         }
 
         fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String> {
@@ -697,6 +726,13 @@ mod tests {
             }
         );
         assert_eq!(
+            handle_line(r#"{"op":"installOsRelease"}"#, &fake),
+            Response::Started {
+                ok: true,
+                started: true
+            }
+        );
+        assert_eq!(
             handle_line(r#"{"op":"switchChannel","channel":"canary"}"#, &fake),
             Response::Switched {
                 ok: true,
@@ -735,6 +771,7 @@ mod tests {
                 "install",
                 "install:0.1.2",
                 "rollback",
+                "installOsRelease",
                 "switch:canary",
                 "openLink:access-client-1",
                 "clockSync"

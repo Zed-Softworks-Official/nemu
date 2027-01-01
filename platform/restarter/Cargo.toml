@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 updater = { path = "../updater" }
 
-libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Connects to the daemons' sockets with a deadline. A hung daemon stops

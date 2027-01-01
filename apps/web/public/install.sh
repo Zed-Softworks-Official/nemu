@@ -615,9 +615,8 @@ install_updater_service() {
 [Unit]
 Description=Nemu Updater
 Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
-Requires=docker.service
 After=docker.service network-online.target
-Wants=network-online.target
+Wants=docker.service network-online.target
 
 [Service]
 Type=simple

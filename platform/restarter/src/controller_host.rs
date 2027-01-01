@@ -7,8 +7,8 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use socket2::SockAddr;
+use updater::run_within;
 
-use crate::command::run_within;
 use crate::host::{Answer, Host, Reading};
 use crate::inspect::{Container, UNIT_PROPERTIES, containers, units};
 use crate::probe::{self, CoreHealth};

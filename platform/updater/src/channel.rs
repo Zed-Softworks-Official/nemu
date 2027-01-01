@@ -261,6 +261,14 @@ mod tests {
             Ok(())
         }
 
+        fn running(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+
+        fn host_binary_runs(&self, _binary: crate::HostBinary) -> bool {
+            false
+        }
+
         fn stop(&self, _services: &[&str]) -> Result<(), String> {
             Ok(())
         }

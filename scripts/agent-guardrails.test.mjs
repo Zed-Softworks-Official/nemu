@@ -11,6 +11,7 @@ import {
     checkPullRequest,
     checkSkillLock,
     checkSkillMirrors,
+    checkTrialGuard,
     REPO_OWNED_SKILLS,
     ROOT_AGENTS_MAX_BYTES,
 } from './agent-guardrails.mjs'
@@ -180,6 +181,32 @@ describe('dashboard widths', () => {
             ]),
             []
         )
+    })
+})
+
+describe('trial guard', () => {
+    const gate =
+        'pub(crate) const GATE_ENDS_BEFORE_TRIAL_GUARD_SECS: u64 = 480;'
+    const files = (gateLine, guardLine) => ({
+        'platform/updater/src/os_trial.rs': `${gateLine}\n`,
+        'os/recipes/nemu/files/usr/lib/systemd/system/nemu-trial-guard.service': `[Service]\n${guardLine}\n`,
+    })
+
+    it('accepts a guard that leaves the gate time to fall back', () => {
+        const root = repo(files(gate, 'Environment=GUARD_S=600'))
+        assert.deepEqual(checkTrialGuard(root), [])
+    })
+
+    it('reports a guard that is too early or a time it cannot read', () => {
+        for (const [gateLine, guardLine] of [
+            [gate, 'Environment=GUARD_S=599'],
+            [gate, 'Environment=GUARD_SECONDS=600'],
+            ['const GATE_ENDS: u64 = 480;', 'Environment=GUARD_S=600'],
+        ]) {
+            const errors = checkTrialGuard(repo(files(gateLine, guardLine)))
+            assert.equal(errors.length, 1)
+            assert.match(errors[0], /GUARD_S/)
+        }
     })
 })
 
