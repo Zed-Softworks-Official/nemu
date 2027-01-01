@@ -17,7 +17,7 @@ pub use host::{CoreLink, Host};
 pub use keys::{BackupPrivateKey, BackupPublicKey};
 pub use restore::{
     RestoreError, RestoreRequest, RestoreSummary, StagedArchive, recover_interrupted_restore,
-    restore, restore_with,
+    restore,
 };
 pub use stores::{Adapter, RESTORE_STOPS, STORES, Store};
 

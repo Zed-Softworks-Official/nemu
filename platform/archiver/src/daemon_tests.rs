@@ -3,12 +3,13 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 use updater::fakes::{FakeClock, FakeHealth, FakeRuntime};
-use updater::{HostJob, HostLock};
+use updater::{HostJob, HostLock, HostLockError};
 
 use super::handle;
 use crate::database::Database;
@@ -588,6 +589,56 @@ fn a_refused_restore_keeps_the_last_restores_carry_over() {
         let last = ask(&target, json!({ "op": "lastRestore" }));
         assert_eq!(last["restore"], running);
     }
+}
+
+#[test]
+fn a_restore_holds_the_host_while_it_streams_in_until_it_is_dropped_or_stalls() {
+    let source = World::new(b"dump");
+    let (_, archive, _) = take_backup(&source, backup_request(&key()));
+    let piece = json!({ "data": BASE64.encode(&archive[..archive.len() / 2]) });
+    for stalls in [false, true] {
+        let world = World::new(b"other home");
+        let (core, archiver) = UnixStream::pair().unwrap();
+        let socket = archiver.try_clone().unwrap();
+        std::thread::scope(|scope| {
+            let mut core = core;
+            scope.spawn(|| handle(archiver, &world.host()));
+            send(
+                &mut core,
+                json!({
+                    "op": "restore",
+                    "privateKey": BASE64.encode([42u8; 32]),
+                    "keyGeneration": 3,
+                    "input": { "kind": "stream" },
+                }),
+            );
+            send(&mut core, piece.clone());
+            let restoring = HostLockError::Busy(Some(HostJob::Restore));
+            until(|| HostLock::look(&world.dir) == Err(restoring.clone()));
+            until(|| socket.read_timeout().unwrap().is_some());
+
+            if stalls {
+                let soon = Some(Duration::from_millis(50));
+                socket.set_read_timeout(soon).unwrap();
+                send(&mut core, piece.clone());
+            } else {
+                core.shutdown(std::net::Shutdown::Write).unwrap();
+            }
+
+            until(|| HostLock::look(&world.dir) == Ok(()));
+        });
+        assert_eq!(*world.database.live.lock().unwrap(), b"other home");
+    }
+}
+
+fn until(holds: impl Fn() -> bool) {
+    for _ in 0..1_000 {
+        if holds() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("it never happens");
 }
 
 #[test]
