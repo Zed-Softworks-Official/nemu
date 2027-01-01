@@ -223,6 +223,10 @@ services:
       NEMU_ARCHIVER_SOCKET: /run/nemu-updater/archiver.sock
       # Host Restarter socket (ADR-0053), in the same mount.
       NEMU_RESTARTER_SOCKET: /run/nemu-updater/restarter.sock
+      # The system D-Bus, for NetworkManager (ADR-0054). NemuOS lets this
+      # container's user change the network. Without this variable Core never
+      # opens a bus.
+      NEMU_SYSTEM_BUS_SOCKET: /run/dbus/system_bus_socket
       # The System status reads the device-tree model from here (NEM-236).
       NEMU_HOST_FIRMWARE: /run/nemu-host/firmware
       # The Health trend journal (NEM-249). Rollback snapshots copy Home data
@@ -238,6 +242,8 @@ services:
       # Docker masks /sys/firmware, so the device-tree model is mounted
       # elsewhere. The thermal zones and hwmon sensors are already visible.
       - /sys/firmware:/run/nemu-host/firmware:ro
+      # The directory, so a D-Bus daemon that restarts stays reachable.
+      - /run/dbus:/run/dbus:ro
 
 volumes:
   # A named volume starts with the image's ownership, so Core can write it.

@@ -1,10 +1,10 @@
-# Run Controllers on Nemu OS with two System slots
+# Run Controllers on NemuOS with two System slots
 
 Status: accepted, not yet implemented. The items under "Provisional until the proof" can still change.
 
 Decided in NEM-561. This amends ADR-0006, ADR-0010, ADR-0012, ADR-0028, ADR-0033, ADR-0043, ADR-0048, ADR-0049 and ADR-0053.
 
-Owners install and look after Ubuntu Server themselves, and Nemu updates only its Release. Kernel fixes wait for a restart that nobody asks for, Docker Engine is never updated, and a bad host update has no way back. Nemu can't test every host setup that counts as supported. So Nemu builds, tests and updates the operating system too. **Nemu OS** is the only way to run Nemu, and Ubuntu is unsupported. There is no transition, because only the maintainer runs Nemu today.
+Owners install and look after Ubuntu Server themselves, and Nemu updates only its Release. Kernel fixes wait for a restart that nobody asks for, Docker Engine is never updated, and a bad host update has no way back. Nemu can't test every host setup that counts as supported. So Nemu builds, tests and updates the operating system too. **NemuOS** is the only way to run Nemu, and Ubuntu is unsupported. There is no transition, because only the maintainer runs Nemu today.
 
 ## Decisions
 
@@ -25,8 +25,10 @@ Owners install and look after Ubuntu Server themselves, and Nemu updates only it
 - **What clients show.** Every Member sees that an OS update runs, its step and how it ended. The running and the offered OS version are open to every Member. Only Owners see which versions an OS update moves between, its errors and why the Controller went back. A waiting OS release doesn't count as running. Each result carries when its OS update started and ended, and the Updater removes the earlier result before it accepts a request, so a client never takes an earlier result for the one it follows.
 - **Update window.** It lasts at least 1 hour and may cross midnight. The Updater looks every minute while an OS release waits. It restarts only when at least 30 minutes of the window are left, because a Trial start can take 8 minutes and falling back as long again. Whatever holds it back, such as a Home backup, it tries again until then. After an OS update that failed to start, it waits for the next window, also when Docker stops answering and the services come back only later. A Trial start that was cut off may have its second try in the same window. Each end of the window is the first moment at which the Home's clock shows that time or later. So when the clocks go forward, a skipped time stands for the moment they jump, and a window that is skipped whole doesn't open that night. When they go back, a repeated time stands for its first occurrence, and a window around the repeated hour is one longer window. The Updater keeps its own copy of the window and the timezone, because it must decide while Core is down. Core holds the Owner's setting in the Home's database and repeats it to the Updater every 30 seconds.
 - **First start.** A unit in the image runs a script of its own, cut down from the installer to what first start needs. It makes the secrets, verifies and installs the channel's Release, and starts the Home. The image holds no Updater, Log reader, Archiver, Restarter or service image. They keep arriving through Releases. First start needs Ethernet.
-- **Controller Wi-Fi.** Core changes the Controller's network through NetworkManager's D-Bus interface, which the image authorises for Core's user only. NetworkManager restores the previous connection by itself unless the Owner's client reaches the Controller again and confirms in time. Only Owners can change it, and only over a Local link. Saved connections are not part of a Home backup.
-- **Local recovery.** At every start, a unit in the image looks for `nemu-setup.json` on a USB stick. The file can ask for the Canary channel at first start, a Factory reset, or support access. Support access is an SSH server that accepts one named public key until the stick is removed and the Controller restarts. No SSH server runs otherwise. The unit needs nothing from a Release, so it works when `/opt/nemu` is broken.
+- **Controller Wi-Fi.** Core changes the Controller's network through NetworkManager's D-Bus interface, which the image authorises for Core's user only. Only Owners can change it, and only over a Local link. Saved connections are not part of a Home backup. A join is a trial, and NetworkManager ends it, not Core: it undoes the join when its own timer runs out, also when Core or the Controller's network is down by then. The trial lasts 90 seconds, and once the Controller is connected and has an address, the Owner's client has 60 seconds from then to reach it again and confirm (both provisional). A join that fails is undone at once, with the reason. Until the confirmation the new connection exists only in memory, so a power cut ends the trial too. One Controller Wi-Fi is saved at a time. Nemu marks it as its own and never deletes a connection without that mark. Wi-Fi can't be forgotten while it is the only connection. No Device is commissioned over Matter during a change, and no change starts during Commissioning, because one chip serves Wi-Fi and Bluetooth.
+- **Local recovery.** At every start, a unit in the image looks for `nemu-setup.json` on a USB stick. The file can ask for the Canary channel at first start, a Factory reset, or support access. Support access is an SSH server that accepts one named public key until the stick is removed and the Controller restarts. No SSH server runs otherwise. The unit needs nothing from a Release, so it works when `/opt/nemu` is broken, and also when the data partition doesn't mount. Only a removable USB drive counts, and never the drive the system runs from. Without one, the unit holds up the Home for 5 seconds (provisional).
+- **Factory reset.** The engine formats the whole data partition at the next start, before it mounts it. Its marker and the reset's own record are on the boot-selection partition, which a reset keeps, so a power cut at any moment leaves the old Home or a finished reset. The Controller proves that it can write to the stick before it commits to the reset, and marks the request there before it restarts. It also remembers the last ID itself, so a stick that was pulled out too early doesn't reset it again. During a Trial start it refuses, because the Updater's record of the trial is on the data partition, and without it the new slot could be neither confirmed nor declined.
+- **Support access.** The SSH server accepts one key for root and makes its host key when it starts. The image holds no host key, and Debian's and systemd's own ways to start an SSH server are turned off. The Updater reports to every Member that support access is on.
 
 ## Provisional until the proof
 
@@ -38,12 +40,11 @@ The hardware proof (NEM-570) is postponed. Nothing below has run on a Raspberry 
 - **Units that last.** `/etc/systemd/system` is on the data partition, where the installer and the Updater write the host daemons' units. The image's own units and the links that enable them are in `/usr/lib/systemd/system`, so each slot has its own copy.
 - **Docker.** The packages pinned in the proof's `pins.env`. `/var/lib/docker` and `/var/lib/containerd` are both on the data partition.
 - **Installer changes.** The table in the proof's README lists them.
-
-It is also unproven that Core, in its container, can be authorised to NetworkManager by user.
+- **Controller Wi-Fi.** `os/vm/network-test.sh` proves in the virtual machine, with a simulated radio, that Core's container can be authorised to NetworkManager by user and that NetworkManager undoes a join by itself. The Raspberry Pi 5's own radio is unproven: whether its driver reports a wrong password as one, and how long a join takes. The image sets no regulatory country either. The radio then keeps to what is allowed everywhere, which may leave out some 5 GHz networks. Whether the Raspberry Pi 5 finds and joins 5 GHz networks without a country has to be tried on the board.
 
 ## Considered options
 
-- **Keep supporting Ubuntu beside Nemu OS.** Rejected. Every Ubuntu version and host setup would stay supported and untested, and no Home needs it.
+- **Keep supporting Ubuntu beside NemuOS.** Rejected. Every Ubuntu version and host setup would stay supported and untested, and no Home needs it.
 - **An Arch base.** This was the earlier idea, and Debian 13 replaced it. Debian's packages can be pinned to a dated snapshot.
 - **An amd64 or Raspberry Pi 4 image as well.** Not in the first version, which targets one board.
 - **One system partition updated in place.** Rejected. A bad update would have no way back, as on Ubuntu today.
@@ -57,6 +58,9 @@ It is also unproven that Core, in its container, can be authorised to NetworkMan
 - **Put the host daemons and service images in the image.** Rejected. It would freeze their versions to the OS release.
 - **Keep the public `curl … | sudo sh` install.** Rejected. It needs a terminal and a host the Owner looks after.
 - **A new host daemon for Controller Wi-Fi.** Rejected while Core can be authorised to NetworkManager directly, because NetworkManager already restores a failed change by itself.
+- **The engine's state reset for a Factory reset.** Rejected. It deletes the persistent files one by one, and its marker is one of them, so a power cut could leave part of a Home behind.
+- **Mark the stick only after the reset.** Rejected. A stick that is pulled out during the restart would stay unmarked, and nobody could tell that the reset was done.
+- **A user with `sudo` for support access.** Rejected. It would add a package and a second account for the same power.
 - **Factory reset from the apps.** Not in the first version. Anyone with a stolen signed-in phone could start one from anywhere, while a USB stick proves someone is standing at the Controller.
 
 ## Consequences

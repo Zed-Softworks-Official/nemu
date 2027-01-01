@@ -20,6 +20,8 @@ import type {
     CommandResult,
     CommissionRequest,
     CommissionResponse,
+    ControllerNetwork,
+    ControllerWifiNetwork,
     CreateRoomRequest,
     Device,
     DeviceCommand,
@@ -33,6 +35,7 @@ import type {
     HomeMeterDesignationSelection,
     HomeTimezone,
     HouseholdMember,
+    JoinControllerWifiRequest,
     LocalBackupPiece,
     LocalReleaseStatus,
     MatterWifiResponse,
@@ -126,6 +129,13 @@ export interface ControllerTransport {
     getCloudRestoreProgress?(): Promise<CloudRestoreProgress | null>
     getUpdateWindow?(): Promise<UpdateWindow>
     setUpdateWindow?(window: UpdateWindow): Promise<UpdateWindow>
+    getControllerNetwork?(): Promise<ControllerNetwork>
+    listControllerWifiNetworks?(): Promise<ControllerWifiNetwork[]>
+    joinControllerWifi?(
+        request: JoinControllerWifiRequest
+    ): Promise<ControllerNetwork>
+    confirmControllerWifi?(changeId: string): Promise<ControllerNetwork>
+    forgetControllerWifi?(): Promise<ControllerNetwork>
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
     listAccessClientApprovals?(): Promise<AccessClientApproval[]>

@@ -22,6 +22,8 @@ import {
     type CommissionRequest,
     type CommissionResponse,
     type ConnectionStatus,
+    type ControllerNetwork,
+    type ControllerWifiNetwork,
     type CreateRoomRequest,
     type Device,
     type DeviceCommand,
@@ -35,6 +37,7 @@ import {
     type HomeMeterDesignationSelection,
     type HomeTimezone,
     type HouseholdMember,
+    type JoinControllerWifiRequest,
     type LanUpdateStatus,
     type LocalBackupPiece,
     type LocalReleaseStatus,
@@ -117,6 +120,9 @@ type AutomationRequest =
     | 'getHomeLocation'
     | 'setHomeLocation'
     | 'clearHomeLocation'
+
+const CONTROLLER_NETWORK = 'The Controller network'
+const CONTROLLER_WIFI = 'Changing Controller Wi-Fi'
 
 function unsupported(operation: string): ApiError {
     return new ApiError(
@@ -982,6 +988,42 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('The Update window')
         if (!transport.setUpdateWindow) throw unsupported('The Update window')
         return await transport.setUpdateWindow(window)
+    }
+
+    async getControllerNetwork(): Promise<ControllerNetwork> {
+        const transport = this.requireConnectedTransport(CONTROLLER_NETWORK)
+        if (!transport.getControllerNetwork) {
+            throw unsupported(CONTROLLER_NETWORK)
+        }
+        return await transport.getControllerNetwork()
+    }
+
+    async listControllerWifiNetworks(): Promise<ControllerWifiNetwork[]> {
+        const transport = this.requireHomeNetworkTransport(CONTROLLER_WIFI)
+        if (!transport.listControllerWifiNetworks) {
+            throw unsupported(CONTROLLER_WIFI)
+        }
+        return await transport.listControllerWifiNetworks()
+    }
+
+    async joinControllerWifi(
+        request: JoinControllerWifiRequest
+    ): Promise<ControllerNetwork> {
+        const transport = this.requireHomeNetworkTransport(CONTROLLER_WIFI)
+        if (!transport.joinControllerWifi) throw unsupported(CONTROLLER_WIFI)
+        return await transport.joinControllerWifi(request)
+    }
+
+    async confirmControllerWifi(changeId: string): Promise<ControllerNetwork> {
+        const transport = this.requireHomeNetworkTransport(CONTROLLER_WIFI)
+        if (!transport.confirmControllerWifi) throw unsupported(CONTROLLER_WIFI)
+        return await transport.confirmControllerWifi(changeId)
+    }
+
+    async forgetControllerWifi(): Promise<ControllerNetwork> {
+        const transport = this.requireHomeNetworkTransport(CONTROLLER_WIFI)
+        if (!transport.forgetControllerWifi) throw unsupported(CONTROLLER_WIFI)
+        return await transport.forgetControllerWifi()
     }
 
     async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {

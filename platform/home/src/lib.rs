@@ -16,6 +16,7 @@ pub mod commands;
 pub mod commissioning;
 pub mod commissioning_progress;
 pub mod config;
+pub mod controller_network;
 pub mod crypto;
 mod db_conn;
 pub mod devices;

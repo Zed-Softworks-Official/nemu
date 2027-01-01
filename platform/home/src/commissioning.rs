@@ -75,6 +75,7 @@ pub async fn commission_matter(
 ) -> Result<(), Error> {
     let member = authorize_caller(auth)?;
     state.backup_activity.device_management()?;
+    state.controller_wifi.refuse_while_changing()?;
     let code = request.code.trim().to_string();
     if code.is_empty() {
         return Err(Error::bad_request(

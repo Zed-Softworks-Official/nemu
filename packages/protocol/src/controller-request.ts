@@ -37,6 +37,10 @@ import {
     capabilitySnapshotEventSchema,
 } from './capability.ts'
 import { commissioningStepEventSchema } from './commissioning-progress.ts'
+import {
+    controllerNetworkReplySchemas,
+    controllerNetworkRequestSchemas,
+} from './controller-network.ts'
 import { deviceSchema, deviceStateSchema, roomSchema } from './device.ts'
 import { healthTrendPageSchema } from './health-trend.ts'
 import {
@@ -199,6 +203,7 @@ export const controllerRequestSchema = z.union([
     ...backupKeyRequestSchemas,
     ...homeBackupRequestSchemas,
     ...updateWindowRequestSchemas,
+    ...controllerNetworkRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
@@ -216,6 +221,10 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'beginRestore',
         'uploadRestorePiece',
         'restoreCloudBackup',
+        'listControllerWifiNetworks',
+        'joinControllerWifi',
+        'confirmControllerWifi',
+        'forgetControllerWifi',
     ])
 
 export const controllerReplySchema = z.union([
@@ -288,6 +297,7 @@ export const controllerReplySchema = z.union([
     recoveryKeyReplySchema,
     ...homeBackupReplySchemas,
     updateWindowReplySchema,
+    ...controllerNetworkReplySchemas,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 

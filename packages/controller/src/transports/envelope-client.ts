@@ -27,8 +27,10 @@ import {
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
+    type ControllerNetwork,
     type ControllerReply,
     type ControllerRequest,
+    type ControllerWifiNetwork,
     type CreateRoomRequest,
     capabilityWatchPushSchema,
     commissionRequestSchema,
@@ -51,6 +53,7 @@ import {
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
+    type JoinControllerWifiRequest,
     LOCAL_LINK_ONLY_REQUESTS,
     type LocalBackupPiece,
     type LocalReleaseStatus,
@@ -198,6 +201,8 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'readLocalBackup',
     'uploadRestorePiece',
     'getUpdateWindow',
+    'getControllerNetwork',
+    'listControllerWifiNetworks',
     ...AUTOMATION_READ_REQUESTS,
 ])
 
@@ -972,6 +977,59 @@ export class EnvelopeClient implements ControllerTransport {
             'set the Update window'
         )
         return window
+    }
+
+    async getControllerNetwork(): Promise<ControllerNetwork> {
+        return (
+            await this.expect(
+                { type: 'getControllerNetwork' },
+                'controllerNetwork',
+                'read the Controller’s network'
+            )
+        ).network
+    }
+
+    async listControllerWifiNetworks(): Promise<ControllerWifiNetwork[]> {
+        return (
+            await this.expect(
+                { type: 'listControllerWifiNetworks' },
+                'controllerWifiNetworks',
+                'list Wi-Fi networks'
+            )
+        ).networks
+    }
+
+    async joinControllerWifi({
+        ssid,
+        password,
+    }: JoinControllerWifiRequest): Promise<ControllerNetwork> {
+        return (
+            await this.expect(
+                { type: 'joinControllerWifi', ssid, password },
+                'controllerNetwork',
+                'join the Wi-Fi network'
+            )
+        ).network
+    }
+
+    async confirmControllerWifi(changeId: string): Promise<ControllerNetwork> {
+        return (
+            await this.expect(
+                { type: 'confirmControllerWifi', changeId },
+                'controllerNetwork',
+                'keep the Wi-Fi network'
+            )
+        ).network
+    }
+
+    async forgetControllerWifi(): Promise<ControllerNetwork> {
+        return (
+            await this.expect(
+                { type: 'forgetControllerWifi' },
+                'controllerNetwork',
+                'forget the Wi-Fi network'
+            )
+        ).network
     }
 
     async replaceRecoveryKey(): Promise<string> {
