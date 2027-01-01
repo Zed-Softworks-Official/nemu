@@ -7,8 +7,8 @@ import { BackupSettings } from '~/components/backup-settings'
 import { HomeAccessSettings } from '~/components/home-access-settings'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
-import { ReleaseSettings } from '~/components/release-settings'
 import { ScreenHeader } from '~/components/screen-header'
+import { UpdatesSettings } from '~/components/updates-settings'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
@@ -19,7 +19,7 @@ export default function SettingsScreen() {
                 <StyledSafeAreaView className="flex-1">
                     <ScrollView contentContainerClassName="gap-6 p-8">
                         <ScreenHeader title="Settings" />
-                        <ReleaseSettings />
+                        <UpdatesSettings />
                         <AccessClientApprovals />
                         <HomeTimeAndPlace />
                         <BackupSettings />

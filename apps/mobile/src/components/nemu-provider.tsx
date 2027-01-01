@@ -18,6 +18,7 @@ import {
     type HomeSessionServices,
     type MobileHome,
 } from '~/components/home-session'
+import { FallbackDismissalsContext } from '~/components/updating-page'
 import { env } from '~/env'
 import { clientLabel } from '~/lib/client-label'
 import { browseMdns } from '~/lib/mdns-browser'
@@ -26,6 +27,7 @@ import {
     createSecureActiveHomeStore,
     createSecureAttentionDismissalStore,
     createSecureBackupKeyStore,
+    createSecureFallbackDismissalStore,
     createSecureHomeListStore,
     createSecureHomeSubnetStore,
     createSecureLastHostStore,
@@ -127,18 +129,24 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         () => createSecureAttentionDismissalStore(accountId),
         [accountId]
     )
+    const fallbackDismissals = useMemo(
+        () => createSecureFallbackDismissalStore(accountId),
+        [accountId]
+    )
 
     return (
         <AttentionDismissalsContext.Provider value={dismissals}>
-            <HomeSessionProvider
-                convex={convex}
-                homes={homes}
-                relayAllowed={isAuthenticated}
-                relayApi={relayApi}
-                services={services}
-            >
-                {props.children}
-            </HomeSessionProvider>
+            <FallbackDismissalsContext.Provider value={fallbackDismissals}>
+                <HomeSessionProvider
+                    convex={convex}
+                    homes={homes}
+                    relayAllowed={isAuthenticated}
+                    relayApi={relayApi}
+                    services={services}
+                >
+                    {props.children}
+                </HomeSessionProvider>
+            </FallbackDismissalsContext.Provider>
         </AttentionDismissalsContext.Provider>
     )
 }

@@ -5,6 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
+import { UpdatesHost } from '~/test/updates-host'
 import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
 jest.mock('expo-router', () => ({
@@ -46,7 +47,9 @@ async function renderSettings(controller: FakeController) {
     const { services } = await pairedServices(controller)
     await render(
         <HomeSessionProvider homes={[LAKE]} services={services}>
-            <SettingsScreen />
+            <UpdatesHost>
+                <SettingsScreen />
+            </UpdatesHost>
         </HomeSessionProvider>
     )
 }
@@ -162,7 +165,7 @@ describe('Backups in Settings', () => {
         controller.cloudBackupNightsWithoutSuccess = 3
         await renderSettings(controller)
 
-        expect(await screen.findByText('Release')).toBeTruthy()
+        expect(await screen.findByText('Updates')).toBeTruthy()
         expect(screen.queryByText('Backups')).toBeNull()
         expect(screen.queryByText(/backup/i)).toBeNull()
         expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull()

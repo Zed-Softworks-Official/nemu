@@ -72,8 +72,13 @@ function isStackScreen(segment: string | undefined): segment is StackScreen {
 
 export function openScreenOrTabRootHref(segments: readonly string[]) {
     const tab = activeTab(segments)
-    const screen = segments.at(-1)
+    const screen = showsUpdates(segments) ? 'settings' : segments.at(-1)
     return isStackScreen(screen)
         ? (`/(app)/(tabs)/${tab}/${screen}` as const)
         : TAB_ROOTS[tab]
+}
+
+export function showsUpdates(segments: readonly string[]): boolean {
+    const screen = segments.at(-1)
+    return screen === 'settings' || screen === 'update'
 }

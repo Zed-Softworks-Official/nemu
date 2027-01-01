@@ -203,7 +203,20 @@ export function createSecureHomeListStore(accountId: string): HomeListStore {
 export function createSecureAttentionDismissalStore(
     accountId: string
 ): AttentionDismissalStore {
-    const key = accountKey(accountId, 'dismissed-automation-banners')
+    return secureDismissalStore(
+        accountKey(accountId, 'dismissed-automation-banners')
+    )
+}
+
+export function createSecureFallbackDismissalStore(
+    accountId: string
+): AttentionDismissalStore {
+    return secureDismissalStore(
+        accountKey(accountId, 'dismissed-update-fallbacks')
+    )
+}
+
+function secureDismissalStore(key: string): AttentionDismissalStore {
     return textAttentionDismissalStore(
         () => SecureStore.getItem(key),
         (text) => SecureStore.setItem(key, text)
