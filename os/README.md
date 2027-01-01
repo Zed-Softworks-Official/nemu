@@ -120,7 +120,8 @@ own links to `/usr/lib/systemd/system`.
 
 ```sh
 os/build.sh vm && os/check.sh vm
-os/vm/test.sh    # starts out/vm/ and tests it
+os/vm/test.sh            # starts out/vm/ and tests it
+os/vm/test.sh updates    # tests only this checkout's Updater, after a fresh start
 ```
 
 It takes over an hour on CI, so a pull request doesn't run it. The weekly refresh does, and
@@ -140,7 +141,20 @@ test needs the internet and no secret. [vm/convex.py](vm/convex.py) answers in p
 Nemu's Convex and accepts every Controller, so no test registers a Controller with the real
 one.
 
-It boots through GRUB and emulates every instruction. It proves what is in the image, first
-start, the slots and the trial guard. It proves nothing about the Raspberry Pi's firmware,
-kernel, radios, screen or timing, about a Release that isn't on Stable yet, or about
+[vm/test-source.sh](vm/test-source.sh) builds this checkout's Updater, puts it in the VM as
+an Update would, and offers it OS releases that a throwaway key signed. The bundles are
+copies of `out/vm/nemu-os-vm.rugixb` with a few files changed, so each takes half a minute
+and no second image build. To do the same by hand once the Home has started:
+
+```sh
+os/vm/test-source.sh build && os/vm/test-source.sh bundle good
+os/vm/test-source.sh offer good && os/vm/test-source.sh inject
+```
+
+`docker volume rm nemu-os-cargo` removes what it compiled.
+
+The machine boots through GRUB and emulates every instruction. It proves what is in the
+image, first start, the slots, the trial guard, and that this checkout's Updater writes an
+OS release to the spare slot. It proves nothing about the Raspberry Pi's firmware, kernel,
+radios, screen or timing, about the rest of a Release that isn't on Stable yet, or about
 claiming a Home.
