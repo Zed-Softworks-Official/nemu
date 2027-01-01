@@ -3,7 +3,7 @@
 import type { HTMLMotionProps, Transition } from 'motion/react'
 import { motion, useReducedMotion } from 'motion/react'
 
-const easeOut = [0.22, 1, 0.36, 1] as const
+const easeOut = [0.23, 1, 0.32, 1] as const
 
 const revealTransition: Transition = {
     duration: 0.85,

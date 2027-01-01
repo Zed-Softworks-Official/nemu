@@ -40,12 +40,12 @@ const navSubMenu: NavLink[] = [
     {
         title: 'How it works',
         href: '#how-it-works',
-        description: 'A controller at home, and a relay when you leave.',
+        description: 'A Controller at home, and the Relay when you leave.',
     },
     {
         title: 'Features',
         href: '#features',
-        description: 'Matter, Zigbee, rooms, and the people you invite.',
+        description: 'Matter, Zigbee, Rooms, and the people you invite.',
     },
     {
         title: 'Waitlist',
@@ -60,7 +60,7 @@ export function Navbar() {
     const [open, setOpen] = useState(false)
 
     return (
-        <header className="not-typeset fixed inset-x-0 top-0 z-50 bg-background backdrop-blur-md">
+        <header className="not-typeset fixed inset-x-0 top-0 z-50 bg-background">
             <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
                 <Link className="flex items-center gap-2.5" href="/">
                     <Logo className="h-10" />
@@ -70,7 +70,7 @@ export function Navbar() {
                     <NavigationMenuList>
                         <NavigationMenuItem>
                             <NavigationMenuTrigger>
-                                Getting Started
+                                Getting started
                             </NavigationMenuTrigger>
                             <NavigationMenuContent>
                                 <ul className="w-96">
@@ -82,15 +82,21 @@ export function Navbar() {
                         </NavigationMenuItem>
                         <NavigationMenuItem>
                             <NavigationMenuLink asChild>
-                                <Link href={githubHref}>GitHub</Link>
+                                <Link
+                                    href={githubHref}
+                                    rel="noopener noreferrer"
+                                    target="_blank"
+                                >
+                                    GitHub
+                                </Link>
                             </NavigationMenuLink>
                         </NavigationMenuItem>
                         <NavigationMenuItem>
                             <Show when={'signed-out'}>
-                                <Button asChild variant={'secondary'}>
+                                <Button asChild variant="outline">
                                     <NavigationMenuLink asChild>
                                         <Link href="#waitlist">
-                                            Join Waitlist
+                                            Join the waitlist
                                         </Link>
                                     </NavigationMenuLink>
                                 </Button>
@@ -165,13 +171,13 @@ export function Navbar() {
                                 <Button
                                     asChild
                                     className="w-full"
-                                    variant="secondary"
+                                    variant="outline"
                                 >
                                     <Link
                                         href="#waitlist"
                                         onClick={() => setOpen(false)}
                                     >
-                                        Join Waitlist
+                                        Join the waitlist
                                     </Link>
                                 </Button>
                             </Show>
