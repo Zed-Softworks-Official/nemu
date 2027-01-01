@@ -356,10 +356,16 @@ impl SystemSlots for FakeSlots {
         })
     }
 
-    fn write_spare(&self, bundle: &Path, slot_hash: &str) -> Result<(), String> {
+    fn write_spare(
+        &self,
+        bundle: &Path,
+        slot_hash: &str,
+        percent_done: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
         let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
         let spare = self.active_and_default().1.other();
         self.fill(spare, SlotContent::HalfWritten);
+        percent_done(50);
         self.call(format!("write {slot_hash}"))?;
         self.fill(spare, SlotContent::Bundle(bytes));
         Ok(())

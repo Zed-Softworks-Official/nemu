@@ -75,11 +75,11 @@ The Controller downloads the bundle and writes it to its spare System slot by it
 
 If it fails, `os.lastUpdateResult.error` says why, and the Controller tries again at the next hourly check. While it runs, the Controller refuses an Update, a Home backup and a Home restore.
 
-If you withdraw the version or serve another bundle, the Controller drops the one it wrote at its next hourly check. If you only stop the command, it keeps it.
+If you withdraw the version or serve another bundle, the Controller drops the one it wrote at its next hourly check, or earlier if it is about to restart into it. If you only stop the command, it keeps it.
 
 ## 5. Install it
 
-The Controller restarts into it by itself inside the Update window, and `os.restartExpectedAt` says when. To install it at once, run this on the Controller as root. You don't have to wait for step 4: if the bundle isn't written yet, the Controller downloads and writes it first. Then it stops the Home's services and restarts.
+The Controller restarts into it by itself inside the Update window, and `os.restartExpectedAt` says when. To install it at once, run this on the Controller as root. You don't have to wait for step 4: if the bundle you serve now isn't written yet, the Controller downloads and writes it first. Then it stops the Home's services and restarts.
 
 ```bash
 perl -MIO::Socket::UNIX -e '

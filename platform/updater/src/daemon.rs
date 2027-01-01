@@ -280,7 +280,7 @@ fn answer(stream: UnixStream, ops: &dyn UpdaterOps) {
 pub struct HostOps {
     controller_dir: PathBuf,
     busy: Arc<AtomicBool>,
-    install_os_release_when_written: AtomicBool,
+    install_os_release_when_free: AtomicBool,
     links: Option<UpdaterLinks>,
 }
 
@@ -289,7 +289,7 @@ impl HostOps {
         Self {
             controller_dir: controller_dir.into(),
             busy: Arc::new(AtomicBool::new(false)),
-            install_os_release_when_written: AtomicBool::new(false),
+            install_os_release_when_free: AtomicBool::new(false),
             links: None,
         }
     }
@@ -332,6 +332,21 @@ impl HostOps {
         Ok(())
     }
 
+    fn start_or_remember(&self, install: InstallNow) {
+        let started = match install {
+            InstallNow::Start(accepted) => self
+                .in_background("OS update", move |dir| {
+                    crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
+                })
+                .is_ok(),
+            InstallNow::WhenFree => false,
+        };
+        if !started {
+            self.install_os_release_when_free
+                .store(true, Ordering::SeqCst);
+        }
+    }
+
     pub fn spawn_hourly(self: &Arc<Self>) {
         let ops = Arc::clone(self);
         ops.busy.store(true, Ordering::SeqCst);
@@ -349,8 +364,8 @@ impl HostOps {
     }
 
     #[cfg(test)]
-    pub(crate) fn installs_os_release_when_written(&self) -> bool {
-        self.install_os_release_when_written.load(Ordering::SeqCst)
+    pub(crate) fn installs_os_release_when_free(&self) -> bool {
+        self.install_os_release_when_free.load(Ordering::SeqCst)
     }
 
     fn resume_os_update(&self) {
@@ -404,12 +419,11 @@ impl HostOps {
             return;
         }
         let asked = self
-            .install_os_release_when_written
+            .install_os_release_when_free
             .swap(false, Ordering::SeqCst);
         let restarted = crate::host::with_host_env(&self.controller_dir, |env| {
             if asked {
-                os_trial::accept(&self.controller_dir, env.health)?
-                    .install(&self.controller_dir, env)
+                os_trial::install_remembered(&self.controller_dir, env)
             } else {
                 restart_when_due(&self.controller_dir, env, &KernelClockSync)
             }
@@ -479,15 +493,8 @@ impl UpdaterOps for HostOps {
         let accepted = crate::host::with_host_env(&self.controller_dir, |env| {
             os_trial::accept_now(&self.controller_dir, env)
         })?;
-        let InstallNow::Start(accepted) = accepted else {
-            self.install_os_release_when_written
-                .store(true, Ordering::SeqCst);
-            return Ok(());
-        };
-        self.in_background("OS update", move |dir| {
-            crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
-        })
-        .map_err(|message| OsInstallRefusal::while_busy(&self.controller_dir, message))
+        self.start_or_remember(accepted);
+        Ok(())
     }
 
     fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String> {
@@ -543,6 +550,8 @@ mod tests {
 
     use super::{HostOps, Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
     use crate::link::LinkAnswer;
+    use crate::os_trial::accept_now;
+    use crate::os_update::tests::Controller;
     use crate::test_support::TempHome;
     use crate::{AvailableRelease, HostJob, HostLock, ReleaseChannel, ReleaseStatus};
 
@@ -688,6 +697,20 @@ mod tests {
             refusals(),
             refused("another update operation is already running")
         );
+    }
+
+    #[test]
+    fn an_os_release_asked_for_while_the_updater_is_busy_is_remembered() {
+        let controller = Controller::offering("0.4.0");
+        let dir = controller.home.path();
+        let ops = HostOps::new(dir);
+        ops.busy.store(true, Ordering::SeqCst);
+        let accepted = controller.daemon.with_env(|env| accept_now(dir, env));
+
+        ops.start_or_remember(accepted.unwrap());
+
+        assert!(ops.installs_os_release_when_free());
+        HostLock::try_acquire(dir, HostJob::Backup).expect("the host is free");
     }
 
     #[test]

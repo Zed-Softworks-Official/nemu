@@ -182,6 +182,7 @@ fn cases() -> Vec<(&'static str, OsStatus)> {
             OsUpdateStep::ReadyToRestart {
                 slot: SystemSlot::B,
                 interrupted_starts: 0,
+                healthy_before: Default::default(),
             },
             0,
             0,

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -56,11 +57,8 @@ impl OsInstallRefusal {
         }
     }
 
-    pub(crate) fn while_busy(controller_dir: &Path, message: String) -> Self {
-        match HostLock::look(controller_dir) {
-            Err(error @ HostLockError::Busy(Some(_))) => error.into(),
-            _ => Self::new(OsInstallRefusalReason::HostBusy, message),
-        }
+    fn nothing_to_install(message: &str) -> Self {
+        Self::new(OsInstallRefusalReason::NothingToInstall, message)
     }
 }
 
@@ -74,13 +72,19 @@ impl From<HostLockError> for OsInstallRefusal {
             HostLockError::Busy(Some(HostJob::Restart)) => OsInstallRefusalReason::RestartRunning,
             HostLockError::Busy(None) => OsInstallRefusalReason::HostBusy,
             HostLockError::Unavailable(message) => {
-                return Self {
-                    reason: None,
-                    message: message.clone(),
-                };
+                return message.clone().into();
             }
         };
         Self::new(reason, error.to_string())
+    }
+}
+
+impl From<String> for OsInstallRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            reason: None,
+            message,
+        }
     }
 }
 
@@ -120,16 +124,10 @@ fn refuse_if_blocked(
     Ok(())
 }
 
-fn hold_host(controller_dir: &Path, health: &dyn CoreHealth) -> Result<HostLock, OsInstallRefusal> {
-    let host = HostLock::try_acquire(controller_dir, HostJob::OsUpdate)?;
-    refuse_if_blocked(controller_dir, health)?;
-    Ok(host)
-}
-
 #[derive(Debug)]
 pub(crate) enum InstallNow {
     Start(Box<Accepted>),
-    WhenWritten,
+    WhenFree,
 }
 
 #[derive(Debug)]
@@ -149,51 +147,76 @@ struct Ready {
     update: OsUpdate,
     slot: SystemSlot,
     interrupted_starts: u8,
+    healthy_before: BTreeSet<GateService>,
 }
 
-pub(crate) fn accept(
+fn release_to_install(
     controller_dir: &Path,
-    health: &dyn CoreHealth,
+    env: &InstallEnv<'_>,
+) -> Result<Release, OsInstallRefusal> {
+    let offered = os_update::offered(controller_dir, env)
+        .map_err(|error| OsInstallRefusal::new(OsInstallRefusalReason::CheckFailed, error))?;
+    match (Ready::read(controller_dir), offered) {
+        (Some(ready), Some(offered)) if offered.is(&ready.update) => Ok(Release::Ready(ready)),
+        (_, offered) => {
+            os_update::clear(controller_dir)?;
+            offered.map(Release::Offered).ok_or_else(|| {
+                OsInstallRefusal::nothing_to_install("there is no OS release to install")
+            })
+        }
+    }
+}
+
+pub(crate) fn accept_ready(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
 ) -> Result<Accepted, OsInstallRefusal> {
-    let host = hold_host(controller_dir, health)?;
-    let ready = Ready::read(controller_dir).ok_or_else(|| {
-        OsInstallRefusal::new(
-            OsInstallRefusalReason::NothingToInstall,
-            "no OS release is ready to install",
-        )
-    })?;
-    Ok(Accepted {
-        _host: host,
-        release: Release::Ready(ready),
-    })
+    let host = HostLock::try_acquire(controller_dir, HostJob::OsUpdate)?;
+    refuse_if_blocked(controller_dir, env.health)?;
+    match release_to_install(controller_dir, env)? {
+        release @ Release::Ready(_) => Ok(Accepted {
+            _host: host,
+            release,
+        }),
+        Release::Offered(_) => Err(OsInstallRefusal::nothing_to_install(
+            "the OS release that was ready is no longer the one offered",
+        )),
+    }
 }
 
 pub(crate) fn accept_now(
     controller_dir: &Path,
     env: &InstallEnv<'_>,
 ) -> Result<InstallNow, OsInstallRefusal> {
-    if os_update::is_being_written(controller_dir) {
-        refuse_if_blocked(controller_dir, env.health)?;
-        return Ok(InstallNow::WhenWritten);
-    }
-    let host = hold_host(controller_dir, env.health)?;
-    let release = match Ready::read(controller_dir) {
-        Some(ready) => Release::Ready(ready),
-        None => Release::Offered(
-            os_update::offered(controller_dir, env)
-                .map_err(|error| OsInstallRefusal::new(OsInstallRefusalReason::CheckFailed, error))?
-                .ok_or_else(|| {
-                    OsInstallRefusal::new(
-                        OsInstallRefusalReason::NothingToInstall,
-                        "there is no OS release to install",
-                    )
-                })?,
-        ),
+    let host = match HostLock::try_acquire(controller_dir, HostJob::OsUpdate) {
+        Ok(host) => Some(host),
+        Err(HostLockError::Busy(Some(HostJob::OsUpdate))) => None,
+        Err(error) => return Err(error.into()),
     };
-    Ok(InstallNow::Start(Box::new(Accepted {
-        _host: host,
-        release,
-    })))
+    refuse_if_blocked(controller_dir, env.health)?;
+    let install = match host {
+        Some(host) => InstallNow::Start(Box::new(Accepted {
+            _host: host,
+            release: release_to_install(controller_dir, env)?,
+        })),
+        None => InstallNow::WhenFree,
+    };
+    os_update::clear_result(controller_dir)?;
+    Ok(install)
+}
+
+pub(crate) fn install_remembered(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<(), String> {
+    let already_answered = os_update::last_result(controller_dir).is_some();
+    if already_answered {
+        return Ok(());
+    }
+    match accept_now(controller_dir, env)? {
+        InstallNow::Start(accepted) => accepted.install(controller_dir, env),
+        InstallNow::WhenFree => Ok(()),
+    }
 }
 
 impl Accepted {
@@ -203,10 +226,15 @@ impl Accepted {
             Release::Ready(ready) => ready,
             Release::Offered(offered) => {
                 os_update::write_offered(controller_dir, env, os, &offered)?;
-                refuse_if_blocked(controller_dir, env.health)?;
-                Ready::read(controller_dir).ok_or("the OS release was not written")?
+                match release_to_install(controller_dir, env)? {
+                    Release::Ready(ready) => ready,
+                    Release::Offered(_) => {
+                        return Err("the OS release on offer was not written".to_string());
+                    }
+                }
             }
         };
+        refuse_if_blocked(controller_dir, env.health)?;
         ready.install(controller_dir, env, os)
     }
 }
@@ -217,11 +245,13 @@ impl Ready {
         let OsUpdateStep::ReadyToRestart {
             slot,
             interrupted_starts,
+            ref healthy_before,
         } = update.step
         else {
             return None;
         };
         Some(Self {
+            healthy_before: healthy_before.clone(),
             update,
             slot,
             interrupted_starts,
@@ -264,10 +294,11 @@ impl Ready {
         if running.trial || running.slot == self.slot {
             return Err("the OS release is not in the spare System slot".to_string());
         }
-        let healthy_before = healthy_services(&env.health.before_install(), env.runtime);
+        let mut healthy_before = healthy_services(&env.health.before_install(), env.runtime);
         if !healthy_before.contains(&GateService::Docker) {
             return Err("Docker does not answer".to_string());
         }
+        healthy_before.extend(&self.healthy_before);
         Ok(TrialStart {
             slot: self.slot,
             interrupted_starts: self.interrupted_starts,
@@ -396,13 +427,17 @@ impl Trial<'_> {
             Ok(()) => self.still_running(),
             Err(error) => error,
         };
-        self.bring_services_back()?;
-        os_update::start_failed(
-            self.controller_dir,
-            &self.update,
-            error.clone(),
-            self.env.clock.now(),
-        )?;
+        let failed_at = self.env.clock.now();
+        if let Err(error) = self.enter(OsUpdateStep::StoppingServices(self.start.clone()), 0) {
+            eprintln!("updater: {error}");
+        }
+        os_update::note_failed_start(self.controller_dir, failed_at);
+        let brought_back = self.bring_services_back();
+        let outcome = OsUpdateOutcome::Failed {
+            error: error.clone(),
+        };
+        os_update::write_result(self.controller_dir, &self.update.ended(outcome, failed_at))?;
+        brought_back?;
         os_update::clear(self.controller_dir)?;
         Err(error)
     }
@@ -511,14 +546,12 @@ impl Trial<'_> {
 
     fn wait_for_another_start(mut self, interrupted_starts: u8) -> Result<(), String> {
         self.bring_services_back()?;
-        let slot = self.start.slot;
-        self.enter(
-            OsUpdateStep::ReadyToRestart {
-                slot,
-                interrupted_starts,
-            },
-            0,
-        )
+        let ready = OsUpdateStep::ReadyToRestart {
+            slot: self.start.slot,
+            interrupted_starts,
+            healthy_before: self.start.healthy_before.clone(),
+        };
+        self.enter(ready, 0)
     }
 
     fn fell_back(self, reason: FallBackReason) -> Result<(), String> {

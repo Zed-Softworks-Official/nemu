@@ -23,6 +23,7 @@ const RESULT_FILE: &str = "updater/os-update-result.json";
 const FAILED_START_FILE: &str = "updater/os-update-failed-start.json";
 const BUNDLE_FILE: &str = "updater/os-update.bundle";
 const MEGABYTE: u64 = 1_000_000;
+const PERCENT: u64 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +47,8 @@ pub enum OsUpdateStep {
         slot: SystemSlot,
         #[serde(default, skip_serializing_if = "is_zero")]
         interrupted_starts: u8,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        healthy_before: BTreeSet<GateService>,
     },
     StoppingServices(TrialStart),
     Restarting {
@@ -167,16 +170,6 @@ pub(crate) fn record_is_unreadable(controller_dir: &Path) -> bool {
     controller_dir.join(RECORD_FILE).exists() && record(controller_dir).is_none()
 }
 
-pub(crate) fn is_being_written(controller_dir: &Path) -> bool {
-    let preparing = record(controller_dir).is_some_and(|update| {
-        matches!(
-            update.step,
-            OsUpdateStep::Downloading | OsUpdateStep::Writing
-        )
-    });
-    preparing && HostLock::look(controller_dir) == Err(HostLockError::Busy(Some(HostJob::OsUpdate)))
-}
-
 pub(crate) fn trial_start_underway(controller_dir: &Path) -> bool {
     record(controller_dir).is_some_and(|update| update.step.trial_start().is_some())
 }
@@ -193,16 +186,20 @@ pub(crate) fn clear_result(controller_dir: &Path) -> Result<(), String> {
     files::remove(&controller_dir.join(RESULT_FILE))
 }
 
+pub(crate) fn note_failed_start(controller_dir: &Path, at: u64) {
+    let noted = update::write(&controller_dir.join(FAILED_START_FILE), &FailedStart { at });
+    if let Err(error) = noted {
+        eprintln!("updater: {error}");
+    }
+}
+
 pub(crate) fn start_failed(
     controller_dir: &Path,
     update: &OsUpdate,
     error: String,
     at: u64,
 ) -> Result<(), String> {
-    let noted = update::write(&controller_dir.join(FAILED_START_FILE), &FailedStart { at });
-    if let Err(error) = noted {
-        eprintln!("updater: {error}");
-    }
+    note_failed_start(controller_dir, at);
     write_result(
         controller_dir,
         &update.ended(OsUpdateOutcome::Failed { error }, at),
@@ -261,6 +258,12 @@ pub(crate) struct Offered {
     offer: OsOffer,
 }
 
+impl Offered {
+    pub(crate) fn is(&self, update: &OsUpdate) -> bool {
+        update.target_os_version == self.offer.os_version && update.target_build == self.offer.build
+    }
+}
+
 pub(crate) fn offered(
     controller_dir: &Path,
     env: &InstallEnv<'_>,
@@ -283,9 +286,7 @@ fn prepare_offered(
     let offered = offered(controller_dir, env)?;
     let ready = record(controller_dir).filter(OsUpdate::is_ready);
     let nothing_to_do = match (&offered, ready) {
-        (Some(Offered { offer, .. }), Some(ready)) => {
-            ready.target_os_version == offer.os_version && ready.target_build == offer.build
-        }
+        (Some(offered), Some(ready)) => offered.is(&ready),
         (None, None) => true,
         _ => false,
     };
@@ -358,16 +359,20 @@ fn write_to_spare_slot(
         write_record(controller_dir, &update).map(|()| update)
     };
 
-    let downloading = enter(OsUpdateStep::Downloading, bundle.file.size)?;
-    let meter = Meter::new(bundle.file.size, move |done| {
-        let mut update = downloading.clone();
-        update.step_progress.done = done;
-        let _ = write_record(controller_dir, &update);
-    });
-    download(os.downloads, &bundle.file, &path, meter)?;
+    let meter = |update: OsUpdate| {
+        Meter::new(update.step_progress.total, move |done| {
+            let mut update = update.clone();
+            update.step_progress.done = done;
+            let _ = write_record(controller_dir, &update);
+        })
+    };
 
-    enter(OsUpdateStep::Writing, 0)?;
-    os.slots.write_spare(&path, &bundle.slot_hash)?;
+    let downloading = enter(OsUpdateStep::Downloading, bundle.file.size)?;
+    download(os.downloads, &bundle.file, &path, meter(downloading))?;
+
+    let mut written = meter(enter(OsUpdateStep::Writing, PERCENT)?);
+    os.slots
+        .write_spare(&path, &bundle.slot_hash, &mut |done| written.set(done))?;
     files::remove(&path)?;
     files::sync();
 
@@ -375,6 +380,7 @@ fn write_to_spare_slot(
     let ready = OsUpdateStep::ReadyToRestart {
         slot,
         interrupted_starts: 0,
+        healthy_before: BTreeSet::new(),
     };
     enter(ready, 0).map(|_| ())
 }
