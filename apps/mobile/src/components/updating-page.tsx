@@ -1,6 +1,13 @@
-import { type FollowedUpdate, useController } from '@nemu/controller'
+import {
+    type AttentionDismissalStore,
+    createMemoryAttentionDismissalStore,
+    type FollowedUpdate,
+    useController,
+} from '@nemu/controller'
 import {
     isShownUpdate,
+    type OsUpdateView,
+    osUpdateNotice,
     type ShownUpdate,
     stepMeasured,
     stepPercent,
@@ -8,36 +15,103 @@ import {
     updateFinishedNotice,
     updateStepLabel,
 } from '@nemu/controller/update-copy'
-import type { StepProgress, UpdateResult } from '@nemu/protocol'
+import {
+    UpdatesProvider,
+    useOsUpdatingPage,
+    useUpdates,
+} from '@nemu/controller/updates'
+import type { StepProgress } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import { styled } from 'nativewind'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import {
+    createContext,
+    type ReactNode,
+    useContext,
+    useEffect,
+    useRef,
+    useState,
+} from 'react'
+import { ActivityIndicator, AppState, View } from 'react-native'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 
 import { useHomeSession } from '~/components/home-session'
+import { InstallAcceptedProvider } from '~/components/install-accepted'
+import {
+    MembershipRoleProvider,
+    useLastKnownRole,
+} from '~/components/membership-role'
+import { OsFallback } from '~/components/os-fallback'
+import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
-import { openScreenOrTabRootHref } from '~/lib/tab-routes'
+import { openScreenOrTabRootHref, showsUpdates } from '~/lib/tab-routes'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
 const UPDATE_NOTICE_MS = 8_000
 
+export const FallbackDismissalsContext =
+    createContext<AttentionDismissalStore | null>(null)
+
 export function UpdatingGate({ children }: { children: ReactNode }) {
-    const { followedUpdate } = useController()
-    const shown = isShownUpdate(followedUpdate)
-    useReleaseStatusOnConnect()
-    useReturnAfterUpdate(shown)
-    if (shown) return <UpdatingPage update={followedUpdate} />
+    const provided = useContext(FallbackDismissalsContext)
+    const [memory] = useState(createMemoryAttentionDismissalStore)
     return (
-        <View className="flex-1">
-            {children}
+        <UpdatesProvider dismissals={provided ?? memory}>
+            <MembershipRoleProvider>
+                <InstallAcceptedProvider>
+                    <AppOrUpdatingPage>{children}</AppOrUpdatingPage>
+                </InstallAcceptedProvider>
+            </MembershipRoleProvider>
+        </UpdatesProvider>
+    )
+}
+
+function AppOrUpdatingPage({ children }: { children: ReactNode }) {
+    const { followedUpdate } = useController()
+    const { fallback } = useUpdates()
+    const role = useLastKnownRole()
+    const updatesOnScreen = showsUpdates(useSegments())
+    const osPage = useOsUpdatingPage()
+    const release = isShownUpdate(followedUpdate) ? followedUpdate : null
+    useRefreshOnReturn()
+    useReturnAfterUpdate(release !== null || osPage !== null)
+    if (release) return <UpdatingPage update={release} />
+    if (osPage) return <OsUpdatingPage {...osPage} />
+    const osNotice = osUpdateNotice(followedUpdate, role !== 'member')
+    return (
+        <View className="flex-1 bg-background">
+            {fallback && role === 'owner' && !updatesOnScreen ? (
+                <StyledSafeAreaView edges={['top']}>
+                    <View className="px-4 pt-2">
+                        <OsFallback />
+                    </View>
+                </StyledSafeAreaView>
+            ) : null}
+            <SafeAreaProvider>{children}</SafeAreaProvider>
             {followedUpdate.phase === 'finished' ? (
-                <UpdateNotice result={followedUpdate.result} />
+                <UpdateNotice
+                    text={updateFinishedNotice(followedUpdate.result)}
+                />
+            ) : osNotice ? (
+                <UpdateNotice hidden={updatesOnScreen} text={osNotice} />
             ) : null}
         </View>
     )
+}
+
+function useRefreshOnReturn() {
+    const { status } = useController()
+    const { refresh } = useUpdates()
+    const live = isConnected(status)
+    useEffect(() => {
+        if (!live) return
+        const subscription = AppState.addEventListener('change', (next) => {
+            if (next === 'active') void refresh()
+        })
+        return () => subscription.remove()
+    }, [live, refresh])
 }
 
 function useReturnAfterUpdate(shown: boolean) {
@@ -63,14 +137,6 @@ function useReturnAfterUpdate(shown: boolean) {
     }, [shown, segments, router])
 }
 
-function useReleaseStatusOnConnect() {
-    const { status, getReleaseStatus } = useController()
-    const live = isConnected(status)
-    useEffect(() => {
-        if (live) void getReleaseStatus().catch(() => {})
-    }, [live, getReleaseStatus, status.mode])
-}
-
 function UpdatingPage({ update }: { update: ShownUpdate }) {
     const { activeHome } = useHomeSession()
     const home = activeHome?.name ?? 'your Home'
@@ -91,6 +157,59 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
                 <Text className="text-muted-foreground text-sm">
                     Controls are paused until the update finishes.
                 </Text>
+            </StyledSafeAreaView>
+        </View>
+    )
+}
+
+function OsUpdatingPage({
+    view,
+    leave,
+}: {
+    view: OsUpdateView
+    leave: (() => void) | null
+}) {
+    return (
+        <View className="flex-1 bg-background">
+            <StyledSafeAreaView className="flex-1 justify-center gap-6 p-8">
+                <Text
+                    accessibilityRole="header"
+                    className="font-semibold text-2xl text-foreground"
+                >
+                    {view.title}
+                </Text>
+                <View accessibilityLiveRegion="polite" className="gap-3">
+                    <View className="flex-row items-center gap-3">
+                        {view.waiting ? (
+                            <ActivityIndicator color={colors.primary} />
+                        ) : null}
+                        <Text className="shrink text-foreground">
+                            {view.step}
+                        </Text>
+                    </View>
+                    {view.percent === null ? null : (
+                        <StepBar
+                            progress={{ done: view.percent, total: 100 }}
+                        />
+                    )}
+                    {view.progress ? (
+                        <Text className="text-muted-foreground text-sm">
+                            {view.progress}
+                        </Text>
+                    ) : null}
+                </View>
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {view.detail}
+                </Text>
+                {leave ? (
+                    <View className="flex-row">
+                        <Button
+                            onPress={leave}
+                            title="Keep using Nemu"
+                            variant="secondary"
+                        />
+                    </View>
+                ) : null}
             </StyledSafeAreaView>
         </View>
     )
@@ -193,21 +312,26 @@ function StepBar({ progress }: { progress: StepProgress }) {
     )
 }
 
-function UpdateNotice({ result }: { result: UpdateResult }) {
-    const [shown, setShown] = useState(true)
+function UpdateNotice({
+    text,
+    hidden = false,
+}: {
+    text: string
+    hidden?: boolean
+}) {
+    const [over, setOver] = useState(false)
     useEffect(() => {
-        setShown(true)
-        const timer = setTimeout(() => setShown(false), UPDATE_NOTICE_MS)
+        const timer = setTimeout(() => setOver(true), UPDATE_NOTICE_MS)
         return () => clearTimeout(timer)
-    }, [result])
-    if (!shown) return null
+    }, [])
+    if (over || hidden) return null
     return (
         <View
-            className="absolute inset-x-4 top-16 rounded-sm bg-foreground px-4 py-3"
+            className="absolute inset-x-4 bottom-28 rounded-sm bg-foreground px-4 py-3"
             pointerEvents="none"
         >
             <Text accessibilityRole="alert" className="text-background">
-                {updateFinishedNotice(result)}
+                {text}
             </Text>
         </View>
     )
