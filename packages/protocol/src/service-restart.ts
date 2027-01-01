@@ -13,6 +13,7 @@ export const serviceRestartErrorCode = {
     serviceNotDown: 'service_not_down',
     restarterUnavailable: 'restarter_unavailable',
     updateRunning: 'update_running',
+    osUpdateRunning: 'os_update_running',
     backupRunning: 'backup_running',
     restoreRunning: 'restore_running',
     maintenance: 'maintenance',

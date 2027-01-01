@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-pub(crate) fn run_within(mut command: Command, within: Duration) -> Result<String, String> {
+pub fn run_within(mut command: Command, within: Duration) -> Result<String, String> {
     let name = command.get_program().to_string_lossy().into_owned();
     let failed = |error: io::Error| format!("could not run {name}: {error}");
     let child = command
@@ -67,8 +67,7 @@ mod tests {
 
     #[test]
     fn a_command_that_hangs_is_killed_with_everything_it_started() {
-        let marker =
-            std::env::temp_dir().join(format!("nemu-restarter-hung-{}", std::process::id()));
+        let marker = std::env::temp_dir().join(format!("nemu-updater-hung-{}", std::process::id()));
         let started = Instant::now();
 
         let error = run_within(

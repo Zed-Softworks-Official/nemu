@@ -254,6 +254,49 @@ describe.each([
     })
 })
 
+describe('during an OS update', () => {
+    it('keeps the app open and remembers the OS update for the next launch', async () => {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: ['phone-access-client'],
+            role: 'owner',
+        })
+        controller.releaseStatus = {
+            ...structuredClone(RELEASE),
+            os: {
+                osVersion: '0.3.0',
+                board: 'pi5',
+                osRelease: {
+                    result: 'available',
+                    osVersion: '0.4.0',
+                    releaseNotes: null,
+                },
+                updateWindow: { start: '03:00', end: '05:00', timezone: 'UTC' },
+            },
+        }
+        controller.beginOsUpdate()
+        const store = createSecureUpdateMemoryStore('account')
+        await renderRouter(routes(controller, store), { initialUrl: '/' })
+        await pass(0)
+
+        expect(await screen.findByText('Home screen')).toBeTruthy()
+        expect(
+            await createSecureUpdateMemoryStore('account').load('lake')
+        ).toMatchObject({ kind: 'osUpdate', lastStep: 'downloading' })
+
+        controller.advanceOsUpdate('restarting')
+        await pass()
+        expect(
+            await createSecureUpdateMemoryStore('account').load('lake')
+        ).toMatchObject({ kind: 'osUpdate', lastStep: 'restarting' })
+
+        controller.updaterServing = false
+        controller.restart()
+        await pass(10_000)
+        expect(screen.getByText('Home screen')).toBeTruthy()
+    })
+})
+
 describe('the last Update result in Release settings', () => {
     function lake(
         role: SessionRole,

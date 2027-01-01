@@ -75,11 +75,12 @@ print(s.getsockname()[0])'):$port" || die "can't find this computer's LAN addres
   local release_key
   release_key="${RELEASE_PUBLIC_KEY:-$(sed -n 's/^RELEASE_PUBLIC_KEY="\(.*\)"$/\1/p' scripts/install.sh)}"
   jq -n --arg releaseKey "$release_key" --arg filesUrl "$url/files" --arg dir "$dir" \
-    --arg identity "$OS_IDENTITY" --arg bundle "$OS_BUNDLE" --arg image "$OS_IMAGE" \
+    --arg identity "$OS_IDENTITY" --arg bundle "$OS_BUNDLE" \
+    --arg bundleHash "$OS_BUNDLE_HASH" --arg image "$OS_IMAGE" \
     --argjson issuedAt "$(date +%s)" \
     --argjson withdrawn "$withdrawn" --argjson releases "$releases" \
     '{$releaseKey, $filesUrl, $issuedAt, $withdrawn, $releases,
-      build: ({$identity, $bundle, $image} | map_values("\($dir)/\(.)"))}' |
+      build: ({$identity, $bundle, $bundleHash, $image} | map_values("\($dir)/\(.)"))}' |
     NEMU_RELEASE_SIGNING_KEY="$(cat "$key")" "$planner" test-source >"$work/source.json"
   for channel in canary stable; do
     jq -r --arg channel "$channel" '.osManifests[$channel]' "$work/source.json" |

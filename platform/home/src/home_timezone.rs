@@ -70,6 +70,7 @@ pub async fn set_for_client(
         home.cache.forget(crate::cache::Namespace::History).await;
         home.cache.forget(CacheKey::cloud_backup_status()).await;
         home.emit(DeviceEvent::HomeTimezoneChanged);
+        crate::update_window::tell_updater_now(home).await;
     }
     Ok(timezone)
 }

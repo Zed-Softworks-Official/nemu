@@ -497,6 +497,7 @@ impl UpdaterControl for CoordinatorUpdater {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         })
     }
@@ -708,6 +709,7 @@ async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() 
             "db": true,
             "convex": false,
             "internet": false,
+            "commissioning": false,
         })
     );
 }

@@ -29,6 +29,8 @@ pub(crate) fn copy(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn replace(path: &Path, bytes: &[u8], owner: Option<&Metadata>, mode: u32) -> Result<(), String> {
+    #[cfg(test)]
+    crate::test_support::moment();
     create_parent(path)?;
     let mut staged = path.as_os_str().to_owned();
     staged.push(".next");
@@ -60,6 +62,17 @@ fn replace(path: &Path, bytes: &[u8], owner: Option<&Metadata>, mode: u32) -> Re
         let _ = std::fs::remove_file(staged);
         failed("write", path)(error)
     })
+}
+
+pub(crate) fn remove(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    crate::test_support::moment();
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(failed("remove", path)(error))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn create_parent(path: &Path) -> Result<(), String> {

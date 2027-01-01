@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -132,6 +134,7 @@ pub async fn cancel_matter_commission(
         .cancel_commission()
         .await
         .map_err(|error| Error::service_unavailable("cancel_failed", error))?;
+    state.health.adding.matter_ended();
     Ok(())
 }
 
@@ -184,6 +187,10 @@ pub async fn permit_zigbee_join(
         .permit_join(seconds)
         .await
         .map_err(|error| Error::service_unavailable("mqtt_error", error))?;
+    state
+        .health
+        .adding
+        .zigbee_join_is_open_for(Duration::from_secs(seconds.into()));
     Ok(seconds)
 }
 

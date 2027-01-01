@@ -75,10 +75,11 @@ import {
     type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
+import type { FollowedUpdate } from './followed-update.ts'
 import { SharedSession } from './shared-session.ts'
 import type { LocalLinkSetupApi } from './transports/local-link-open.ts'
 import type { RelayApi } from './transports/relay.ts'
-import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
+import type { UpdateMemoryStore } from './update-follower.ts'
 
 type ControllerContextValue = {
     connection: ControllerConnection
@@ -138,6 +139,7 @@ type ControllerContextValue = {
     restartService: (service: string) => Promise<RestartServiceResponse>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
+    installOsRelease: () => Promise<ApplyUpdateResponse>
     followedUpdate: FollowedUpdate
     switchReleaseChannel: (
         channel: ReleaseChannel
@@ -419,6 +421,10 @@ export function ControllerProvider({
         () => connection.rollbackRelease(),
         [connection]
     )
+    const installOsRelease = useCallback(
+        () => connection.installOsRelease(),
+        [connection]
+    )
     const switchReleaseChannel = useCallback(
         (channel: ReleaseChannel) => connection.switchReleaseChannel(channel),
         [connection]
@@ -518,6 +524,7 @@ export function ControllerProvider({
             restartService,
             installRelease,
             rollbackRelease,
+            installOsRelease,
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
@@ -579,6 +586,7 @@ export function ControllerProvider({
             restartService,
             installRelease,
             rollbackRelease,
+            installOsRelease,
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,

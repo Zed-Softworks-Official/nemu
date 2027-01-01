@@ -3,6 +3,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -14,11 +15,14 @@ use crate::archive::ArchiveError;
 use crate::backup::{BackupError, BackupRequest, SIZE_CAP, backup};
 use crate::host::{CoreLink, Host};
 use crate::keys::{BackupPrivateKey, BackupPublicKey};
-use crate::restore::{RestoreError, RestoreRequest, RestoreSummary, StagedArchive, restore_with};
+use crate::restore::{
+    RestoreError, RestoreRequest, RestoreSummary, StagedArchive, hold_host, restore_with,
+};
 use crate::stores::Adapter;
 
 pub const SOCKET_PATH: &str = "run/archiver.sock";
 const DATA_PIECE: usize = 48 * 1024;
+const RESTORE_UPLOAD_SILENCE: Duration = Duration::from_secs(3 * 60);
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
@@ -188,16 +192,24 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                 write_last_restore(host.controller_dir, &running);
                 let _ = send(&mut accepted_writer, &json!({ "event": "accepted" }));
             };
+            reader
+                .get_ref()
+                .set_read_timeout(Some(RESTORE_UPLOAD_SILENCE))?;
             let mut input = DataLines {
                 reader: &mut reader,
                 piece: Vec::new(),
                 position: 0,
                 ended: false,
             };
-            let result = staged(host.controller_dir, &mut input, RESTORE_CAP, |staged| {
-                restore_with(host, request, staged, &mut accepted)
+            let result = hold_host(host).and_then(|held| {
+                staged(host.controller_dir, &mut input, RESTORE_CAP, |staged| {
+                    restore_with(host, held, request, staged, &mut accepted)
+                })
             });
-            if !matches!(result, Err(RestoreError::Busy)) {
+            if !matches!(
+                result,
+                Err(RestoreError::Busy | RestoreError::OsUpdateRunning)
+            ) {
                 let mut outcome = last_restore(&result, started_at, host.clock.now());
                 outcome["carryOver"] = carry_over;
                 write_last_restore(host.controller_dir, &outcome);
@@ -261,6 +273,7 @@ fn done_failure(code: &str, message: &str, platform_version: Option<String>) -> 
 fn backup_code(error: &BackupError) -> &'static str {
     match error {
         BackupError::UpdateRunning => "updateRunning",
+        BackupError::OsUpdateRunning => "osUpdateRunning",
         BackupError::Busy => "busy",
         BackupError::InMaintenance => "inMaintenance",
         BackupError::TooLarge(_) => "tooLarge",
@@ -272,6 +285,7 @@ fn backup_code(error: &BackupError) -> &'static str {
 fn restore_code(error: &RestoreError) -> &'static str {
     match error {
         RestoreError::Busy => "busy",
+        RestoreError::OsUpdateRunning => "osUpdateRunning",
         RestoreError::NewerRelease { .. } => "newerRelease",
         RestoreError::ReleaseUnknown => "releaseUnknown",
         RestoreError::Archive(ArchiveError::WrongKey) => "wrongKey",

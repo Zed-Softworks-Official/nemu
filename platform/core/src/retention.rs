@@ -10,6 +10,7 @@ pub fn spawn(home: Home) {
         let pool = &home.db;
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         let mut history_cleanup = false;
+        let mut updater_told = Ok(());
         loop {
             interval.tick().await;
             let now = Utc::now();
@@ -32,6 +33,13 @@ pub fn spawn(home: Home) {
                 Ok(still_running) => history_cleanup = still_running,
                 Err(error) => warn!(%error, "history budget sweep failed"),
             }
+            let told = nemu_home::update_window::tell_updater(&home, now).await;
+            if let Err(error) = &told
+                && told != updater_told
+            {
+                warn!(%error, "the Updater does not have the Update window yet");
+            }
+            updater_told = told;
         }
     });
 }

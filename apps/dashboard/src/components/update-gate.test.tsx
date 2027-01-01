@@ -227,3 +227,44 @@ describe('The Updating page', () => {
         expect(controller.releaseStatusRequests).toHaveLength(reads)
     })
 })
+
+describe('During an OS update', () => {
+    it('the app stays open, while it runs and after it ends', async () => {
+        vi.useFakeTimers({
+            toFake: ['setTimeout', 'clearTimeout'],
+            shouldAdvanceTime: true,
+        })
+        const controller = home('owner')
+        controller.releaseStatus = {
+            platformVersion: '2026.11.0',
+            channel: 'stable',
+            newerReleaseAvailable: false,
+            maintenanceMode: false,
+            rollbackSnapshotAvailable: true,
+            rollbackStuck: false,
+            os: {
+                osVersion: '0.3.0',
+                board: 'pi5',
+                osRelease: {
+                    result: 'available',
+                    osVersion: '0.4.0',
+                    releaseNotes: null,
+                },
+                updateWindow: { start: '03:00', end: '05:00', timezone: 'UTC' },
+            },
+        }
+        controller.beginOsUpdate()
+        renderApp(controller)
+        expect(await screen.findByText('Home')).toBeInTheDocument()
+
+        controller.updaterServing = false
+        controller.restart()
+        await act(() => vi.advanceTimersByTimeAsync(2 * UPDATE_POLL_MS))
+        expect(screen.getByText('Home')).toBeInTheDocument()
+
+        controller.finishOsUpdate({ outcome: 'installed' })
+        await act(() => vi.advanceTimersByTimeAsync(4 * UPDATE_POLL_MS))
+        expect(screen.getByText('Home')).toBeInTheDocument()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+})

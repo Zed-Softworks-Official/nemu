@@ -93,6 +93,7 @@ import {
     switchReleaseChannelResponseSchema,
     systemStatusSchema,
     type UpdateStatusResponse,
+    type UpdateWindow,
     updateStatusResponseSchema,
 } from '@nemu/protocol'
 import {
@@ -194,6 +195,7 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getCloudRestoreProgress',
     'readLocalBackup',
     'uploadRestorePiece',
+    'getUpdateWindow',
     ...AUTOMATION_READ_REQUESTS,
 ])
 
@@ -547,6 +549,15 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'roll back the Release')
         throw new Error('Unexpected relay response for rollbackRelease')
+    }
+
+    async installOsRelease(): Promise<ApplyUpdateResponse> {
+        const parsed = await this.request({ type: 'installOsRelease' })
+        if (parsed.message.type === 'installOsRelease') {
+            return applyUpdateResponseSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'install the OS release')
+        throw new Error('Unexpected relay response for installOsRelease')
     }
 
     async switchReleaseChannel(
@@ -919,6 +930,24 @@ export class EnvelopeClient implements ControllerTransport {
                 'read the Cloud backup restore'
             )
         ).progress
+    }
+
+    async getUpdateWindow(): Promise<UpdateWindow> {
+        const { type: _, ...window } = await this.expect(
+            { type: 'getUpdateWindow' },
+            'updateWindow',
+            'read the Update window'
+        )
+        return window
+    }
+
+    async setUpdateWindow({ start, end }: UpdateWindow): Promise<UpdateWindow> {
+        const { type: _, ...window } = await this.expect(
+            { type: 'setUpdateWindow', start, end },
+            'updateWindow',
+            'set the Update window'
+        )
+        return window
     }
 
     async replaceRecoveryKey(): Promise<string> {

@@ -7,6 +7,8 @@ use ed25519_dalek::VerifyingKey;
 use crate::HostBinary;
 use crate::files::{self, failed};
 use crate::manifest::{ManifestHost, ReleaseManifest, ServiceImage, SettingMigration};
+use crate::os_trial;
+use crate::os_update::{self, OsUpdateEnv};
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
     ReleaseChannel, StatusError, StoredRelease, read_stored_release, release_is_eligible,
@@ -24,7 +26,7 @@ pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
 pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
-const UPDATE_HEADROOM_BYTES: u64 = GIB;
+pub(crate) const UPDATE_HEADROOM_BYTES: u64 = GIB;
 const ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES: u64 = 4 * GIB;
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
@@ -97,6 +99,7 @@ pub struct HealthView {
     pub convex_reachable: bool,
     pub devices_online: bool,
     pub log_reader_answers: bool,
+    pub commissioning: bool,
 }
 
 impl HealthView {
@@ -131,6 +134,8 @@ pub trait ContainerRuntime {
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
+    fn running(&self) -> Result<Vec<String>, String>;
+    fn host_binary_runs(&self, binary: HostBinary) -> bool;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
@@ -157,6 +162,7 @@ pub struct InstallEnv<'a> {
     pub space: &'a dyn FreeSpace,
     pub clock: &'a dyn Clock,
     pub arch: UpdaterArch,
+    pub os: Option<OsUpdateEnv<'a>>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -524,6 +530,9 @@ pub(crate) fn install_missing_host_binaries(
 }
 
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
+    os_trial::resume(controller_dir, env)
+        .map_err(|error| InstallError::Unavailable(format!("OS update: {error}")))?;
+    os_update::recover(controller_dir, env);
     let recovered = crate::rollback::recover(controller_dir, env)
         .map_err(|error| InstallError::Unavailable(format!("rollback failed: {error}")))?;
     if recovered {
@@ -556,6 +565,7 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
         Err(InstallError::NotEligible) => {
             mark_hourly_check(controller_dir, now)?;
             install_missing_host_binaries(controller_dir, env)?;
+            os_update::prepare(controller_dir, env);
             Ok(false)
         }
         Err(error @ (InstallError::InsufficientSpace | InstallError::PullFailed(_))) => {

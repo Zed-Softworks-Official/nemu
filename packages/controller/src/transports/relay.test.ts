@@ -563,6 +563,7 @@ describe('RelayTransport writes while disconnected', () => {
             cancelMatterCommission: (relay) => relay.cancelMatterCommission(),
             installRelease: (relay) => relay.installRelease('0.4.10'),
             rollbackRelease: (relay) => relay.rollbackRelease(),
+            installOsRelease: (relay) => relay.installOsRelease(),
             restartService: (relay) => relay.restartService('zigbee'),
             switchReleaseChannel: (relay) =>
                 relay.switchReleaseChannel('canary'),
@@ -1990,4 +1991,28 @@ describe('Automation requests over Relay (NEM-412)', () => {
             )
         })
     }
+})
+
+describe('The Update window over the Relay', () => {
+    const window = { start: '23:30', end: '01:00' }
+    const answer = answering({ type: 'updateWindow', ...window })
+
+    it('is read and set in sealed requests', async () => {
+        await withRelay({ answer }, async ({ mailbox, relay }) => {
+            assert.deepEqual(await relay.getUpdateWindow(), window)
+            assert.deepEqual(await relay.setUpdateWindow(window), window)
+            assert.deepEqual(actions(mailbox), [
+                { type: 'getUpdateWindow' },
+                { type: 'setUpdateWindow', ...window },
+            ])
+        })
+    })
+
+    it('is not set while disconnected, so the change never runs late', async () => {
+        const { mailbox, relay } = await relayWith({ connected: false })
+        await assert.rejects(relay.setUpdateWindow(window), {
+            code: 'relay_disconnected',
+        })
+        assert.deepEqual(mailbox.wire, [])
+    })
 })

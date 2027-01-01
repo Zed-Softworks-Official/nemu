@@ -261,6 +261,14 @@ mod tests {
             Ok(())
         }
 
+        fn running(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+
+        fn host_binary_runs(&self, _binary: crate::HostBinary) -> bool {
+            false
+        }
+
         fn stop(&self, _services: &[&str]) -> Result<(), String> {
             Ok(())
         }
@@ -312,6 +320,7 @@ mod tests {
             convex_reachable: false,
             devices_online: false,
             log_reader_answers: false,
+            commissioning: false,
         }
     }
 
@@ -409,6 +418,7 @@ mod tests {
                 space: world,
                 clock: world,
                 arch: UpdaterArch::Amd64,
+                os: None,
             },
         )
     }
@@ -567,6 +577,7 @@ mod tests {
                     space: world,
                     clock: world,
                     arch: UpdaterArch::Amd64,
+                    os: None,
                 },
             )
         };
@@ -623,6 +634,7 @@ mod tests {
                 space: &world,
                 clock: &world,
                 arch: UpdaterArch::Amd64,
+                os: None,
             },
             None,
         )
@@ -786,6 +798,7 @@ mod tests {
             space: &world,
             clock: &world,
             arch: UpdaterArch::Amd64,
+            os: None,
         };
         install(home.path(), &env, None).expect("candidate");
         crate::rollback::rollback(home.path(), &env).expect("rollback");
@@ -832,6 +845,7 @@ mod tests {
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         }
     }
 

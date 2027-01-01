@@ -2,23 +2,30 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::VerifyingKey;
 
 use crate::HostBinary;
 use crate::ReleaseChannel;
+use crate::boot::KernelBoot;
+use crate::command::run_within;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
     InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
+use crate::os_release::{OS_IDENTITY_FILE, OsHost};
+use crate::os_update::{Downloads, OsUpdateEnv};
+use crate::system_slot::RugixSlots;
 
 const MANIFEST_DIR: &str = "updater/manifests";
 const OS_FOLDER: &str = "os/";
 const LOG_READER_SOCKET: &str = "run/logs.sock";
 const UNIT_DIR: &str = "/etc/systemd/system";
+const LOOK_WITHIN: Duration = Duration::from_secs(20);
+const SWITCH_WITHIN: Duration = Duration::from_secs(90);
 
 pub struct DirectoryManifestHost {
     controller_dir: PathBuf,
@@ -160,6 +167,64 @@ impl ManifestHost for RemoteManifestHost {
     }
 }
 
+const CONNECT_SECS: &str = "20";
+const STALLED_BYTES_PER_SEC: &str = "10240";
+
+struct CurlDownloads {
+    stalled_after_secs: u32,
+}
+
+impl CurlDownloads {
+    fn new() -> Self {
+        Self {
+            stalled_after_secs: 60,
+        }
+    }
+}
+
+impl Downloads for CurlDownloads {
+    fn open(&self, url: &str) -> Result<Box<dyn Read>, String> {
+        Command::new("curl")
+            .args(["-sS", "-L", "--fail", "--connect-timeout", CONNECT_SECS])
+            .args(["--speed-limit", STALLED_BYTES_PER_SEC])
+            .args(["--speed-time", &self.stalled_after_secs.to_string()])
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(|child| Box::new(CurlDownload(child)) as Box<dyn Read>)
+            .map_err(|error| format!("could not run curl: {error}"))
+    }
+}
+
+struct CurlDownload(Child);
+
+impl Read for CurlDownload {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let Self(curl) = self;
+        let read = match &mut curl.stdout {
+            Some(body) => body.read(buffer)?,
+            None => 0,
+        };
+        if read > 0 || curl.wait()?.success() {
+            return Ok(read);
+        }
+        let mut error = String::new();
+        if let Some(stderr) = &mut curl.stderr {
+            stderr.read_to_string(&mut error)?;
+        }
+        Err(std::io::Error::other(error.trim().to_string()))
+    }
+}
+
+impl Drop for CurlDownload {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 pub fn load_release_key(controller_dir: &Path) -> Option<VerifyingKey> {
     crate::wrapper::load_pin(controller_dir)
 }
@@ -183,6 +248,9 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
     let health = HttpCoreHealth::from_env(controller_dir);
     let space = PosixFreeSpace::new(controller_dir);
     let clock = SystemClock;
+    let os_manifests = RemoteManifestHost::from_env(controller_dir).for_os_releases();
+    let slots = RugixSlots::new();
+    let downloads = CurlDownloads::new();
     use_env(&InstallEnv {
         manifests: &manifests,
         release_key: release_key.as_ref(),
@@ -191,6 +259,15 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
         space: &space,
         clock: &clock,
         arch: UpdaterArch::from_host(),
+        os: Some(OsUpdateEnv {
+            host: OsHost {
+                identity_file: Path::new(OS_IDENTITY_FILE),
+                manifests: &os_manifests,
+            },
+            slots: &slots,
+            downloads: &downloads,
+            boot: &KernelBoot,
+        }),
     })
 }
 
@@ -295,6 +372,7 @@ fn unanswered() -> HealthView {
         convex_reachable: false,
         devices_online: false,
         log_reader_answers: false,
+        commissioning: false,
     }
 }
 
@@ -316,6 +394,7 @@ fn parse_health(body: &str) -> Option<HealthView> {
         convex_reachable: flag("convex"),
         devices_online: false,
         log_reader_answers: false,
+        commissioning: flag("commissioning"),
     })
 }
 
@@ -377,6 +456,13 @@ impl DockerComposeRuntime {
         }
     }
 
+    fn compose_within(&self, args: &[&str], within: Duration) -> Result<String, String> {
+        let mut command = Command::new("docker");
+        command.arg("compose").args(args).current_dir(&self.dir);
+        run_within(command, within)
+            .map_err(|error| format!("container runtime is unavailable: {error}"))
+    }
+
     fn compose_on(&self, command: &str, services: &[&str]) -> Result<(), String> {
         if services.is_empty() {
             return Ok(());
@@ -384,6 +470,14 @@ impl DockerComposeRuntime {
         let mut args = vec![command];
         args.extend_from_slice(services);
         self.compose(&args).map(|_| ())
+    }
+
+    fn switch(&self, command: &str, services: &[&str]) -> Result<(), String> {
+        if services.is_empty() {
+            return Ok(());
+        }
+        self.compose_within(&[&[command], services].concat(), SWITCH_WITHIN)
+            .map(|_| ())
     }
 
     fn data_services_that_are(&self, states: &[&str]) -> Result<Vec<&'static str>, String> {
@@ -552,12 +646,24 @@ impl ContainerRuntime for DockerComposeRuntime {
         self.compose_on("unpause", &[service])
     }
 
+    fn running(&self) -> Result<Vec<String>, String> {
+        let listed =
+            self.compose_within(&["ps", "--services", "--status", "running"], LOOK_WITHIN)?;
+        Ok(listed.lines().map(|name| name.trim().to_string()).collect())
+    }
+
+    fn host_binary_runs(&self, binary: HostBinary) -> bool {
+        let mut is_active = Command::new("systemctl");
+        is_active.args(["is-active", "--quiet", binary.unit_name()]);
+        run_within(is_active, LOOK_WITHIN).is_ok()
+    }
+
     fn stop(&self, services: &[&str]) -> Result<(), String> {
-        self.compose_on("stop", services)
+        self.switch("stop", services)
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
-        self.compose_on("start", services)
+        self.switch("start", services)
     }
 
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
@@ -789,17 +895,108 @@ pub(crate) fn service_block(compose: &str, service: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
     use std::os::unix::net::UnixListener;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, digest_from_reference, image_digests_args, log_reader_answers,
-        mounted_stack_files, parse_config_hashes, parse_container, parse_health, recreate_args,
-        superseded_digests,
+        CurlDownloads, config_hash_label, digest_from_reference, image_digests_args,
+        log_reader_answers, mounted_stack_files, parse_config_hashes, parse_container,
+        parse_health, recreate_args, superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
+    use crate::os_update::Downloads;
+
+    fn file_server(answer: impl Fn(&str) -> (String, Duration) + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut request = String::new();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                while reader.read_line(&mut request).unwrap() > 2 {}
+                let (response, open_for) = answer(request.split(' ').nth(1).unwrap());
+                let _ = socket.write_all(response.as_bytes());
+                std::thread::sleep(open_for);
+            }
+        });
+        url
+    }
+
+    fn downloaded(url: &str) -> Result<Vec<u8>, String> {
+        let downloads = CurlDownloads {
+            stalled_after_secs: 1,
+        };
+        let mut bytes = Vec::new();
+        downloads
+            .open(url)?
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_download_follows_redirects_to_the_file() {
+        let url = file_server(|path| {
+            let response = match path {
+                "/release" => {
+                    "HTTP/1.1 302 Found\r\nLocation: /moved\r\nContent-Length: 9\r\nConnection: close\r\n\r\nelsewhere"
+                }
+                "/moved" => {
+                    "HTTP/1.1 301 Moved\r\nLocation: /file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                }
+                _ => "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nbundle",
+            };
+            (response.to_string(), Duration::ZERO)
+        });
+
+        assert_eq!(
+            downloaded(&format!("{url}/release")),
+            Ok(b"bundle".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_missing_or_cut_off_file_is_a_failed_download() {
+        let url = file_server(|path| {
+            let status = if path == "/missing" {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
+            (
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: 60\r\nConnection: close\r\n\r\nonly this"
+                ),
+                Duration::ZERO,
+            )
+        });
+
+        let missing = downloaded(&format!("{url}/missing")).unwrap_err();
+        assert!(missing.contains("404"), "{missing}");
+        let cut_off = downloaded(&format!("{url}/cut-off")).unwrap_err();
+        assert!(cut_off.starts_with("curl: (18)"), "{cut_off}");
+        assert!(downloaded("http://127.0.0.1:1/file").is_err());
+    }
+
+    #[test]
+    fn a_download_that_stalls_gives_up() {
+        let url = file_server(|_| {
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 60\r\n\r\nonly this".to_string(),
+                Duration::from_secs(60),
+            )
+        });
+        let started = Instant::now();
+
+        let stalled = downloaded(&url).unwrap_err();
+
+        assert!(stalled.starts_with("curl: (28)"), "{stalled}");
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
 
     #[test]
     fn a_container_reads_its_devices_and_when_it_last_started() {

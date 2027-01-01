@@ -411,6 +411,10 @@ fn from_archiver(error: &ArchiverError) -> Attempt {
             code: error.code().into(),
             reason: "An Update was running.".into(),
         },
+        ArchiverError::OsUpdateRunning => Attempt::Skipped {
+            code: error.code().into(),
+            reason: "An OS update was running.".into(),
+        },
         ArchiverError::TooLarge => failed(
             error.code(),
             "The backup is larger than 4 GiB. Lower the History budget, or save a local backup instead.",

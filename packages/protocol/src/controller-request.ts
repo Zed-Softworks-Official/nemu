@@ -75,6 +75,10 @@ import {
     restartServiceResponseSchema,
 } from './service-restart.ts'
 import { systemStatusSchema } from './system-status.ts'
+import {
+    updateWindowReplySchema,
+    updateWindowRequestSchemas,
+} from './update-window.ts'
 
 const relayCommandMessageSchema = z.object({
     type: z.literal('command'),
@@ -175,6 +179,7 @@ export const controllerRequestSchema = z.union([
     z.object({ type: z.literal('releaseStatus') }),
     z.object({ type: z.literal('localReleaseStatus') }),
     applyUpdateRequestSchema.extend({ type: z.literal('installRelease') }),
+    z.object({ type: z.literal('installOsRelease') }),
     z.object({ type: z.literal('rollbackRelease') }),
     z.object({
         type: z.literal('switchReleaseChannel'),
@@ -193,6 +198,7 @@ export const controllerRequestSchema = z.union([
     ...automationRequestSchemas,
     ...backupKeyRequestSchemas,
     ...homeBackupRequestSchemas,
+    ...updateWindowRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
@@ -257,6 +263,9 @@ export const controllerReplySchema = z.union([
         type: z.literal('installRelease'),
     }),
     applyUpdateResponseSchema.extend({
+        type: z.literal('installOsRelease'),
+    }),
+    applyUpdateResponseSchema.extend({
         type: z.literal('rollbackRelease'),
     }),
     switchReleaseChannelResponseSchema.extend({
@@ -278,6 +287,7 @@ export const controllerReplySchema = z.union([
     backupKeyReplySchema,
     recoveryKeyReplySchema,
     ...homeBackupReplySchemas,
+    updateWindowReplySchema,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 

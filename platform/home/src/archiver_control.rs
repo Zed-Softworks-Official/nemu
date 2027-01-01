@@ -73,6 +73,8 @@ pub struct RestoreSummary {
 pub enum ArchiverError {
     #[error("skipped: Update running")]
     UpdateRunning,
+    #[error("skipped: OS update running")]
+    OsUpdateRunning,
     #[error("another backup, restore or Service restart is running")]
     Busy,
     #[error("the Home is in Maintenance mode")]
@@ -105,6 +107,7 @@ impl ArchiverError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UpdateRunning => "update_running",
+            Self::OsUpdateRunning => "os_update_running",
             Self::Busy => "backup_busy",
             Self::InMaintenance => "maintenance",
             Self::TooLarge => "backup_too_large",

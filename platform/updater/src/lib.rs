@@ -3,14 +3,17 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
+mod boot;
 mod bootstrap;
 mod build_identity;
 mod channel;
 mod clock_sync;
+mod command;
 mod daemon;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes;
 mod files;
+mod gate_service;
 mod home_env;
 mod host;
 mod host_binary;
@@ -23,16 +26,20 @@ mod os_manifest;
 mod os_publish;
 mod os_release;
 mod os_test_source;
+mod os_trial;
+mod os_update;
 mod publish;
 #[cfg(test)]
 mod recovery_tests;
 mod rollback;
 mod supervise;
+mod system_slot;
 #[cfg(test)]
 mod test_browser;
 #[cfg(test)]
 mod test_support;
 mod update;
+mod update_window;
 mod version;
 mod wrapper;
 mod zigbee_coordinator;
@@ -42,11 +49,13 @@ pub use channel::{
     ChannelError, ChannelSwitch, canary_convex_site_url_of, save_channel, switch_channel,
 };
 pub use clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
+pub use command::run_within;
 pub use daemon::{
     DEFAULT_CLIENT_UID, EXIT_RESTART_FOR_BINARY, HostOps, Request, Response, SOCKET_PATH,
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
     serve as serve_control_socket,
 };
+pub use gate_service::GateService;
 pub use home_env::{MQTT_PASSWORDS, MQTT_SERVICES, renew_passwords};
 pub use host::{
     DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
@@ -62,6 +71,7 @@ pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
+pub use update_window::{UpdateWindow, UpdateWindowError};
 
 pub use manifest::{
     ManifestError, ManifestHost, ManifestHostError, MissingManifestHost, RELEASE_SERVICES,
@@ -71,15 +81,23 @@ pub use manifest::{
 };
 
 pub use os_manifest::{
-    OsBoardFiles, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsManifestError, OsVersion,
-    sign_os_cut, sign_os_manifest, verify_os_channel_manifest, verify_os_cut, verify_os_manifest,
+    OsBoardFiles, OsBundle, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsManifestError,
+    OsVersion, sign_os_cut, sign_os_manifest, verify_os_channel_manifest, verify_os_cut,
+    verify_os_manifest,
 };
 pub use os_publish::{
     OsAction, OsBuild, OsChannelMove, OsChannels, OsCut, OsDecision, OsFacts, OsInputs, OsPlan,
-    OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, plan_os_publish,
+    OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, parse_slot_hash,
+    plan_os_publish,
 };
 pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
 pub use os_test_source::{TestSourceError, test_os_manifests, test_release_manifest};
+pub use os_trial::{OsInstallRefusal, OsInstallRefusalReason};
+pub use os_update::{
+    FallBackReason, GateFailure, OsUpdate, OsUpdateOutcome, OsUpdateResult, OsUpdateStep,
+    TrialStart,
+};
+pub use system_slot::SystemSlot;
 
 pub use publish::{
     BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,

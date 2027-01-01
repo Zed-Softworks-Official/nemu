@@ -57,6 +57,7 @@ fn idle() -> ReleaseStatus {
         rollback_stuck: false,
         update: None,
         last_update_result: None,
+        os: None,
         canary_convex_site_url: None,
     }
 }

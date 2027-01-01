@@ -284,6 +284,7 @@ describe('Explaining a refused restart', () => {
             'service_not_restartable',
             'service_not_down',
             'update_running',
+            'os_update_running',
             'backup_running',
             'restore_running',
             'maintenance',

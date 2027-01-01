@@ -110,7 +110,7 @@ impl CommandPublisher for RecordingPublisher {
     }
 
     fn permit_join(&self, _seconds: u32) -> PublishFuture<'_, ()> {
-        Box::pin(async { not_configured(Protocol::Zigbee) })
+        Box::pin(async { Ok(()) })
     }
 
     fn rename_device<'a>(
@@ -709,6 +709,17 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
         diesel::delete(home_timezone_periods::table).execute(conn)?;
         diesel::delete(home_location::table).execute(conn)?;
         Ok(())
+    })
+    .await;
+}
+
+pub async fn clear_update_window(pool: &DbPool) {
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(crate::db::schema::update_window::table)
+            .execute(conn)
+            .map(drop)
     })
     .await;
 }

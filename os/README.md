@@ -120,11 +120,17 @@ own links to `/usr/lib/systemd/system`.
 
 ```sh
 os/build.sh vm && os/check.sh vm
-os/vm/test.sh    # starts out/vm/ and tests it
+os/vm/test.sh            # starts out/vm/ and tests it
+os/vm/test.sh updates    # tests only this checkout's Updater, after a fresh start
 ```
 
-It takes over an hour on CI, so a pull request doesn't run it. The weekly refresh does, and
-so does **Actions → Nemu OS** when you start it by hand. Run it before you cut an OS release.
+On a Mac with Apple silicon and QEMU (`brew install qemu`), the machine runs at the Mac's own
+speed, and `updates` takes about 20 minutes. Anywhere else, CI included, QEMU runs
+in a container and emulates every instruction, which needs only Docker and takes hours.
+`NEMU_VM_EMULATE=1` does that on a Mac too.
+
+A pull request doesn't run it. The weekly refresh does, and so does **Actions → Nemu OS**
+when you start it by hand. Run it before you cut an OS release.
 
 [vm/vm.sh](vm/vm.sh) starts, stops and cuts the power of the same machine by hand, and
 `vm.sh run` runs a script in it as root:
@@ -138,9 +144,30 @@ os/vm/vm.sh down
 Its Home is the live Stable Release from get.nemu.sh, verified with the real key, so the
 test needs the internet and no secret. [vm/convex.py](vm/convex.py) answers in place of
 Nemu's Convex and accepts every Controller, so no test registers a Controller with the real
-one.
+one. The machine's network cable always ends in the container, where
+[vm/serve.sh](vm/serve.sh) resolves every name under `convex.site` and `convex.cloud` to the
+stand-in. Without the container the machine has no network, and it doesn't start.
 
-It boots through GRUB and emulates every instruction. It proves what is in the image, first
-start, the slots and the trial guard. It proves nothing about the Raspberry Pi's firmware,
-kernel, radios, screen or timing, about a Release that isn't on Stable yet, or about
-claiming a Home.
+[vm/test-source.sh](vm/test-source.sh) builds this checkout's Updater, puts it in the VM as
+an Update would, and offers it OS releases that a throwaway key signed. The bundles are
+copies of `out/vm/nemu-os-vm.rugixb` with a few files changed, so each takes half a minute
+and no second image build. `good` works, and `no-docker` must fail the health check. To do
+the same by hand once the Home has started:
+
+```sh
+os/vm/test-source.sh build && os/vm/test-source.sh bundle good
+os/vm/test-source.sh offer good && os/vm/test-source.sh inject
+```
+
+`docker volume rm nemu-os-cargo` removes what it compiled.
+
+`test.sh` proves what is in the image, first start, the slots, the trial guard, and that this
+checkout's Updater installs an OS release inside the Update window or on request, starts over
+after a power cut, and goes back from an OS release without Docker. What it doesn't prove:
+
+- The machine boots through GRUB, so it says nothing about the Raspberry Pi's firmware,
+  kernel, radios, screen or timing. No time measured in it is one for a Raspberry Pi.
+- `vm.sh cut` loses what the guest hadn't written to its drive yet. What it had written stays,
+  because QEMU's host still holds it. A real drive can also lose what is in its own cache.
+- The Home is a Stable Release with a newer Updater. The rest of a Release that isn't on
+  Stable yet, and claiming a Home, aren't tested.

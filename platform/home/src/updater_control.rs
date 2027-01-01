@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::audit;
+use crate::os_update::{OsInstallRefusal, OsStatus};
 use crate::pairing::members::{MembershipRole, active_role};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,8 @@ pub struct ReleaseStatus {
     pub update: Option<Update>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update_result: Option<UpdateResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<OsStatus>,
     #[serde(skip)]
     pub canary_convex_site_url: Option<String>,
 }
@@ -45,11 +48,16 @@ impl ReleaseStatus {
             UpdateResult::RolledBack { .. } => UpdateResult::RolledBack { reason: None },
             UpdateResult::RollbackStuck => UpdateResult::RollbackStuck,
         });
+        if let Some(os) = &mut self.os {
+            os.hide_owner_details();
+        }
         self
     }
 
     fn update_running(&self) -> bool {
-        self.maintenance_mode || self.update.is_some()
+        self.maintenance_mode
+            || self.update.is_some()
+            || self.os.as_ref().is_some_and(OsStatus::update_running)
     }
 }
 
@@ -65,6 +73,8 @@ pub struct LocalReleaseStatus {
     pub update: Option<Update>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update_result: Option<UpdateResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<OsStatus>,
 }
 
 impl From<ReleaseStatus> for LocalReleaseStatus {
@@ -77,6 +87,7 @@ impl From<ReleaseStatus> for LocalReleaseStatus {
             rollback_stuck: status.rollback_stuck,
             update: status.update,
             last_update_result: status.last_update_result,
+            os: status.os,
         }
     }
 }
@@ -152,7 +163,7 @@ pub enum UpdateResult {
     RollbackStuck,
 }
 
-fn unknown_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn unknown_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned,
@@ -227,6 +238,9 @@ pub trait UpdaterControl: Send + Sync {
     }
     fn install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn rollback(&self) -> Result<(), String>;
+    fn install_os_release(&self) -> Result<(), OsInstallRefusal> {
+        Err(OsInstallRefusal::unavailable())
+    }
     fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String>;
     fn maintenance_mode(&self) -> bool;
     fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String>;
@@ -239,6 +253,10 @@ pub trait UpdaterControl: Send + Sync {
     }
     fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
         None
+    }
+    fn set_update_window(&self, start: &str, end: &str, timezone: &str) -> Result<(), String> {
+        let _ = (start, end, timezone);
+        Err(UPDATER_UNAVAILABLE.to_string())
     }
 }
 
@@ -484,6 +502,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         });
 
@@ -519,6 +538,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         });
 
@@ -548,6 +568,7 @@ mod tests {
             rollback_stuck: update.stuck,
             update: Some(update),
             last_update_result,
+            os: None,
             canary_convex_site_url: None,
         })
     }
@@ -687,6 +708,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         });
 
@@ -723,6 +745,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         });
         let check = |confirmed, updater: &FakeUpdater| {
@@ -762,6 +785,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         });
 
@@ -795,6 +819,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         });
 

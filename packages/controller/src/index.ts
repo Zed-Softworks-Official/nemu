@@ -126,6 +126,17 @@ export {
     identifyController,
     readUpdaterStatusAt,
 } from './discovery.ts'
+export type {
+    FollowedUpdate,
+    LastSeenUpdate,
+    OsUpdateOwnerDetails,
+    UpdateOwnerDetails,
+} from './followed-update.ts'
+export {
+    lastSeenUpdateSchema,
+    OS_UPDATE_SILENCE_LIMIT_MS,
+    UPDATE_SILENCE_LIMIT_MS,
+} from './followed-update.ts'
 export {
     type BackupFileHeader,
     type BackupTransferProgress,
@@ -217,17 +228,10 @@ export type {
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
-export type {
-    FollowedUpdate,
-    LastSeenUpdate,
-    UpdateMemoryStore,
-    UpdateOwnerDetails,
-} from './update-follower.ts'
+export type { UpdateMemoryStore } from './update-follower.ts'
 export {
     createMemoryUpdateMemoryStore,
-    lastSeenUpdateSchema,
     UPDATE_POLL_MS,
-    UPDATE_SILENCE_LIMIT_MS,
 } from './update-follower.ts'
 export type {
     AccessClientKeyDatabase,

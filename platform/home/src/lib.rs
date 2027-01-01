@@ -19,6 +19,7 @@ pub mod config;
 pub mod crypto;
 mod db_conn;
 pub mod devices;
+pub mod devices_being_added;
 pub mod diagnostics;
 mod error;
 pub mod events;
@@ -30,6 +31,7 @@ pub mod home_timezone;
 pub mod identity;
 pub mod ledger;
 pub mod members;
+pub mod os_update;
 pub mod pairing;
 pub mod relay_crypto;
 pub mod relay_requests;
@@ -43,6 +45,7 @@ pub mod system;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod trustworthy_time;
+pub mod update_window;
 pub mod updater_control;
 pub mod updates;
 
