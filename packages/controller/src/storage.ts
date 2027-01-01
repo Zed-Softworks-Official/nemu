@@ -8,9 +8,9 @@ import {
     type BackupKeySeenStore,
     createMemoryBackupKeySeenStore,
 } from './backups.ts'
+import { lastSeenUpdateSchema } from './followed-update.ts'
 import {
     createMemoryUpdateMemoryStore,
-    lastSeenUpdateSchema,
     type UpdateMemoryStore,
 } from './update-follower.ts'
 

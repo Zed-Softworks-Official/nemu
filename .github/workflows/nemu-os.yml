@@ -1,6 +1,6 @@
 # Builds the Nemu OS image from os/lock.json. A pull request builds pi5 only.
 # A run started by hand, or by the weekly refresh, also builds vm and starts it,
-# which takes over an hour. Nothing here is signed or published.
+# which takes hours. Nothing here is signed or published.
 name: Nemu OS
 
 on:
@@ -34,7 +34,8 @@ jobs:
     # The packages are arm64, so the build runs on arm64. Only the virtual
     # machine needs the bigger runner.
     runs-on: ${{ matrix.board == 'vm' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-2vcpu-ubuntu-2404-arm' }}
-    timeout-minutes: 120
+    # The virtual machine is emulated here.
+    timeout-minutes: ${{ matrix.board == 'vm' && 240 || 120 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6

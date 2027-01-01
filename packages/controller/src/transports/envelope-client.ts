@@ -551,6 +551,15 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error('Unexpected relay response for rollbackRelease')
     }
 
+    async installOsRelease(): Promise<ApplyUpdateResponse> {
+        const parsed = await this.request({ type: 'installOsRelease' })
+        if (parsed.message.type === 'installOsRelease') {
+            return applyUpdateResponseSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'install the OS release')
+        throw new Error('Unexpected relay response for installOsRelease')
+    }
+
     async switchReleaseChannel(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse> {

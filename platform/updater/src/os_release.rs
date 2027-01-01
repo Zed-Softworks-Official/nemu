@@ -95,6 +95,7 @@ pub(crate) fn eligible_os_release<'a>(
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct OsOffer {
     pub(crate) os_version: OsVersion,
     pub(crate) build: String,

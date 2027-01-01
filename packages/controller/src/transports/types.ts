@@ -144,6 +144,7 @@ export interface ControllerTransport {
     getSession?(): Promise<SessionResponse>
     installRelease?(platformVersion?: string): Promise<ApplyUpdateResponse>
     rollbackRelease?(): Promise<ApplyUpdateResponse>
+    installOsRelease?(): Promise<ApplyUpdateResponse>
     switchReleaseChannel?(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse>

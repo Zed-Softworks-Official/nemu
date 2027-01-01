@@ -9,7 +9,9 @@ use crate::daemon::{HostOps, UpdaterOps, handle_line};
 use crate::host_lock::HostLockError;
 use crate::install::HealthView;
 use crate::lan_status::lan_status;
-use crate::os_update::tests::{Controller, newer_release};
+use crate::os_manifest::OsManifest;
+use crate::os_update::OsUpdateResult;
+use crate::os_update::tests::{Controller, newer_release, offer};
 use crate::set_maintenance_flag;
 use crate::system_slot::SystemSlot::{A, B};
 use crate::test_support::*;
@@ -25,6 +27,21 @@ const OTHER_JOBS: [HostJob; 4] = [
     HostJob::Restart,
 ];
 
+const HOLDERS: [(HostJob, &str, &str); 4] = [
+    (HostJob::Update, "an Update is running", "updateRunning"),
+    (HostJob::Backup, "a Home backup is running", "backupRunning"),
+    (
+        HostJob::Restore,
+        "a Home restore is running",
+        "restoreRunning",
+    ),
+    (
+        HostJob::Restart,
+        "a service is being restarted",
+        "restartRunning",
+    ),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Cut {
     Power,
@@ -38,6 +55,7 @@ struct Home {
     controller: Controller,
     on_start: OnStart,
     confirmed_at: Arc<Mutex<Vec<u64>>>,
+    prepared_at: u64,
 }
 
 impl Home {
@@ -45,9 +63,20 @@ impl Home {
         Self::whose_new_slot(|_| {})
     }
 
+    fn with_nothing_downloaded() -> Self {
+        Self::of(Controller::offering("0.4.0"), |_| {})
+    }
+
     fn whose_new_slot(breaks: impl Fn(&World) + 'static) -> Self {
         let controller = Controller::offering("0.4.0");
         controller.tick().unwrap();
+        Self::of(controller, breaks)
+    }
+
+    fn of(controller: Controller, breaks: impl Fn(&World) + 'static) -> Self {
+        let prepared_at = os_update::record(controller.home.path()).map(|update| update.started_at);
+        let now = controller.world.now.fetch_add(60, Ordering::SeqCst) + 60;
+        let prepared_at = prepared_at.unwrap_or(now);
         let confirmed_at = Arc::new(Mutex::new(Vec::new()));
         let (os, world) = (Arc::downgrade(&controller.os), controller.world.clone());
         let confirms = Arc::clone(&confirmed_at);
@@ -69,6 +98,7 @@ impl Home {
                 }
             }),
             confirmed_at,
+            prepared_at,
         }
     }
 
@@ -87,6 +117,22 @@ impl Home {
     fn ask(&self) -> Value {
         let answer = handle_line(r#"{"op":"installOsRelease"}"#, &self.controller.daemon);
         serde_json::to_value(answer).unwrap()
+    }
+
+    fn restarts_in_the_window(&self) -> bool {
+        let (daemon, world) = (&self.controller.daemon, self.world());
+        world.now.store(3 * 60 * 60, Ordering::SeqCst);
+        lived(|| daemon.with_env(|env| restart_when_due(self.dir(), env, world))).is_none()
+    }
+
+    fn accept_now(&self) -> Result<InstallNow, OsInstallRefusal> {
+        let daemon = &self.controller.daemon;
+        daemon.with_env(|env| accept_now(self.dir(), env))
+    }
+
+    fn install_remembered(&self) -> Option<Result<(), String>> {
+        let daemon = &self.controller.daemon;
+        lived(|| daemon.with_env(|env| install_remembered(self.dir(), env)))
     }
 
     fn goes_down_when_asked(&self) {
@@ -186,7 +232,14 @@ impl Home {
 
     fn result(&self) -> Value {
         assert_eq!(self.record(), Value::Null);
-        self.controller.status()["lastUpdateResult"].clone()
+        let mut result = self.controller.status()["lastUpdateResult"].clone();
+        let mut time = |name: &str| {
+            let taken = result.as_object_mut().unwrap().remove(name);
+            taken.and_then(|time| time.as_u64()).expect(name)
+        };
+        assert_eq!(time("startedAt"), self.prepared_at);
+        assert!(time("finishedAt") > self.prepared_at);
+        result
     }
 
     fn assert_runs(&self, slot: &str) {
@@ -234,6 +287,14 @@ fn core_reports(world: &World, change: impl FnOnce(&mut HealthView)) {
     let mut view = healthy();
     change(&mut view);
     *world.during.lock().unwrap() = vec![(0, view)];
+}
+
+fn withdrawn() -> OsManifest {
+    OsManifest {
+        issued_at: 2,
+        withdrawn: vec![offer("0.4.0").os_version],
+        ..offer("0.4.0")
+    }
 }
 
 fn unhealthy(service: &str) -> Value {
@@ -495,19 +556,36 @@ fn a_trial_start_that_was_cut_off_can_still_be_installed() {
 #[test]
 fn a_trial_start_that_was_cut_off_is_tried_again_in_the_same_window() {
     let home = Home::ready();
-    let restarts = || {
-        let (daemon, world) = (&home.controller.daemon, home.world());
-        world.now.store(3 * 60 * 60, Ordering::SeqCst);
-        lived(|| daemon.with_env(|env| restart_when_due(home.dir(), env, world))).is_none()
-    };
-    assert!(restarts());
+    assert!(home.restarts_in_the_window());
     home.controller_starts();
     home.world().kill("sleep", 5, || home.controller.tick());
     home.controller_starts();
     home.settles();
     home.assert_waits_after(1);
 
-    assert!(restarts());
+    assert!(home.restarts_in_the_window());
+}
+
+#[test]
+fn the_second_try_requires_what_worked_before_either_try() {
+    for (first, second) in [(true, false), (false, true)] {
+        let home = Home::with_zigbee_broken_on_the_new_slot();
+        home.world().before.lock().unwrap().zigbee_online = first;
+        assert!(home.restarts_in_the_window());
+        home.controller_starts();
+        home.world().kill("sleep", 5, || home.controller.tick());
+        assert_eq!(home.record()["step"], "checkingHealth");
+        home.controller_starts();
+        home.settles();
+        home.assert_waits_after(1);
+        home.world().before.lock().unwrap().zigbee_online = second;
+
+        assert!(home.restarts_in_the_window());
+        home.controller_starts();
+        home.settles();
+
+        home.assert_fell_back(unhealthy("zigbee"));
+    }
 }
 
 #[test]
@@ -796,29 +874,27 @@ fn an_install_that_can_not_begin_keeps_the_release_that_is_ready() {
 
 #[test]
 fn an_install_is_refused_with_the_reason() {
-    let refused = |home: &Home, reason: &str| {
-        assert_eq!(home.ask(), json!({ "ok": false, "error": reason }));
+    let refused = |home: &Home, error: &str, reason: &str| {
+        assert_eq!(
+            home.ask(),
+            json!({ "ok": false, "error": error, "reason": reason })
+        );
         assert_eq!(home.controller.calls("restart"), 0);
         assert!(home.world().containers_run());
     };
     let home = Home::ready();
-    for (job, reason) in [
-        (HostJob::Update, "an Update is running"),
-        (HostJob::Backup, "a Home backup is running"),
-        (HostJob::Restore, "a Home restore is running"),
-        (HostJob::Restart, "a service is being restarted"),
-        (
-            HostJob::OsUpdate,
-            "an OS update is running, try again after it",
-        ),
-    ] {
+    for (job, error, reason) in HOLDERS {
         let _held = HostLock::acquire(home.dir(), job).unwrap();
-        refused(&home, reason);
+        refused(&home, error, reason);
     }
     set_maintenance_flag(home.dir(), true).unwrap();
-    refused(&home, "the Home is in Maintenance mode");
+    refused(&home, "the Home is in Maintenance mode", "inMaintenance");
     std::fs::write(home.dir().join("updater/rollback-stuck"), b"1").unwrap();
-    refused(&home, "a Rollback is not finished yet");
+    refused(
+        &home,
+        "a Rollback is not finished yet",
+        "rollbackUnfinished",
+    );
 
     let home = Home::ready();
     update::begin_rollback(
@@ -829,22 +905,247 @@ fn an_install_is_refused_with_the_reason() {
         update::RollbackReason::OwnerRequested,
     )
     .unwrap();
-    refused(&home, "an Update that was cut off is not finished yet");
+    refused(
+        &home,
+        "an Update that was cut off is not finished yet",
+        "updateUnfinished",
+    );
+}
 
-    let not_ready = Controller::offering("0.4.0");
-    let answer = handle_line(r#"{"op":"installOsRelease"}"#, &not_ready.daemon);
+#[test]
+fn an_install_asked_for_before_the_download_downloads_writes_and_restarts() {
+    let home = Home::with_nothing_downloaded();
+    let steps = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (seen, dir) = (Arc::clone(&steps), home.dir().to_path_buf());
+    *home.world().observer.lock().unwrap() = Some(Box::new(move || {
+        let step = json!(os_update::record(&dir))["step"].clone();
+        let mut seen = seen.lock().unwrap();
+        if !step.is_null() && seen.last() != Some(&step) {
+            seen.push(step);
+        }
+    }));
+
+    home.installs();
+
+    home.assert_installed();
+    assert_eq!(home.controller.writes(), 1);
     assert_eq!(
-        serde_json::to_value(answer).unwrap(),
-        json!({ "ok": false, "error": "no OS release is ready to install" })
+        steps.lock().unwrap()[..6],
+        [
+            json!("downloading"),
+            json!("writing"),
+            json!("readyToRestart"),
+            json!("stoppingServices"),
+            json!("restarting"),
+            json!("checkingHealth"),
+        ]
     );
-    not_ready
-        .world
-        .kill("downloaded half", 1, || not_ready.tick());
-    let answer = handle_line(r#"{"op":"installOsRelease"}"#, &not_ready.daemon);
+}
+
+#[test]
+fn an_install_writes_the_release_on_offer_when_an_older_one_is_ready() {
+    let home = Home::ready();
+    home.controller.offer(&OsManifest {
+        issued_at: 2,
+        ..offer("0.5.0")
+    });
+
+    home.goes_down_when_asked();
+
+    assert_eq!(home.controller.writes(), 2);
+    let record = home.record();
+    assert_eq!(record["step"], "restarting");
+    assert_eq!(record["targetOsVersion"], "0.5.0");
+}
+
+#[test]
+fn an_install_of_a_withdrawn_release_is_refused_and_drops_it() {
+    let home = Home::ready();
+    home.controller.offer(&withdrawn());
+
+    assert_eq!(home.ask()["reason"], "nothingToInstall");
+
+    assert_eq!(home.record(), Value::Null);
+    assert_eq!(home.controller.calls("restart"), 0);
+}
+
+#[test]
+fn a_release_withdrawn_during_its_download_is_not_installed() {
+    let home = Home::with_nothing_downloaded();
+    let os = Arc::downgrade(&home.controller.os);
+    let world = Arc::clone(&home.controller.world);
+    *home.world().observer.lock().unwrap() = Some(Box::new(move || {
+        let last = world.log.lock().unwrap().last().cloned().unwrap();
+        if let (true, Some(os)) = (last.starts_with("downloaded half"), os.upgrade()) {
+            let manifest = signed_os(&withdrawn(), &release_signing_key());
+            *os.served.lock().unwrap() = Ok(Some(manifest));
+        }
+    }));
+
+    assert_eq!(lived(|| home.ask()).unwrap()["ok"], true);
+
+    assert_eq!(home.controller.writes(), 1);
+    assert_eq!(home.record(), Value::Null);
+    assert_eq!(home.controller.calls("restart"), 0);
+}
+
+#[test]
+fn an_accepted_install_has_no_earlier_result_when_it_is_answered() {
+    let earlier_result = |home: &Home| {
+        let result = OsUpdateResult {
+            os_version: offer("0.3.0").os_version,
+            started_at: 1,
+            finished_at: 2,
+            outcome: OsUpdateOutcome::Installed,
+        };
+        os_update::write_result(home.dir(), &result).unwrap();
+    };
+    let result = |home: &Home| home.controller.status().get("lastUpdateResult").cloned();
+
+    for home in [Home::ready(), Home::with_nothing_downloaded()] {
+        earlier_result(&home);
+        assert!(matches!(home.accept_now(), Ok(InstallNow::Start(_))));
+        assert_eq!(result(&home), None);
+
+        earlier_result(&home);
+        let _held = HostLock::acquire(home.dir(), HostJob::OsUpdate).unwrap();
+        assert!(matches!(home.accept_now(), Ok(InstallNow::WhenFree)));
+        assert_eq!(result(&home), None);
+    }
+
+    let refused = Home::ready();
+    earlier_result(&refused);
+    let _held = HostLock::acquire(refused.dir(), HostJob::Backup).unwrap();
+    assert!(refused.accept_now().is_err());
+    assert_eq!(result(&refused).unwrap()["finishedAt"], 2);
+}
+
+#[test]
+fn a_blocked_install_downloads_nothing() {
+    let home = Home::with_nothing_downloaded();
+    let refused = |reason: &str| {
+        assert_eq!(home.ask()["reason"], reason);
+        assert_eq!(home.record(), Value::Null);
+        assert_eq!(home.controller.writes(), 0);
+        let log = home.world().log.lock().unwrap();
+        assert!(!log.iter().any(|line| line.starts_with("download")));
+    };
+    for (job, _, reason) in HOLDERS {
+        let _held = HostLock::acquire(home.dir(), job).unwrap();
+        refused(reason);
+    }
+    home.world().before.lock().unwrap().commissioning = true;
+    refused("commissioning");
+    home.world().before.lock().unwrap().commissioning = false;
+    set_maintenance_flag(home.dir(), true).unwrap();
+    refused("inMaintenance");
+    set_maintenance_flag(home.dir(), false).unwrap();
+    *home.controller.os.served.lock().unwrap() = Ok(None);
+    refused("nothingToInstall");
+    *home.controller.os.served.lock().unwrap() =
+        Err(crate::ManifestHostError::Unavailable("no route".into()));
+    refused("checkFailed");
+}
+
+#[test]
+fn a_device_being_added_during_the_download_leaves_the_release_waiting() {
+    let home = Home::with_nothing_downloaded();
+    let world = Arc::clone(&home.controller.world);
+    *home.world().observer.lock().unwrap() = Some(Box::new(move || {
+        let log = world.log.lock().unwrap();
+        if log.iter().any(|line| line.starts_with("downloaded half")) {
+            world.before.lock().unwrap().commissioning = true;
+        }
+    }));
+
+    assert_eq!(home.ask(), json!({ "ok": true, "started": true }));
+
+    assert_eq!(home.record()["step"], "readyToRestart");
+    assert_eq!(home.controller.calls("restart"), 0);
     assert_eq!(
-        serde_json::to_value(answer).unwrap()["error"],
-        "no OS release is ready to install"
+        home.controller.status().get("lastUpdateResult"),
+        None,
+        "it waits for the Update window"
     );
+}
+
+#[test]
+fn an_install_asked_for_during_the_download_is_remembered() {
+    let home = Home::with_nothing_downloaded();
+    let ops = Arc::new(HostOps::new(home.dir()));
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let (world, asked, seen) = (
+        Arc::clone(&home.controller.world),
+        Arc::clone(&ops),
+        Arc::clone(&answers),
+    );
+    *home.world().observer.lock().unwrap() = Some(Box::new(move || {
+        let last = world.log.lock().unwrap().last().cloned().unwrap();
+        if last.starts_with("downloaded half") {
+            let answer = asked.start_os_release_install();
+            seen.lock().unwrap().push(answer);
+        }
+    }));
+
+    home.controller.tick().unwrap();
+
+    assert_eq!(*answers.lock().unwrap(), [Ok(())]);
+    assert!(ops.installs_os_release_when_free());
+    assert_eq!(home.controller.writes(), 1, "it is written once");
+    home.controller.daemon.with_env(|env| {
+        assert_eq!(lived(|| install_remembered(home.dir(), env)), None);
+    });
+    home.controller_starts();
+    home.settles();
+    home.assert_installed();
+}
+
+#[test]
+fn an_install_asked_for_before_the_download_has_a_record_is_remembered() {
+    let home = Home::with_nothing_downloaded();
+    let ops = Arc::new(HostOps::new(home.dir()));
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let (asked, seen, dir) = (
+        Arc::clone(&ops),
+        Arc::clone(&answers),
+        home.dir().to_path_buf(),
+    );
+    home.controller.os.slots.on_call(move |call| {
+        if call == "running" {
+            assert_eq!(os_update::record(&dir), None);
+            seen.lock().unwrap().push(asked.start_os_release_install());
+        }
+    });
+
+    home.controller.tick().unwrap();
+
+    assert_eq!(*answers.lock().unwrap(), [Ok(())]);
+    assert!(ops.installs_os_release_when_free());
+}
+
+#[test]
+fn a_remembered_install_downloads_what_is_not_written_yet() {
+    let home = Home::with_nothing_downloaded();
+
+    assert_eq!(home.install_remembered(), None);
+
+    home.controller_starts();
+    home.settles();
+    home.assert_installed();
+}
+
+#[test]
+fn a_remembered_install_ends_with_the_download_it_waited_for() {
+    let home = Home::with_nothing_downloaded();
+    home.controller.os.slots.fail_next("write");
+    home.controller.tick().unwrap();
+    let result = &home.controller.status()["lastUpdateResult"];
+    assert_eq!(result["outcome"], "failed");
+
+    assert_eq!(home.install_remembered(), Some(Ok(())));
+
+    assert_eq!(home.controller.writes(), 1);
+    assert_eq!(home.controller.calls("restart"), 0);
 }
 
 #[test]
@@ -886,7 +1187,10 @@ fn no_other_job_gets_the_host_from_the_stop_to_the_verdict() {
     let os_update_runs = Err("an OS update is running, try again after it".to_string());
     assert_eq!(ops.start_install(None), os_update_runs);
     assert_eq!(ops.start_rollback(), os_update_runs);
-    assert_eq!(ops.start_os_release_install(), os_update_runs);
+    assert_eq!(
+        ops.start_os_release_install().map_err(String::from),
+        os_update_runs
+    );
 
     home.settles();
 
@@ -969,7 +1273,7 @@ fn the_lan_sees_each_step_without_versions_or_reasons() {
     let preparing = Controller::offering("0.4.0");
     for (phase, expected) in [
         ("downloaded half", json!({ "done": 50, "total": 100 })),
-        ("slots write", json!({ "done": 0, "total": 0 })),
+        ("slots write", json!({ "done": 50, "total": 100 })),
     ] {
         preparing.world.kill(phase, 1, || preparing.tick());
         let status = lan(preparing.home.path());

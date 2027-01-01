@@ -242,7 +242,7 @@ pub(crate) fn restart_when_due(
     if !may_restart_now(HostLock::look(controller_dir), commissioning) {
         return Ok(());
     }
-    let accepted = os_trial::accept(controller_dir, env.health)?;
+    let accepted = os_trial::accept_ready(controller_dir, env)?;
     if !may_restart_now(Ok(()), false) {
         return Ok(());
     }

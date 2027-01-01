@@ -19,6 +19,7 @@ Usage: os/vm/test-source.sh COMMAND
   inject        make the Updater of "build" the one that runs in the VM, and
                 point it at the test source. Needs an offer, which the
                 Updater prepares at once
+  check         make the Updater look for releases within a minute
 
 Everything is in out/vm/test-source/. The guest reaches it at
 http://10.0.2.2:8000/test-source. "build" keeps what it compiled in the volume
@@ -104,6 +105,11 @@ offer() {
   mv "$new" "$files/releases"
 }
 
+# Runs in /opt/nemu/updater.
+due="jq '.lastHourlyCheck = 0' installed-release.json >installed-release.json.new
+mv installed-release.json.new installed-release.json"
+check() { vm/vm.sh run <<<"set -e; cd /opt/nemu/updater; $due"; }
+
 # Leaves what an Update leaves: a new generation beside the old ones, which the
 # wrapper starts. Its hourly check is due, or it would wait for up to an hour.
 inject() {
@@ -119,8 +125,7 @@ curl -fsS -o "bin/\$generation" $url/updater
 chmod 0755 "bin/\$generation"
 echo "\$generation" >wrapper-generation
 echo '$key' >release-public-key
-jq '.lastHourlyCheck = 0' installed-release.json >installed-release.json.new
-mv installed-release.json.new installed-release.json
+$due
 mkdir -p /etc/systemd/system/nemu-updater.service.d
 printf '[Service]\nEnvironment=NEMU_RELEASE_BASE_URL=%s\n' $url \
   >/etc/systemd/system/nemu-updater.service.d/test-source.conf
@@ -138,7 +143,7 @@ EOF
 }
 
 case "${1:-}" in
-  build | inject) "$1" ;;
+  build | inject | check) "$1" ;;
   bundle | offer) "$1" "${2:-}" ;;
   -h | --help) usage ;;
   *) usage >&2; exit 2 ;;

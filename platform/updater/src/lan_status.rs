@@ -334,6 +334,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn during_an_os_update_the_body_is_the_one_clients_read() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let bodies: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol/testdata/os-update/lan-status.json"
+        )))
+        .unwrap();
+        for (step, body) in bodies.as_object().unwrap() {
+            let record = serde_json::json!({
+                "targetOsVersion": "0.4.0",
+                "targetBuild": "build-of-0.4.0",
+                "previousOsVersion": "0.3.0",
+                "startedAt": 1_767_225_600,
+                "step": step,
+                "slot": "b",
+                "bootId": "boot",
+                "healthyBefore": ["core"],
+                "reason": { "kind": "unhealthy", "service": "zigbee" },
+                "stepStartedAt": 1_767_225_660,
+                "stepProgress": { "done": 12, "total": 60 },
+            });
+            os_update::clear(home.path()).unwrap();
+            if step != "idle" {
+                let update = serde_json::from_value(record).unwrap();
+                os_update::write_record(home.path(), &update).unwrap();
+            }
+
+            assert_eq!(&get(home.path()).json(), body, "{step}");
+        }
+    }
+
     fn every_service_changes() -> FakeHost {
         let services = pinned_services(9)
             .into_iter()

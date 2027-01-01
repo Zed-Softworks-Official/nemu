@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::os_release::{OS_IDENTITY_FILE, OsHost};
+use crate::os_trial::{self, InstallNow, OsInstallRefusal, OsInstallRefusalReason};
 use crate::update_window::{restart_when_due, trusted_now};
 use crate::{
-    HostJob, HostLock, HostLockError, HttpCoreHealth, ReleaseChannel, ReleaseStatus, SERIAL_BY_ID,
-    SystemClock, UpdateWindow, ZigbeeCoordinator,
+    HostJob, HostLock, HostLockError, ReleaseChannel, ReleaseStatus, SERIAL_BY_ID, SystemClock,
+    UpdateWindow, ZigbeeCoordinator,
 };
 
 pub const SOCKET_PATH: &str = "run/updater.sock";
@@ -92,6 +93,8 @@ pub enum Response {
     Error {
         ok: bool,
         error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<OsInstallRefusalReason>,
     },
     ClockSync {
         ok: bool,
@@ -115,6 +118,17 @@ impl Response {
         Self::Error {
             ok: false,
             error: message.into(),
+            reason: None,
+        }
+    }
+}
+
+impl From<OsInstallRefusal> for Response {
+    fn from(OsInstallRefusal { reason, message }: OsInstallRefusal) -> Self {
+        Self::Error {
+            ok: false,
+            error: message,
+            reason,
         }
     }
 }
@@ -125,7 +139,7 @@ pub trait UpdaterOps: Send + Sync {
     fn maintenance_mode(&self) -> bool;
     fn start_install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn start_rollback(&self) -> Result<(), String>;
-    fn start_os_release_install(&self) -> Result<(), String>;
+    fn start_os_release_install(&self) -> Result<(), OsInstallRefusal>;
     fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String>;
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
@@ -160,10 +174,14 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
             ok: true,
             started: true,
         }),
-        Request::InstallOsRelease => ops.start_os_release_install().map(|()| Response::Started {
-            ok: true,
-            started: true,
-        }),
+        Request::InstallOsRelease => {
+            Ok(ops
+                .start_os_release_install()
+                .map_or_else(Response::from, |()| Response::Started {
+                    ok: true,
+                    started: true,
+                }))
+        }
         Request::SetUpdateWindow {
             start,
             end,
@@ -262,6 +280,7 @@ fn answer(stream: UnixStream, ops: &dyn UpdaterOps) {
 pub struct HostOps {
     controller_dir: PathBuf,
     busy: Arc<AtomicBool>,
+    install_os_release_when_free: AtomicBool,
     links: Option<UpdaterLinks>,
 }
 
@@ -270,6 +289,7 @@ impl HostOps {
         Self {
             controller_dir: controller_dir.into(),
             busy: Arc::new(AtomicBool::new(false)),
+            install_os_release_when_free: AtomicBool::new(false),
             links: None,
         }
     }
@@ -312,6 +332,21 @@ impl HostOps {
         Ok(())
     }
 
+    fn start_or_remember(&self, install: InstallNow) {
+        let started = match install {
+            InstallNow::Start(accepted) => self
+                .in_background("OS update", move |dir| {
+                    crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
+                })
+                .is_ok(),
+            InstallNow::WhenFree => false,
+        };
+        if !started {
+            self.install_os_release_when_free
+                .store(true, Ordering::SeqCst);
+        }
+    }
+
     pub fn spawn_hourly(self: &Arc<Self>) {
         let ops = Arc::clone(self);
         ops.busy.store(true, Ordering::SeqCst);
@@ -328,9 +363,14 @@ impl HostOps {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn installs_os_release_when_free(&self) -> bool {
+        self.install_os_release_when_free.load(Ordering::SeqCst)
+    }
+
     fn resume_os_update(&self) {
         let resumed = crate::host::with_host_env(&self.controller_dir, |env| {
-            crate::os_trial::resume(&self.controller_dir, env)
+            os_trial::resume(&self.controller_dir, env)
         });
         if let Err(error) = resumed {
             eprintln!("updater: could not finish an OS update yet: {error}");
@@ -378,8 +418,15 @@ impl HostOps {
         if self.busy.swap(true, Ordering::SeqCst) {
             return;
         }
+        let asked = self
+            .install_os_release_when_free
+            .swap(false, Ordering::SeqCst);
         let restarted = crate::host::with_host_env(&self.controller_dir, |env| {
-            restart_when_due(&self.controller_dir, env, &KernelClockSync)
+            if asked {
+                os_trial::install_remembered(&self.controller_dir, env)
+            } else {
+                restart_when_due(&self.controller_dir, env, &KernelClockSync)
+            }
         });
         if let Err(error) = restarted {
             eprintln!("updater: could not restart for an OS update: {error}");
@@ -442,14 +489,12 @@ impl UpdaterOps for HostOps {
         })
     }
 
-    fn start_os_release_install(&self) -> Result<(), String> {
-        let accepted = crate::os_trial::accept(
-            &self.controller_dir,
-            &HttpCoreHealth::from_env(&self.controller_dir),
-        )?;
-        self.in_background("OS update", move |dir| {
-            crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
-        })
+    fn start_os_release_install(&self) -> Result<(), OsInstallRefusal> {
+        let accepted = crate::host::with_host_env(&self.controller_dir, |env| {
+            os_trial::accept_now(&self.controller_dir, env)
+        })?;
+        self.start_or_remember(accepted);
+        Ok(())
     }
 
     fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String> {
@@ -505,6 +550,8 @@ mod tests {
 
     use super::{HostOps, Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
     use crate::link::LinkAnswer;
+    use crate::os_trial::accept_now;
+    use crate::os_update::tests::Controller;
     use crate::test_support::TempHome;
     use crate::{AvailableRelease, HostJob, HostLock, ReleaseChannel, ReleaseStatus};
 
@@ -570,7 +617,7 @@ mod tests {
             Err("no Rollback snapshot".into())
         }
 
-        fn start_os_release_install(&self) -> Result<(), String> {
+        fn start_os_release_install(&self) -> Result<(), crate::OsInstallRefusal> {
             self.calls.lock().unwrap().push("installOsRelease".into());
             Ok(())
         }
@@ -650,6 +697,20 @@ mod tests {
             refusals(),
             refused("another update operation is already running")
         );
+    }
+
+    #[test]
+    fn an_os_release_asked_for_while_the_updater_is_busy_is_remembered() {
+        let controller = Controller::offering("0.4.0");
+        let dir = controller.home.path();
+        let ops = HostOps::new(dir);
+        ops.busy.store(true, Ordering::SeqCst);
+        let accepted = controller.daemon.with_env(|env| accept_now(dir, env));
+
+        ops.start_or_remember(accepted.unwrap());
+
+        assert!(ops.installs_os_release_when_free());
+        HostLock::try_acquire(dir, HostJob::Backup).expect("the host is free");
     }
 
     #[test]
@@ -779,7 +840,8 @@ mod tests {
             handle_line(r#"{"op":"rollback"}"#, &fake),
             Response::Error {
                 ok: false,
-                error: "no Rollback snapshot".into()
+                error: "no Rollback snapshot".into(),
+                reason: None,
             }
         );
         assert_eq!(

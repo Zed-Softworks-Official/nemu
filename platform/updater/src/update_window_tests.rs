@@ -1,11 +1,15 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
 use super::*;
+use crate::ReleaseChannel;
+use crate::channel::save_channel;
 use crate::daemon::handle_line;
 use crate::host_lock::HostJob;
-use crate::os_update::tests::Controller;
+use crate::os_manifest::OsManifest;
+use crate::os_update::tests::{Controller, offer};
 use crate::test_support::*;
 
 const BERLIN: &str = "Europe/Berlin";
@@ -360,7 +364,7 @@ fn a_device_being_added_holds_back_both_ways_to_install() {
     assert!(!restarts_at(&controller, "2026-07-01T03:01:00Z"));
     assert_eq!(
         ask(&controller, json!({ "op": "installOsRelease" })),
-        json!({ "ok": false, "error": "a device is being added" })
+        json!({ "ok": false, "error": "a device is being added", "reason": "commissioning" })
     );
     assert_eq!(controller.calls("restart"), 0);
 
@@ -461,6 +465,118 @@ fn a_restart_that_failed_is_prepared_again_but_waits_for_the_next_window() {
     assert_eq!(controller.status()["update"]["step"], "readyToRestart");
     assert!(!restarts_at(&controller, "2026-07-02T04:06:00Z"));
     assert!(restarts_at(&controller, "2026-07-03T03:00:00Z"));
+}
+
+#[test]
+fn a_restart_that_failed_while_docker_was_down_waits_for_the_next_window() {
+    for docker_stops_at in ["slots restart into spare", "stop postgres"] {
+        let controller = ready_at("2026-07-01T12:00:00Z");
+        let world = Arc::clone(&controller.world);
+        *controller.world.observer.lock().unwrap() = Some(Box::new(move || {
+            let last = world.log.lock().unwrap().last().cloned().unwrap();
+            if last.starts_with(docker_stops_at) {
+                world.docker_down.store(true, Ordering::SeqCst);
+            }
+        }));
+        controller.os.slots.fail_next("restart into spare");
+        assert!(!restarts_at(&controller, "2026-07-02T03:00:00Z"));
+        assert_eq!(controller.status()["lastUpdateResult"]["outcome"], "failed");
+        let asked = controller.calls("restart into spare");
+
+        *controller.world.observer.lock().unwrap() = None;
+        controller.os.slots.stop_failing();
+        controller.world.docker_down.store(false, Ordering::SeqCst);
+        clock_reads(&controller, "2026-07-02T03:10:00Z");
+        assert_eq!(lived(|| controller.tick()), Some(Ok(false)));
+
+        assert!(controller.world.containers_run(), "{docker_stops_at}");
+        assert!(!restarts_at(&controller, "2026-07-02T03:11:00Z"));
+        assert_eq!(controller.calls("restart into spare"), asked);
+        assert!(restarts_at(&controller, "2026-07-03T03:00:00Z"));
+    }
+}
+
+#[test]
+fn a_ready_release_that_is_no_longer_offered_is_dropped_instead_of_started() {
+    let withdrawn = OsManifest {
+        issued_at: 2,
+        withdrawn: vec![offer("0.4.0").os_version],
+        ..offer("0.4.0")
+    };
+    let newer = OsManifest {
+        issued_at: 2,
+        ..offer("0.5.0")
+    };
+    for manifest in [withdrawn, newer] {
+        let controller = ready_at("2026-07-01T12:00:00Z");
+        controller.offer(&manifest);
+
+        assert!(!restarts_at(&controller, "2026-07-02T03:00:00Z"));
+
+        assert_eq!(controller.status().get("update"), None);
+        assert_eq!(controller.calls("restart"), 0);
+    }
+}
+
+#[test]
+fn a_release_from_the_channel_that_was_left_does_not_restart_the_controller() {
+    let controller = Controller::offering("0.4.0");
+    let switch = |channel| {
+        let dir = controller.home.path();
+        controller
+            .daemon
+            .with_env(|env| save_channel(dir, channel, env))
+            .unwrap();
+    };
+    switch(ReleaseChannel::Canary);
+    controller.offer(&OsManifest {
+        channel: ReleaseChannel::Canary,
+        ..offer("0.4.0")
+    });
+    clock_reads(&controller, "2026-07-01T02:30:00Z");
+    controller.tick().unwrap();
+    assert_eq!(controller.status()["update"]["step"], "readyToRestart");
+
+    controller.offer(&offer("0.3.0"));
+    switch(ReleaseChannel::Stable);
+
+    assert!(!restarts_at(&controller, "2026-07-01T03:00:00Z"));
+    assert_eq!(controller.status().get("update"), None);
+}
+
+#[test]
+fn a_channel_that_can_not_be_read_holds_the_restart_back_but_a_lost_connection_does_not() {
+    let controller = ready_at("2026-07-01T12:00:00Z");
+    let forged = signed_os(&offer("0.4.0"), &other_signing_key());
+    *controller.os.served.lock().unwrap() = Ok(Some(forged));
+    assert!(!restarts_at(&controller, "2026-07-02T03:00:00Z"));
+    assert_eq!(controller.status()["update"]["step"], "readyToRestart");
+
+    let offline = crate::ManifestHostError::Unavailable("offline".to_string());
+    *controller.os.served.lock().unwrap() = Err(offline);
+
+    assert!(restarts_at(&controller, "2026-07-02T03:01:00Z"));
+}
+
+#[test]
+fn the_channel_is_read_only_when_a_restart_is_about_to_happen() {
+    let controller = ready_at("2026-07-01T12:00:00Z");
+    let reads = Arc::new(AtomicU64::new(0));
+    let counted = Arc::clone(&reads);
+    *controller.os.on_fetch.lock().unwrap() = Some(Box::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    for waits in ["2026-07-01T12:01:00Z", "2026-07-02T02:59:00Z"] {
+        assert!(!restarts_at(&controller, waits));
+    }
+    let backup = HostLock::acquire(controller.home.path(), HostJob::Backup).unwrap();
+    assert!(!restarts_at(&controller, "2026-07-02T03:00:00Z"));
+    drop(backup);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+    assert!(restarts_at(&controller, "2026-07-02T03:01:00Z"));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
 }
 
 #[test]

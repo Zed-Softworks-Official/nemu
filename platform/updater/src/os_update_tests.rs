@@ -58,7 +58,7 @@ impl Controller {
         std::fs::write(&self.os.identity_file, identity.to_string()).unwrap();
     }
 
-    fn offer(&self, manifest: &OsManifest) {
+    pub(crate) fn offer(&self, manifest: &OsManifest) {
         *self.os.served.lock().unwrap() = Ok(Some(signed_os(manifest, &release_signing_key())));
     }
 
@@ -87,6 +87,7 @@ impl Controller {
         let result = &status["lastUpdateResult"];
         assert_eq!(result["outcome"], "failed");
         assert_eq!(result["osVersion"], "0.4.0");
+        assert!(result["startedAt"].is_u64() && result["finishedAt"].is_u64());
         result["error"].as_str().unwrap().to_string()
     }
 
@@ -134,7 +135,7 @@ impl Controller {
     }
 }
 
-fn offer(version: &str) -> OsManifest {
+pub(crate) fn offer(version: &str) -> OsManifest {
     let mut manifest = os_manifest(version);
     manifest.build = format!("build-of-{version}");
     let bundle = &mut manifest.boards.get_mut("pi5").unwrap().bundle.file;
@@ -181,7 +182,7 @@ fn an_offered_os_release_ends_ready_in_the_spare_slot() {
         [
             at_step("downloading", 0, size),
             at_step("downloading", size / 2, size),
-            at_step("writing", 0, 0),
+            at_step("writing", 50, 100),
         ]
     );
     let mut ready = at_step("readyToRestart", 0, 0);

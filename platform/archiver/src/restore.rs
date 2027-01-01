@@ -52,23 +52,24 @@ pub fn restore(
     request: RestoreRequest,
     input: &mut dyn StagedArchive,
 ) -> Result<RestoreSummary, RestoreError> {
-    restore_with(host, request, input, &mut || {})
+    restore_with(host, hold_host(host)?, request, input, &mut || {})
 }
 
-pub fn restore_with(
+pub(crate) fn hold_host(host: &Host<'_>) -> Result<HostLock, RestoreError> {
+    HostLock::try_acquire(host.controller_dir, HostJob::Restore).map_err(|error| match error {
+        HostLockError::Busy(Some(HostJob::OsUpdate)) => RestoreError::OsUpdateRunning,
+        HostLockError::Busy(_) => RestoreError::Busy,
+        HostLockError::Unavailable(message) => RestoreError::RollbackFailed(message),
+    })
+}
+
+pub(crate) fn restore_with(
     host: &Host<'_>,
+    _held: HostLock,
     request: RestoreRequest,
     input: &mut dyn StagedArchive,
     accepted: &mut dyn FnMut(),
 ) -> Result<RestoreSummary, RestoreError> {
-    let _lock =
-        HostLock::try_acquire(host.controller_dir, HostJob::Restore).map_err(
-            |error| match error {
-                HostLockError::Busy(Some(HostJob::OsUpdate)) => RestoreError::OsUpdateRunning,
-                HostLockError::Busy(_) => RestoreError::Busy,
-                HostLockError::Unavailable(message) => RestoreError::RollbackFailed(message),
-            },
-        )?;
     recover_interrupted_restore(host).map_err(RestoreError::RollbackFailed)?;
     if updater::maintenance_mode(host.controller_dir) {
         return Err(RestoreError::Busy);

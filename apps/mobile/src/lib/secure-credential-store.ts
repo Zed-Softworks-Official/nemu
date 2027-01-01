@@ -134,6 +134,13 @@ export function createSecureLastHostStore(
 
 const UPDATE_MEMORY_WRITE_EVERY_MS = 60_000
 
+function sameButForHeardAt(a: LastSeenUpdate, b: LastSeenUpdate): boolean {
+    return (
+        JSON.stringify({ ...a, heardAt: 0 }) ===
+        JSON.stringify({ ...b, heardAt: 0 })
+    )
+}
+
 export function createSecureUpdateMemoryStore(
     accountId: string
 ): UpdateMemoryStore {
@@ -156,9 +163,7 @@ export function createSecureUpdateMemoryStore(
             const fresh =
                 update !== null &&
                 last != null &&
-                last.kind === update.kind &&
-                last.expectedUntil === update.expectedUntil &&
-                last.platformVersion === update.platformVersion &&
+                sameButForHeardAt(last, update) &&
                 update.heardAt - last.heardAt < UPDATE_MEMORY_WRITE_EVERY_MS
             if (fresh || (update === null && last === null)) return
             written.set(controllerId, update)

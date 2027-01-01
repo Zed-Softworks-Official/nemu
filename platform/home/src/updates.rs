@@ -6,6 +6,7 @@ use crate::audit;
 use crate::caller::AuthenticatedClient;
 use crate::error::{Error, Result};
 use crate::members::{require_active_member, require_owner};
+use crate::os_update;
 use crate::pairing::members::MembershipRefusal;
 use crate::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use crate::state::Home;
@@ -86,6 +87,18 @@ pub async fn install_release(
     })
     .await?
     .map_err(forward_error)?;
+    Ok(ApplyUpdateResponse { started: true })
+}
+
+pub async fn install_os_release(
+    state: &Home,
+    auth: &AuthenticatedClient,
+) -> Result<ApplyUpdateResponse> {
+    require_owner(auth)?;
+    audit::record(&state.db, os_update::install_audit(auth.user_id()))
+        .await
+        .map_err(Error::internal)?;
+    ask_updater(state, |updater| updater.install_os_release()).await??;
     Ok(ApplyUpdateResponse { started: true })
 }
 

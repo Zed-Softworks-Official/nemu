@@ -37,6 +37,7 @@ import {
     type HomeTimezone,
     type HouseholdMember,
     type IdentifyResponse,
+    type InstallOsReleaseErrorCode,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
     type LocalBackupPiece,
@@ -45,6 +46,9 @@ import {
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type MembershipRole,
+    type OsStatus,
+    type OsUpdateResult,
+    type OsUpdateStep,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -128,6 +132,13 @@ export type FakeControllerOptions = {
 }
 
 type TransportMode = 'lan' | 'relay'
+
+export type FakeOsUpdateEnding = 'installed' | 'fellBack' | 'neverAnswers'
+
+type WithoutTimes<Result> = Result extends unknown
+    ? Omit<Result, 'startedAt' | 'finishedAt' | 'osVersion'>
+    : never
+export type FakeOsUpdateEnded = WithoutTimes<OsUpdateResult>
 
 export type FakeClientNetwork = {
     homeNetwork: boolean
@@ -296,6 +307,9 @@ export class FakeController {
     previousPlatformVersion = '0.0.0'
     updaterServing = true
     reportsUpdates = true
+    osReleaseInstallRefusal: InstallOsReleaseErrorCode | null = null
+    osUpdateEnding: FakeOsUpdateEnding = 'installed'
+    readonly osReleaseInstalls: TransportMode[] = []
     reportsLocalReleaseStatus = true
     releaseCheck: Promise<void> | null = null
     canaryConvexReachable = true
@@ -589,7 +603,12 @@ export class FakeController {
         }
         const release = structuredClone(this.releaseStatus)
         if (this.reportsUpdates) return release
-        const { update: _update, lastUpdateResult: _result, ...older } = release
+        const {
+            update: _update,
+            lastUpdateResult: _result,
+            os: _os,
+            ...older
+        } = release
         return older
     }
 
@@ -683,14 +702,140 @@ export class FakeController {
             throw new ApiError('network_error', 'Network Error')
         }
         const update = this.releaseStatus?.update
-        return update
-            ? {
-                  updating: true,
-                  kind: update.kind,
-                  step: update.step,
-                  stepProgress: { ...update.stepProgress },
-              }
-            : { updating: false, kind: null, step: null, stepProgress: null }
+        if (update) {
+            return {
+                updating: true,
+                kind: update.kind,
+                step: update.step,
+                stepProgress: { ...update.stepProgress },
+            }
+        }
+        const osUpdate = this.releaseStatus?.os?.update
+        return {
+            updating: false,
+            kind: null,
+            step: null,
+            stepProgress: null,
+            ...(osUpdate &&
+                osUpdate.step !== 'readyToRestart' && {
+                    osUpdate: {
+                        step: osUpdate.step,
+                        stepProgress: { ...osUpdate.stepProgress },
+                    },
+                }),
+        }
+    }
+
+    startOsReleaseInstall(via: TransportMode): ApplyUpdateResponse {
+        this.requireOwner()
+        if (this.osReleaseInstallRefusal) {
+            throw new ApiError(
+                this.osReleaseInstallRefusal,
+                `The Controller refused: ${this.osReleaseInstallRefusal}`,
+                409
+            )
+        }
+        this.osReleaseInstalls.push(via)
+        this.requireOs().lastUpdateResult = undefined
+        this.playOsUpdate(this.osUpdateEnding)
+        return { started: true }
+    }
+
+    beginOsUpdate(): void {
+        const os = this.requireOs()
+        if (os.osRelease.result !== 'available') {
+            throw new ApiError('no_os_release', 'No OS release', 409)
+        }
+        os.update = {
+            step: 'downloading',
+            stepProgress: { done: 0, total: 100 },
+            startedAt: new Date().toISOString(),
+            targetOsVersion: os.osRelease.osVersion,
+            previousOsVersion: os.osVersion,
+        }
+    }
+
+    advanceOsUpdate(
+        step: OsUpdateStep,
+        stepProgress: StepProgress = { done: 0, total: 0 }
+    ): void {
+        const { update } = this.requireOs()
+        if (!update) throw new Error('No OS update is running')
+        update.step = step
+        update.stepProgress = stepProgress
+    }
+
+    finishOsUpdate(ended: FakeOsUpdateEnded): void {
+        const os = this.requireOs()
+        if (!os.update) throw new Error('No OS update is running')
+        const { startedAt, targetOsVersion } = os.update
+        os.lastUpdateResult = {
+            ...ended,
+            startedAt,
+            finishedAt: new Date().toISOString(),
+            osVersion: targetOsVersion,
+        }
+        os.update = undefined
+        if (ended.outcome === 'installed' && targetOsVersion) {
+            os.osVersion = targetOsVersion
+            os.osRelease = { result: 'noneToInstall' }
+        }
+        this.updaterServing = true
+        this.finishRestart()
+    }
+
+    playOsUpdate(ending: FakeOsUpdateEnding): void {
+        const written = this.requireOs().update?.step === 'readyToRestart'
+        if (!written) this.beginOsUpdate()
+        const goQuiet = (step: OsUpdateStep) => () => {
+            this.advanceOsUpdate(step)
+            this.updaterServing = false
+            this.restart()
+        }
+        const updaterAnswers = () => {
+            this.updaterServing = true
+            this.advanceOsUpdate('checkingHealth', { done: 0, total: 60 })
+        }
+        const scene: [afterMs: number, happens: () => void][] = []
+        if (!written)
+            scene.push([10_000, () => this.advanceOsUpdate('writing')])
+        scene.push(
+            [10_000, () => this.advanceOsUpdate('stoppingServices')],
+            [10_000, goQuiet('restarting')]
+        )
+        if (ending === 'installed') {
+            scene.push(
+                [60_000, updaterAnswers],
+                [30_000, () => this.finishRestart()],
+                [30_000, () => this.finishOsUpdate({ outcome: 'installed' })]
+            )
+        }
+        if (ending === 'fellBack') {
+            scene.push(
+                [60_000, updaterAnswers],
+                [60_000, () => this.advanceOsUpdate('fallingBack')],
+                [10_000, goQuiet('fallingBack')],
+                [
+                    60_000,
+                    () =>
+                        this.finishOsUpdate({
+                            outcome: 'fellBack',
+                            reason: { kind: 'unhealthy', service: 'zigbee' },
+                        }),
+                ]
+            )
+        }
+        let at = 0
+        for (const [afterMs, happens] of scene) {
+            at += afterMs
+            setTimeout(happens, at)
+        }
+    }
+
+    private requireOs(): OsStatus {
+        const { os } = this.requireReleaseStatus()
+        if (!os) throw new ApiError('no_os_release', 'Not Nemu OS', 409)
+        return os
     }
 
     requireCloud(): FakeCloud {
@@ -1999,6 +2144,11 @@ export class FakeTransport implements ControllerTransport {
             type: 'rollback',
             via: this.mode,
         })
+    }
+
+    async installOsRelease(): Promise<ApplyUpdateResponse> {
+        this.authorize()
+        return this.controller.startOsReleaseInstall(this.mode)
     }
 
     async switchReleaseChannel(

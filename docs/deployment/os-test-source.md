@@ -71,15 +71,15 @@ NEMU_RELEASE_BASE_URL="$url" /opt/nemu/updater/wrapper status
 
 ## 4. Wait for the bundle to be written
 
-The Controller downloads the bundle and writes it to its spare System slot by itself, at its next hourly check. Run `status` again to follow it. `os.update.step` goes from `downloading` to `writing` to `readyToRestart`, and `slot` names the slot that holds the bundle. The Controller restarts into it only when you ask.
+The Controller downloads the bundle and writes it to its spare System slot by itself, at its next hourly check. Run `status` again to follow it. `os.update.step` goes from `downloading` to `writing` to `readyToRestart`, and `slot` names the slot that holds the bundle. The Controller restarts into it only inside the Update window or when you ask.
 
 If it fails, `os.lastUpdateResult.error` says why, and the Controller tries again at the next hourly check. While it runs, the Controller refuses an Update, a Home backup and a Home restore.
 
-If you withdraw the version or serve another bundle, the Controller drops the one it wrote at its next hourly check. If you only stop the command, it keeps it.
+If you withdraw the version or serve another bundle, the Controller drops the one it wrote at its next hourly check, or earlier if it is about to restart into it. If you only stop the command, it keeps it.
 
 ## 5. Install it
 
-The Controller restarts into it by itself inside the Update window, and `os.restartExpectedAt` says when. To install it at once, run this on the Controller as root. The Controller stops the Home's services and restarts.
+The Controller restarts into it by itself inside the Update window, and `os.restartExpectedAt` says when. To install it at once, run this on the Controller as root. You don't have to wait for step 4: if the bundle you serve now isn't written yet, the Controller downloads and writes it first. Then it stops the Home's services and restarts.
 
 ```bash
 perl -MIO::Socket::UNIX -e '
@@ -88,11 +88,11 @@ perl -MIO::Socket::UNIX -e '
   print <$updater>'
 ```
 
-The answer is `{"ok":true,"started":true}`, or `"ok":false` with the reason. The Controller refuses when no OS release is ready, when another job holds the host, in Maintenance mode, while a device is being added, and when an Update or a Rollback that was cut off isn't finished.
+The answer is `{"ok":true,"started":true}`. A refusal is `"ok":false` with a code in `reason` and the words in `error`. The Controller refuses when there is no OS release to install, when another job holds the host, in Maintenance mode, while a device is being added, and when an Update or a Rollback that was cut off isn't finished. If the download is cut off, ask again. Otherwise the Controller tries again at its next hourly check and waits for the Update window.
 
 `os.update.step` goes through `stoppingServices`, `restarting` and `checkingHealth`, and `fallingBack` if the check fails. Without a shell, read the same step from another computer with `curl http://<controller>:6369`. Nothing answers while the Controller restarts.
 
-Then `os.update` goes away and `os.lastUpdateResult` says how it ended:
+Then `os.update` goes away and `os.lastUpdateResult` says how it ended, with `startedAt` and `finishedAt` in Unix seconds:
 
 | `outcome` | What happened |
 | --- | --- |
