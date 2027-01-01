@@ -92,7 +92,7 @@ already active, and warns if it still cannot start (or if IPv6 is disabled).
 `nemu-matter` runs as uid 1000; the installer chowns `/opt/nemu/volumes/matter`
 so the process can write its fabric store.
 
-Pair from the dashboard: **Add device → Works with Matter**, then scan the
+Pair from the dashboard: **Add Device → Matter**, then scan the
 device's QR code or enter its 11-digit pairing code. For devices that join
 Wi-Fi during setup, the wizard asks for the 2.4 GHz home network; credentials
 stay on the controller. If pairing fails, put the device back in pairing
