@@ -99,7 +99,8 @@ export function useSunOffset(
         direction,
         minutes,
         changeDirection: (next) => change(next, minutes),
-        changeMinutes: (value) => change(direction, value ?? Number.NaN),
+        changeMinutes: (value) =>
+            change(direction, Math.abs(value ?? Number.NaN)),
     }
 }
 

@@ -118,7 +118,7 @@ function timeProblem(time: string): string | null {
 function offsetProblem(offset: number): string | null {
     return wholeIn(offset, -SUN_OFFSET_LIMIT, SUN_OFFSET_LIMIT)
         ? null
-        : `the offset is whole minutes from -${SUN_OFFSET_LIMIT} to ${SUN_OFFSET_LIMIT}.`
+        : `the offset can be up to ${SUN_OFFSET_LIMIT} whole minutes.`
 }
 
 function pointProblem(point: TimePoint): string | null {

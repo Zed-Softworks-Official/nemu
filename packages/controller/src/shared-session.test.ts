@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { SessionResponse } from '@nemu/protocol'
+import { ApiError, type SessionResponse } from '@nemu/protocol'
 import { SharedSession } from './shared-session.ts'
 
 const OWNER: SessionResponse = { role: 'owner', features: ['automations'] }
@@ -82,12 +82,50 @@ describe('One session read per connection (NEM-430)', () => {
         assert.equal(session.count(), 1)
     })
 
+    it('reads again on the same connection after a request is lost', async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const session = reads()
+        const shared = new SharedSession(session.read)
+        const stop = shared.subscribe(() => {})
+        shared.connect('lan')
+        session.answer(0, new Error('Local link command timed out'))
+        await settle()
+        t.mock.timers.tick(2_000)
+        assert.equal(session.count(), 2)
+
+        session.answer(1, new ApiError('network_error', 'Closed'))
+        await settle()
+        t.mock.timers.tick(2_000)
+        assert.equal(session.count(), 2)
+        t.mock.timers.tick(2_000)
+        assert.equal(session.count(), 3)
+        session.answer(2, OWNER)
+        await settle()
+        assert.deepEqual(shared.current(), OWNER)
+        stop()
+    })
+
+    it('stops trying while no caller wants it', async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const session = reads()
+        const shared = new SharedSession(session.read)
+        const stop = shared.subscribe(() => {})
+        shared.connect('lan')
+        session.answer(0, new Error('timed out'))
+        await settle()
+        stop()
+        t.mock.timers.tick(60_000)
+        assert.equal(session.count(), 1)
+        shared.subscribe(() => {})
+        assert.equal(session.count(), 2)
+    })
+
     it('stays unknown after a refused read until the next connection', async () => {
         const session = reads()
         const shared = new SharedSession(session.read)
         shared.subscribe(() => {})
         shared.connect('lan')
-        session.answer(0, new Error('inactive_membership'))
+        session.answer(0, new ApiError('inactive_membership', 'Not a Member'))
         await settle()
 
         assert.equal(shared.current(), null)

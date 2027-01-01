@@ -927,7 +927,7 @@ describe.each([
         await pick('Trigger 1', 'Offset', 'Before')
         await typeIn('Trigger 1', 'Minutes', '200')
         expect(problems()).toContain(
-            'Trigger 1: the offset is whole minutes from -180 to 180.'
+            'Trigger 1: the offset can be up to 180 whole minutes.'
         )
         expect(isDisabled('Create Automation')).toBe(true)
         await typeIn('Trigger 1', 'Minutes', '30')

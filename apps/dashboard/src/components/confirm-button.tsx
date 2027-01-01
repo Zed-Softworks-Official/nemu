@@ -52,6 +52,7 @@ export function ConfirmButton({
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
+                        disabled={busy || disabled}
                         onClick={onConfirm}
                         variant={actionVariant}
                     >

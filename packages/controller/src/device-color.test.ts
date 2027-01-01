@@ -5,6 +5,7 @@ import {
     hueFromHex,
     MAX_HUE,
     normalizeHex,
+    reportedHex,
 } from './device-color.ts'
 
 it('turns a hue into its full color and back', () => {
@@ -24,4 +25,10 @@ it('accepts only six-digit hex', () => {
     assert.equal(normalizeHex(' 00ff7f '), '#00FF7F')
     assert.equal(normalizeHex('#0f7'), null)
     assert.equal(normalizeHex('green'), null)
+})
+
+it('reads red, green and blue as bytes or as fractions of one', () => {
+    assert.equal(reportedHex({ color: { r: 0, g: 255, b: 128 } }), '#00FF80')
+    assert.equal(reportedHex({ color: { r: 0, g: 1, b: 0.5 } }), '#00FF80')
+    assert.equal(reportedHex({ color: { r: 255, g: 1, b: 0 } }), '#FF0100')
 })

@@ -1,6 +1,6 @@
 import type { FakeController } from '@nemu/controller/testing'
 import { ApiError, type AutomationInput } from '@nemu/protocol'
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -208,10 +208,30 @@ describe('The trigger editor', () => {
 
         expect(
             screen.getByText(
-                'Trigger 1: the offset is whole minutes from -180 to 180.'
+                'Trigger 1: the offset can be up to 180 whole minutes.'
             )
         ).toBeInTheDocument()
         expect(saveButton()).toBeDisabled()
+    })
+
+    it('keeps the chosen direction when a minus sign is typed', async () => {
+        const controller = automationHome()
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        const user = await renderEditor(controller)
+        await nameAndAction(user)
+        await chooseTrigger(user, 'Sunrise or sunset')
+        const trigger = part('Trigger 1')
+        await chooseOption(
+            user,
+            within(trigger).getByLabelText('Offset'),
+            'Before'
+        )
+        fireEvent.change(within(trigger).getByLabelText('Minutes'), {
+            target: { value: '-30' },
+        })
+        expect((await save(user, controller)).triggers).toMatchObject([
+            { kind: 'sun', offsetMinutes: -30 },
+        ])
     })
 
     it('saves a state change into a value, held for some minutes', async () => {

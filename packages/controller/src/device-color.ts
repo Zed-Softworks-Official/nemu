@@ -60,7 +60,8 @@ function hexOfColor(color: Record<string, unknown>): string | undefined {
     const read = (key: string) => finiteNumber(color[key])
     const [r, g, b] = [read('r'), read('g'), read('b')]
     if (r !== undefined && g !== undefined && b !== undefined) {
-        return rgbToHex(r, g, b)
+        const scale = Math.max(r, g, b) <= 1 ? 255 : 1
+        return rgbToHex(r * scale, g * scale, b * scale)
     }
     const [hue, saturation] = [read('hue'), read('saturation')]
     if (hue !== undefined && saturation !== undefined) {

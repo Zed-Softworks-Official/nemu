@@ -320,7 +320,10 @@ function InstallNow({
                 ) : null}
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={onInstall}>
+                    <AlertDialogAction
+                        disabled={busy || disabled}
+                        onClick={onInstall}
+                    >
                         Install now
                     </AlertDialogAction>
                 </AlertDialogFooter>

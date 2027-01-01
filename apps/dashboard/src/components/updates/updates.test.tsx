@@ -985,6 +985,32 @@ describe('The Release channel, rollback and last Release update', () => {
         expect(start).not.toHaveBeenCalled()
     })
 
+    it('cannot confirm a rollback after the Controller is lost', async () => {
+        const controller = home()
+        release(controller).rollbackSnapshotAvailable = true
+        const start = vi.spyOn(controller, 'startReleaseUpdate')
+        renderWithController(
+            <UpdateGate>
+                <Reconnect />
+                <UpdatesCard controllerId="lake" />
+            </UpdateGate>,
+            controller
+        )
+        const warning = await openRollbackWarning('Roll back')
+        const confirm = within(warning).getByRole('button', {
+            name: 'Roll back',
+        })
+        expect(confirm).toBeEnabled()
+
+        controller.goOffline()
+        fireEvent.click(
+            screen.getByRole('button', { name: /^Reconnect/, hidden: true })
+        )
+        await waitFor(() => expect(confirm).toBeDisabled())
+        fireEvent.click(confirm)
+        expect(start).not.toHaveBeenCalled()
+    })
+
     it('rolls back once the Owner confirms', async () => {
         const controller = home()
         release(controller).rollbackSnapshotAvailable = true

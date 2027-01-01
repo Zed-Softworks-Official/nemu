@@ -212,7 +212,7 @@ describe('automationProblems', () => {
                 'Trigger 1: enter a time.',
                 'Trigger 1: choose at least one weekday.',
                 'Trigger 2: enter a date.',
-                'Trigger 3: the offset is whole minutes from -180 to 180.',
+                'Trigger 3: the offset can be up to 180 whole minutes.',
                 'Condition 1: a time window needs two different times.',
             ]
         )
