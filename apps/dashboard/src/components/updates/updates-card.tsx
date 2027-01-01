@@ -54,7 +54,7 @@ import {
 } from '@nemu/ui/components/card'
 import { Separator } from '@nemu/ui/components/separator'
 import { RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { SelectField } from '~/components/automations/form-controls'
 import { FallbackNotice } from '~/components/updates/fallback-notice'
 import { currentPath, handOffToOtherDashboard } from '~/lib/channel-handoff'
@@ -347,28 +347,23 @@ function UpdateWindowForm({
     onSaved: () => void
 }) {
     const { connection } = useController()
+    const { start, end } = reported
     const [draft, setDraft] = useState<UpdateWindow | null>(null)
-    const [saved, setSaved] = useState<{
-        window: UpdateWindow
-        replaced: UpdateWindow
-    } | null>(null)
+    const [current, setCurrent] = useState<UpdateWindow>({ start, end })
+    const [saved, setSaved] = useState(false)
     const { busy, error, run } = useRequest(
         (cause) => updateWindowRefusalCopy(cause) ?? failure(cause)
     )
-    const current =
-        saved && sameWindow(saved.replaced, reported) ? saved.window : reported
+    useEffect(() => setCurrent({ start, end }), [start, end])
     const shown = draft ?? current
     const problem = updateWindowProblem(shown)
     const change = (part: Partial<UpdateWindow>) =>
-        setDraft({ start: shown.start, end: shown.end, ...part })
+        setDraft({ ...shown, ...part })
 
     const save = () =>
         run(async () => {
-            const window = await connection.setUpdateWindow({
-                start: shown.start,
-                end: shown.end,
-            })
-            setSaved({ window, replaced: reported })
+            setCurrent(await connection.setUpdateWindow(shown))
+            setSaved(true)
             setDraft(null)
             onSaved()
         })

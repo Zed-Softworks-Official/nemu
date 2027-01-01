@@ -92,10 +92,15 @@ function AppOrUpdatingPage({ children }: { children: ReactNode }) {
             <SafeAreaProvider>{children}</SafeAreaProvider>
             {followedUpdate.phase === 'finished' ? (
                 <UpdateNotice
+                    key="release"
                     text={updateFinishedNotice(followedUpdate.result)}
                 />
             ) : osNotice ? (
-                <UpdateNotice hidden={updatesOnScreen} text={osNotice} />
+                <UpdateNotice
+                    hidden={updatesOnScreen}
+                    key={osNotice}
+                    text={osNotice}
+                />
             ) : null}
         </View>
     )

@@ -592,6 +592,17 @@ describe.each([
             expect(screen.getByText(/3:00.AM to 6:00.AM/)).toBeTruthy()
         })
 
+        it('follows a change made on another device', async () => {
+            const controller = nothingWaits()
+            await openApp(controller, '/settings')
+            const os = controller.releaseStatus?.os
+            if (!os) throw new Error('not Nemu OS')
+            os.updateWindow = { ...os.updateWindow, start: '01:00' }
+            await comeBackAfter(0)
+            await pass()
+            expect(picked('Start')).toMatch(/^1:00.AM$/)
+        })
+
         it('won’t save a window without a length, and says why', async () => {
             const controller = nothingWaits()
             await openApp(controller, '/settings')

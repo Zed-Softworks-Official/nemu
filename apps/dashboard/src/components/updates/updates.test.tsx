@@ -563,6 +563,32 @@ describe('The Update window', () => {
         ).toHaveTextContent('1:00 AM')
     })
 
+    it('follows a change made elsewhere, also back to the window it replaced', async () => {
+        const user = userEvent.setup()
+        const controller = osHome()
+        renderApp(controller)
+        const start = () => screen.getByRole('combobox', { name: 'Start' })
+        await chooseOption(
+            user,
+            await screen.findByRole('combobox', { name: 'Start' }),
+            '1:00 AM'
+        )
+        await user.click(save())
+        await screen.findByText('Saved.')
+        const os = release(controller).os
+        if (!os) throw new Error('No Nemu OS')
+        for (const [time, label] of [
+            ['02:00', '2:00 AM'],
+            ['03:00', '3:00 AM'],
+        ] as const) {
+            os.updateWindow = { ...os.updateWindow, start: time }
+            const check = screen.getByRole('button', { name: 'Check' })
+            await waitFor(() => expect(check).toBeEnabled())
+            await user.click(check)
+            await waitFor(() => expect(start()).toHaveTextContent(label))
+        }
+    })
+
     it('says why a window that is too short can’t be saved', async () => {
         const user = userEvent.setup()
         const controller = osHome()

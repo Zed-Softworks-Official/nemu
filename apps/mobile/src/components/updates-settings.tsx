@@ -219,6 +219,8 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
     const changed = shown.start !== saved.start || shown.end !== saved.end
     const statusIsBehind = saved.start !== start || saved.end !== end
 
+    useEffect(() => setSaved({ start, end }), [start, end])
+
     useEffect(() => {
         let current = true
         connection.getUpdateWindow().then(
