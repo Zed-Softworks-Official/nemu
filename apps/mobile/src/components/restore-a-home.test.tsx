@@ -197,7 +197,7 @@ describe('Restore a Home on new hardware', () => {
         await confirmRetiredAndRestore()
 
         expect(
-            await screen.findByText(/doesn’t keep the key for this backup/)
+            await screen.findByText(/doesn’t hold the key for this backup/)
         ).toBeTruthy()
         await fireEvent.changeText(
             screen.getByLabelText('Recovery Key'),
@@ -209,7 +209,7 @@ describe('Restore a Home on new hardware', () => {
             })
         )
         expect(
-            await screen.findByText('That isn’t a Recovery Key.', {
+            await screen.findByText('That isn’t a Recovery Key', {
                 exact: false,
             })
         ).toBeTruthy()
@@ -261,7 +261,7 @@ describe('Restore a Home on new hardware', () => {
         await confirmRetiredAndRestore()
 
         expect(
-            await screen.findByText(/doesn’t keep the key for this backup/)
+            await screen.findByText(/doesn’t hold the key for this backup/)
         ).toBeTruthy()
         expect(target.homeRestores).toEqual([])
         await fireEvent.changeText(
@@ -331,7 +331,7 @@ describe('Restore a Home on new hardware', () => {
         await confirmRetiredAndRestore()
 
         expect(
-            await screen.findByText('Lake House was not restored')
+            await screen.findByText('Couldn’t restore this backup')
         ).toBeTruthy()
         expect(screen.getByText('health_gate_failed')).toBeTruthy()
         expect(target.claimed).toBe(false)

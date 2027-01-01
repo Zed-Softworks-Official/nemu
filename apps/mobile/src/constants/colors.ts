@@ -9,4 +9,5 @@ export const colors = {
     warning: '#f3b94c',
     card: '#1d1e1f',
     accent: '#262c34',
+    muted: '#28292b',
 } as const

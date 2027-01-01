@@ -1,7 +1,7 @@
-import { OLD_FILES_KEEP_OLD_KEY } from '@nemu/controller'
+import { BACKUP_KEY_CHANGED, useController } from '@nemu/controller'
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
-import { fireEvent, render, screen } from '@testing-library/react-native'
+import { act, fireEvent, render, screen } from '@testing-library/react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
@@ -43,11 +43,19 @@ function lake(role: SessionRole, lanReachable = true): FakeController {
     return controller
 }
 
+let reprobe: () => Promise<void>
+
+function CaptureReprobe() {
+    reprobe = useController().reprobe
+    return null
+}
+
 async function renderSettings(controller: FakeController) {
     const { services } = await pairedServices(controller)
     await render(
         <HomeSessionProvider homes={[LAKE]} services={services}>
             <UpdatesHost>
+                <CaptureReprobe />
                 <SettingsScreen />
             </UpdatesHost>
         </HomeSessionProvider>
@@ -59,14 +67,16 @@ describe('Backups in Settings', () => {
         const controller = lake('owner')
         await renderSettings(controller)
 
-        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
+        expect(
+            await screen.findByText('Last backup: No Cloud backup yet')
+        ).toBeTruthy()
 
         await fireEvent.press(
             screen.getByRole('button', { name: 'Back up now' })
         )
 
         expect(
-            await screen.findByText('Last backup succeeded', { exact: false })
+            await screen.findByText('Last backup: Succeeded', { exact: false })
         ).toBeTruthy()
         expect(controller.cloud?.backupsOf('lake')).toHaveLength(1)
     })
@@ -81,9 +91,11 @@ describe('Backups in Settings', () => {
         await renderSettings(controller)
 
         expect(
-            await screen.findByText('Last backup failed', { exact: false })
+            await screen.findByText('Last backup: Failed', { exact: false })
         ).toBeTruthy()
-        expect(screen.getByText('The backup is over 4 GiB.')).toBeTruthy()
+        expect(
+            screen.getByText(/Failed: The backup is over 4 GiB\./)
+        ).toBeTruthy()
     })
 
     it('offers to read the backups again after the read failed', async () => {
@@ -104,7 +116,56 @@ describe('Backups in Settings', () => {
         })) {
             await fireEvent.press(again)
         }
-        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
+        expect(
+            await screen.findByText('Last backup: No Cloud backup yet')
+        ).toBeTruthy()
+    })
+
+    it('keeps the last backup on screen when a later read fails', async () => {
+        const controller = lake('owner')
+        controller.cloudBackup.lastBackup = {
+            state: 'succeeded',
+            at: '2026-12-04T03:30:00Z',
+        }
+        await renderSettings(controller)
+        await screen.findByText('Last backup: Succeeded', { exact: false })
+
+        controller.goOffline()
+        await act(() => reprobe())
+        await screen.findByText('Can’t reach the Controller')
+        expect(
+            screen.getByText('Last backup: Succeeded', { exact: false })
+        ).toBeTruthy()
+
+        const read = jest
+            .spyOn(controller, 'cloudBackupStatus')
+            .mockImplementation(() => {
+                throw new Error('The Controller is starting.')
+            })
+        controller.lanReachable = true
+        await act(() => reprobe())
+
+        await screen.findByText('Couldn’t refresh the backups')
+        expect(screen.queryByText('Couldn’t load the backups')).toBeNull()
+        expect(
+            screen.getByText('Last backup: Succeeded', { exact: false })
+        ).toBeTruthy()
+        expect(
+            screen.getByRole('button', { name: 'Back up now' }).props
+                .accessibilityState.disabled
+        ).toBe(true)
+
+        read.mockRestore()
+        for (const again of screen.getAllByRole('button', {
+            name: 'Try again',
+        })) {
+            await fireEvent.press(again)
+        }
+        expect(screen.queryByText('Couldn’t refresh the backups')).toBeNull()
+        expect(
+            screen.getByRole('button', { name: 'Back up now' }).props
+                .accessibilityState.disabled
+        ).toBe(false)
     })
 
     it('warns an Owner after three nights without a Cloud backup', async () => {
@@ -122,18 +183,24 @@ describe('Backups in Settings', () => {
     it('tells an Owner once that the Backup key changed since they last looked', async () => {
         const controller = lake('owner')
         await renderSettings(controller)
-        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
-        expect(screen.queryByText(OLD_FILES_KEEP_OLD_KEY)).toBeNull()
+        expect(
+            await screen.findByText('Last backup: No Cloud backup yet')
+        ).toBeTruthy()
+        expect(screen.queryByText(BACKUP_KEY_CHANGED.title)).toBeNull()
         screen.unmount()
 
         controller.rotateBackupKey()
         await renderSettings(controller)
-        expect(await screen.findByText(OLD_FILES_KEEP_OLD_KEY)).toBeTruthy()
+        expect(
+            await screen.findByText(BACKUP_KEY_CHANGED.description)
+        ).toBeTruthy()
         screen.unmount()
 
         await renderSettings(controller)
-        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
-        expect(screen.queryByText(OLD_FILES_KEEP_OLD_KEY)).toBeNull()
+        expect(
+            await screen.findByText('Last backup: No Cloud backup yet')
+        ).toBeTruthy()
+        expect(screen.queryByText(BACKUP_KEY_CHANGED.title)).toBeNull()
     })
 
     it('says Cloud backup is off and offers no Back up now', async () => {

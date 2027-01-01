@@ -27,7 +27,7 @@ const NEWER: UpdateStatusResponse = {
     rollbackStuck: false,
 }
 
-const WAITING = 'An update is waiting.'
+const WAITING = 'An update is waiting'
 const OWNER_ONLY = 'Install now'
 
 async function renderSettings(controller: FakeController) {
@@ -93,7 +93,7 @@ describe.each([
 
         expect(await screen.findByText('2026.11.0')).toBeTruthy()
         expect(screen.getByText('Canary')).toBeTruthy()
-        expect(screen.getByText('Your Controller is up to date.')).toBeTruthy()
+        expect(screen.getByText('Your Controller is up to date')).toBeTruthy()
     })
 
     function holdReleaseCheck(controller: FakeController): () => Promise<void> {
@@ -139,7 +139,7 @@ describe.each([
 })
 
 describe('Updates in Settings while offline', () => {
-    it('asks for a connection and hides the Owner-only parts', async () => {
+    it('says when its updates appear and hides the Owner-only parts', async () => {
         const controller = new FakeController({
             controllerId: 'lake',
             name: 'Lake House',
@@ -152,7 +152,9 @@ describe('Updates in Settings while offline', () => {
         await renderSettings(controller)
 
         expect(
-            await screen.findByText('Connect to Lake House to see its updates.')
+            await screen.findByText(
+                'Updates appear here once it can be reached.'
+            )
         ).toBeTruthy()
         expect(screen.queryByText(OWNER_ONLY)).toBeNull()
         expect(controller.releaseStatusRequests).toEqual([])

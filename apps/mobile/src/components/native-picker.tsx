@@ -24,7 +24,7 @@ export function NativePicker({
     onChange,
 }: NativePickerProps) {
     return (
-        <View accessibilityLabel={label} className="gap-2">
+        <View accessibilityLabel={label} className="gap-1">
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <View className="flex-row flex-wrap gap-2">
                 {options.map((option) => {
@@ -38,7 +38,7 @@ export function NativePicker({
                                 disabled,
                             }}
                             className={cn(
-                                'h-9 justify-center rounded-sm border px-3',
+                                'h-12 justify-center rounded-sm border px-3',
                                 isSelected
                                     ? 'border-primary bg-primary/10'
                                     : 'border-border',

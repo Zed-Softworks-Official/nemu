@@ -120,7 +120,7 @@ describe.each([
     ['LAN', 'lan', true],
     ['Relay', 'relay', false],
 ] as const)('the Device sheet over %s', (_label, via, lanReachable) => {
-    const connected = via === 'lan' ? 'At home' : 'Away from home'
+    const connected = via === 'lan' ? 'Home network' : 'Relay'
 
     function home(): FakeController {
         return new FakeController({
@@ -298,7 +298,7 @@ describe.each([
         ).toBeTruthy()
         expect(
             screen.getByText(
-                'It will need to be set up again before you can use it.'
+                'It will need to be set up again before you can use it. If it runs on a battery, you may need to wake it first.'
             )
         ).toBeTruthy()
         expect(controller.setupRequests).toEqual([])
@@ -307,7 +307,7 @@ describe.each([
         expect(controller.removedDevices).toEqual([])
 
         await press('Remove Device')
-        await press('Remove Reading Lamp')
+        await press('Remove')
 
         await screen.findByText('Removed Reading Lamp.')
         await waitFor(() =>
@@ -363,7 +363,7 @@ describe.each([
         controller.goOffline()
         await act(() => reprobe())
 
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
         expect(screen.getByLabelText('Device name').props.value).toBe(
             'Sofa Lamp'
         )
@@ -371,12 +371,7 @@ describe.each([
         expect(screen.getByLabelText('Reading Lamp Power').props.disabled).toBe(
             true
         )
-        for (const name of [
-            'Save name',
-            'Remove Reading Lamp',
-            'Bedroom',
-            'No Room',
-        ]) {
+        for (const name of ['Save name', 'Remove', 'Bedroom', 'No Room']) {
             expect(isDisabled(name)).toBe(true)
             await press(name)
         }
@@ -396,9 +391,7 @@ describe.each([
         controller.relayReachable = true
         await act(() => reprobe())
         await waitFor(() =>
-            expect(
-                screen.queryByText('Showing the last known state')
-            ).toBeNull()
+            expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
         )
         expect(isDisabled('Save name')).toBe(false)
         expect(controller.setupRequests).toEqual([])

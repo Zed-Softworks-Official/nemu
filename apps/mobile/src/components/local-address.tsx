@@ -1,9 +1,8 @@
-import { cn } from '@nemu/ui/lib/utils'
 import { useState } from 'react'
 import { View } from 'react-native'
 
+import { Field } from '~/components/field'
 import { Button } from '~/components/ui/button'
-import { Input } from '~/components/ui/input'
 import { Text } from '~/components/ui/text'
 import {
     attemptText,
@@ -52,16 +51,14 @@ export function TypedAddressField(props: {
                 Can’t be found? Enter the Controller’s IP address. It stays on
                 this phone.
             </Text>
-            <View className="flex-row items-center gap-2">
-                <Input
-                    accessibilityLabel={LABEL}
+            <View className="flex-row items-end gap-2">
+                <Field
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className={cn(
-                        'min-w-0 flex-1',
-                        invalid && 'border-destructive'
-                    )}
+                    className="flex-1"
                     inputMode="decimal"
+                    invalid={invalid}
+                    label={LABEL}
                     onChangeText={(value) => {
                         setText(value)
                         setInvalid(false)

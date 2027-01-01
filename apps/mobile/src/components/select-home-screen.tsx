@@ -1,3 +1,4 @@
+import { pairingCopy } from '@nemu/controller'
 import { ChevronRight, Home } from 'lucide-react-native'
 import { styled } from 'nativewind'
 import { useState } from 'react'
@@ -33,9 +34,14 @@ function Invitations(props: { invitations: PendingInvitation[] }) {
             className="gap-3"
             key={`${invitation.controllerId}/${invitation.invitationId}`}
         >
-            <Text className="font-medium text-foreground text-sm">
-                You’re invited to {invitation.homeName}. Accept it at home.
-            </Text>
+            <View className="gap-1">
+                <Text className="font-medium text-base">
+                    {pairingCopy.invited(invitation.homeName)}
+                </Text>
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {pairingCopy.join}
+                </Text>
+            </View>
             <View className="flex-row">
                 <Button
                     onPress={() =>
@@ -48,6 +54,7 @@ function Invitations(props: { invitations: PendingInvitation[] }) {
                         )
                     }
                     title={`Join ${invitation.homeName}`}
+                    variant={open.length === 1 ? 'default' : 'outline'}
                 />
             </View>
         </Card>
@@ -90,7 +97,7 @@ export function SelectHomeScreen(props: { invitations?: PendingInvitation[] }) {
                 <ScrollView contentContainerClassName="gap-3">
                     {noHomes ? (
                         <Empty
-                            description="Set up a new Controller, or join a Home you’re invited to, while you are on the Home’s Wi-Fi network."
+                            description="Set up a new Controller, or join a Home you’re invited to, while this phone is on the Home network."
                             icon={Home}
                             title="No Homes yet"
                         >

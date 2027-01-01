@@ -15,7 +15,7 @@ import {
     type LocalPairingProgress,
     listRestorableCloudBackups,
     type OwnedHomeRestoreResult,
-    type PairAgainReason,
+    pairAgainDetail,
     type RelayApi,
     type RestorableCloudBackup,
     readUpdaterStatusAt,
@@ -654,27 +654,6 @@ function isMismatch(error: unknown): boolean {
     )
 }
 
-const PAIR_AGAIN_NOTICES: Record<
-    PairAgainReason,
-    (homeName: string) => string
-> = {
-    not_paired: (homeName) =>
-        `This phone’s keys for ${homeName} are gone. Pair it again at home.`,
-    unknown_access_client: (homeName) =>
-        `This phone no longer has access to ${homeName}. It may have been removed. Pair it again at home.`,
-    tombstoned_access_client: (homeName) =>
-        `This phone was removed from ${homeName}. Pair it again at home.`,
-    membership_ended: (homeName) =>
-        `You are no longer a Member of ${homeName}. Ask an Owner for a new Invitation.`,
-}
-
-export function pairAgainNotice(
-    reason: PairAgainReason,
-    homeName: string
-): string {
-    return PAIR_AGAIN_NOTICES[reason](homeName)
-}
-
 function PairAgainWatcher(props: {
     home: MobileHome
     onLost: (notice: string) => void
@@ -687,7 +666,10 @@ function PairAgainWatcher(props: {
         onLost(
             restored && pairingLoss.reason === 'unknown_access_client'
                 ? `${home.name} was restored from a backup taken before this phone was paired. Pair it again at home.`
-                : pairAgainNotice(pairingLoss.reason, home.name)
+                : pairAgainDetail(pairingLoss.reason, {
+                      accessClient: 'phone',
+                      home: home.name,
+                  })
         )
     }, [home, onLost, pairingLoss, restored])
     return null

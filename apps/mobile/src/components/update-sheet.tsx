@@ -1,4 +1,4 @@
-import { useController } from '@nemu/controller'
+import { failureTitle, useController } from '@nemu/controller'
 import {
     INSTALL_CONFIRMATION,
     installOsReleaseRefusalCopy,
@@ -6,21 +6,24 @@ import {
 } from '@nemu/controller/update-copy'
 import { useUpdates } from '@nemu/controller/updates'
 import type { LocalReleaseStatus, UpdateStatusResponse } from '@nemu/protocol'
-import { TriangleAlert } from 'lucide-react-native'
+import { CircleCheck, Lock } from 'lucide-react-native'
 import { useState } from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import {
     ControllerSheet,
     SheetSection,
     useControllerSheet,
 } from '~/components/controller-sheet'
+import { useHomeControl } from '~/components/home-control'
 import { useInstallAccepted } from '~/components/install-accepted'
 import { useLastKnownRole } from '~/components/membership-role'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
 import { Empty } from '~/components/ui/empty'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
 const NOT_STARTED = 'The Controller did not start the update'
@@ -32,6 +35,7 @@ type Offer = {
 }
 
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
+    const { live } = useHomeControl()
     const { read, refresh } = useUpdates()
     const role = useLastKnownRole()
     const installed =
@@ -52,32 +56,41 @@ export function UpdateSheet({ onClose }: { onClose: () => void }) {
         )
     }
     return (
-        <ControllerSheet onClose={onClose} title="Install update">
-            {read.kind === 'error' && role !== 'member' ? (
-                <View accessibilityRole="alert">
-                    <Empty
-                        description={errorMessage(
-                            read.error,
-                            'The Controller gave no reason.'
-                        )}
-                        icon={TriangleAlert}
-                        title="Couldn’t check for updates"
-                    >
-                        <Button
-                            onPress={() => void refresh()}
-                            title="Try again"
-                            variant="outline"
-                        />
-                    </Empty>
-                </View>
+        <ControllerSheet
+            missing={
+                role === 'member' || installed
+                    ? undefined
+                    : 'The update’s details'
+            }
+            onClose={onClose}
+            title="Install update"
+        >
+            {role === 'member' ? (
+                <Empty
+                    description="Ask an Owner of this Home to install it."
+                    icon={Lock}
+                    title="Only an Owner can install an update"
+                />
+            ) : role === 'owner' && read.kind === 'read' ? (
+                <Empty icon={CircleCheck} title="There’s nothing to install" />
+            ) : !live ? null : read.kind === 'error' ? (
+                <Empty
+                    description={errorMessage(
+                        read.error,
+                        'The Controller gave no reason.'
+                    )}
+                    failed
+                    title={failureTitle.checkForUpdates}
+                >
+                    <RetryButton onRetry={refresh} />
+                </Empty>
             ) : (
-                <Text className="text-muted-foreground text-sm">
-                    {role === 'member'
-                        ? 'Only an Owner can install an update.'
-                        : role === 'owner' && read.kind === 'read'
-                          ? 'There’s nothing to install.'
-                          : 'Checking for updates…'}
-                </Text>
+                <View className="flex-row items-center gap-3">
+                    <ActivityIndicator color={colors.primary} />
+                    <Text className="text-muted-foreground text-sm">
+                        Checking for updates…
+                    </Text>
+                </View>
             )}
         </ControllerSheet>
     )
@@ -178,7 +191,7 @@ function Confirmation({
             {error ? (
                 <Notice
                     description={error}
-                    title="Couldn’t start the update"
+                    title={failureTitle.startUpdate}
                     tone="destructive"
                 />
             ) : null}

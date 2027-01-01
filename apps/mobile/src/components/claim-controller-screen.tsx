@@ -25,7 +25,7 @@ type RegisteredController = Extract<LanController, { kind: 'registered' }>
 const CONNECTING_POLL_MS = 3_000
 
 const NOT_CLAIMABLE =
-    'Already set up, or its Claim window has closed. If nobody has set it up, unplug it, wait ten seconds, plug it in again, then search again.'
+    'Already set up, or its Claim window has closed. If nobody has set it up, unplug it, wait ten seconds, plug it in again, then look again.'
 
 export function ClaimControllerScreen(props: { onBack: () => void }) {
     const { findControllers, joinHome } = useHomeSession()
@@ -100,9 +100,9 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
                             Set up a new Controller
                         </Text>
                         <Text className="text-muted-foreground text-sm leading-relaxed">
-                            Join the Wi-Fi network your new Controller is on.
-                            Its name is the one you gave it when you installed
-                            Nemu.
+                            Connect this phone to the Home network your new
+                            Controller is on. Its name is the one you gave it
+                            when you installed Nemu.
                         </Text>
                     </View>
                     <Results claim={claim} search={search} />
@@ -113,7 +113,7 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
                         <Button
                             onPress={searchAgain}
                             size="lg"
-                            title="Search again"
+                            title="Look again"
                             variant="outline"
                         />
                     ) : null}
@@ -141,7 +141,7 @@ function Results({
             <View className="flex-row items-center gap-3">
                 <ActivityIndicator color={colors.primary} />
                 <Text className="text-muted-foreground text-sm">
-                    Looking for Controllers on this network…
+                    Looking for Controllers on the Home network…
                 </Text>
             </View>
         )
@@ -150,7 +150,7 @@ function Results({
         return (
             <View accessibilityLiveRegion="polite">
                 <Empty
-                    description="Check that the Controller has finished installing and that this phone is on the same Wi-Fi network, then search again."
+                    description="Check that the Controller has finished installing and that this phone is on the Home network, then look again."
                     icon={Server}
                     title="No Controllers found"
                 >

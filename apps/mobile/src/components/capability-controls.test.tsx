@@ -427,7 +427,7 @@ describe('when a Command cannot be sent', () => {
 
         controller.lanReachable = true
         await act(() => reprobe())
-        await screen.findByText('At home')
+        await screen.findByText('Home network')
         expect(controller.commands).toHaveLength(0)
     })
 

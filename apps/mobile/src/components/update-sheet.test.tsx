@@ -104,7 +104,7 @@ describe.each([
             initialUrl: '/settings',
         })
         await screen.findByText('0.4.9')
-        await screen.findByText('An update is waiting.')
+        await screen.findByText('An update is waiting')
         if (controller.role === 'owner') await screen.findByText('Install now')
         return rendered
     }
@@ -135,7 +135,7 @@ describe.each([
         const rendered = await openSheet(controller)
         await press('Install now')
 
-        expect(await screen.findByText('Updating Lake House')).toBeTruthy()
+        expect(await screen.findByText('Installing an update')).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([
             { type: 'install', via, platformVersion: '0.4.10' },
         ])
@@ -146,9 +146,11 @@ describe.each([
         await passUntil('Updated to 0.4.10')
         expect(rendered.getSegments().at(-1)).toBe('settings')
         expect(
-            await screen.findByText('Last update: Installed Release 0.4.10.')
+            await screen.findByText(
+                'Last Release update: Installed Release 0.4.10.'
+            )
         ).toBeTruthy()
-        expect(screen.getByText('Your Controller is up to date.')).toBeTruthy()
+        expect(screen.getByText('Your Controller is up to date')).toBeTruthy()
         expect(controller.releaseUpdates).toHaveLength(1)
     })
 
@@ -182,12 +184,14 @@ describe.each([
         await press('Roll back')
         await press('Roll back')
 
-        expect(await screen.findByText('Rolling back Lake House')).toBeTruthy()
+        expect(
+            await screen.findByText('Rolling back to the previous Release')
+        ).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([{ type: 'rollback', via }])
         controller.finishReleaseUpdate('rolledBack')
         await passUntil('Rolled back')
         expect(
-            await screen.findByText('Last update: Rolled back.')
+            await screen.findByText('Last Release update: Rolled back.')
         ).toBeTruthy()
         expect(screen.getByText('An Owner asked to roll back.')).toBeTruthy()
         expect(screen.getByText('0.4.8')).toBeTruthy()
@@ -247,7 +251,7 @@ describe.each([
         controller.goOffline()
         await act(() => reprobe())
 
-        expect(screen.getByText('Showing the last known state')).toBeTruthy()
+        expect(screen.getByText('Can’t reach the Controller')).toBeTruthy()
         expect(screen.getByText('- Faster pairing')).toBeTruthy()
         expect(isDisabled('Install now')).toBe(true)
         await press('Install now')
@@ -277,7 +281,7 @@ describe.each([
         const controller = lake('member')
         await renderRouter(routes(controller), { initialUrl: '/update' })
         expect(
-            await screen.findByText('Only an Owner can install an update.')
+            await screen.findByText('Only an Owner can install an update')
         ).toBeTruthy()
         expect(screen.queryByText('Install now')).toBeNull()
     })

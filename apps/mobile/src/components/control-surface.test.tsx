@@ -139,9 +139,9 @@ describe('browsing Rooms and Devices', () => {
     it('shows reported state, and a Device that is offline', async () => {
         await renderSurface(home())
         const lamp = await screen.findByLabelText('Reading Lamp')
-        expect(within(lamp).getByText('On')).toBeTruthy()
-        expect(lamp.props.accessibilityValue).toEqual({ text: 'On' })
-        expect(within(lamp).getByText('50%')).toBeTruthy()
+        expect(within(lamp).getByText('On · 50%')).toBeTruthy()
+        expect(lamp.props.accessibilityValue).toEqual({ text: 'On · 50%' })
+        expect(within(lamp).queryByText('Brightness')).toBeNull()
         expect(
             within(screen.getByLabelText('Desk Plug')).getByText('Offline')
         ).toBeTruthy()
@@ -155,7 +155,7 @@ describe('browsing Rooms and Devices', () => {
         ]
         await renderSurface(controller)
         const lamp = await screen.findByLabelText('Reading Lamp')
-        expect(within(lamp).getByText('Online')).toBeTruthy()
+        expect(within(lamp).getByText('Closed')).toBeTruthy()
         expect(within(lamp).getByText('91%')).toBeTruthy()
         expect(
             within(screen.getByLabelText('Desk Plug')).getByText(
@@ -177,7 +177,7 @@ describe('browsing Rooms and Devices', () => {
         try {
             const controller = home()
             await renderSurface(controller)
-            await screen.findByText('50%')
+            await screen.findByText('On · 50%')
 
             controller.setDevices([
                 { ...LAMP, state: { state: 'ON', brightness: 254 } },
@@ -186,7 +186,7 @@ describe('browsing Rooms and Devices', () => {
             await act(async () => {
                 await jest.advanceTimersByTimeAsync(5_000)
             })
-            await screen.findByText('100%')
+            await screen.findByText('On · 100%')
         } finally {
             jest.useRealTimers()
         }
@@ -213,20 +213,93 @@ describe('browsing Rooms and Devices', () => {
 
         const lamp = screen.getByLabelText('Reading Lamp')
         expect(within(lamp).getByText('12.5 W')).toBeTruthy()
-        expect(within(lamp).getByText('Unavailable')).toBeTruthy()
-        expect(within(lamp).getByText('50%')).toBeTruthy()
+        expect(within(lamp).getByText('Unknown')).toBeTruthy()
+        expect(within(lamp).getByText('On · 50%')).toBeTruthy()
+    })
+
+    it('shows the power of a strip once, in its status', async () => {
+        const controller = home()
+        controller.devices = [
+            {
+                ...LAMP,
+                type: 'strip',
+                state: {
+                    outlets: [
+                        { id: '1', name: 'Kettle', state: 'ON' },
+                        { id: '2', name: 'Fan', state: 'OFF' },
+                    ],
+                },
+            },
+        ]
+        await renderSurface(controller)
+        await screen.findByText('1 of 2 on')
+        await emitCapabilities(controller, [
+            capability({ capabilityId: 'strip-power' }),
+            capability({
+                capabilityId: 'kettle-power',
+                physicalScope: { kind: 'component', componentId: '1' },
+            } as never),
+        ])
+        await screen.findByText('1 of 2 on · 13 W')
+        expect(screen.queryByText('Power draw')).toBeNull()
+        expect(screen.getByText('Power draw (Kettle)')).toBeTruthy()
+    })
+})
+
+describe('reads that fail while connected', () => {
+    it('says in one notice that the Devices and the Rooms both failed', async () => {
+        jest.useFakeTimers()
+        try {
+            const controller = home()
+            controller.roomsAvailable = false
+            await renderSurface(controller)
+            await screen.findByText('Couldn’t load the Rooms')
+            expect(
+                screen.getByText('Devices are shown without their Rooms.')
+            ).toBeTruthy()
+
+            controller.devicesAvailable = false
+            await act(async () => {
+                await jest.advanceTimersByTimeAsync(5_000)
+            })
+
+            await screen.findByText('Couldn’t refresh the Devices')
+            expect(
+                screen.getByText(
+                    /Couldn’t load the Rooms either\. Devices are shown without their Rooms\./
+                )
+            ).toBeTruthy()
+            expect(
+                screen.getAllByRole('button', { name: 'Try again' })
+            ).toHaveLength(1)
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
+    it('says so when neither the Devices nor the Rooms load', async () => {
+        const controller = home()
+        controller.roomsAvailable = false
+        controller.devicesAvailable = false
+        await renderSurface(controller)
+
+        await screen.findByText('Couldn’t load the Devices')
+        await screen.findByText(/Couldn’t load the Rooms either\./)
+        expect(
+            screen.getAllByRole('button', { name: 'Try again' })
+        ).toHaveLength(1)
     })
 })
 
 describe('connection status', () => {
     it('says when it is on the Home network', async () => {
         await renderSurface(home())
-        await screen.findByText('At home')
+        await screen.findByText('Home network')
     })
 
     it('says when it fell back to Relay', async () => {
         await renderSurface(home({ lanReachable: false }))
-        await screen.findByText('Away from home')
+        await screen.findByText('Relay')
         await screen.findByText('Reading Lamp')
     })
 
@@ -251,7 +324,7 @@ describe('connection status', () => {
 
     it('lists Devices in their Rooms over Relay', async () => {
         await renderSurface(home({ lanReachable: false }))
-        await screen.findByText('Away from home')
+        await screen.findByText('Relay')
         await screen.findByText('Living Room')
         expect(screen.getByText('Bedroom')).toBeTruthy()
         expect(screen.queryByText('Couldn’t load the Rooms')).toBeNull()
@@ -289,7 +362,7 @@ describe('connection status', () => {
         await screen.findByText('Connecting…')
 
         await act(async () => finishDiscovery())
-        await screen.findByText('At home')
+        await screen.findByText('Home network')
     })
 
     it('says when neither path works, with nothing to show', async () => {
@@ -297,8 +370,10 @@ describe('connection status', () => {
             home({ lanReachable: false, relayReachable: false })
         )
         await screen.findByText('Can’t reach the Controller')
-        expect(screen.getByText(/Nothing is saved to send later/)).toBeTruthy()
-        expect(screen.queryByText(/last state/)).toBeNull()
+        expect(
+            screen.getByText('Your Devices appear here once it can be reached.')
+        ).toBeTruthy()
+        expect(screen.queryByText(/out of date/)).toBeNull()
     })
 })
 
@@ -316,11 +391,13 @@ describe('offline with state already seen', () => {
 
         await goOffline(controller)
 
-        expect(screen.getByText(/last state this phone saw/)).toBeTruthy()
+        expect(
+            screen.getByText(
+                'What you see may be out of date, and controls are off. Nothing is saved to send later.'
+            )
+        ).toBeTruthy()
         const lamp = screen.getByLabelText('Reading Lamp')
-        expect(within(lamp).getByText('Last known')).toBeTruthy()
-        expect(within(lamp).queryByText('On')).toBeNull()
-        expect(within(lamp).getByText('50%')).toBeTruthy()
+        expect(within(lamp).getByText('Last known · On · 50%')).toBeTruthy()
     })
 
     it('keeps Capability readings, labelled as last known', async () => {
@@ -346,7 +423,9 @@ describe('offline with state already seen', () => {
         controller.lanReachable = true
         await act(() => reprobe())
 
-        await screen.findByText('At home')
-        await waitFor(() => expect(screen.queryByText('Last known')).toBeNull())
+        await screen.findByText('Home network')
+        await waitFor(() =>
+            expect(screen.queryByText(/^Last known/)).toBeNull()
+        )
     })
 })

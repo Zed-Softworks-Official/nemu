@@ -405,6 +405,45 @@ describe.each([
         expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
     })
 
+    it('keeps the last settings, marked out of date, when reading them again fails', async () => {
+        const controller = lake('member')
+        controller.automations.timezone = 'Europe/London'
+        await renderSettings(controller)
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+
+        controller.goOffline()
+        await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
+        await screen.findByText('Reconnect via offline')
+        const read = jest
+            .spyOn(controller.automations, 'homeTimezone')
+            .mockImplementation(() => {
+                throw new Error('The Controller is starting.')
+            })
+        controller.lanReachable = lanReachable
+        controller.relayReachable = true
+        await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
+
+        await screen.findByText('Couldn’t refresh the Home time and place')
+        expect(
+            screen.getByText(
+                'What you see may be out of date. The Controller is starting.'
+            )
+        ).toBeTruthy()
+        expect(screen.getByText('Europe/London')).toBeTruthy()
+
+        read.mockRestore()
+        for (const again of screen.getAllByRole('button', {
+            name: 'Try again',
+        })) {
+            await fireEvent.press(again)
+        }
+        await waitFor(() =>
+            expect(
+                screen.queryByText('Couldn’t refresh the Home time and place')
+            ).toBeNull()
+        )
+    })
+
     it('reads both again when the link reopens on the same path (NEM-438)', async () => {
         const controller = lake('member')
         controller.automations.timezone = 'Europe/London'

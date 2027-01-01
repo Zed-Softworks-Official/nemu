@@ -21,7 +21,7 @@ export default function TabsLayout() {
             <NativeTabs.Trigger name="(devices)">
                 <NativeTabs.Trigger.Label>Devices</NativeTabs.Trigger.Label>
                 <NativeTabs.Trigger.Icon
-                    md="lightbulb"
+                    md="table_lamp"
                     renderingMode="template"
                     sf="lamp.table.fill"
                 />
@@ -30,7 +30,7 @@ export default function TabsLayout() {
             <NativeTabs.Trigger name="(energy)">
                 <NativeTabs.Trigger.Label>Energy</NativeTabs.Trigger.Label>
                 <NativeTabs.Trigger.Icon
-                    md="energy"
+                    md="bolt"
                     renderingMode="template"
                     sf="bolt.fill"
                 />

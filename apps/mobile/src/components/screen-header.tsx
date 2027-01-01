@@ -20,11 +20,7 @@ export function ScreenHeader({ title }: ScreenHeaderProps) {
                     className="-ml-3 size-12 items-center justify-center rounded-sm active:bg-muted"
                     onPress={() => router.back()}
                 >
-                    <ChevronLeft
-                        color={colors.foreground}
-                        size={24}
-                        strokeWidth={2}
-                    />
+                    <ChevronLeft color={colors.foreground} size={20} />
                 </Pressable>
                 <Text
                     accessibilityRole="header"

@@ -1,7 +1,6 @@
 import {
     type AccessClientKeyStore,
     type LocalPairingProgress,
-    PAIR_AGAIN_ERROR_CODES,
     useController,
 } from '@nemu/controller'
 import {
@@ -24,7 +23,6 @@ import {
     HomeSessionProvider,
     type HomeSessionServices,
     type MobileHome,
-    pairAgainNotice,
     useHomeSession,
 } from '~/components/home-session'
 import { PairHomeScreen } from '~/components/pair-home-screen'
@@ -146,9 +144,7 @@ describe('Home selection', () => {
             </HomeSessionProvider>
         )
         expect(screen.getByText('Lake House')).toBeTruthy()
-        expect(
-            screen.getByText('You’re invited to City Flat. Accept it at home.')
-        ).toBeTruthy()
+        expect(screen.getByText('You’re invited to City Flat')).toBeTruthy()
     })
 
     it('tells an invitee with no Homes to accept their Invitation at home', async () => {
@@ -166,9 +162,7 @@ describe('Home selection', () => {
                 />
             </HomeSessionProvider>
         )
-        expect(
-            screen.getByText('You’re invited to Lake House. Accept it at home.')
-        ).toBeTruthy()
+        expect(screen.getByText('You’re invited to Lake House')).toBeTruthy()
     })
 
     it('asks a phone that is not paired to pair with the chosen Home', async () => {
@@ -224,7 +218,7 @@ describe('Access Client pairing', () => {
         })
         await startPairing(tree)
 
-        await screen.findByText('Pairing failed')
+        await screen.findByText('Couldn’t pair this phone')
         expect(screen.getByText(/not a member of this Home/)).toBeTruthy()
         expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     })
@@ -268,7 +262,7 @@ describe('Access Client pairing', () => {
             screen.getByRole('button', { name: 'Pair this phone' })
         )
 
-        await screen.findByText('Pairing failed')
+        await screen.findByText('Couldn’t pair this phone')
         expect(screen.getByText(/Pair at home/)).toBeTruthy()
         expect(
             screen.queryByRole('button', {
@@ -356,16 +350,6 @@ describe('Returning to a paired Home', () => {
         expect(screen.getByText(/was removed from Lake House/)).toBeTruthy()
         expect(screen.getByText(/Pair it again at home/)).toBeTruthy()
         expect(await keyStore.load('lake')).toBeNull()
-    })
-})
-
-describe('pairAgainNotice', () => {
-    it('gives every reason to pair again its own notice', () => {
-        const notices = PAIR_AGAIN_ERROR_CODES.map((reason) =>
-            pairAgainNotice(reason, 'Lake House')
-        )
-        expect(new Set(notices).size).toBe(PAIR_AGAIN_ERROR_CODES.length)
-        for (const notice of notices) expect(notice).toMatch(/Lake House/)
     })
 })
 

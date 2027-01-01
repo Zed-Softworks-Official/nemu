@@ -154,8 +154,8 @@ async function emitPower(controller: FakeController, watts: number) {
 }
 
 describe.each([
-    { transport: 'LAN', lanReachable: true, banner: 'At home' },
-    { transport: 'Relay', lanReachable: false, banner: 'Away from home' },
+    { transport: 'LAN', lanReachable: true, banner: 'Home network' },
+    { transport: 'Relay', lanReachable: false, banner: 'Relay' },
 ])('the Energy summary over $transport', ({
     transport,
     lanReachable,
@@ -240,11 +240,11 @@ describe.each([
         expect(within(imported).getByText('1.5 kWh')).toBeTruthy()
         expect(
             within(imported).getByText(
-                'Incomplete: History covers 50% of today. Missing periods are not counted.'
+                'Coverage 50%. Missing periods stay unknown.'
             )
         ).toBeTruthy()
         const exported = screen.getByLabelText('Exported today')
-        expect(within(exported).queryByText(/Incomplete/)).toBeNull()
+        expect(within(exported).queryByText(/Missing periods/)).toBeNull()
     })
 
     it('never shows missing intervals or History gaps as zero', async () => {
@@ -267,7 +267,7 @@ describe.each([
         expect(within(imported).getByText('Unknown')).toBeTruthy()
         expect(within(exported).getByText('Unknown')).toBeTruthy()
         expect(screen.queryByText('0 kWh')).toBeNull()
-        expect(within(imported).getByText(/Incomplete/)).toBeTruthy()
+        expect(within(imported).getByText(/Missing periods/)).toBeTruthy()
     })
 
     it('says when today’s History could not be loaded, without inventing zero', async () => {
@@ -378,6 +378,32 @@ describe('refreshing today’s energy while the screen is open', () => {
     })
 })
 
+it('drops yesterday’s figures when the day rolls over while unreachable', async () => {
+    const controller = new FakeController({
+        controllerId: 'lake',
+        acceptedAccessClients: ['phone-access-client'],
+        homeMeter: METER,
+    })
+    controller.history = fullDay
+    const midnight = new Date(2026, 10, 23, 0, 0, 0, 0)
+    const clock = midnight.getTime() - 1_000
+    const startedAt = Date.now()
+    await renderEnergy(controller, {
+        everyMs: 60 * 60_000,
+        now: () => new Date(clock + (Date.now() - startedAt)),
+    })
+    await screen.findByLabelText('Imported today')
+
+    controller.goOffline()
+    await act(() => reprobe())
+    await screen.findByText('Can’t reach the Controller')
+    await waitFor(
+        () => expect(screen.queryByLabelText('Imported today')).toBeNull(),
+        { timeout: 3_000 }
+    )
+    expect(screen.getByText('No live reading')).toBeTruthy()
+})
+
 it('shows no figures when the Controller was never reached', async () => {
     await renderEnergy(
         new FakeController({
@@ -393,8 +419,6 @@ it('shows no figures when the Controller was never reached', async () => {
     expect(screen.queryByText(/kWh/)).toBeNull()
     expect(screen.queryByText(/No Home meter/)).toBeNull()
     expect(
-        screen.getByText(
-            'Energy appears when this phone reaches the Controller.'
-        )
+        screen.getByText('Energy readings appear here once it can be reached.')
     ).toBeTruthy()
 })

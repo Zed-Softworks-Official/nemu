@@ -36,7 +36,7 @@ export function NativeTimeField({
     onChange,
 }: NativeTimeFieldProps) {
     return (
-        <View className="min-h-11 flex-1 flex-row items-center justify-between gap-3">
+        <View className="min-h-12 flex-1 flex-row items-center justify-between gap-3">
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <Host matchContents>
                 <DatePicker

@@ -1,5 +1,4 @@
 import nemuLogo from '@nemu/assets/logos/logo-dark.png'
-import { useControllerFeature } from '@nemu/controller'
 import { cn } from '@nemu/ui/lib/utils'
 import { Image } from 'expo-image'
 import { router, useSegments } from 'expo-router'
@@ -22,6 +21,7 @@ import { HomeSwitcher } from '~/components/home-switcher'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { activeTab, type Tab } from '~/lib/tab-routes'
+import { useAutomationsSupported } from '~/lib/use-automations-supported'
 
 type DrawerLink = {
     name: 'home' | StackScreen
@@ -83,7 +83,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     const segments = useSegments() as string[]
     const leaf = segments.at(-1)
     const focused = links.some((link) => link.name === leaf) ? leaf : 'home'
-    const automations = useControllerFeature('automations') === true
+    const automations = useAutomationsSupported() === true
     const shown = links.filter(
         (link) => link.name !== 'automations' || automations
     )
@@ -117,8 +117,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                         <Pressable
                             accessibilityLabel="Close menu"
                             accessibilityRole="button"
-                            className="size-10 items-center justify-center rounded-sm active:bg-muted"
-                            hitSlop={8}
+                            className="-mt-1 -mr-3 size-12 items-center justify-center rounded-sm active:bg-muted"
                             onPress={closeDrawer}
                         >
                             <X color={colors.foreground} size={20} />

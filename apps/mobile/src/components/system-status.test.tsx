@@ -78,9 +78,11 @@ describe.each([
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
         expect(screen.getByLabelText('CPU temperature: 48.5 °C')).toBeTruthy()
         expect(screen.getByLabelText('Memory: 2.0 GB of 8.0 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Disk: 8.0 GB of 32.0 GB')).toBeTruthy()
+        expect(
+            screen.getByLabelText('Disk used: 8.0 GB of 32.0 GB')
+        ).toBeTruthy()
         expect(screen.getByLabelText('Disk free: 24.0 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Database: 256.0 MB')).toBeTruthy()
+        expect(screen.getByLabelText('Database size: 256.0 MB')).toBeTruthy()
         expect(
             screen.getByLabelText('History: 128.0 MB of 2.0 GB')
         ).toBeTruthy()
@@ -195,7 +197,7 @@ describe('System screen readings', () => {
         await renderSystem(controller)
 
         expect(
-            await screen.findByLabelText('CPU temperature: Unavailable')
+            await screen.findByLabelText('CPU temperature: Unknown')
         ).toBeTruthy()
         expect(tone('CPU temperature')).toContain('text-muted-foreground')
         expect(screen.queryByText(/^0 °C$/)).toBeNull()
@@ -364,7 +366,7 @@ describe('System screen while the Controller is unreachable', () => {
         expect(controller.systemStatusRequests).toEqual([])
     })
 
-    it("says when this phone can't tell whether it is on the Home network", async () => {
+    it('says when this phone can’t tell whether it is on the Home network', async () => {
         const controller = lake('member', {
             lanReachable: false,
             relayReachable: false,

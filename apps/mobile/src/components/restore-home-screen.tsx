@@ -1,20 +1,24 @@
-import type {
-    OwnedHomeRestoreResult,
-    RecoveryKeyNeed,
-    RestorableCloudBackup,
+import {
+    failureTitle,
+    NO_CLOUD_BACKUPS,
+    type OwnedHomeRestoreResult,
+    type RecoveryKeyNeed,
+    type RestorableCloudBackup,
+    restoreCopy,
 } from '@nemu/controller'
+import { formatBytes } from '@nemu/controller/system'
 import { BACKUP_NEWER_RELEASE_ERROR_CODE } from '@nemu/protocol'
-import { Archive, ChevronRight, TriangleAlert } from 'lucide-react-native'
+import { Archive, ChevronRight, RefreshCw } from 'lucide-react-native'
 import { styled } from 'nativewind'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
+import { Field } from '~/components/field'
 import type { HomeRestore } from '~/components/home-session'
 import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
 import { Empty } from '~/components/ui/empty'
-import { Input } from '~/components/ui/input'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
@@ -42,11 +46,21 @@ type Step =
           platformVersion?: string
       }
 
-const RECOVERY_KEY_PROMPTS: Record<RecoveryKeyNeed, string> = {
-    no_key: 'This phone doesn’t keep the key for this backup. Type the Home’s Recovery Key to unlock it.',
-    invalid:
-        'That isn’t a Recovery Key. It has 32 letters and numbers in groups of four.',
-    wrong: 'That Recovery Key doesn’t open this backup. It may open backups made before the Recovery Key was replaced.',
+const NO_KEY = `${restoreCopy.keyMissing('phone')} Type the Home’s Recovery Key to unlock it.`
+
+const KEY_REFUSAL: Record<
+    Exclude<RecoveryKeyNeed, 'no_key'>,
+    { title: string; description: string }
+> = {
+    invalid: {
+        title: 'That isn’t a Recovery Key',
+        description: 'It has 32 letters and numbers in groups of four.',
+    },
+    wrong: {
+        title: 'That Recovery Key doesn’t open this backup',
+        description:
+            'It may open backups made before the Recovery Key was replaced.',
+    },
 }
 
 export function RestoreHomeScreen(props: {
@@ -151,6 +165,7 @@ export function RestoreHomeScreen(props: {
                 <View className="gap-3">
                     {step.kind === 'list-error' ? (
                         <Button
+                            icon={RefreshCw}
                             onPress={() => {
                                 setStep({ kind: 'listing' })
                                 setRound((n) => n + 1)
@@ -162,6 +177,7 @@ export function RestoreHomeScreen(props: {
                     ) : null}
                     {step.kind === 'failed' ? (
                         <Button
+                            icon={RefreshCw}
                             onPress={() =>
                                 setStep({
                                     kind: 'confirm',
@@ -201,7 +217,7 @@ function heading(step: Step): string {
         case 'restored':
             return `${step.backup.homeName} is back`
         case 'failed':
-            return `${step.backup.homeName} was not restored`
+            return `Restore ${step.backup.homeName}`
     }
 }
 
@@ -230,13 +246,11 @@ function Body({
             )
         case 'list-error':
             return (
-                <View accessibilityRole="alert">
-                    <Empty
-                        description={step.message}
-                        icon={TriangleAlert}
-                        title="Couldn’t list your Cloud backups"
-                    />
-                </View>
+                <Empty
+                    description={step.message}
+                    failed
+                    title={failureTitle.listCloudBackups}
+                />
             )
         case 'list':
             return <BackupList backups={step.backups} onChoose={onChoose} />
@@ -266,7 +280,7 @@ function Body({
                     >
                         {step.started
                             ? `${controllerName} is restoring ${step.backup.homeName} and will restart. Keep this phone on the Home network.`
-                            : `${controllerName} is downloading the backup…`}
+                            : restoreCopy.downloading(controllerName)}
                     </Text>
                 </View>
             )
@@ -291,9 +305,13 @@ function Body({
                         description={
                             step.code === BACKUP_NEWER_RELEASE_ERROR_CODE &&
                             step.platformVersion
-                                ? `This backup was taken on Release ${step.platformVersion}, newer than ${controllerName} runs. Update ${controllerName} to that Release, then restore again.`
+                                ? restoreCopy.newerRelease(
+                                      step.platformVersion,
+                                      controllerName
+                                  )
                                 : `${controllerName} kept no Home from this backup, so you can set it up or try again.`
                         }
+                        title={failureTitle.restoreBackup}
                         tone="destructive"
                     />
                     <Text className="text-muted-foreground text-xs">
@@ -316,7 +334,7 @@ function BackupList({
             <Empty
                 description="To restore from a backup file, use Restore a Home on the dashboard."
                 icon={Archive}
-                title="No Cloud backups of Homes you own"
+                title={NO_CLOUD_BACKUPS}
             />
         )
     }
@@ -367,17 +385,16 @@ function ConfirmRetired({
                 {describe(backup)}
             </Text>
             <Text className="text-sm leading-relaxed">
-                Turn off the Controller {backup.homeName} ran on, for good.{' '}
-                {controllerName} takes over {backup.homeName} and its identity,
-                and the old Controller can’t connect again.
+                {restoreCopy.retire({
+                    home: backup.homeName,
+                    controller: controllerName,
+                })}
             </Text>
-            <View className="flex-row items-center justify-between gap-4">
-                <Text className="flex-1 text-sm">
-                    The old Controller is turned off for good
-                </Text>
+            <View className="min-h-12 flex-row items-center justify-between gap-4">
+                <Text className="flex-1 text-sm">{restoreCopy.retired}</Text>
                 <NativeToggle
                     disabled={false}
-                    label="The old Controller is turned off for good"
+                    label={restoreCopy.retired}
                     onValueChange={setRetired}
                     value={retired}
                 />
@@ -406,19 +423,14 @@ function RecoveryKeyEntry({
     return (
         <View className="gap-3">
             {reason === 'no_key' ? (
-                <Text className="text-sm leading-relaxed">
-                    {RECOVERY_KEY_PROMPTS[reason]}
-                </Text>
+                <Text className="text-sm leading-relaxed">{NO_KEY}</Text>
             ) : (
-                <Notice
-                    description={RECOVERY_KEY_PROMPTS[reason]}
-                    tone="destructive"
-                />
+                <Notice {...KEY_REFUSAL[reason]} tone="destructive" />
             )}
-            <Input
-                accessibilityLabel="Recovery Key"
+            <Field
                 autoCapitalize="characters"
                 autoCorrect={false}
+                label="Recovery Key"
                 onChangeText={setTyped}
                 placeholder="XXXX-XXXX-XXXX-…"
                 secureTextEntry={false}
@@ -441,18 +453,6 @@ function RecoveryKeyEntry({
 function describe(backup: RestorableCloudBackup): string {
     const when = new Date(backup.createdAt).toLocaleString()
     return `${when} · ${formatBytes(backup.bytes)} · Release ${backup.platformVersion}`
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`
-    const units = ['KiB', 'MiB', 'GiB']
-    let value = bytes / 1024
-    let unit = 0
-    while (value >= 1024 && unit < units.length - 1) {
-        value /= 1024
-        unit += 1
-    }
-    return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`
 }
 
 function codeOf(cause: unknown): string {

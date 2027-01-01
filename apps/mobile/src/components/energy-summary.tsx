@@ -1,8 +1,9 @@
-import { useController } from '@nemu/controller'
+import { failureTitle, STALE_VALUES, useController } from '@nemu/controller'
 import {
     type EnergySummary,
     formatEnergy,
     formatPower,
+    incompleteCoverage,
     liveDesignatedPower,
     livePowerFlowLabel,
     loadTodayEnergy,
@@ -10,13 +11,13 @@ import {
 } from '@nemu/controller/energy'
 import type { HomeMeterDesignation } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { TriangleAlert, Zap } from 'lucide-react-native'
+import { Gauge } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, ScrollView, View } from 'react-native'
 
 import { ConnectionBanner } from '~/components/control-surface'
 import { useHomeControl } from '~/components/home-control'
-import { Button } from '~/components/ui/button'
+import { RetryButton } from '~/components/retry-button'
 import { Card } from '~/components/ui/card'
 import { Empty } from '~/components/ui/empty'
 import { Notice } from '~/components/ui/notice'
@@ -72,13 +73,12 @@ export function EnergySummaryView({
     }, [live, refreshEveryMs])
 
     useEffect(() => {
-        if (!live) return
         const timer = setTimeout(() => {
             setToday(undefined)
             setDay((value) => value + 1)
         }, untilNextDay(now()) + 1)
         return () => clearTimeout(timer)
-    }, [day, live, now])
+    }, [day, now])
 
     useEffect(() => {
         if (!live) return
@@ -129,31 +129,28 @@ export function EnergySummaryView({
 
     return (
         <ScrollView contentContainerClassName="gap-4 pb-8">
-            <ConnectionBanner />
-            {meter === undefined ? (
-                live ? (
-                    <ActivityIndicator color={colors.primary} />
-                ) : (
-                    <Text className="text-muted-foreground text-sm">
-                        Energy appears when this phone reaches the Controller.
-                    </Text>
-                )
+            <ConnectionBanner
+                missing={
+                    designation === undefined ? 'Energy readings' : undefined
+                }
+                readOnly
+            />
+            {meter === undefined && live ? (
+                <ActivityIndicator color={colors.primary} />
             ) : null}
-            {meter?.status === 'failed' && designation === undefined ? (
-                <View accessibilityRole="alert">
-                    <Empty
-                        description="No figure is shown rather than a guess."
-                        icon={TriangleAlert}
-                        title="Couldn’t load the Home meter"
-                    >
-                        {live ? <Retry onPress={retry} /> : null}
-                    </Empty>
-                </View>
+            {meter?.status === 'failed' && live ? (
+                <Empty
+                    description="No figure is shown rather than a guess."
+                    failed
+                    title={failureTitle.loadHomeMeter}
+                >
+                    <RetryButton onRetry={retry} />
+                </Empty>
             ) : null}
             {designation === null ? (
                 <Empty
                     description="An Owner can set one on the dashboard."
-                    icon={Zap}
+                    icon={Gauge}
                     title="No Home meter is set"
                 />
             ) : null}
@@ -173,21 +170,22 @@ export function EnergySummaryView({
                         ) : null}
                         {today?.status === 'loaded' && live && refreshFailed ? (
                             <Notice
-                                description="These are the last known figures for today."
-                                title="Couldn’t refresh today’s energy"
+                                description={STALE_VALUES}
+                                title={failureTitle.refreshEnergy}
                                 tone="destructive"
                             >
-                                <Retry onPress={retry} />
+                                <RetryButton onRetry={retry} />
                             </Notice>
                         ) : null}
-                        {today?.status === 'failed' ||
-                        (today === undefined && live && refreshFailed) ? (
+                        {live &&
+                        (today?.status === 'failed' ||
+                            (today === undefined && refreshFailed)) ? (
                             <Notice
                                 description="No figure is shown rather than a guess."
-                                title="Couldn’t load today’s energy"
+                                title={failureTitle.loadEnergy}
                                 tone="destructive"
                             >
-                                {live ? <Retry onPress={retry} /> : null}
+                                <RetryButton onRetry={retry} />
                             </Notice>
                         ) : null}
                         {today?.status === 'loaded' ? (
@@ -235,7 +233,7 @@ function PowerFigure({
                       ? 'Last known'
                       : reading
                         ? livePowerFlowLabel(reading.flow)
-                        : 'Unavailable'
+                        : 'No live reading'
             }
             value={
                 !reported
@@ -286,11 +284,7 @@ function TodayFigure({
             }
         >
             {summary.coverageComplete ? null : (
-                <Note>
-                    {summary.coverageLabel === 'Unknown'
-                        ? 'Incomplete: History coverage for today is unknown. Missing periods are not counted.'
-                        : `Incomplete: History covers ${summary.coverageLabel} of today. Missing periods are not counted.`}
-                </Note>
+                <Note>{incompleteCoverage(summary)}</Note>
             )}
         </Figure>
     )
@@ -340,8 +334,4 @@ function Note({ children }: { children: React.ReactNode }) {
             {children}
         </Text>
     )
-}
-
-function Retry({ onPress }: { onPress: () => void }) {
-    return <Button onPress={onPress} title="Try again" variant="outline" />
 }

@@ -3,6 +3,7 @@ import {
     attentionBannerText,
     attentionItemKey,
     createMemoryAttentionDismissalStore,
+    dismissAutomationNoticeConfirmation,
     useAutomationAttention,
 } from '@nemu/controller'
 import type { AttentionItem } from '@nemu/protocol'
@@ -53,16 +54,13 @@ function Banner({
     const { title, detail } = attentionBannerText(item, timezone)
     const automationId = 'automationId' in item ? item.automationId : null
     const [confirming, setConfirming] = useState(false)
+    const confirmation = dismissAutomationNoticeConfirmation(title, 'phone')
     return (
         <View accessibilityLabel={title}>
             <Notice
-                description={
-                    confirming
-                        ? 'This notice won’t come back on this phone. The Automation still shows what happened.'
-                        : detail
-                }
+                description={confirming ? confirmation.body : detail}
                 icon={item.kind === 'schedulesPaused' ? ClockAlert : undefined}
-                title={confirming ? `Dismiss “${title}”?` : title}
+                title={confirming ? confirmation.title : title}
                 tone="warning"
             >
                 {automationId === null ? null : confirming ? (
@@ -71,7 +69,7 @@ function Banner({
                             accessibilityHint={`Hides “${title}” on this phone`}
                             onPress={onDismiss}
                             size="sm"
-                            title="Dismiss"
+                            title={confirmation.action}
                             variant="outline"
                         />
                         <Button

@@ -20,7 +20,7 @@ jest.mock('~/components/home-session', () => ({
     }),
 }))
 
-const LOOKING = 'Looking for Controllers on this network…'
+const LOOKING = 'Looking for Controllers on the Home network…'
 const CONNECTING: LanController = {
     kind: 'connecting',
     name: 'Lake House',
@@ -72,7 +72,7 @@ it('shows it is searching when the person asks to search again', async () => {
     await answer([])
     expect(screen.getByText('No Controllers found')).toBeTruthy()
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Search again' }))
+    await fireEvent.press(screen.getByRole('button', { name: 'Look again' }))
 
     expect(screen.getByText(LOOKING)).toBeTruthy()
     await answer([REGISTERED])

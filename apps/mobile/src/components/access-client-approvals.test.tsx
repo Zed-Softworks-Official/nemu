@@ -87,11 +87,49 @@ describe.each([
         ])
     })
 
+    it.each([
+        ['Approve', 'Approving…', 'Deny'],
+        ['Deny', 'Denying…', 'Approve'],
+    ])('shows that %s is the one running', async (name, running, other) => {
+        const controller = lake()
+        controller.requestApproval(REQUEST)
+        await renderApprovals(controller)
+        await screen.findByText('Ben’s new phone', {}, { timeout: 5000 })
+        const decide = controller.decideApproval.bind(controller)
+        let answerNow: () => void = () => {}
+        const waiting = new Promise<void>((resolve) => {
+            answerNow = resolve
+        })
+        jest.spyOn(controller, 'decideApproval').mockImplementation(
+            (...asked) => waiting.then(() => decide(...asked)) as never
+        )
+
+        await fireEvent.press(
+            screen.getByRole('button', { name: `${name} Ben’s new phone` })
+        )
+        await screen.findByText(running)
+        expect(screen.getByText(other)).toBeTruthy()
+        expect(screen.queryByText(name)).toBeNull()
+        for (const answer of [name, other]) {
+            expect(
+                screen.getByRole('button', {
+                    name: `${answer} Ben’s new phone`,
+                }).props.accessibilityState
+            ).toMatchObject({ busy: answer === name, disabled: true })
+        }
+        answerNow()
+        await waitFor(() =>
+            expect(screen.queryByText('Ben’s new phone')).toBeNull()
+        )
+    })
+
     it('says the requests could not be read, not that there are none', async () => {
         const controller = lake()
-        jest.spyOn(controller, 'pendingApprovals').mockImplementation(() => {
-            throw new Error('The Controller did not answer')
-        })
+        const read = jest
+            .spyOn(controller, 'pendingApprovals')
+            .mockImplementation(() => {
+                throw new Error('The Controller did not answer')
+            })
         await renderApprovals(controller)
 
         await screen.findByText(
@@ -104,5 +142,11 @@ describe.each([
                 'No phones or browsers are waiting for approval.'
             )
         ).toBeNull()
+
+        read.mockRestore()
+        await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+        await screen.findByText(
+            'No phones or browsers are waiting for approval.'
+        )
     })
 })

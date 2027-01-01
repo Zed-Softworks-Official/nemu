@@ -1,18 +1,21 @@
-import { useController } from '@nemu/controller'
 import {
-    type Device,
-    devicesInRoom,
-    type Room,
-    roomDeletionSummary,
-} from '@nemu/protocol'
-import { DoorOpen, TriangleAlert } from 'lucide-react-native'
+    deleteRoomConfirmation,
+    deviceKind,
+    EMPTY_ROOM,
+    failureTitle,
+    isLit,
+    NO_ROOM,
+    useController,
+} from '@nemu/controller'
+import { type Device, devicesInRoom, type Room } from '@nemu/protocol'
+import { DoorOpen, Trash2 } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
+import { Confirmation } from '~/components/confirmation'
 import {
-    deviceIconKind,
-    deviceStatus,
-    RefreshButton,
+    LoadErrorBanner,
+    useDeviceStatus,
     useLastKnown,
 } from '~/components/control-surface'
 import {
@@ -28,13 +31,13 @@ import {
 } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
 import { Empty } from '~/components/ui/empty'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
-import { roomDeletedNotice, sortRooms } from '~/lib/room-presentation'
+import { roomDeletedNotice } from '~/lib/room-presentation'
 
-const NO_ROOM = 'No Room'
 const NO_ROOM_VALUE = ''
 
 export function RoomSheet({
@@ -44,8 +47,14 @@ export function RoomSheet({
     roomId: string
     onClose: () => void
 }) {
-    const { rooms, roomsFailed, devices, live, status, setSetupState } =
-        useHomeControl()
+    const {
+        rooms,
+        roomsFailed,
+        devices,
+        live,
+        refreshInventory,
+        setSetupState,
+    } = useHomeControl()
     const room = rooms?.find((candidate) => candidate.id === roomId)
 
     useEffect(() => {
@@ -55,34 +64,31 @@ export function RoomSheet({
     }, [roomId, setSetupState])
 
     if (!room) {
-        const loading =
-            rooms === undefined && !roomsFailed && status.mode !== 'offline'
         return (
-            <ControllerSheet onClose={onClose} title="Room">
-                {loading ? (
-                    <ActivityIndicator color={colors.primary} />
-                ) : rooms !== undefined ? (
+            <ControllerSheet
+                missing={
+                    rooms === undefined ? 'The Room and its Devices' : undefined
+                }
+                onClose={onClose}
+                title="Room"
+            >
+                {rooms ? (
                     <Empty
                         description="This Room is no longer in this Home."
                         icon={DoorOpen}
                         title="Room not found"
                     />
+                ) : live && roomsFailed ? (
+                    <Empty
+                        description="Connected, but the Controller did not return its Rooms."
+                        failed
+                        title={failureTitle.loadRooms}
+                    >
+                        <RetryButton onRetry={refreshInventory} />
+                    </Empty>
                 ) : live ? (
-                    <View accessibilityRole="alert">
-                        <Empty
-                            description="Connected, but the Controller did not return its Rooms."
-                            icon={TriangleAlert}
-                            title="Couldn’t load the Room"
-                        >
-                            <RefreshButton />
-                        </Empty>
-                    </View>
-                ) : (
-                    <Text className="text-muted-foreground text-sm">
-                        This Room can’t be shown until the Controller is
-                        reached.
-                    </Text>
-                )}
+                    <ActivityIndicator color={colors.primary} />
+                ) : null}
             </ControllerSheet>
         )
     }
@@ -91,6 +97,7 @@ export function RoomSheet({
 
     return (
         <ControllerSheet onClose={onClose} title={room.name}>
+            <LoadErrorBanner withRooms />
             <SheetSection title="Devices">
                 <RoomDevices contents={contents} room={room} />
             </SheetSection>
@@ -114,7 +121,12 @@ function RoomDevices({
     contents: Device[] | undefined
 }) {
     const lastKnown = useLastKnown()
+    const statusOf = useDeviceStatus()
+    const { live, loadFailed } = useHomeControl()
     if (contents === undefined) {
+        if (live && !loadFailed) {
+            return <ActivityIndicator color={colors.primary} />
+        }
         return (
             <Text className="text-muted-foreground text-sm">
                 Devices haven’t been loaded from the Controller.
@@ -123,9 +135,7 @@ function RoomDevices({
     }
     if (contents.length === 0) {
         return (
-            <Text className="text-muted-foreground text-sm">
-                No Devices in this Room.
-            </Text>
+            <Text className="text-muted-foreground text-sm">{EMPTY_ROOM}</Text>
         )
     }
     return contents.map((device) => (
@@ -134,8 +144,8 @@ function RoomDevices({
             key={device.id}
         >
             <DeviceIconTile
-                kind={deviceIconKind(device)}
-                lit={deviceStatus(device, lastKnown) === 'On'}
+                kind={deviceKind(device)}
+                lit={isLit(device, lastKnown)}
             />
             <View className="min-w-0 flex-1">
                 <Text className="text-foreground text-sm">{device.name}</Text>
@@ -145,8 +155,8 @@ function RoomDevices({
                     </Text>
                 )}
             </View>
-            <Text className="text-muted-foreground text-xs">
-                {deviceStatus(device, lastKnown)}
+            <Text className="text-muted-foreground text-xs tabular-nums">
+                {statusOf(device)}
             </Text>
         </View>
     ))
@@ -188,7 +198,7 @@ function RoomRename({ room }: { room: Room }) {
                 />
             </View>
             <SetupStatus
-                failure="Couldn’t rename the Room"
+                failure={failureTitle.renameRoom}
                 onDismiss={dismiss}
                 state={state}
             />
@@ -220,6 +230,7 @@ function RoomDeletion({
             <View className="flex-row">
                 <Button
                     disabled={!enabled}
+                    icon={Trash2}
                     onPress={() => {
                         setChosen(NO_ROOM_VALUE)
                         setConfirming(true)
@@ -233,7 +244,7 @@ function RoomDeletion({
 
     const options = [
         { value: NO_ROOM_VALUE, label: NO_ROOM },
-        ...sortRooms(rooms ?? [])
+        ...(rooms ?? [])
             .filter((other) => other.id !== room.id)
             .map((other) => ({ value: other.id, label: other.name })),
     ]
@@ -256,42 +267,32 @@ function RoomDeletion({
 
     return (
         <View className="gap-3">
-            <Text className="font-medium text-base">Delete {room.name}?</Text>
-            {count > 0 ? (
-                <NativePicker
-                    disabled={!enabled}
-                    label="Move Devices to"
-                    onChange={setChosen}
-                    options={options}
-                    selected={destinationId ?? NO_ROOM_VALUE}
-                />
-            ) : null}
-            <Text
-                accessibilityLiveRegion="polite"
-                className="text-foreground text-sm leading-relaxed"
+            <Confirmation
+                busy={busy}
+                copy={deleteRoomConfirmation({
+                    name: room.name,
+                    deviceCount: count,
+                    destination: destinationName,
+                })}
+                disabled={!enabled}
+                onCancel={() => {
+                    dismiss()
+                    setConfirming(false)
+                }}
+                onConfirm={() => void remove()}
             >
-                {roomDeletionSummary(count, destinationName)}
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-                <Button
-                    busy={busy}
-                    disabled={!enabled}
-                    onPress={remove}
-                    title={busy ? 'Deleting…' : `Delete ${room.name}`}
-                    variant="destructive"
-                />
-                <Button
-                    disabled={busy}
-                    onPress={() => {
-                        dismiss()
-                        setConfirming(false)
-                    }}
-                    title="Cancel"
-                    variant="ghost"
-                />
-            </View>
+                {count > 0 ? (
+                    <NativePicker
+                        disabled={!enabled}
+                        label="Move Devices to"
+                        onChange={setChosen}
+                        options={options}
+                        selected={destinationId ?? NO_ROOM_VALUE}
+                    />
+                ) : null}
+            </Confirmation>
             <SetupStatus
-                failure="Couldn’t delete the Room"
+                failure={failureTitle.deleteRoom}
                 onDismiss={dismiss}
                 state={state}
             />
@@ -335,9 +336,8 @@ function NewRoom({ onCreated }: { onCreated: () => void }) {
         <View className="gap-2">
             <SetupTextInput
                 editable={enabled}
-                label="New Room name"
+                label="Room name"
                 onChangeText={setName}
-                placeholder="New Room"
                 value={name}
             />
             <View className="flex-row">
@@ -349,7 +349,7 @@ function NewRoom({ onCreated }: { onCreated: () => void }) {
                 />
             </View>
             <SetupStatus
-                failure="Couldn’t create the Room"
+                failure={failureTitle.createRoom}
                 onDismiss={dismiss}
                 state={state}
             />

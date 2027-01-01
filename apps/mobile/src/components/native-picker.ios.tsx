@@ -23,7 +23,7 @@ export function NativePicker({
 }: NativePickerProps) {
     const [generation, setGeneration] = useState(0)
     return (
-        <View className="min-h-11 flex-row items-center justify-between gap-3">
+        <View className="min-h-12 flex-row items-center justify-between gap-3">
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <Host key={generation} matchContents>
                 <Picker

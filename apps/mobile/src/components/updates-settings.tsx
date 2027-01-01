@@ -1,12 +1,21 @@
-import { type FollowedUpdate, useController } from '@nemu/controller'
+import {
+    type FollowedUpdate,
+    failureTitle,
+    ROLL_BACK_CONFIRMATION,
+    unreachableDetail,
+    useController,
+} from '@nemu/controller'
 import { releaseChannelLabel } from '@nemu/controller/system'
 import {
     backgroundUpdateCopy,
     homeTimezoneCopy,
     INSTALL_ACCEPTED,
+    LAST_RELEASE_UPDATE,
     lastUpdateCopy,
+    MAINTENANCE_MODE,
     osUpdateResultCopy,
     rollbackReasonCopy,
+    rollbackStuckCopy,
     UPDATE_WINDOW_DETAIL,
     updateWindowOptions,
     updateWindowProblem,
@@ -21,15 +30,17 @@ import type {
     UpdateStatusResponse,
     UpdateWindow,
 } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
 import { useRouter, useSegments } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
-import { useHomeSession } from '~/components/home-session'
+import { Confirmation } from '~/components/confirmation'
 import { useInstallAccepted } from '~/components/install-accepted'
 import { useLastKnownRole } from '~/components/membership-role'
 import { NativePicker } from '~/components/native-picker'
 import { OsFallback } from '~/components/os-fallback'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
@@ -38,7 +49,6 @@ import { errorMessage, isConnected } from '~/lib/connection'
 import { updateSheetHref } from '~/lib/tab-routes'
 
 export function UpdatesSettings() {
-    const { activeHome } = useHomeSession()
     const { status } = useController()
     const { read, refresh } = useUpdates()
     const live = isConnected(status)
@@ -52,10 +62,9 @@ export function UpdatesSettings() {
             <Text accessibilityRole="header" className="font-medium text-lg">
                 Updates
             </Text>
-            {live ? null : (
+            {live || read.kind === 'checking' || read.kind === 'read' ? null : (
                 <Text className="text-muted-foreground text-sm">
-                    Connect to {activeHome?.name ?? 'this Home'} to see its
-                    updates.
+                    {unreachableDetail.nothingLoaded('Updates')}
                 </Text>
             )}
             {read.kind === 'checking' || read.kind === 'read' ? (
@@ -70,14 +79,10 @@ export function UpdatesSettings() {
                         read.error,
                         'The Controller gave no reason.'
                     )}
-                    title="Couldn’t check for updates"
+                    title={failureTitle.checkForUpdates}
                     tone="destructive"
                 >
-                    <Button
-                        onPress={() => void refresh()}
-                        title="Try again"
-                        variant="outline"
-                    />
+                    <RetryButton onRetry={refresh} />
                 </Notice>
             ) : (
                 <View className="flex-row items-center gap-3">
@@ -107,11 +112,16 @@ function HomeUpdates({
         <>
             <View className="gap-2">
                 <VersionRow
+                    current={live}
                     label="Release"
                     version={installed.platformVersion}
                 />
                 {os ? (
-                    <VersionRow label="Nemu OS" version={os.osVersion} />
+                    <VersionRow
+                        current={live}
+                        label="Nemu OS"
+                        version={os.osVersion}
+                    />
                 ) : null}
             </View>
             <WhatWaits
@@ -129,11 +139,26 @@ function HomeUpdates({
     )
 }
 
-function VersionRow({ label, version }: { label: string; version: string }) {
+function VersionRow({
+    label,
+    version,
+    current,
+}: {
+    label: string
+    version: string
+    current: boolean
+}) {
     return (
         <View className="flex-row justify-between gap-4">
             <Text className="text-muted-foreground text-sm">{label}</Text>
-            <Text className="font-mono text-foreground text-sm">{version}</Text>
+            <Text
+                className={cn(
+                    'font-mono text-sm',
+                    !current && 'text-muted-foreground'
+                )}
+            >
+                {version}
+            </Text>
         </View>
     )
 }
@@ -293,12 +318,12 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
                 selected={shown.end}
             />
             <Text className="text-muted-foreground text-sm leading-relaxed">
-                {homeTimezoneCopy(timezone)}
+                {homeTimezoneCopy(timezone, 'phone')}
             </Text>
             {reason ? (
                 <Notice
                     description={problem ? undefined : reason}
-                    title={problem ?? 'Couldn’t save the Update window'}
+                    title={problem ?? failureTitle.saveUpdateWindow}
                     tone="destructive"
                 />
             ) : null}
@@ -363,52 +388,41 @@ function ReleaseMaintenance({
                     <LastReleaseUpdate result={lastUpdateResult} />
                 ) : null}
             </View>
-            {maintenanceMode && rollbackStuck ? (
+            {rollbackStuck ? (
                 <Notice
-                    description="The Controller keeps trying, or you can try again now."
-                    title="The rollback is stuck"
+                    description={rollbackStuckCopy.tryAgain}
+                    title={rollbackStuckCopy.title}
                     tone="destructive"
-                />
+                >
+                    {confirming ? null : (
+                        <RetryButton
+                            disabled={rollbackOff}
+                            onRetry={() => setConfirming(true)}
+                        />
+                    )}
+                </Notice>
             ) : maintenanceMode ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    The Controller is in Maintenance mode while a Release is
-                    installed or rolled back.
+                <Text
+                    accessibilityLiveRegion="polite"
+                    className="text-sm leading-relaxed"
+                >
+                    {MAINTENANCE_MODE}
                 </Text>
             ) : null}
             {canRollBack && confirming ? (
-                <View className="gap-3">
-                    <View className="gap-1">
-                        <Text className="font-medium text-sm">
-                            Roll back to the previous Release?
-                        </Text>
-                        <Text className="text-muted-foreground text-sm leading-relaxed">
-                            The Controller restarts and goes back to the
-                            previous Release with the Home data saved before the
-                            last update. Changes made since then are lost.
-                        </Text>
-                    </View>
-                    <View className="flex-row gap-2">
-                        <Button
-                            busy={starting}
-                            disabled={rollbackOff}
-                            onPress={rollBack}
-                            title={starting ? 'Starting…' : 'Roll back'}
-                            variant="destructive"
-                        />
-                        <Button
-                            disabled={starting}
-                            onPress={() => setConfirming(false)}
-                            title="Cancel"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
-            ) : canRollBack ? (
+                <Confirmation
+                    busy={starting}
+                    copy={ROLL_BACK_CONFIRMATION}
+                    disabled={rollbackOff}
+                    onCancel={() => setConfirming(false)}
+                    onConfirm={() => void rollBack()}
+                />
+            ) : canRollBack && !rollbackStuck ? (
                 <View className="flex-row">
                     <Button
                         disabled={rollbackOff}
                         onPress={() => setConfirming(true)}
-                        title={rollbackStuck ? 'Try again' : 'Roll back'}
+                        title="Roll back"
                         variant="outline"
                     />
                 </View>
@@ -416,7 +430,7 @@ function ReleaseMaintenance({
             {error ? (
                 <Notice
                     description={error}
-                    title="Couldn’t roll back"
+                    title={failureTitle.rollBack}
                     tone="destructive"
                 />
             ) : null}
@@ -428,7 +442,7 @@ function LastReleaseUpdate({ result }: { result: UpdateResult }) {
     return (
         <View className="gap-1">
             <Text className="text-muted-foreground text-sm">
-                Last update: {lastUpdateCopy(result)}.
+                {LAST_RELEASE_UPDATE}: {lastUpdateCopy(result)}.
             </Text>
             {result.outcome === 'rolledBack' && result.reason ? (
                 <Text className="text-muted-foreground text-sm">

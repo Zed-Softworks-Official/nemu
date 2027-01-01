@@ -14,7 +14,7 @@ export function DrawerMenuButton() {
             className="-mr-3 size-12 items-center justify-center rounded-sm active:bg-muted"
             onPress={() => navigation.dispatch({ type: 'OPEN_DRAWER' })}
         >
-            <Menu color={colors.foreground} size={22} strokeWidth={2} />
+            <Menu color={colors.foreground} size={20} />
         </Pressable>
     )
 }

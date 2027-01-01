@@ -1,3 +1,4 @@
+import { dismissNoticeConfirmation } from '@nemu/controller'
 import {
     osFallBackReasonCopy,
     osUpdateResultCopy,
@@ -9,6 +10,8 @@ import { Button } from '~/components/ui/button'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 
+const CONFIRMATION = dismissNoticeConfirmation('phone')
+
 export function OsFallback() {
     const { fallback, dismissFallback } = useUpdates()
     const [open, setOpen] = useState(false)
@@ -17,13 +20,13 @@ export function OsFallback() {
     if (confirming) {
         return (
             <Notice
-                description="This notice won’t come back on this phone."
-                title="Dismiss this notice?"
+                description={CONFIRMATION.body}
+                title={CONFIRMATION.title}
                 tone="warning"
             >
                 <Button
                     onPress={dismissFallback}
-                    title="Dismiss"
+                    title={CONFIRMATION.action}
                     variant="outline"
                 />
                 <Button

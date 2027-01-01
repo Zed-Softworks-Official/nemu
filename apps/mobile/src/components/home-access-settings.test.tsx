@@ -1,5 +1,6 @@
+import { useController } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
-import { fireEvent, render, screen } from '@testing-library/react-native'
+import { act, fireEvent, render, screen } from '@testing-library/react-native'
 import { Text } from 'react-native'
 
 import { HomeAccessSettings } from '~/components/home-access-settings'
@@ -13,7 +14,10 @@ import { pairedServices } from '~/test/home-session-services'
 const LAKE: MobileHome = { controllerId: 'lake', name: 'Lake House' }
 const CITY: MobileHome = { controllerId: 'city', name: 'City Flat' }
 
+let reprobe: () => Promise<void>
+
 function Session() {
+    reprobe = useController().reprobe
     const { route, activeHome, pairingNotice } = useHomeSession()
     if (route === 'select-home') return <Text>Choose a Home</Text>
     if (route === 'pair') {
@@ -63,19 +67,16 @@ describe.each([
         const controller = lake()
         const { paired } = await setup(controller)
 
+        await screen.findByRole('button', { name: 'Leave Lake House' })
         await fireEvent.press(
-            await screen.findByRole('button', {
-                name: 'Remove this phone from Lake House',
-            })
+            screen.getByRole('button', { name: 'Remove this phone' })
         )
         expect(
             screen.getByText(
                 /Only this phone loses access to Lake House\. Your other phones and browsers keep working\./
             )
         ).toBeTruthy()
-        await fireEvent.press(
-            screen.getByRole('button', { name: 'Remove this phone' })
-        )
+        await fireEvent.press(screen.getByRole('button', { name: 'Remove' }))
 
         await screen.findByText('Pair with Lake House')
         expect(controller.revokedVia).toEqual([mode])
@@ -107,7 +108,7 @@ describe.each([
         expect(await paired('city')).toBe('city-phone')
     })
 
-    it('sends the last Owner to the dashboard and keeps this phone paired', async () => {
+    it('tells the last Owner to make another first and keeps this phone paired', async () => {
         const controller = lake()
         controller.lastOwner = true
         const { paired } = await setup(controller)
@@ -118,7 +119,9 @@ describe.each([
         await fireEvent.press(screen.getByRole('button', { name: 'Leave' }))
 
         expect(
-            await screen.findByText(/only Owner of Lake House.*dashboard/)
+            await screen.findByText(
+                /only Owner of Lake House\. Make someone else an Owner first/
+            )
         ).toBeTruthy()
         expect(controller.leftVia).toEqual([])
         expect(await paired('lake')).toBe('phone')
@@ -127,19 +130,13 @@ describe.each([
     it('clears this phone when the Controller no longer accepts it', async () => {
         const controller = lake()
         const { paired } = await setup(controller)
-        await screen.findByRole('button', {
-            name: 'Remove this phone from Lake House',
-        })
+        await screen.findByRole('button', { name: 'Leave Lake House' })
         controller.revokeAccessClient('phone')
 
         await fireEvent.press(
-            screen.getByRole('button', {
-                name: 'Remove this phone from Lake House',
-            })
-        )
-        await fireEvent.press(
             screen.getByRole('button', { name: 'Remove this phone' })
         )
+        await fireEvent.press(screen.getByRole('button', { name: 'Remove' }))
 
         await screen.findByText('Pair with Lake House')
         expect(
@@ -175,9 +172,36 @@ describe.each([
         expect(
             screen.queryByRole('button', { name: 'Pair this phone again' })
         ).toBeNull()
+    })
+
+    it.each([
+        ['Leave Lake House', 'Leave Lake House?'],
+        ['Remove this phone', 'Remove this phone from Lake House?'],
+    ])('does not ask again by itself after the connection drops (%s)', async (name, question) => {
+        const controller = lake()
+        await setup(controller)
+        await screen.findByRole('button', { name: 'Leave Lake House' })
+        await fireEvent.press(screen.getByRole('button', { name }))
+        expect(screen.getByText(question)).toBeTruthy()
+
+        controller.goOffline()
+        await act(() => reprobe())
+        await screen.findByText(
+            'Leaving needs the Controller. You can still clear this Home from this phone.'
+        )
+        expect(screen.queryByText(question)).toBeNull()
+
+        controller.lanReachable = lanReachable
+        controller.relayReachable = true
+        await act(() => reprobe())
         expect(
-            screen.queryByRole('button', { name: 'Remove this phone' })
+            screen.queryByText(
+                'Leaving needs the Controller. You can still clear this Home from this phone.'
+            )
         ).toBeNull()
+        expect(screen.queryByText(question)).toBeNull()
+        expect(screen.getByRole('button', { name })).toBeTruthy()
+        expect(controller.leftVia).toEqual([])
     })
 })
 
@@ -194,13 +218,9 @@ describe('Settings when the Controller is unreachable over LAN and Relay', () =>
             name: 'Remove this phone',
         })
         expect(
-            screen.queryByRole('button', {
-                name: 'Remove this phone from Lake House',
-            })
-        ).toBeNull()
-        expect(
-            screen.queryByRole('button', { name: 'Leave Lake House' })
-        ).toBeNull()
+            screen.getByRole('button', { name: 'Leave Lake House' }).props
+                .accessibilityState.disabled
+        ).toBe(true)
 
         await fireEvent.press(forget)
         expect(
@@ -208,7 +228,7 @@ describe('Settings when the Controller is unreachable over LAN and Relay', () =>
         ).toBeTruthy()
         expect(
             screen.getByText(
-                /Lake House still trusts this phone until an Owner revokes it/
+                /Lake House still trusts this phone until you or an Owner revokes it/
             )
         ).toBeTruthy()
         await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
@@ -217,9 +237,7 @@ describe('Settings when the Controller is unreachable over LAN and Relay', () =>
         await fireEvent.press(
             screen.getByRole('button', { name: 'Remove this phone' })
         )
-        await fireEvent.press(
-            screen.getByRole('button', { name: 'Remove this phone' })
-        )
+        await fireEvent.press(screen.getByRole('button', { name: 'Remove' }))
 
         await screen.findByText('Pair with Lake House')
         expect(await paired('lake')).toBeNull()

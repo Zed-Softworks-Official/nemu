@@ -7,12 +7,17 @@ import type { NativeSliderProps } from '~/components/native-slider'
 import { colors } from '~/constants/colors'
 
 const PRIMARY = {
-    thumbColor: colors.primary,
+    thumbColor: colors.foreground,
     activeTrackColor: colors.primary,
+    inactiveTrackColor: colors.muted,
+    disabledThumbColor: colors.mutedForeground,
+    disabledActiveTrackColor: `${colors.primary}80`,
+    disabledInactiveTrackColor: colors.muted,
 } as const
 
 const CLEAR = {
-    thumbColor: colors.primary,
+    thumbColor: colors.foreground,
+    disabledThumbColor: colors.mutedForeground,
     activeTrackColor: 'transparent',
     inactiveTrackColor: 'transparent',
     disabledActiveTrackColor: 'transparent',

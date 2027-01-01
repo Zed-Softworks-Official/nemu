@@ -1,10 +1,11 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { type LucideIcon, TriangleAlert } from 'lucide-react-native'
-import { type ReactNode, useEffect } from 'react'
-import { AccessibilityInfo, Platform, View } from 'react-native'
+import type { ReactNode } from 'react'
+import { ActivityIndicator, View } from 'react-native'
 
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
+import { useSpokenAlert } from '~/lib/use-spoken-alert'
 
 type NoticeTone = 'neutral' | 'warning' | 'destructive'
 
@@ -23,9 +24,12 @@ const TONE: Record<NoticeTone, { surface: string; icon: string }> = {
     },
 }
 
+const WARNING_SETTLES_MS = 1_000
+
 export function Notice({
     tone = 'neutral',
     icon: Icon = TriangleAlert,
+    busy = false,
     title,
     description,
     children,
@@ -34,19 +38,18 @@ export function Notice({
 }: {
     tone?: NoticeTone
     icon?: LucideIcon
+    busy?: boolean
     title?: string
     description?: ReactNode
     children?: ReactNode
     className?: string
     announce?: boolean
 }) {
-    const spoken = [title, typeof description === 'string' ? description : null]
-        .filter(Boolean)
-        .join('. ')
-    const speaks = announce && Platform.OS === 'ios' && tone === 'destructive'
-    useEffect(() => {
-        if (speaks && spoken) AccessibilityInfo.announceForAccessibility(spoken)
-    }, [speaks, spoken])
+    useSpokenAlert(
+        announce && tone !== 'neutral',
+        [title, typeof description === 'string' ? description : null],
+        tone === 'warning' ? WARNING_SETTLES_MS : 0
+    )
 
     return (
         <View
@@ -60,7 +63,11 @@ export function Notice({
                 className
             )}
         >
-            <Icon color={TONE[tone].icon} size={20} />
+            {busy ? (
+                <ActivityIndicator color={TONE[tone].icon} size="small" />
+            ) : (
+                <Icon color={TONE[tone].icon} size={20} />
+            )}
             <View className="min-w-0 flex-1 gap-3">
                 <View className="gap-1">
                     {title ? (

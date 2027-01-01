@@ -1,7 +1,12 @@
 import {
+    addDeviceCopy,
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
     commissioningFailureGuidance,
+    deviceKind,
+    failureTitle,
+    matterNeedsHomeNetworkCopy,
+    readMatterCode,
     useDevicePairing,
 } from '@nemu/controller'
 import {
@@ -12,30 +17,31 @@ import {
 } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import {
-    Check,
     Circle,
+    CircleCheck,
     CircleDot,
+    House,
     type LucideIcon,
+    Plus,
     TriangleAlert,
 } from 'lucide-react-native'
 import { type ComponentType, type ReactNode, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
-import { DevicesView, deviceIconKind } from '~/components/control-surface'
+import { DevicesView } from '~/components/control-surface'
 import {
     ControllerSheet,
     useControllerSheet,
 } from '~/components/controller-sheet'
 import { DeviceIconTile } from '~/components/device-icon'
 import { DeviceNameAndRoom } from '~/components/device-setup'
+import { Field } from '~/components/field'
 import { useHomeControl } from '~/components/home-control'
 import { Button } from '~/components/ui/button'
 import { Card } from '~/components/ui/card'
-import { Input } from '~/components/ui/input'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
-import { readMatterCode } from '~/lib/matter-code'
 import { addDeviceHref } from '~/lib/tab-routes'
 
 export type CodeScanner = ComponentType<{ onCode: (data: string) => void }>
@@ -47,9 +53,11 @@ export function DevicesTab() {
 
     return (
         <View className="min-h-0 flex-1 gap-4">
-            {live && devices?.length !== 0 ? (
+            {devices === undefined || devices.length > 0 ? (
                 <View className="flex-row">
                     <Button
+                        disabled={!live}
+                        icon={Plus}
                         onPress={() => router.push(addDeviceHref(segments))}
                         title="Add Device"
                         variant="outline"
@@ -70,18 +78,8 @@ export function AddDeviceSheet({
     Scanner?: CodeScanner
     onClose: () => void
 }) {
-    const { status } = useHomeControl()
-
     return (
-        <ControllerSheet
-            detail={
-                status.mode === 'probing'
-                    ? 'Reconnecting to your Home…'
-                    : undefined
-            }
-            onClose={onClose}
-            title="Add Device"
-        >
+        <ControllerSheet onClose={onClose} title="Add Device">
             <AddDeviceSteps onClose={onClose} Scanner={Scanner} />
         </ControllerSheet>
     )
@@ -134,7 +132,7 @@ function AddDeviceSteps({
                             : (pairing.error?.message ??
                               'Put the Device back in pairing mode and try again.')
                     }
-                    title="Couldn’t add the Device"
+                    title={failureTitle.addDevice}
                     tone="destructive"
                 >
                     <Button
@@ -150,7 +148,7 @@ function AddDeviceSteps({
             const step = pairing.commissioningStep
             return (
                 <Working
-                    detail="Keep the Device powered and near the Controller."
+                    detail={addDeviceCopy.keepNear}
                     onCancel={cancel}
                     title={
                         step?.status === 'active'
@@ -204,8 +202,7 @@ function AddDeviceSteps({
             return (
                 <View className="gap-3">
                     <Text className="text-muted-foreground text-sm leading-relaxed">
-                        Reset the Device until its light blinks, and keep it
-                        near the Controller while it joins.
+                        {addDeviceCopy.zigbeeReady}
                     </Text>
                     <View className="flex-row">
                         <Button
@@ -223,8 +220,7 @@ function AddDeviceSteps({
         return (
             <View className="gap-3">
                 <Text className="text-muted-foreground text-sm leading-relaxed">
-                    What kind of Device is it? Look for the Matter logo on the
-                    Device or its box.
+                    What kind of Device is it? {addDeviceCopy.matterLogo}
                 </Text>
                 <View className="flex-row gap-2">
                     <Button
@@ -233,7 +229,7 @@ function AddDeviceSteps({
                             setNotice(null)
                             pairing.chooseMatter()
                         }}
-                        title="Matter"
+                        title={addDeviceCopy.matter}
                         variant="outline"
                     />
                     <Button
@@ -242,7 +238,7 @@ function AddDeviceSteps({
                             setNotice(null)
                             pairing.chooseZigbee()
                         }}
-                        title="Zigbee"
+                        title={addDeviceCopy.zigbee}
                         variant="outline"
                     />
                 </View>
@@ -271,9 +267,9 @@ function AddDeviceSteps({
 function MatterNeedsHomeNetwork() {
     return (
         <Notice
-            description="Matter Devices can only be added on your Home network, because the pairing code isn’t sent over Relay. Connect this phone to your Home network to add one."
-            title="Matter needs the Home network"
-            tone="warning"
+            description={matterNeedsHomeNetworkCopy.description}
+            icon={House}
+            title={matterNeedsHomeNetworkCopy.title}
         />
     )
 }
@@ -322,18 +318,18 @@ function MatterCodeStep({
                         <Button
                             disabled={!reachable}
                             onPress={() => setTyping(true)}
-                            title="Enter the code instead"
+                            title="Enter a code instead"
                             variant="ghost"
                         />
                     </View>
                 </View>
             ) : (
                 <View className="gap-3">
-                    <Input
-                        accessibilityLabel="Pairing code"
+                    <Field
                         autoCorrect={false}
                         editable={reachable}
                         inputMode="numeric"
+                        label="Pairing code"
                         onChangeText={setEntry}
                         placeholder="11-digit code"
                         value={entry}
@@ -433,7 +429,7 @@ const STEP_MARK: Record<
     StepState,
     { icon: LucideIcon; color: string; word: string }
 > = {
-    done: { icon: Check, color: colors.primary, word: 'done' },
+    done: { icon: CircleCheck, color: colors.primary, word: 'done' },
     current: { icon: CircleDot, color: colors.foreground, word: 'in progress' },
     upcoming: {
         icon: Circle,
@@ -499,7 +495,7 @@ function ZigbeeSearch({
             />
             {devices.map((device) => (
                 <Card className="flex-row items-center gap-3" key={device.id}>
-                    <DeviceIconTile kind={deviceIconKind(device)} />
+                    <DeviceIconTile kind={deviceKind(device)} />
                     <Text className="min-w-0 flex-1 font-medium text-base">
                         {device.name}
                     </Text>
@@ -531,7 +527,7 @@ function NameNewDevice({
             <DeviceNameAndRoom
                 device={device}
                 onSaved={({ name }) => onFinished(name)}
-                saveTitle="Finish"
+                saveTitle="Save Device"
             />
         </View>
     )

@@ -38,7 +38,7 @@ export function NativePicker({
     }, [disabled])
 
     return (
-        <View className="gap-2">
+        <View className="gap-1">
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
                 <ExposedDropdownMenuBox

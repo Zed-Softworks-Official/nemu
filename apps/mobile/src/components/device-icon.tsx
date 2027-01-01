@@ -1,3 +1,4 @@
+import type { DeviceKind } from '@nemu/controller'
 import {
     Lightbulb,
     type LucideIcon,
@@ -9,12 +10,11 @@ import { View } from 'react-native'
 
 import { colors } from '~/constants/colors'
 
-export type DeviceIconKind = 'light' | 'climate' | 'outlet' | 'other'
-
-const ICON: Record<DeviceIconKind, LucideIcon> = {
+const ICON: Record<DeviceKind, LucideIcon> = {
     light: Lightbulb,
     climate: Thermometer,
     outlet: Unplug,
+    sensor: Radio,
     other: Radio,
 }
 
@@ -22,7 +22,7 @@ export function DeviceIconTile({
     kind,
     lit = false,
 }: {
-    kind: DeviceIconKind
+    kind: DeviceKind
     lit?: boolean
 }) {
     const Icon = ICON[kind]

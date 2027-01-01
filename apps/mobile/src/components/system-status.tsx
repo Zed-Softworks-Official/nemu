@@ -1,4 +1,9 @@
-import { useController } from '@nemu/controller'
+import {
+    CONTROLLER_UNREACHABLE,
+    failureTitle,
+    unreachableDetail,
+    useController,
+} from '@nemu/controller'
 import {
     offersServiceRestart,
     type ServiceRestartRefusal,
@@ -28,7 +33,7 @@ import type {
     SystemStatus,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { ServerOff, TriangleAlert } from 'lucide-react-native'
+import { RotateCw, ServerOff } from 'lucide-react-native'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
     AccessibilityInfo,
@@ -39,7 +44,10 @@ import {
     View,
 } from 'react-native'
 
+import { Confirmation } from '~/components/confirmation'
+import { ConnectionNotice } from '~/components/connection-notice'
 import { useMembershipRole } from '~/components/membership-role'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
 import { Empty } from '~/components/ui/empty'
 import { Notice } from '~/components/ui/notice'
@@ -129,56 +137,40 @@ export function SystemStatusView({
                         unreachable.relay
                             ? 'This phone reaches the Relay.'
                             : 'This phone can’t reach the Relay.'
-                    }`}
+                    } ${last ? unreachableDetail.values : unreachableDetail.nothingLoaded('Readings')}`}
                     icon={ServerOff}
-                    title="Can’t reach the Controller"
+                    title={CONTROLLER_UNREACHABLE}
                     tone="warning"
                 >
-                    <Button
-                        onPress={() => void reprobe()}
-                        title="Try again"
-                        variant="outline"
-                    />
+                    <RetryButton onRetry={reprobe} />
                 </Notice>
-            ) : null}
-            {failure && last && !unreachable ? (
+            ) : (
+                <ConnectionNotice
+                    missing={last ? undefined : 'Readings'}
+                    readOnly
+                />
+            )}
+            {failure && last && connected ? (
                 <Notice
                     description={failure}
-                    title="Couldn’t refresh the System status"
+                    title={failureTitle.refreshSystemStatus}
                     tone="destructive"
                 >
-                    <Button
-                        onPress={() => void read()}
-                        title="Try again"
-                        variant="outline"
-                    />
+                    <RetryButton onRetry={read} />
                 </Notice>
             ) : null}
             {last === null ? (
                 connected && failure ? (
-                    <View accessibilityRole="alert">
-                        <Empty
-                            description={failure}
-                            icon={TriangleAlert}
-                            title="Couldn’t load the System status"
-                        >
-                            <Button
-                                onPress={() => {
-                                    setFailure(null)
-                                    void read()
-                                }}
-                                title="Try again"
-                                variant="outline"
-                            />
-                        </Empty>
-                    </View>
+                    <Empty
+                        description={failure}
+                        failed
+                        title={failureTitle.loadSystemStatus}
+                    >
+                        <RetryButton onRetry={read} />
+                    </Empty>
                 ) : connected ? (
                     <ActivityIndicator color={colors.primary} />
-                ) : (
-                    <Text className="text-muted-foreground text-sm">
-                        Readings appear when this phone reaches the Controller.
-                    </Text>
-                )
+                ) : null
             ) : (
                 <Readings
                     at={at}
@@ -234,7 +226,7 @@ function Readings({
             </Section>
             <Section title="Storage">
                 <ReadingRow
-                    label="Disk"
+                    label="Disk used"
                     of={storage.diskTotal}
                     reading={storage.diskUsed}
                     stale={stale}
@@ -245,7 +237,7 @@ function Readings({
                     stale={stale}
                 />
                 <ReadingRow
-                    label="Database"
+                    label="Database size"
                     reading={storage.databaseSize}
                     stale={stale}
                 />
@@ -284,7 +276,7 @@ function Readings({
                     label="Platform version"
                     mono={Boolean(identity.platformVersion)}
                     stale={stale}
-                    value={identity.platformVersion ?? 'Unavailable'}
+                    value={identity.platformVersion ?? levelLabel.unavailable}
                 />
                 <Row
                     label="Release channel"
@@ -292,7 +284,7 @@ function Readings({
                     value={
                         identity.releaseChannel
                             ? releaseChannelLabel[identity.releaseChannel]
-                            : 'Unavailable'
+                            : levelLabel.unavailable
                     }
                 />
                 <ReadingRow
@@ -307,9 +299,13 @@ function Readings({
                 />
                 <Row label="Controller ID" mono value={identity.controllerId} />
                 <Row
-                    label="Hardware"
+                    label={
+                        identity.hardware?.kind === 'architecture'
+                            ? 'Architecture'
+                            : 'Hardware'
+                    }
                     stale={stale}
-                    value={identity.hardware?.name ?? 'Unavailable'}
+                    value={identity.hardware?.name ?? levelLabel.unavailable}
                 />
                 <Row
                     label="Clock"
@@ -522,7 +518,7 @@ function Refusal({
         <Notice
             announce={false}
             description={refusal.message}
-            title={`Couldn’t restart ${label}`}
+            title={failureTitle.restartService(label)}
             tone="destructive"
         >
             {refusal.command ? (
@@ -547,7 +543,7 @@ function RestartAction({
     onConfirm: () => void
 }) {
     const [confirming, setConfirming] = useState(false)
-    const { title, body, action } = serviceRestartConfirmation(service)
+    const copy = serviceRestartConfirmation(service)
     const accessibilityLabel = `Restart ${serviceLabel(service)}`
     if (!confirming) {
         return (
@@ -556,39 +552,25 @@ function RestartAction({
                     accessibilityLabel={accessibilityLabel}
                     busy={asking}
                     disabled={asking}
+                    icon={RotateCw}
                     onPress={() => setConfirming(true)}
-                    title={asking ? 'Starting…' : action}
+                    title={asking ? copy.busy : copy.action}
                     variant="outline"
                 />
             </View>
         )
     }
     return (
-        <View className="gap-3">
-            <View className="gap-1">
-                <Text className="font-medium text-foreground text-sm">
-                    {title}
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {body}
-                </Text>
-            </View>
-            <View className="flex-row gap-2">
-                <Button
-                    accessibilityLabel={accessibilityLabel}
-                    onPress={() => {
-                        setConfirming(false)
-                        onConfirm()
-                    }}
-                    title={action}
-                />
-                <Button
-                    onPress={() => setConfirming(false)}
-                    title="Cancel"
-                    variant="ghost"
-                />
-            </View>
-        </View>
+        <Confirmation
+            confirmLabel={accessibilityLabel}
+            copy={copy}
+            onCancel={() => setConfirming(false)}
+            onConfirm={() => {
+                setConfirming(false)
+                onConfirm()
+            }}
+            variant="default"
+        />
     )
 }
 

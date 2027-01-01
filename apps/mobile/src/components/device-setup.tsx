@@ -1,15 +1,22 @@
-import { useController } from '@nemu/controller'
+import {
+    failureTitle,
+    NO_ROOM,
+    roomChoiceMissing,
+    useController,
+} from '@nemu/controller'
 import type { Device, Room } from '@nemu/protocol'
 import { useCallback, useState } from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import { useControllerSheet } from '~/components/controller-sheet'
+import { Field } from '~/components/field'
 import { type SetupState, useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
-import { Input } from '~/components/ui/input'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
 export function useSetupAction(key: string) {
@@ -105,10 +112,10 @@ export function SetupTextInput({
     placeholder?: string
 }) {
     return (
-        <Input
-            accessibilityLabel={label}
+        <Field
             autoCapitalize="words"
             editable={editable}
+            label={label}
             onChangeText={onChangeText}
             placeholder={placeholder}
             value={value}
@@ -157,6 +164,7 @@ export function DeviceNameAndRoom({
             />
             <RoomChoice
                 enabled={enabled}
+                missing={roomChoiceMissing.later}
                 onChange={setRoomId}
                 rooms={rooms}
                 selected={roomId}
@@ -170,7 +178,7 @@ export function DeviceNameAndRoom({
                 />
             </View>
             <SetupStatus
-                failure="Couldn’t save the Device"
+                failure={failureTitle.saveDevice}
                 onDismiss={dismiss}
                 state={state}
             />
@@ -178,23 +186,39 @@ export function DeviceNameAndRoom({
     )
 }
 
-const NO_ROOM = ''
+const NO_ROOM_VALUE = ''
 
 export function RoomChoice({
     rooms,
     selected,
     enabled,
+    missing = roomChoiceMissing.change,
     onChange,
 }: {
     rooms: Room[] | undefined
     selected: string | null
     enabled: boolean
+    missing?: string
     onChange: (roomId: string | null) => void
 }) {
+    const { live, refreshInventory, roomsFailed } = useHomeControl()
     if (rooms === undefined) {
+        if (live) {
+            return roomsFailed ? (
+                <Notice
+                    description={missing}
+                    title={failureTitle.loadRooms}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={refreshInventory} />
+                </Notice>
+            ) : (
+                <ActivityIndicator color={colors.primary} />
+            )
+        }
         return (
             <Text className="text-muted-foreground text-sm">
-                Couldn’t load the Rooms, so the Room can’t be changed right now.
+                The Rooms aren’t loaded, so the Room can’t be changed right now.
             </Text>
         )
     }
@@ -202,12 +226,14 @@ export function RoomChoice({
         <NativePicker
             disabled={!enabled}
             label="Room"
-            onChange={(value) => onChange(value === NO_ROOM ? null : value)}
+            onChange={(value) =>
+                onChange(value === NO_ROOM_VALUE ? null : value)
+            }
             options={[
                 ...rooms.map((room) => ({ value: room.id, label: room.name })),
-                { value: NO_ROOM, label: 'No Room' },
+                { value: NO_ROOM_VALUE, label: NO_ROOM },
             ]}
-            selected={selected ?? NO_ROOM}
+            selected={selected ?? NO_ROOM_VALUE}
         />
     )
 }
