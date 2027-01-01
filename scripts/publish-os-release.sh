@@ -111,12 +111,12 @@ create_release() {
     gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id" </dev/null
   done <"$work/drafts.txt"
   {
-    echo "Nemu OS $EXPECTED_VERSION for the Raspberry Pi 5."
+    echo "NemuOS $EXPECTED_VERSION for the Raspberry Pi 5."
     echo
     echo "Image recipe \`$(jq -r .manifest.build "$work/os-manifest.json")\`."
   } >"$work/notes.md"
   gh release create "$tag" "${assets[@]}" --draft --prerelease=false --latest=false \
-    --target "$EXPECTED_COMMIT" --title "Nemu OS $EXPECTED_VERSION" --notes-file "$work/notes.md"
+    --target "$EXPECTED_COMMIT" --title "NemuOS $EXPECTED_VERSION" --notes-file "$work/notes.md"
 
   # Publish only a lone draft of this commit. The list may lag.
   for attempt in 1 2 3 4 5; do

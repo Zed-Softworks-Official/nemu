@@ -1,6 +1,6 @@
-# Nemu OS proof
+# NemuOS proof
 
-Throwaway images that show whether a Raspberry Pi 5 can carry Nemu OS: Debian 13
+Throwaway images that show whether a Raspberry Pi 5 can carry NemuOS: Debian 13
 with two System slots, updated and rolled back by [Rugix](https://rugix.org).
 NEM-569 built this. A person runs it on a board in NEM-570. Nothing here is
 signed, published or part of a Release.
@@ -13,7 +13,7 @@ signed, published or part of a Release.
 ```
 
 This needs Docker that allows `--privileged`, about 25 GB of free disk, and arm64 Linux
-or a Mac with Apple silicon. The `Nemu OS proof` workflow does the same for every PR
+or a Mac with Apple silicon. The `NemuOS proof` workflow does the same for every PR
 that changes the proof, and keeps the files for 30 days as the artifact
 `nemu-os-proof-pi5`.
 

@@ -331,6 +331,28 @@ export function checkTrialGuard(root) {
     ]
 }
 
+const SPLIT_OS_NAME = /\bNemu(?:\s|&nbsp;)+OS\b/g
+const AVOID_LINES = /^_Avoid_:.*$/gm
+
+export function checkOsName(root, tracked) {
+    const errors = []
+    for (const file of tracked) {
+        const path = join(root, file)
+        if (!existsSync(path) || !lstatSync(path).isFile()) continue
+        const bytes = readFileSync(path)
+        if (bytes.includes(0)) continue
+        let text = bytes.toString('utf8')
+        if (file === 'CONTEXT.md') text = text.replace(AVOID_LINES, '')
+        for (const { index } of text.matchAll(SPLIT_OS_NAME)) {
+            const line = text.slice(0, index).split('\n').length
+            errors.push(
+                `${file}:${line} splits the operating system's name: write "NemuOS", one word`
+            )
+        }
+    }
+    return errors
+}
+
 export function runAll(root) {
     const tracked = execFileSync(
         'git',
@@ -351,6 +373,7 @@ export function runAll(root) {
         ...checkDashboardWidths(root, tracked),
         ...checkDesignTokens(root, tracked),
         ...checkTrialGuard(root),
+        ...checkOsName(root, tracked),
     ]
 }
 

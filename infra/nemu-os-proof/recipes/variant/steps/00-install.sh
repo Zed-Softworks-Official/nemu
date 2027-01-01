@@ -39,7 +39,7 @@ case "$RECIPE_PARAM_VARIANT" in
   hang)
     cat >"$units/nemu-proof-hang.service" <<'UNIT'
 [Unit]
-Description=Never finishes (Nemu OS proof)
+Description=Never finishes (NemuOS proof)
 # Not docker.socket: this unit starts after the sockets, so systemd would drop
 # one of the two to break the loop, and Docker would fail instead of wait.
 Before=docker.service

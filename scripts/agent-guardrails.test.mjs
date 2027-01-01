@@ -9,6 +9,7 @@ import {
     checkDocLinks,
     checkInstructionFiles,
     checkMobileLayout,
+    checkOsName,
     checkPullRequest,
     checkSkillLock,
     checkSkillMirrors,
@@ -208,6 +209,35 @@ describe('trial guard', () => {
             assert.equal(errors.length, 1)
             assert.match(errors[0], /GUARD_S/)
         }
+    })
+})
+
+describe('OS name', () => {
+    const split = ['Nemu', 'OS'].join(' ')
+    const check = (files) => checkOsName(repo(files), Object.keys(files))
+
+    it('report each place that splits the name', () => {
+        const errors = check({
+            'docs/a.md': `# NemuOS\n\nInstall ${split}.\n`,
+            'docs/b.md': split.replace(' ', '\n'),
+            'apps/a.tsx': split.replace(' ', '\u00a0'),
+            'CONTEXT.md': `_Avoid_: Firmware\n\n**${split}**:\n`,
+        })
+        assert.equal(errors.length, 4)
+        assert.match(errors[0], /docs\/a\.md:3 .*write "NemuOS"/)
+        assert.match(errors[3], /CONTEXT\.md:3 /)
+    })
+
+    it('accept the name, identifiers, binaries, deleted files and the glossary line', () => {
+        const files = {
+            'docs/a.md': 'NemuOS runs nemu-os.service',
+            'image.png': `\0${split}`,
+            'CONTEXT.md': `**NemuOS**:\n_Avoid_: ${split}, Firmware\n`,
+        }
+        assert.deepEqual(
+            checkOsName(repo(files), [...Object.keys(files), 'deleted.md']),
+            []
+        )
     })
 })
 
