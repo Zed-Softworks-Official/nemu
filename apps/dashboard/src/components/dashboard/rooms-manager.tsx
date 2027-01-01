@@ -2,6 +2,7 @@
 
 import { useController } from '@nemu/controller'
 import {
+    countDevices,
     type Device,
     devicesInRoom,
     type Room,
@@ -35,6 +36,7 @@ import {
     EmptyTitle,
 } from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import {
     Select,
     SelectContent,
@@ -169,18 +171,24 @@ export function RoomsManager() {
         }
     }
 
-    if (status.mode !== 'lan') {
+    if (status.mode === 'offline' || status.mode === 'relay') {
+        const offline = status.mode === 'offline'
         return (
             <Card>
                 <Empty>
                     <EmptyHeader>
                         <EmptyMedia variant="icon">
-                            <ServerOffIcon />
+                            {offline ? <ServerOffIcon /> : <DoorOpenIcon />}
                         </EmptyMedia>
-                        <EmptyTitle>Home connection required</EmptyTitle>
+                        <EmptyTitle>
+                            {offline
+                                ? 'Can’t reach the Controller'
+                                : 'Connect to your Home network'}
+                        </EmptyTitle>
                         <EmptyDescription>
-                            Creating and editing rooms needs a direct connection
-                            to your Nemu controller.
+                            {offline
+                                ? 'Rooms appear here once it can be reached.'
+                                : 'The dashboard shows and changes Rooms only on your Home network.'}
                         </EmptyDescription>
                     </EmptyHeader>
                     <EmptyContent>
@@ -190,7 +198,7 @@ export function RoomsManager() {
                             variant="outline"
                         >
                             <RefreshCwIcon data-icon="inline-start" />
-                            Reconnect
+                            Try again
                         </Button>
                     </EmptyContent>
                 </Empty>
@@ -206,7 +214,7 @@ export function RoomsManager() {
                         <EmptyMedia variant="icon">
                             <TriangleAlertIcon />
                         </EmptyMedia>
-                        <EmptyTitle>Unable to load rooms</EmptyTitle>
+                        <EmptyTitle>Couldn’t load the Rooms</EmptyTitle>
                         <EmptyDescription>{error.message}</EmptyDescription>
                     </EmptyHeader>
                     <EmptyContent>
@@ -227,7 +235,7 @@ export function RoomsManager() {
     if (!rooms) {
         return (
             <div className="space-y-6">
-                <Skeleton className="h-24" />
+                <Skeleton className="h-40" />
                 <Skeleton className="h-40" />
             </div>
         )
@@ -235,11 +243,28 @@ export function RoomsManager() {
 
     return (
         <div className="space-y-6">
+            {error ? (
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void refresh()}
+                            size="sm"
+                            variant="outline"
+                        >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Try again
+                        </Button>
+                    }
+                    description="What you see may be out of date, and changes are off."
+                    title="Couldn’t refresh the Rooms"
+                    tone="destructive"
+                />
+            ) : null}
             <Card>
                 <CardHeader>
-                    <CardTitle>Add room</CardTitle>
+                    <CardTitle>Create a Room</CardTitle>
                     <CardDescription>
-                        Group devices by where they live in your home.
+                        Group Devices by where they are in your Home.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -248,14 +273,18 @@ export function RoomsManager() {
                         onSubmit={(event) => void handleCreate(event)}
                     >
                         <Input
-                            aria-label="New room name"
+                            aria-label="New Room name"
                             disabled={creating}
                             onChange={(event) => setNewName(event.target.value)}
                             placeholder="Living room"
                             value={newName}
                         />
                         <Button
-                            disabled={creating || newName.trim().length === 0}
+                            disabled={
+                                creating ||
+                                error !== null ||
+                                newName.trim().length === 0
+                            }
                             type="submit"
                         >
                             {creating ? (
@@ -266,48 +295,48 @@ export function RoomsManager() {
                             ) : (
                                 <PlusIcon data-icon="inline-start" />
                             )}
-                            {creating ? 'Creating…' : 'Create'}
+                            {creating ? 'Creating…' : 'Create Room'}
                         </Button>
                     </form>
                     {createError ? (
-                        <p
-                            className="mt-3 text-destructive text-sm"
-                            role="alert"
-                        >
-                            {createError.message}
-                        </p>
+                        <Notice
+                            className="mt-3"
+                            description={createError.message}
+                            title="Couldn’t create the Room"
+                            tone="destructive"
+                        />
                     ) : null}
                 </CardContent>
             </Card>
 
             <Card>
                 <CardHeader>
-                    <CardTitle>Your rooms</CardTitle>
+                    <CardTitle>Your Rooms</CardTitle>
                     <CardDescription>
-                        Rename or remove rooms. Removing a room moves its
-                        devices to another room or to no room.
+                        Deleting a Room moves its Devices to another Room or to
+                        No Room.
                     </CardDescription>
                 </CardHeader>
+                {actionError ? (
+                    <CardContent>
+                        <Notice
+                            description={actionError.message}
+                            title="Couldn’t rename the Room"
+                            tone="destructive"
+                        />
+                    </CardContent>
+                ) : null}
                 <CardContent className="divide-y">
-                    {actionError ? (
-                        <div
-                            className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
-                            role="alert"
-                        >
-                            {actionError.message}
-                        </div>
-                    ) : null}
-
                     {rooms.length === 0 ? (
-                        <Empty className="border border-dashed">
+                        <Empty>
                             <EmptyHeader>
                                 <EmptyMedia variant="icon">
                                     <DoorOpenIcon />
                                 </EmptyMedia>
-                                <EmptyTitle>No rooms yet</EmptyTitle>
+                                <EmptyTitle>No Rooms yet</EmptyTitle>
                                 <EmptyDescription>
-                                    Create a room above, then assign devices
-                                    from their detail page.
+                                    Create a Room above, then open a Device to
+                                    put it there.
                                 </EmptyDescription>
                             </EmptyHeader>
                         </Empty>
@@ -330,7 +359,7 @@ export function RoomsManager() {
 
                             return (
                                 <div
-                                    className="flex flex-col gap-3 py-4 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                                    className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
                                     data-room-row
                                     key={room.id}
                                 >
@@ -350,10 +379,8 @@ export function RoomsManager() {
                                             <p className="font-medium text-sm">
                                                 {room.name}
                                             </p>
-                                            <p className="text-muted-foreground text-xs">
-                                                {deviceCount === 1
-                                                    ? '1 device'
-                                                    : `${deviceCount} devices`}
+                                            <p className="text-muted-foreground text-xs tabular-nums">
+                                                {countDevices(deviceCount)}
                                             </p>
                                         </div>
                                     )}
@@ -374,6 +401,12 @@ export function RoomsManager() {
                                                     }
                                                     size="sm"
                                                 >
+                                                    {isSaving ? (
+                                                        <LoaderCircleIcon
+                                                            className="animate-spin"
+                                                            data-icon="inline-start"
+                                                        />
+                                                    ) : null}
                                                     {isSaving
                                                         ? 'Saving…'
                                                         : 'Save'}
@@ -392,6 +425,7 @@ export function RoomsManager() {
                                             </>
                                         ) : (
                                             <Button
+                                                disabled={error !== null}
                                                 onClick={() => {
                                                     setEditingId(room.id)
                                                     setEditName(room.name)
@@ -420,7 +454,10 @@ export function RoomsManager() {
                                             <AlertDialogTrigger asChild>
                                                 <Button
                                                     className="text-muted-foreground hover:text-destructive"
-                                                    disabled={isEditing}
+                                                    disabled={
+                                                        isEditing ||
+                                                        error !== null
+                                                    }
                                                     size="sm"
                                                     variant="ghost"
                                                 >
@@ -505,12 +542,13 @@ export function RoomsManager() {
                                                     </div>
                                                 ) : null}
                                                 {deleteError ? (
-                                                    <p
-                                                        className="text-destructive text-sm"
-                                                        role="alert"
-                                                    >
-                                                        {deleteError.message}
-                                                    </p>
+                                                    <Notice
+                                                        description={
+                                                            deleteError.message
+                                                        }
+                                                        title={`Couldn’t delete ${room.name}`}
+                                                        tone="destructive"
+                                                    />
                                                 ) : null}
                                                 <AlertDialogFooter>
                                                     <AlertDialogCancel
@@ -537,7 +575,7 @@ export function RoomsManager() {
                                                         )}
                                                         {isDeleting
                                                             ? 'Deleting…'
-                                                            : 'Delete room'}
+                                                            : `Delete ${room.name}`}
                                                     </Button>
                                                 </AlertDialogFooter>
                                             </AlertDialogContent>

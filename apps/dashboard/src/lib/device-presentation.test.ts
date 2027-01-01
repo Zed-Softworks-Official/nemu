@@ -55,3 +55,22 @@ describe('Device category', () => {
         )
     })
 })
+
+describe('Device summary', () => {
+    const summaryOf = (type: string, state: Record<string, unknown>) =>
+        presentDevice(
+            deviceSchema.parse({
+                id: 'd1',
+                name: 'Hall',
+                type,
+                online: true,
+                state,
+            })
+        ).summary
+
+    it('says Off only when the Device reports it', () => {
+        assert.equal(summaryOf('light', { state: 'OFF' }), 'Off')
+        assert.equal(summaryOf('light', {}), 'Online')
+        assert.equal(summaryOf('contact', { contact: true }), 'Online')
+    })
+})

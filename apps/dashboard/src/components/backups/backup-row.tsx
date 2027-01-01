@@ -1,5 +1,4 @@
 import type { BackupEntry } from '@nemu/controller'
-import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import { DownloadIcon } from 'lucide-react'
 import { formatBytes, formatWhen } from './backup-format'
@@ -16,18 +15,13 @@ export function BackupRow(props: {
     return (
         <li className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-1 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">
-                        {formatWhen(entry.createdAt)}
-                    </span>
-                    <Badge variant="outline">
-                        {entry.kind === 'cloud'
-                            ? 'Cloud backup'
-                            : 'Saved as a file'}
-                    </Badge>
-                </div>
+                <p className="font-medium">{formatWhen(entry.createdAt)}</p>
                 <p className="text-muted-foreground text-xs">
-                    {formatBytes(entry.bytes)} · Release {entry.platformVersion}
+                    {entry.kind === 'cloud'
+                        ? 'Cloud backup'
+                        : 'Saved as a file'}{' '}
+                    · {formatBytes(entry.bytes)} · Release{' '}
+                    {entry.platformVersion}
                     {entry.kind === 'local'
                         ? ` · saved by ${entry.savedBy}`
                         : ''}
@@ -49,7 +43,7 @@ export function BackupRow(props: {
                             type="button"
                             variant="outline"
                         >
-                            Restore onto this controller
+                            Restore onto this Controller
                         </Button>
                         <Button
                             disabled={props.disabled}
@@ -58,7 +52,7 @@ export function BackupRow(props: {
                             type="button"
                             variant="outline"
                         >
-                            <DownloadIcon className="size-4" />
+                            <DownloadIcon data-icon="inline-start" />
                             Download
                         </Button>
                         <Button

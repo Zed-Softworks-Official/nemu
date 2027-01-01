@@ -15,6 +15,17 @@ import {
     roundCoordinate,
     type SessionRole,
 } from '@nemu/protocol'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -24,8 +35,10 @@ import {
     CardTitle,
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
-import { LocateFixedIcon } from 'lucide-react'
+import { Skeleton } from '@nemu/ui/components/skeleton'
+import { LoaderCircleIcon, LocateFixedIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 function failure(error: unknown): string {
@@ -34,13 +47,8 @@ function failure(error: unknown): string {
 
 export function HomeTimeAndPlace() {
     const session = useControllerSession()
+    const [attempt, setAttempt] = useState(0)
     if (!session?.features.includes('automations')) return null
-    return <HomeTimeAndPlaceCard role={session.role} />
-}
-
-function HomeTimeAndPlaceCard({ role }: { role: SessionRole }) {
-    const { loaded, error, setLoaded } = useHomeTimeAndPlace()
-
     return (
         <Card>
             <CardHeader>
@@ -52,26 +60,60 @@ function HomeTimeAndPlaceCard({ role }: { role: SessionRole }) {
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-                {error ? (
-                    <p className="text-destructive text-sm" role="alert">
-                        {failure(error)}
-                    </p>
-                ) : null}
-                {loaded === null ? null : role === 'owner' ? (
-                    <OwnerForm
-                        current={loaded}
-                        onLocation={(location) =>
-                            setLoaded({ ...loaded, location })
-                        }
-                        onTimezone={(timezone) =>
-                            setLoaded({ ...loaded, timezone })
-                        }
-                    />
-                ) : (
-                    <MemberView loaded={loaded} />
-                )}
+                <TimeAndPlace
+                    key={attempt}
+                    onRetry={() => setAttempt((was) => was + 1)}
+                    role={session.role}
+                />
             </CardContent>
         </Card>
+    )
+}
+
+function TimeAndPlace({
+    role,
+    onRetry,
+}: {
+    role: SessionRole
+    onRetry: () => void
+}) {
+    const { loaded, error, setLoaded } = useHomeTimeAndPlace()
+
+    if (error) {
+        return (
+            <Notice
+                action={
+                    <Button onClick={onRetry} size="sm" variant="outline">
+                        Try again
+                    </Button>
+                }
+                description={failure(error)}
+                title="Couldn’t load the Home time and place"
+                tone="destructive"
+            />
+        )
+    }
+    if (loaded === null) return <Skeleton className="h-24 w-full" />
+    return role === 'owner' ? (
+        <OwnerForm
+            current={loaded}
+            onLocation={(location) => setLoaded({ ...loaded, location })}
+            onTimezone={(timezone) => setLoaded({ ...loaded, timezone })}
+        />
+    ) : (
+        <MemberView loaded={loaded} />
+    )
+}
+
+function Saving() {
+    return (
+        <>
+            <LoaderCircleIcon
+                className="animate-spin"
+                data-icon="inline-start"
+            />
+            Saving…
+        </>
     )
 }
 
@@ -111,6 +153,15 @@ function MemberView({ loaded }: { loaded: Loaded }) {
     )
 }
 
+type Action = 'timezone' | 'location' | 'clear' | 'browser'
+
+const FAILED: Record<Action, string> = {
+    timezone: 'Couldn’t save the timezone',
+    location: 'Couldn’t save the location',
+    clear: 'Couldn’t clear the location',
+    browser: 'Couldn’t use this browser’s location',
+}
+
 function OwnerForm({
     current,
     onTimezone,
@@ -132,8 +183,11 @@ function OwnerForm({
     const [longitude, setLongitude] = useState(
         coordinateText(current.location?.longitude)
     )
-    const [busy, setBusy] = useState<'timezone' | 'location' | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const [busy, setBusy] = useState<Action | null>(null)
+    const [error, setError] = useState<{
+        action: Action
+        message: string
+    } | null>(null)
 
     useEffect(() => {
         setTimezone(formTimezone(pending))
@@ -144,13 +198,13 @@ function OwnerForm({
         isListedTimezone(timezone) || timezone === formTimezone(pending)
 
     const run = useCallback(
-        async (what: 'timezone' | 'location', work: () => Promise<void>) => {
-            setBusy(what)
+        async (action: Action, work: () => Promise<void>) => {
+            setBusy(action)
             setError(null)
             try {
                 await work()
             } catch (cause) {
-                setError(failure(cause))
+                setError({ action, message: failure(cause) })
             } finally {
                 setBusy(null)
             }
@@ -189,7 +243,7 @@ function OwnerForm({
         })
 
     const clearLocation = () =>
-        run('location', async () => {
+        run('clear', async () => {
             await clearHomeLocation()
             showLocation(null)
             onLocation(null)
@@ -197,7 +251,10 @@ function OwnerForm({
 
     const fillFromBrowser = () => {
         if (!navigator.geolocation) {
-            setError("This browser can't share its location.")
+            setError({
+                action: 'browser',
+                message: 'This browser can’t share its location.',
+            })
             return
         }
         setError(null)
@@ -207,7 +264,11 @@ function OwnerForm({
                     latitude: roundCoordinate(coords.latitude),
                     longitude: roundCoordinate(coords.longitude),
                 }),
-            (cause) => setError(cause.message || 'Location unavailable.'),
+            (cause) =>
+                setError({
+                    action: 'browser',
+                    message: cause.message || 'The browser didn’t return one.',
+                }),
             { enableHighAccuracy: false, maximumAge: 600_000 }
         )
     }
@@ -236,8 +297,9 @@ function OwnerForm({
                         disabled={busy !== null || !choosable}
                         onClick={() => void saveTimezone()}
                         size="sm"
+                        variant="outline"
                     >
-                        Save timezone
+                        {busy === 'timezone' ? <Saving /> : 'Save timezone'}
                     </Button>
                 </div>
                 {matches.length > 0 ? (
@@ -320,29 +382,61 @@ function OwnerForm({
                         variant="outline"
                     >
                         <LocateFixedIcon data-icon="inline-start" />
-                        Use this browser's location
+                        Use this browser’s location
                     </Button>
                     <Button
                         disabled={busy !== null}
                         onClick={() => void saveLocation()}
                         size="sm"
+                        variant="outline"
                     >
-                        Save location
+                        {busy === 'location' ? <Saving /> : 'Save location'}
                     </Button>
-                    <Button
-                        disabled={busy !== null}
-                        onClick={() => void clearLocation()}
-                        size="sm"
-                        variant="ghost"
-                    >
-                        Clear location
-                    </Button>
+                    <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                            <Button
+                                disabled={
+                                    busy !== null || current.location === null
+                                }
+                                size="sm"
+                                variant="ghost"
+                            >
+                                {busy === 'clear'
+                                    ? 'Clearing…'
+                                    : 'Clear location'}
+                            </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                            <AlertDialogHeader>
+                                <AlertDialogTitle>
+                                    Clear the Home location?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    The saved coordinates are deleted.
+                                    Automations that use sunrise or sunset skip
+                                    their runs until you set a location again
+                                    and edit them.
+                                </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                    onClick={() => void clearLocation()}
+                                    variant="destructive"
+                                >
+                                    Clear
+                                </AlertDialogAction>
+                            </AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
                 </div>
             </div>
             {error ? (
-                <p className="text-destructive text-sm" role="alert">
-                    {error}
-                </p>
+                <Notice
+                    description={error.message}
+                    title={FAILED[error.action]}
+                    tone="destructive"
+                />
             ) : null}
         </>
     )

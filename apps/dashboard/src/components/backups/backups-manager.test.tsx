@@ -152,7 +152,7 @@ describe('Backups page', () => {
             screen.getByRole('button', { name: 'Replace the Recovery Key' })
         ).toBeDisabled()
         expect(
-            screen.getByRole('button', { name: /Restore onto this controller/ })
+            screen.getByRole('button', { name: /Restore onto this Controller/ })
         ).toBeDisabled()
         expect(
             screen.getAllByText(/need the Home network/).length
@@ -323,7 +323,7 @@ describe('Backups page', () => {
 
         await backupRows()
         fireEvent.click(
-            screen.getByRole('button', { name: /Restore onto this controller/ })
+            screen.getByRole('button', { name: /Restore onto this Controller/ })
         )
         const dialog = await screen.findByRole('alertdialog')
         fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }))
@@ -351,7 +351,7 @@ describe('Restoring under an older Backup key', () => {
     async function openRestore() {
         await backupRows()
         fireEvent.click(
-            screen.getByRole('button', { name: /Restore onto this controller/ })
+            screen.getByRole('button', { name: /Restore onto this Controller/ })
         )
         return await screen.findByRole('alertdialog')
     }

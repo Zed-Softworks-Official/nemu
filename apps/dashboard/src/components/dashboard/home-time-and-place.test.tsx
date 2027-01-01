@@ -1,6 +1,6 @@
 import { useController, useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -51,6 +51,32 @@ function Reconnect() {
 
 afterEach(() => {
     vi.restoreAllMocks()
+})
+
+describe('Home time and place that can’t be read', () => {
+    it('offers Try again, and shows the values once the read works', async () => {
+        const controller = home({ lanReachable: true })
+        controller.automations.timezone = 'Europe/London'
+        const read = vi
+            .spyOn(controller.automations, 'homeTimezone')
+            .mockImplementation(() => {
+                throw new Error('The Controller didn’t answer.')
+            })
+        renderWithController(<HomeTimeAndPlace />, controller)
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            /Couldn’t load the Home time and place/
+        )
+        expect(screen.queryByLabelText('Home timezone')).toBeNull()
+
+        read.mockRestore()
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+        expect(await screen.findByLabelText('Home timezone')).toHaveValue(
+            'Europe/London'
+        )
+        expect(screen.queryByRole('alert')).toBeNull()
+    })
 })
 
 describe.each([
@@ -187,6 +213,11 @@ describe.each([
         ).toBe('51.51')
 
         fireEvent.click(screen.getByRole('button', { name: 'Clear location' }))
+        const dialog = await screen.findByRole('alertdialog', {
+            name: 'Clear the Home location?',
+        })
+        expect(controller.automations.location).not.toBeNull()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }))
         await waitFor(() => expect(controller.automations.location).toBeNull())
         expect(
             (screen.getByLabelText('Latitude') as HTMLInputElement).value
@@ -208,7 +239,7 @@ describe.each([
 
         fireEvent.click(
             await screen.findByRole('button', {
-                name: "Use this browser's location",
+                name: 'Use this browser’s location',
             })
         )
 

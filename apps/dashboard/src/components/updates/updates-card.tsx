@@ -51,8 +51,13 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
+import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
-import { RotateCwIcon, TriangleAlertIcon } from 'lucide-react'
+import {
+    LoaderCircleIcon,
+    RefreshCwIcon,
+    TriangleAlertIcon,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { SelectField } from '~/components/automations/form-controls'
 import { FallbackNotice } from '~/components/updates/fallback-notice'
@@ -61,8 +66,6 @@ import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 const UPDATE_NOT_STARTED = 'The Controller did not start the update'
 const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
-const ROLLBACK_STUCK =
-    'The rollback is stuck. The previous Release stays in Maintenance mode until it is healthy.'
 
 export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
     const { status, followedUpdate } = useController()
@@ -75,6 +78,7 @@ export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
     const installed =
         read.kind === 'checking' || read.kind === 'read' ? read.installed : null
     const background = backgroundUpdateCopy(followedUpdate)
+    const checking = read.kind === 'reading' || read.kind === 'checking'
 
     return (
         <Card>
@@ -83,32 +87,47 @@ export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
                 <CardDescription>
                     Your Controller installs updates by itself.
                 </CardDescription>
-                {isOwner ? (
+                {isOwner && read.kind !== 'error' ? (
                     <CardAction>
                         <Button
-                            disabled={
-                                read.kind === 'reading' ||
-                                read.kind === 'checking'
-                            }
+                            disabled={checking}
                             onClick={() => void refresh()}
                             size="sm"
                             variant="outline"
                         >
-                            <RotateCwIcon data-icon="inline-start" />
-                            Check
+                            {checking ? (
+                                <Busy />
+                            ) : (
+                                <RefreshCwIcon data-icon="inline-start" />
+                            )}
+                            {checking ? 'Checking…' : 'Check'}
                         </Button>
                     </CardAction>
                 ) : null}
             </CardHeader>
-            <CardContent className="space-y-5">
+            <CardContent className="space-y-6">
                 {!connected ? (
                     <p className="text-muted-foreground text-sm">
-                        Connect to the controller to see updates.
+                        Connect to the Controller to see updates.
                     </p>
                 ) : read.kind === 'error' ? (
-                    <p className="text-destructive text-sm" role="alert">
-                        {failure(read.error)}
-                    </p>
+                    <Notice
+                        action={
+                            isOwner ? (
+                                <Button
+                                    onClick={() => void refresh()}
+                                    size="sm"
+                                    variant="outline"
+                                >
+                                    <RefreshCwIcon data-icon="inline-start" />
+                                    Try again
+                                </Button>
+                            ) : null
+                        }
+                        description={failure(read.error)}
+                        title="Couldn’t check for updates"
+                        tone="destructive"
+                    />
                 ) : background || !installed ? (
                     <p className="font-medium text-sm">
                         {background ?? 'Checking for updates…'}
@@ -184,12 +203,22 @@ function useRequest(describe: (error: unknown) => string = failure) {
     return { busy, error, run }
 }
 
-function Problem({ children }: { children: string | null }) {
+function Problem({
+    title,
+    children,
+}: {
+    title: string
+    children: string | null
+}) {
     return children ? (
-        <p className="text-destructive text-sm" role="alert">
-            {children}
-        </p>
+        <Notice description={children} title={title} tone="destructive" />
     ) : null
+}
+
+function Busy() {
+    return (
+        <LoaderCircleIcon className="animate-spin" data-icon="inline-start" />
+    )
 }
 
 function Waiting({
@@ -248,7 +277,7 @@ function Waiting({
                     />
                 ) : null}
             </div>
-            <Problem>{error}</Problem>
+            <Problem title="Couldn’t start the update">{error}</Problem>
         </div>
     )
 }
@@ -272,7 +301,8 @@ function InstallNow({
         <AlertDialog>
             <AlertDialogTrigger asChild>
                 <Button disabled={busy} size="sm">
-                    Install now
+                    {busy ? <Busy /> : null}
+                    {busy ? 'Starting…' : 'Install now'}
                 </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
@@ -371,7 +401,7 @@ function UpdateWindowForm({
         <div className="space-y-3">
             <div className="space-y-1">
                 <p className="font-medium text-sm">Update window</p>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-muted-foreground text-sm leading-relaxed">
                     {UPDATE_WINDOW_DETAIL} {homeTimezoneCopy(reported.timezone)}
                 </p>
             </div>
@@ -394,11 +424,16 @@ function UpdateWindowForm({
                         busy || problem !== null || sameWindow(shown, current)
                     }
                     onClick={() => void save()}
+                    variant="outline"
                 >
-                    Save
+                    {busy ? <Busy /> : null}
+                    {busy ? 'Saving…' : 'Save'}
                 </Button>
             </div>
-            <Problem>{problem ?? error}</Problem>
+            {problem ? <Notice title={problem} tone="destructive" /> : null}
+            <Problem title="Couldn’t save the Update window">
+                {problem ? null : error}
+            </Problem>
             {saved && !draft ? (
                 <output className="block text-muted-foreground text-xs">
                     Saved.
@@ -444,7 +479,7 @@ function ReleaseControls({
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-muted-foreground text-xs">Release channel</p>
+                <p className="text-muted-foreground text-sm">Release channel</p>
                 <div className="flex gap-2">
                     <ChannelButton
                         busy={busy}
@@ -492,25 +527,82 @@ function ReleaseControls({
                     </AlertDialog>
                 </div>
             </div>
-            <Problem>{switching.error}</Problem>
-            {rollbackSnapshotAvailable || rollbackStuck ? (
+            <Problem title="Couldn’t switch the Release channel">
+                {switching.error}
+            </Problem>
+            {rollbackStuck ? (
+                <Notice
+                    action={
+                        <RollBack
+                            busy={rollback.busy}
+                            disabled={busy}
+                            label="Try again"
+                            onConfirm={rollBack}
+                        />
+                    }
+                    description="The Controller keeps trying, or you can try again now."
+                    title="The rollback is stuck"
+                    tone="destructive"
+                />
+            ) : rollbackSnapshotAvailable ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-muted-foreground text-xs">
+                    <p className="text-muted-foreground text-sm">
                         Previous Release
                     </p>
-                    <Button
+                    <RollBack
+                        busy={rollback.busy}
                         disabled={busy}
-                        onClick={rollBack}
-                        size="sm"
-                        variant="outline"
-                    >
-                        {rollbackStuck ? 'Retry rollback' : 'Roll back'}
-                    </Button>
+                        label="Roll back"
+                        onConfirm={rollBack}
+                    />
                 </div>
             ) : null}
-            <Problem>{rollbackStuck ? ROLLBACK_STUCK : null}</Problem>
-            <Problem>{rollback.error}</Problem>
+            <Problem title="Couldn’t roll back">{rollback.error}</Problem>
         </div>
+    )
+}
+
+function RollBack({
+    label,
+    busy,
+    disabled,
+    onConfirm,
+}: {
+    label: string
+    busy: boolean
+    disabled: boolean
+    onConfirm: () => void
+}) {
+    return (
+        <AlertDialog>
+            <AlertDialogTrigger asChild>
+                <Button disabled={disabled} size="sm" variant="outline">
+                    {busy ? <Busy /> : null}
+                    {busy ? 'Starting…' : label}
+                </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>
+                        Roll back to the previous Release?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                        The Controller restarts and goes back to the previous
+                        Release with the Home data saved before the last update.
+                        Changes made since then are lost.
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                        onClick={onConfirm}
+                        variant="destructive"
+                    >
+                        Roll back
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
     )
 }
 

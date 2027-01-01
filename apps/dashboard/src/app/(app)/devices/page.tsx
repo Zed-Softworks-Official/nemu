@@ -16,11 +16,11 @@ export default async function DevicesPage() {
                     <Button asChild>
                         <Link href="/devices/add">
                             <PlusIcon data-icon="inline-start" />
-                            Add device
+                            Add Device
                         </Link>
                     </Button>
                 }
-                description="View status, organize rooms, and manage every device connected to Nemu."
+                description="See and manage every Device in this Home."
                 title="Devices"
             />
 

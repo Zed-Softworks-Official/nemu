@@ -5,6 +5,8 @@ import { commandControl, reportsRequested } from '~/lib/command-confirmation'
 
 export const CONFIRMATION_WINDOW_MS = 35_000
 
+export class UnconfirmedCommandError extends Error {}
+
 type Waiting = {
     payload: DeviceState
     before: Device
@@ -84,7 +86,9 @@ export function useCommandConfirmation(
                         if (!current()) return
                         fail(
                             entry,
-                            new Error('The Device did not report the change.')
+                            new UnconfirmedCommandError(
+                                'The Device did not report the change.'
+                            )
                         )
                     }, CONFIRMATION_WINDOW_MS)
                     confirmReported()
@@ -109,7 +113,7 @@ export function useCommandConfirmation(
                         entry,
                         new Error(
                             event.error?.message ??
-                                'Command failed on the controller'
+                                'The Controller couldn’t carry out the Command.'
                         )
                     )
                 }

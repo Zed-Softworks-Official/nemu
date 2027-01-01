@@ -66,7 +66,7 @@ export function DeviceControlSlider({
         <div className="space-y-3">
             <div className="flex items-center justify-between text-sm">
                 <span className="font-medium">{label}</span>
-                <span className="text-muted-foreground">
+                <span className="text-muted-foreground tabular-nums">
                     {formatValue(draft)}
                 </span>
             </div>

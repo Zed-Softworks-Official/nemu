@@ -7,21 +7,24 @@ import {
     useHomeTimeAndPlace,
 } from '@nemu/controller/home-time-and-place'
 import type { DeviceEvent } from '@nemu/protocol'
+import { Button } from '@nemu/ui/components/button'
 import {
     Empty,
+    EmptyContent,
     EmptyDescription,
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
 import { Skeleton } from '@nemu/ui/components/skeleton'
-import { ServerOffIcon } from 'lucide-react'
+import { RefreshCwIcon, ServerOffIcon, TriangleAlertIcon } from 'lucide-react'
 import {
     createContext,
     type ReactNode,
     useContext,
     useEffect,
     useRef,
+    useState,
 } from 'react'
 
 export type HomeClock = HomeTimeAndPlace
@@ -51,6 +54,39 @@ export function failureText(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
 }
 
+export function LoadFailed({
+    title,
+    error,
+    onRetry,
+}: {
+    title: string
+    error: string
+    onRetry: () => void
+}) {
+    return (
+        <Empty className="border" role="alert">
+            <EmptyHeader>
+                <EmptyMedia variant="icon">
+                    <TriangleAlertIcon />
+                </EmptyMedia>
+                <EmptyTitle>{title}</EmptyTitle>
+                <EmptyDescription>{error}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+                <Button
+                    onClick={onRetry}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                >
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Try again
+                </Button>
+            </EmptyContent>
+        </Empty>
+    )
+}
+
 export function AutomationsGate({ children }: { children: ReactNode }) {
     const session = useControllerSession()
     if (session === null) {
@@ -69,9 +105,9 @@ export function AutomationsGate({ children }: { children: ReactNode }) {
                     <EmptyMedia variant="icon">
                         <ServerOffIcon />
                     </EmptyMedia>
-                    <EmptyTitle>Automations aren't available</EmptyTitle>
+                    <EmptyTitle>Automations aren’t available</EmptyTitle>
                     <EmptyDescription>
-                        This Controller doesn't run Automations yet. Update it
+                        This Controller doesn’t run Automations yet. Update it
                         to use them.
                     </EmptyDescription>
                 </EmptyHeader>
@@ -82,13 +118,33 @@ export function AutomationsGate({ children }: { children: ReactNode }) {
 }
 
 function HomeClockProvider({ children }: { children: ReactNode }) {
+    const [attempt, setAttempt] = useState(0)
+    return (
+        <HomeClockLoader
+            key={attempt}
+            onRetry={() => setAttempt((was) => was + 1)}
+        >
+            {children}
+        </HomeClockLoader>
+    )
+}
+
+function HomeClockLoader({
+    children,
+    onRetry,
+}: {
+    children: ReactNode
+    onRetry: () => void
+}) {
     const { loaded: clock, error } = useHomeTimeAndPlace()
 
     if (error) {
         return (
-            <p className="text-destructive text-sm" role="alert">
-                {failureText(error)}
-            </p>
+            <LoadFailed
+                error={failureText(error)}
+                onRetry={onRetry}
+                title="Couldn’t load the Home time and place"
+            />
         )
     }
     if (clock === null) return <Skeleton className="h-16 w-full" />

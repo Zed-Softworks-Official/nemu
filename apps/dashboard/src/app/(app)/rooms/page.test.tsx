@@ -84,10 +84,10 @@ describe('Rooms page', () => {
         await renderRooms(home())
 
         await user.type(
-            await screen.findByRole('textbox', { name: 'New room name' }),
+            await screen.findByRole('textbox', { name: 'New Room name' }),
             'Kitchen'
         )
-        await user.click(screen.getByRole('button', { name: 'Create' }))
+        await user.click(screen.getByRole('button', { name: 'Create Room' }))
 
         expect(await screen.findByText('Kitchen')).toBeInTheDocument()
     })
@@ -121,7 +121,7 @@ describe('Rooms page', () => {
         ).toBeInTheDocument()
         expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
         await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
+            within(dialog).getByRole('button', { name: 'Delete Kitchen' })
         )
 
         await vi.waitFor(() =>
@@ -167,7 +167,7 @@ describe('Rooms page', () => {
             within(dialog).getByText('2 Devices will move to Office.')
         ).toBeInTheDocument()
         await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
+            within(dialog).getByRole('button', { name: 'Delete Living Room' })
         )
 
         await vi.waitFor(() =>
@@ -191,7 +191,7 @@ describe('Rooms page', () => {
 
         const dialog = await openDelete(user, 'Living Room')
         await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
+            within(dialog).getByRole('button', { name: 'Delete Living Room' })
         )
 
         await vi.waitFor(() =>
@@ -221,7 +221,7 @@ describe('Rooms page', () => {
         )
         controller.rooms = controller.rooms.filter((r) => r.id !== 'office')
         await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
+            within(dialog).getByRole('button', { name: 'Delete Living Room' })
         )
 
         expect(
@@ -236,11 +236,11 @@ describe('Rooms page', () => {
         expect(screen.getAllByText('Living Room').length).toBeGreaterThan(0)
     })
 
-    it('asks for a Home connection when only the Relay reaches the Controller', async () => {
+    it('asks for the Home network when only the Relay reaches the Controller', async () => {
         await renderRooms(home({ lanReachable: false }))
 
         expect(
-            await screen.findByText('Home connection required')
+            await screen.findByText('Connect to your Home network')
         ).toBeInTheDocument()
         expect(screen.queryByText('Living Room')).not.toBeInTheDocument()
     })

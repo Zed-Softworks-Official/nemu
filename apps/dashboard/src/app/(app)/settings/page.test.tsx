@@ -30,6 +30,16 @@ vi.mock('~/lib/navigate-away', () => ({
     navigateAway: (url: string) => nav.leave(url),
 }))
 
+const keys = vi.hoisted(() => ({
+    clear: vi.fn<(controllerId: string) => Promise<void>>(async () => {}),
+}))
+const router = vi.hoisted(() => ({ replace: vi.fn<(path: string) => void>() }))
+
+vi.mock('~/lib/access-client-keys', async (load) => ({
+    ...(await load<typeof import('~/lib/access-client-keys')>()),
+    dashboardKeyStore: { clear: keys.clear },
+}))
+
 const signedIn = vi.hoisted(() => ({
     user: {
         id: 'user_ada',
@@ -44,7 +54,11 @@ vi.mock('@clerk/nextjs', () => ({
 
 vi.mock('next/navigation', () => ({
     usePathname: () => '/settings',
-    useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+    useRouter: () => ({
+        push: vi.fn(),
+        replace: router.replace,
+        refresh: vi.fn(),
+    }),
 }))
 
 vi.mock('@nemu/cloud', () => {
@@ -140,12 +154,29 @@ function card(title: string): HTMLElement {
     return container
 }
 
+async function confirm(title: string, action: string): Promise<HTMLElement> {
+    const dialog = await screen.findByRole('alertdialog', { name: title })
+    const text = dialog.textContent ?? ''
+    fireEvent.click(within(dialog).getByRole('button', { name: action }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(text).toContain('Lake House')
+    return dialog
+}
+
+async function cancel(title: string): Promise<void> {
+    const dialog = await screen.findByRole('alertdialog', { name: title })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+}
+
 describe('Settings page', () => {
     beforeEach(() => {
         localStorage.clear()
         cloud.homes = [{ controllerId: 'lake', name: 'Lake House' }]
         site.channel = 'stable'
         nav.leave.mockReset()
+        keys.clear.mockClear()
+        router.replace.mockClear()
         window.history.replaceState(null, '', '/settings')
     })
 
@@ -165,20 +196,22 @@ describe('Settings page', () => {
         expect(within(people).getByText('Ada Lovelace')).toBeInTheDocument()
         expect(within(people).getByText('Ben Okafor')).toBeInTheDocument()
         expect(
-            within(people).getByText('ben@example.com · member')
+            within(people).getByText('ben@example.com · Member')
         ).toBeInTheDocument()
         expect(
             within(people).getAllByRole('button', { name: 'Remove' })
         ).toHaveLength(2)
 
-        const devices = card('Devices')
-        expect(within(devices).getByText('Ada’s laptop')).toBeInTheDocument()
+        const accessClients = card('Access Clients')
         expect(
-            within(devices).getByText(/^Ada Lovelace · Paired /)
+            within(accessClients).getByText('Ada’s laptop')
+        ).toBeInTheDocument()
+        expect(
+            within(accessClients).getByText(/^Ada Lovelace · Paired /)
         ).toBeInTheDocument()
 
         expect(
-            screen.getByText('Invite someone to this home')
+            screen.getByText('Invite someone to this Home')
         ).toBeInTheDocument()
         expect(
             screen.queryByText('Add a device with a code')
@@ -189,7 +222,7 @@ describe('Settings page', () => {
     })
 
     for (const lanReachable of [true, false]) {
-        it(`approves and denies a new device over ${lanReachable ? 'LAN' : 'Relay'}`, async () => {
+        it(`approves and denies a new Access Client over ${lanReachable ? 'LAN' : 'Relay'}`, async () => {
             const controller = home({ lanReachable })
             const request = {
                 membershipId: 'mem_ben',
@@ -235,7 +268,7 @@ describe('Settings page', () => {
             )
             expect(
                 await within(approvals).findByText(
-                    'No devices are waiting for approval.'
+                    'No phones or browsers are waiting for approval.'
                 )
             ).toBeInTheDocument()
             expect(controller.approvalDecisions).toEqual([
@@ -259,7 +292,7 @@ describe('Settings page', () => {
         const approvals = card('Approval requests')
         expect(
             await within(approvals).findByText(
-                'No devices are waiting for approval.'
+                'No phones or browsers are waiting for approval.'
             )
         ).toBeInTheDocument()
 
@@ -293,7 +326,7 @@ describe('Settings page', () => {
 
         await waitFor(() =>
             expect(
-                within(people).getByText('ben@example.com · owner')
+                within(people).getByText('ben@example.com · Owner')
             ).toBeInTheDocument()
         )
         expect(controller.members.find((m) => m.id === BEN.id)?.role).toBe(
@@ -315,7 +348,7 @@ describe('Settings page', () => {
 
         await waitFor(() =>
             expect(
-                within(people).getByText('cleo@example.com · member')
+                within(people).getByText('cleo@example.com · Member')
             ).toBeInTheDocument()
         )
         expect(controller.backupKey.generation).toBe(2)
@@ -324,7 +357,7 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
     })
 
-    it('removes another Owner and says older backup files still open with the old key', async () => {
+    it('removes another Owner once confirmed and says older backup files still open with the old key', async () => {
         const controller = home({ members: [ADA, CLEO, BEN] })
         renderSettings(controller)
 
@@ -338,6 +371,10 @@ describe('Settings page', () => {
         })[1]
         if (!removeCleo) throw new Error('No Remove button for Cleo')
         fireEvent.click(removeCleo)
+        await cancel('Remove Cleo Vance from Lake House?')
+        expect(controller.members).toContainEqual(CLEO)
+        fireEvent.click(removeCleo)
+        await confirm('Remove Cleo Vance from Lake House?', 'Remove')
 
         await waitFor(() =>
             expect(within(people).queryByText('Cleo Vance')).toBeNull()
@@ -348,13 +385,16 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
     })
 
-    it('revokes an Owner’s device and says older backup files still open with the old key', async () => {
+    it('revokes an Owner’s Access Client and says older backup files still open with the old key', async () => {
         const controller = home({ members: [ADA, CLEO, BEN] })
         renderSettings(controller)
 
-        const devices = await waitFor(() => card('Devices'))
-        await within(devices).findByText('Ada’s laptop')
-        fireEvent.click(within(devices).getByRole('button', { name: 'Revoke' }))
+        const accessClients = await waitFor(() => card('Access Clients'))
+        await within(accessClients).findByText('Ada’s laptop')
+        fireEvent.click(
+            within(accessClients).getByRole('button', { name: 'Revoke' })
+        )
+        await confirm('Revoke Ada’s laptop?', 'Revoke')
 
         await waitFor(() => expect(controller.backupKey.generation).toBe(2))
         expect(
@@ -406,13 +446,21 @@ describe('Settings page', () => {
         ).toBeNull()
     })
 
-    it('revokes a device by its Access Client ID', async () => {
+    it('revokes an Access Client by its ID once confirmed', async () => {
         const controller = home()
         renderSettings(controller)
 
-        const devices = await waitFor(() => card('Devices'))
-        await within(devices).findByText('Ada’s laptop')
-        fireEvent.click(within(devices).getByRole('button', { name: 'Revoke' }))
+        const accessClients = await waitFor(() => card('Access Clients'))
+        await within(accessClients).findByText('Ada’s laptop')
+        fireEvent.click(
+            within(accessClients).getByRole('button', { name: 'Revoke' })
+        )
+        await cancel('Revoke Ada’s laptop?')
+        expect(controller.revokedAccessClients).toEqual([])
+        fireEvent.click(
+            within(accessClients).getByRole('button', { name: 'Revoke' })
+        )
+        await confirm('Revoke Ada’s laptop?', 'Revoke')
 
         await waitFor(() =>
             expect(controller.revokedAccessClients).toEqual([
@@ -458,14 +506,14 @@ describe('Settings page', () => {
             await within(people).findByText('Cleo Vance')
         ).toBeInTheDocument()
         expect(
-            within(people).getByText('ada@example.com · member')
+            within(people).getByText('ada@example.com · Member')
         ).toBeInTheDocument()
         expect(
             within(people).getAllByRole('button', { name: 'Remove' })
         ).toHaveLength(1)
         expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
         expect(
-            screen.queryByText('Invite someone to this home')
+            screen.queryByText('Invite someone to this Home')
         ).not.toBeInTheDocument()
         expect(
             screen.queryByText('Add a device with a code')
@@ -480,11 +528,110 @@ describe('Settings page', () => {
 
         expect(
             await screen.findByText(
-                'Commands pass through the ephemeral Convex relay.'
+                'Commands pass through the Relay, encrypted end to end.'
             )
         ).toBeInTheDocument()
         expect(
             await within(card('People')).findByText('Ada Lovelace')
         ).toBeInTheDocument()
+    })
+
+    it('removes this dashboard only once confirmed', async () => {
+        const controller = home()
+        renderSettings(controller)
+        await within(card('People')).findByText('Ada Lovelace')
+
+        const remove = screen.getByRole('button', {
+            name: 'Remove this dashboard',
+        })
+        fireEvent.click(remove)
+        await cancel('Remove this dashboard from Lake House?')
+        expect(keys.clear).not.toHaveBeenCalled()
+
+        fireEvent.click(remove)
+        const dialog = await confirm(
+            'Remove this dashboard from Lake House?',
+            'Remove'
+        )
+        expect(dialog).toHaveTextContent(/Only this browser loses access/)
+        await waitFor(() =>
+            expect(router.replace).toHaveBeenCalledWith('/setup')
+        )
+        expect(keys.clear).toHaveBeenCalledWith('lake')
+    })
+
+    it('leaves the Home only once confirmed', async () => {
+        const controller = home({ members: [ADA, CLEO] })
+        renderSettings(controller)
+        await within(card('People')).findByText('Ada Lovelace')
+
+        const leave = screen.getByRole('button', { name: 'Leave this Home' })
+        fireEvent.click(leave)
+        await cancel('Leave Lake House?')
+        expect(controller.members).toContainEqual(ADA)
+        expect(router.replace).not.toHaveBeenCalled()
+
+        fireEvent.click(leave)
+        const dialog = await confirm('Leave Lake House?', 'Leave')
+        expect(dialog).toHaveTextContent(/Your Membership in Lake House ends/)
+        await waitFor(() =>
+            expect(router.replace).toHaveBeenCalledWith('/setup')
+        )
+        expect(controller.members).not.toContainEqual(ADA)
+        expect(keys.clear).toHaveBeenCalledWith('lake')
+    })
+
+    it('keeps this browser paired when the Controller refuses Leave', async () => {
+        const controller = home()
+        renderSettings(controller)
+        await within(card('People')).findByText('Ada Lovelace')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Leave this Home' }))
+        await confirm('Leave Lake House?', 'Leave')
+
+        const notice = await screen.findByRole('alert')
+        expect(notice).toHaveTextContent(/Couldn’t leave Lake House/)
+        expect(notice).toHaveTextContent(/needs at least one Owner/)
+        expect(controller.members).toContainEqual(ADA)
+        expect(keys.clear).not.toHaveBeenCalled()
+        expect(router.replace).not.toHaveBeenCalled()
+    })
+
+    it('offers Leave only while the Controller can be reached', async () => {
+        const controller = home({ lanReachable: false })
+        controller.relayReachable = false
+        renderSettings(controller)
+
+        expect(
+            await screen.findByText('The Controller can’t be reached.')
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: 'Leave this Home' })
+        ).toBeDisabled()
+
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Remove this dashboard' })
+        )
+        expect(
+            await screen.findByRole('alertdialog', {
+                name: 'Remove this dashboard from Lake House?',
+            })
+        ).toHaveTextContent(/still trusts this browser/)
+    })
+
+    it('says why a person couldn’t be removed', async () => {
+        renderSettings(home())
+        const people = card('People')
+        await within(people).findByText('Ada Lovelace')
+        const [removeMe] = within(people).getAllByRole('button', {
+            name: 'Remove',
+        })
+        if (!removeMe) throw new Error('No Remove button for Ada')
+        fireEvent.click(removeMe)
+        await confirm('Remove yourself from Lake House?', 'Remove')
+
+        const notice = await screen.findByRole('alert')
+        expect(notice).toHaveTextContent(/Couldn’t remove this person/)
+        expect(notice).toHaveTextContent(/needs at least one Owner/)
     })
 })

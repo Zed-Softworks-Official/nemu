@@ -354,7 +354,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Claim Controller' })
             )
 
             await waitFor(() =>
@@ -375,7 +375,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Claim Controller' })
             )
 
             expect(await screen.findByText(recoveryKey)).toBeInTheDocument()
@@ -401,7 +401,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Claim Controller' })
             )
 
             expect(
@@ -417,7 +417,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Claim Controller' })
             )
 
             expect(
@@ -432,7 +432,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Claim Controller' })
             )
 
             expect(
@@ -449,7 +449,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Claim Controller' })
             )
 
             expect(
@@ -504,11 +504,11 @@ describe('SetupPage', () => {
 
             expect(
                 await screen.findByText(
-                    /This claim link doesn’t name a Nemu controller/
+                    /This claim link doesn’t name a Nemu Controller/
                 )
             ).toBeInTheDocument()
             expect(
-                screen.queryByRole('button', { name: 'Claim controller' })
+                screen.queryByRole('button', { name: 'Claim Controller' })
             ).not.toBeInTheDocument()
             expect(network.open).not.toHaveBeenCalled()
         })
@@ -549,7 +549,7 @@ describe('SetupPage', () => {
 
             expect(
                 await screen.findByText(
-                    /No controller on this network is waiting to be claimed/
+                    /No Controller on this network is waiting to be claimed/
                 )
             ).toBeInTheDocument()
             expect(
@@ -573,10 +573,10 @@ describe('SetupPage', () => {
 
             expect(
                 await screen.findByText(
-                    /Couldn’t check for controllers on this network/
+                    /Couldn’t check for Controllers on this network/
                 )
             ).toBeInTheDocument()
-            fireEvent.click(screen.getByRole('button', { name: 'Look again' }))
+            fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
             expect(
                 await screen.findByRole('button', {
                     name: 'Claim Garage Controller',

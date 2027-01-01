@@ -4,22 +4,31 @@ import { useController } from '@nemu/controller'
 import { Card, CardContent } from '@nemu/ui/components/card'
 import { Switch } from '@nemu/ui/components/switch'
 import { cn } from '@nemu/ui/lib/utils'
-import { BatteryMediumIcon } from 'lucide-react'
+import { TriangleAlertIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { powerPayload } from '~/lib/device-commands'
 import type { PresentedDevice } from '~/lib/device-presentation'
-import { DeviceIcon } from './device-icon'
-import { useCommandConfirmation } from './use-command-confirmation'
+import { DeviceBatteryIcon, DeviceIcon } from './device-icon'
+import {
+    UnconfirmedCommandError,
+    useCommandConfirmation,
+} from './use-command-confirmation'
 
-export function DeviceCard({ device }: { device: PresentedDevice }) {
+export function DeviceCard({
+    device,
+    refreshFailed = false,
+}: {
+    device: PresentedDevice
+    refreshFailed?: boolean
+}) {
     const { sendCommand, status } = useController()
     const [pendingPower, setPendingPower] = useState<boolean | null>(null)
     const [error, setError] = useState<Error | null>(null)
     const checked = pendingPower ?? device.enabled
-    const canToggle =
-        device.supportsPower &&
-        (status.mode === 'lan' || status.mode === 'relay')
+    const stale =
+        refreshFailed || (status.mode !== 'lan' && status.mode !== 'relay')
+    const canToggle = device.online && !stale
 
     const track = useCommandConfirmation(device, {
         onConfirmed: (_payload, errorsLeft) => {
@@ -41,7 +50,8 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
             const result = await sendCommand({ deviceId: device.id, payload })
             if (!result.ok) {
                 throw new Error(
-                    result.error?.message ?? 'Command failed on the controller'
+                    result.error?.message ??
+                        'The Controller couldn’t carry out the Command.'
                 )
             }
             command.accepted(result)
@@ -54,7 +64,8 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
         }
     }
 
-    const lit = device.online && device.supportsPower && checked
+    const lit =
+        device.online && !stale && device.supportsPower && device.enabled
 
     return (
         <Card
@@ -86,24 +97,47 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
             <CardContent>
                 <Link
                     aria-label={`Open ${device.name}`}
-                    className="block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                    className={cn(
+                        'block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset',
+                        (stale || !device.online) && 'text-muted-foreground'
+                    )}
                     href={`/devices/${device.id}`}
                 >
                     {device.name}
                 </Link>
-                <div className="mt-0.5 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+                <div className="mt-1 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+                    {device.online || stale ? null : (
+                        <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+                    )}
                     <span className="truncate">
-                        {device.online ? device.summary : 'Offline'}
+                        {stale
+                            ? `Last known · ${device.summary}`
+                            : device.summary}
                     </span>
-                    {device.battery ? (
+                    {device.battery !== undefined ? (
                         <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
-                            <BatteryMediumIcon className="size-3.5" />
+                            <DeviceBatteryIcon
+                                className="size-4"
+                                device={device}
+                                level={device.battery}
+                            />
                             {device.battery}%
                         </span>
                     ) : null}
                 </div>
                 {error ? (
-                    <p className="mt-1 text-destructive text-xs" role="alert">
+                    <p
+                        className="mt-1 flex gap-1.5 text-muted-foreground text-xs"
+                        role="alert"
+                    >
+                        <TriangleAlertIcon
+                            className={cn(
+                                'size-4 shrink-0',
+                                error instanceof UnconfirmedCommandError
+                                    ? 'text-warning'
+                                    : 'text-destructive'
+                            )}
+                        />
                         {error.message}
                     </p>
                 ) : null}

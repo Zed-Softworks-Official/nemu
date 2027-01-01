@@ -503,7 +503,7 @@ describe('Service log page', () => {
 
         const alert = await screen.findByRole('alert')
         expect(
-            within(alert).getByText("The Log reader can't be reached")
+            within(alert).getByText('The Log reader can’t be reached')
         ).toBeInTheDocument()
         expect(
             within(alert).getByText(
@@ -516,7 +516,9 @@ describe('Service log page', () => {
 
         controller.logReaderAvailable = true
         controller.serviceLog = { lines: ['back again'], truncated: false }
-        fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+        fireEvent.click(
+            within(alert).getByRole('button', { name: 'Try again' })
+        )
 
         expect(await shownLines()).toEqual(['back again'])
         expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -532,7 +534,7 @@ describe('Service log page', () => {
             within(alert).getByText('Only Owners can read Service logs')
         ).toBeInTheDocument()
         expect(
-            within(alert).queryByRole('button', { name: 'Retry' })
+            within(alert).queryByRole('button', { name: 'Try again' })
         ).not.toBeInTheDocument()
     })
 

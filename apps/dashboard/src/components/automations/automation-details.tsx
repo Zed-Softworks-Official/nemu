@@ -43,6 +43,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
 import {
@@ -50,7 +51,6 @@ import {
     PencilIcon,
     PlayIcon,
     Trash2Icon,
-    TriangleAlertIcon,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -59,6 +59,7 @@ import { PageColumns } from '~/components/dashboard/page'
 import { BackLink, PageHeader } from '~/components/dashboard/page-header'
 import {
     failureText,
+    LoadFailed,
     useAutomationEvents,
     useHomeClock,
 } from './automations-gate'
@@ -72,12 +73,14 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     const [automation, setAutomation] = useState<Automation | null>(null)
     const [gone, setGone] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [stale, setStale] = useState(false)
     const [runs, setRuns] = useState<Runs | null>(null)
 
     const load = useCallback(async () => {
         try {
             setAutomation(await getAutomation(automationId))
             setError(null)
+            setStale(false)
         } catch (cause) {
             if (
                 cause instanceof ApiError &&
@@ -86,6 +89,7 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                 setGone(true)
             } else {
                 setError(failureText(cause))
+                setStale(true)
             }
         }
     }, [automationId, getAutomation])
@@ -132,9 +136,17 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     }
     if (automation === null) {
         return error ? (
-            <p className="text-destructive text-sm" role="alert">
-                {error}
-            </p>
+            <div className="space-y-4">
+                <BackLink {...ALL_AUTOMATIONS} />
+                <LoadFailed
+                    error={error}
+                    onRetry={() => {
+                        void load()
+                        void loadNewestRuns()
+                    }}
+                    title="Couldn’t load this Automation"
+                />
+            </div>
         ) : (
             <Skeleton className="h-40 w-full" />
         )
@@ -166,11 +178,26 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                         nextCursor: was?.nextCursor ?? null,
                     }))
                 }
+                stale={stale}
             />
             {error ? (
-                <p className="text-destructive text-sm" role="alert">
-                    {error}
-                </p>
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => {
+                                void load()
+                                void loadNewestRuns()
+                            }}
+                            size="sm"
+                            variant="outline"
+                        >
+                            Try again
+                        </Button>
+                    }
+                    description={error}
+                    title="Couldn’t update this Automation"
+                    tone="destructive"
+                />
             ) : null}
             <PageColumns>
                 <AutomationParts automation={automation} />
@@ -186,10 +213,12 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
 
 function AutomationHeader({
     automation,
+    stale,
     onChange,
     onRun,
 }: {
     automation: Automation
+    stale: boolean
     onChange: (automation: Automation) => void
     onRun: (run: AutomationRun) => void
 }) {
@@ -224,7 +253,7 @@ function AutomationHeader({
                         <div className="mr-2 flex items-center gap-2">
                             <Switch
                                 checked={automation.enabled}
-                                disabled={busy !== null}
+                                disabled={busy !== null || stale}
                                 id={switchId}
                                 onCheckedChange={(enabled) =>
                                     void act('enable', async () =>
@@ -242,7 +271,7 @@ function AutomationHeader({
                             </label>
                         </div>
                         <Button
-                            disabled={busy !== null}
+                            disabled={busy !== null || stale}
                             onClick={() =>
                                 void act('run', async () =>
                                     onRun(await runAutomationNow(automation.id))
@@ -252,14 +281,19 @@ function AutomationHeader({
                             variant="outline"
                         >
                             {busy === 'run' ? (
-                                <LoaderCircleIcon
-                                    className="animate-spin"
-                                    data-icon="inline-start"
-                                />
+                                <>
+                                    <LoaderCircleIcon
+                                        className="animate-spin"
+                                        data-icon="inline-start"
+                                    />
+                                    Running…
+                                </>
                             ) : (
-                                <PlayIcon data-icon="inline-start" />
+                                <>
+                                    <PlayIcon data-icon="inline-start" />
+                                    Run now
+                                </>
                             )}
-                            Run now
                         </Button>
                         <Button asChild size="sm" variant="outline">
                             <Link href={`/automations/${automation.id}/edit`}>
@@ -275,7 +309,7 @@ function AutomationHeader({
                         >
                             <AlertDialogTrigger asChild>
                                 <Button
-                                    disabled={busy !== null}
+                                    disabled={busy !== null || stale}
                                     size="sm"
                                     variant="destructive"
                                 >
@@ -315,7 +349,17 @@ function AutomationHeader({
                                         }
                                         variant="destructive"
                                     >
-                                        Delete
+                                        {busy === 'delete' ? (
+                                            <>
+                                                <LoaderCircleIcon
+                                                    className="animate-spin"
+                                                    data-icon="inline-start"
+                                                />
+                                                Deleting…
+                                            </>
+                                        ) : (
+                                            'Delete'
+                                        )}
                                     </Button>
                                 </AlertDialogFooter>
                             </AlertDialogContent>
@@ -337,10 +381,10 @@ function AutomationHeader({
                 title={automation.name}
             />
             {automation.needsAttention ? (
-                <p className="flex items-center gap-1.5 text-sm text-warning">
-                    <TriangleAlertIcon className="size-4 shrink-0" />
-                    {needsAttentionText(automation.needsAttention)}
-                </p>
+                <Notice
+                    description={needsAttentionText(automation.needsAttention)}
+                    tone="warning"
+                />
             ) : null}
             {error ? (
                 <p className="text-destructive text-sm" role="alert">
@@ -419,7 +463,7 @@ function RunHistory({
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Recent runs</CardTitle>
+                <CardTitle>Run history</CardTitle>
                 <CardDescription>
                     Kept for 30 days, up to 200 runs.
                 </CardDescription>
@@ -430,7 +474,7 @@ function RunHistory({
                 ) : runs.runs.length === 0 ? (
                     <p className="text-muted-foreground text-sm">No runs yet</p>
                 ) : null}
-                <ul aria-label="Recent runs" className="divide-y">
+                <ul aria-label="Run history" className="divide-y">
                     {runs?.runs.map((run) => (
                         <li className="space-y-1 py-2.5 text-sm" key={run.id}>
                             <p className="text-muted-foreground text-xs">
@@ -460,7 +504,17 @@ function RunHistory({
                         size="sm"
                         variant="outline"
                     >
-                        Show older runs
+                        {loading ? (
+                            <>
+                                <LoaderCircleIcon
+                                    className="animate-spin"
+                                    data-icon="inline-start"
+                                />
+                                Loading…
+                            </>
+                        ) : (
+                            'Show older runs'
+                        )}
                     </Button>
                 ) : null}
             </CardContent>

@@ -120,6 +120,28 @@ describe('Restore a Home', () => {
         ])
     })
 
+    it('says when the Cloud backups can’t be listed, and lists them on request', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        cloud.store('lake', new Uint8Array(16))
+        const query = vi
+            .spyOn(cloud.convex, 'query')
+            .mockRejectedValueOnce(new Error('offline'))
+        setup({ cloud })
+
+        expect(
+            await screen.findByText('Couldn’t list your Cloud backups')
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByText('None of your Homes has a Cloud backup.')
+        ).toBeNull()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+        expect(
+            await screen.findByRole('radio', { name: /lake/ })
+        ).toBeInTheDocument()
+        expect(query).toHaveBeenCalledTimes(2)
+    })
+
     it('offers the newer Release a backup needs', async () => {
         const { pairing, onRestored } = setup()
         pairing.homeRestoreAnswer = {

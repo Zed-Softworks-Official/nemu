@@ -69,7 +69,7 @@ export function describeDialog(pending: Pending): {
         case 'replaceRecoveryKey':
             return {
                 title: 'Replace the Recovery Key?',
-                body: `A new Recovery Key is made and shown once. The old one stops recovering Owner access. ${OLD_FILES_KEEP_OLD_KEY.replace('the old key', 'the old Recovery Key or an Owner device')}`,
+                body: `A new Recovery Key is made and shown once. The old one stops recovering Owner access. ${OLD_FILES_KEEP_OLD_KEY.replace('the old key', 'the old Recovery Key or an Owner’s phone or browser')}`,
                 action: 'Replace',
             }
     }

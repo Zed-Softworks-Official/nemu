@@ -26,18 +26,19 @@ import {
     DropdownMenuTrigger,
 } from '@nemu/ui/components/dropdown-menu'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
 import {
     CheckIcon,
     ChevronDownIcon,
-    CircleAlertIcon,
     LightbulbIcon,
     LoaderCircleIcon,
     QrCodeIcon,
     RadioTowerIcon,
-    RotateCwIcon,
+    RefreshCwIcon,
     RouterIcon,
     ScanLineIcon,
+    TriangleAlertIcon,
     WifiIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
@@ -111,11 +112,11 @@ export function DevicePairingWizard() {
             <PageHeader
                 back={{
                     href: '/devices',
-                    label: 'All devices',
+                    label: 'All Devices',
                     onNavigate: pairing.reset,
                 }}
-                description="Add a Matter or Zigbee device to this home."
-                title="Add a device"
+                description="Add a Matter or Zigbee Device to this Home."
+                title="Add a Device"
             />
 
             {pairing.pairingKind === 'zigbee' && pairing.phase !== 'error' ? (
@@ -131,7 +132,6 @@ export function DevicePairingWizard() {
 
             {pairing.pairingKind === 'zigbee' && pairing.phase === 'idle' ? (
                 <ZigbeePrepareStep
-                    connectionLabel={pairing.status.label}
                     isHome={pairing.status.mode === 'lan'}
                     onBack={pairing.reset}
                     onStart={startZigbee}
@@ -227,7 +227,7 @@ export function DevicePairingWizard() {
                 <ErrorStep
                     message={
                         pairing.error?.message ??
-                        'Put the device back in pairing mode and try again.'
+                        'Put the Device back in pairing mode and try again.'
                     }
                     onReset={pairing.reset}
                     onRetry={() => {
@@ -253,14 +253,14 @@ function ChooseProtocolStep({
     return (
         <div className="grid gap-4 md:grid-cols-2">
             <button
-                className="flex flex-col items-start rounded-sm border bg-card p-6 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring"
+                className="flex flex-col items-start rounded-sm bg-card p-6 text-left outline-none ring-1 ring-foreground/10 transition-colors hover:ring-foreground/20 focus-visible:ring-3 focus-visible:ring-ring"
                 onClick={onChooseMatter}
                 type="button"
             >
-                <div className="mb-5 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                <div className="mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                     <QrCodeIcon className="size-5" />
                 </div>
-                <h2 className="font-heading font-medium text-lg">
+                <h2 className="font-heading font-medium text-base">
                     Works with Matter
                 </h2>
                 <p className="mt-1 text-muted-foreground text-sm leading-relaxed">
@@ -269,17 +269,17 @@ function ChooseProtocolStep({
                 </p>
             </button>
             <button
-                className="flex flex-col items-start rounded-sm border bg-card p-6 text-left outline-none transition-colors hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring"
+                className="flex flex-col items-start rounded-sm bg-card p-6 text-left outline-none ring-1 ring-foreground/10 transition-colors hover:ring-foreground/20 focus-visible:ring-3 focus-visible:ring-ring"
                 onClick={onChooseZigbee}
                 type="button"
             >
-                <div className="mb-5 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                <div className="mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                     <RadioTowerIcon className="size-5" />
                 </div>
-                <h2 className="font-heading font-medium text-lg">Zigbee</h2>
+                <h2 className="font-heading font-medium text-base">Zigbee</h2>
                 <p className="mt-1 text-muted-foreground text-sm leading-relaxed">
-                    The device blinks near the controller while it joins your
-                    home.
+                    The Device blinks near the Controller while it joins your
+                    Home.
                 </p>
             </button>
         </div>
@@ -288,12 +288,10 @@ function ChooseProtocolStep({
 
 function ZigbeePrepareStep({
     isHome,
-    connectionLabel,
     onStart,
     onBack,
 }: {
     isHome: boolean
-    connectionLabel: string
     onStart: () => void
     onBack: () => void
 }) {
@@ -301,45 +299,32 @@ function ZigbeePrepareStep({
         <PageColumns>
             <Card className="min-h-80 justify-between">
                 <CardHeader className="text-center">
-                    <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
-                        <RadioTowerIcon className="size-6" />
+                    <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                        <RadioTowerIcon className="size-5" />
                     </div>
-                    <CardTitle className="text-lg">
-                        <h2>Ready your device</h2>
+                    <CardTitle>
+                        <h2>Get the Device ready</h2>
                     </CardTitle>
                     <CardDescription className="mx-auto max-w-sm leading-relaxed">
-                        Reset the device until its status light blinks, then
-                        keep it close to your Nemu controller.
+                        Reset the Device until its light blinks, then keep it
+                        close to your Controller.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <div
-                        className={`rounded-sm border p-4 ${
+                    <Notice
+                        description={
                             isHome
-                                ? 'bg-muted/30'
-                                : 'border-warning/20 bg-warning/5'
-                        }`}
-                    >
-                        <div className="flex items-start gap-3">
-                            <RouterIcon
-                                className={`mt-0.5 size-4 ${
-                                    isHome ? 'text-primary' : 'text-warning'
-                                }`}
-                            />
-                            <div>
-                                <p className="font-medium text-sm">
-                                    {isHome
-                                        ? 'Home connection ready'
-                                        : `Connected — ${connectionLabel}`}
-                                </p>
-                                <p className="mt-1 text-muted-foreground text-xs">
-                                    {isHome
-                                        ? 'Keep the device close while it joins.'
-                                        : 'Device pairing requires a Home connection to the controller.'}
-                                </p>
-                            </div>
-                        </div>
-                    </div>
+                                ? 'Keep the Device close while it joins.'
+                                : 'Zigbee Devices can only be added on your Home network.'
+                        }
+                        icon={RouterIcon}
+                        title={
+                            isHome
+                                ? 'On your Home network'
+                                : 'Connect to your Home network'
+                        }
+                        tone={isHome ? 'neutral' : 'warning'}
+                    />
                 </CardContent>
                 <CardFooter className="justify-between border-t">
                     <Button onClick={onBack} variant="ghost">
@@ -360,7 +345,7 @@ function MatterNeedsHomeNetwork({ onBack }: { onBack: () => void }) {
     return (
         <Card>
             <CardHeader className="text-center">
-                <CardTitle className="text-lg">
+                <CardTitle>
                     <h2>Connect to your Home network</h2>
                 </CardTitle>
                 <CardDescription className="mx-auto max-w-md leading-relaxed">
@@ -388,15 +373,15 @@ function MatterReadyStep({
     return (
         <Card>
             <CardHeader className="text-center">
-                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
-                    <LightbulbIcon className="size-6" />
+                <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                    <LightbulbIcon className="size-5" />
                 </div>
-                <CardTitle className="text-lg">
-                    <h2>Get the device ready</h2>
+                <CardTitle>
+                    <h2>Get the Device ready</h2>
                 </CardTitle>
                 <CardDescription className="mx-auto max-w-md leading-relaxed">
-                    Put the device in pairing mode (usually a reset until a
-                    light blinks) and keep it near the controller.
+                    Put the Device in pairing mode (usually a reset until a
+                    light blinks) and keep it near the Controller.
                 </CardDescription>
             </CardHeader>
             <CardFooter className="justify-between border-t">
@@ -429,14 +414,14 @@ function MatterScanStep({
     return (
         <Card>
             <CardHeader className="text-center">
-                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
-                    <ScanLineIcon className="size-6" />
+                <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                    <ScanLineIcon className="size-5" />
                 </div>
-                <CardTitle className="text-lg">
+                <CardTitle>
                     <h2>Scan the code</h2>
                 </CardTitle>
                 <CardDescription className="mx-auto max-w-md leading-relaxed">
-                    Point the camera at the Matter QR code on the device or its
+                    Point the camera at the Matter QR code on the Device or its
                     packaging.
                 </CardDescription>
             </CardHeader>
@@ -453,6 +438,10 @@ function MatterScanStep({
                             Pairing code
                         </label>
                         <Input
+                            aria-describedby={
+                                code && !valid ? 'matter-code-error' : undefined
+                            }
+                            aria-invalid={code !== '' && !valid}
                             autoComplete="off"
                             id="matter-code"
                             onChange={(event) =>
@@ -473,7 +462,11 @@ function MatterScanStep({
                     </div>
                 )}
                 {code && !valid ? (
-                    <p className="text-center text-destructive text-sm">
+                    <p
+                        className="text-center text-muted-foreground text-sm"
+                        id="matter-code-error"
+                        role="alert"
+                    >
                         Use the Matter QR code or an 11-digit pairing code.
                     </p>
                 ) : null}
@@ -525,27 +518,28 @@ function MatterWifiStep({
     return (
         <Card>
             <CardHeader className="text-center">
-                <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
-                    <WifiIcon className="size-6" />
+                <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                    <WifiIcon className="size-5" />
                 </div>
-                <CardTitle className="text-lg">
+                <CardTitle>
                     <h2>Home Wi-Fi</h2>
                 </CardTitle>
                 <CardDescription className="mx-auto max-w-md leading-relaxed">
-                    New devices need the 2.4 GHz home network. Skip this if the
-                    device is already on your home network.
+                    New Devices need a 2.4 GHz network. Skip this if the Device
+                    is already on your Home network.
                 </CardDescription>
             </CardHeader>
             <CardContent className="mx-auto w-full max-w-md space-y-4">
                 {hasSavedWifi ? (
                     <button
-                        className={`w-full rounded-sm border p-4 text-left ${
+                        aria-pressed={useSaved}
+                        className={`w-full rounded-sm border p-4 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring ${
                             useSaved ? 'border-primary bg-primary/5' : ''
                         }`}
                         onClick={() => onUseSavedChange(true)}
                         type="button"
                     >
-                        <p className="font-medium">Use saved home Wi-Fi</p>
+                        <p className="font-medium">Use the saved Home Wi-Fi</p>
                         {networkName ? (
                             <p className="mt-1 text-muted-foreground text-sm">
                                 {networkName}
@@ -568,7 +562,7 @@ function MatterWifiStep({
                                 className="font-medium text-sm"
                                 htmlFor="matter-wifi-name"
                             >
-                                2.4 GHz home network
+                                2.4 GHz network
                             </label>
                             <Input
                                 autoComplete="off"
@@ -643,11 +637,11 @@ function MatterConnectingStep({
     return (
         <Card>
             <CardHeader className="text-center">
-                <CardTitle className="text-lg">
-                    <h2>Connecting</h2>
+                <CardTitle>
+                    <h2>Connecting…</h2>
                 </CardTitle>
                 <CardDescription>
-                    This can take up to a minute. Keep the device close and
+                    This can take up to a minute. Keep the Device close and
                     powered.
                 </CardDescription>
             </CardHeader>
@@ -676,7 +670,7 @@ function MatterConnectingStep({
                                     <span className="size-5 rounded-full border border-muted-foreground/40" />
                                 )}
                                 <span
-                                    className={`text-lg ${
+                                    className={`text-sm ${
                                         state === 'pending'
                                             ? 'text-muted-foreground'
                                             : 'font-medium'
@@ -874,17 +868,17 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
                 type="file"
             />
             {scanning ? (
-                <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/80 p-6">
+                <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-background/95 p-6">
                     <video
                         className="max-h-[70vh] w-full max-w-md rounded-sm"
                         muted
                         playsInline
                         ref={videoRef}
                     />
-                    <p className="text-sm text-white">
+                    <p className="text-sm">
                         Point the camera at the Matter QR code
                     </p>
-                    <Button onClick={stopScan} variant="secondary">
+                    <Button onClick={stopScan} variant="outline">
                         Cancel
                     </Button>
                 </div>
@@ -916,29 +910,33 @@ function ZigbeeDiscoverStep({
         <PageColumns>
             <Card className="min-h-96">
                 <CardHeader>
-                    <CardTitle className="text-lg">
-                        <h2>Searching nearby</h2>
+                    <CardTitle>
+                        <h2>Searching nearby…</h2>
                     </CardTitle>
                     <CardDescription>
-                        Keep the device powered and in pairing mode.
+                        Keep the Device powered and in pairing mode.
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-5">
                     {!isHome ? (
-                        <div className="rounded-sm border border-warning/20 bg-warning/5 p-3 text-sm">
-                            Home connection lost. Reconnect before retrying.
-                        </div>
-                    ) : null}
-                    <p className="text-muted-foreground text-xs">
-                        Pairing closes in {formatCountdown(secondsRemaining)}
-                    </p>
-                    {devices.map((device) => (
-                        <DiscoveredDevice
-                            device={device}
-                            key={device.id}
-                            onSelect={() => onSelect(device)}
+                        <Notice
+                            description="Reconnect to your Home network, then try again."
+                            title="No longer on your Home network"
+                            tone="warning"
                         />
-                    ))}
+                    ) : null}
+                    <p className="text-muted-foreground text-xs tabular-nums">
+                        Search ends in {formatCountdown(secondsRemaining)}
+                    </p>
+                    <div className="divide-y">
+                        {devices.map((device) => (
+                            <DiscoveredDevice
+                                device={device}
+                                key={device.id}
+                                onSelect={() => onSelect(device)}
+                            />
+                        ))}
+                    </div>
                 </CardContent>
             </Card>
             <ZigbeeTips />
@@ -982,15 +980,15 @@ function ConfigureStep({
         <Card>
             <CardHeader>
                 <CardTitle>
-                    <h2>Name and room</h2>
+                    <h2>Name and Room</h2>
                 </CardTitle>
                 <CardDescription>
-                    Give the device a clear name and choose where it belongs.
+                    Give the Device a clear name and choose where it belongs.
                 </CardDescription>
             </CardHeader>
             <CardContent className="w-full max-w-md space-y-5">
                 {selectedDevice && presented ? (
-                    <div className="flex items-center gap-3 rounded-sm bg-muted/40 p-3">
+                    <div className="flex items-center gap-3">
                         <div className="flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                             <DeviceIcon category={presented.category} />
                         </div>
@@ -1033,8 +1031,9 @@ function ConfigureStep({
                                 variant="outline"
                             >
                                 {roomsLoading
-                                    ? 'Loading rooms…'
-                                    : (selectedRoom?.name ?? 'Unassigned')}
+                                    ? 'Loading Rooms…'
+                                    : (selectedRoom?.name ??
+                                      (roomId ? 'Unknown' : 'No Room'))}
                                 <ChevronDownIcon />
                             </Button>
                         </DropdownMenuTrigger>
@@ -1042,7 +1041,7 @@ function ConfigureStep({
                             align="start"
                             className="w-(--radix-dropdown-menu-trigger-width)"
                         >
-                            <DropdownMenuLabel>Assign room</DropdownMenuLabel>
+                            <DropdownMenuLabel>Choose a Room</DropdownMenuLabel>
                             <DropdownMenuRadioGroup
                                 onValueChange={(value) =>
                                     onRoomChange(
@@ -1052,7 +1051,7 @@ function ConfigureStep({
                                 value={roomId ?? 'unassigned'}
                             >
                                 <DropdownMenuRadioItem value="unassigned">
-                                    Unassigned
+                                    No Room
                                 </DropdownMenuRadioItem>
                                 {rooms.map((room) => (
                                     <DropdownMenuRadioItem
@@ -1066,20 +1065,20 @@ function ConfigureStep({
                         </DropdownMenuContent>
                     </DropdownMenu>
                     {roomsError ? (
-                        <p className="text-destructive text-xs">
-                            Rooms could not be loaded. You can save the device
-                            unassigned.
-                        </p>
+                        <Notice
+                            description="You can save the Device now and choose its Room later."
+                            title="Couldn’t load the Rooms"
+                            tone="destructive"
+                        />
                     ) : null}
                 </div>
 
                 {error ? (
-                    <div
-                        className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-sm"
-                        role="alert"
-                    >
-                        {error.message}
-                    </div>
+                    <Notice
+                        description={error.message}
+                        title="Couldn’t save the Device"
+                        tone="destructive"
+                    />
                 ) : null}
             </CardContent>
             <CardFooter className="border-t">
@@ -1092,7 +1091,7 @@ function ConfigureStep({
                     ) : (
                         <CheckIcon data-icon="inline-start" />
                     )}
-                    {isSaving ? 'Saving…' : 'Save device'}
+                    {isSaving ? 'Saving…' : 'Save Device'}
                 </Button>
             </CardFooter>
         </Card>
@@ -1111,11 +1110,11 @@ function ErrorStep({
     return (
         <Card>
             <CardHeader className="items-center text-center">
-                <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-                    <CircleAlertIcon className="size-5" />
+                <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-sm bg-destructive/10 text-destructive">
+                    <TriangleAlertIcon className="size-5" />
                 </div>
                 <CardTitle>
-                    <h2>Could not add the device</h2>
+                    <h2>Couldn’t add the Device</h2>
                 </CardTitle>
                 <CardDescription>{message}</CardDescription>
             </CardHeader>
@@ -1124,8 +1123,8 @@ function ErrorStep({
                     Start over
                 </Button>
                 <Button onClick={onRetry}>
-                    <RotateCwIcon data-icon="inline-start" />
-                    Retry
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Try again
                 </Button>
             </CardFooter>
         </Card>
@@ -1142,7 +1141,7 @@ function DiscoveredDevice({
     const presented = presentDevice(device)
 
     return (
-        <div className="flex items-center gap-3 rounded-sm border p-3">
+        <div className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
             <div className="flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                 <DeviceIcon category={presented.category} />
             </div>
@@ -1152,7 +1151,7 @@ function DiscoveredDevice({
                     {device.model ?? device.type}
                 </p>
             </div>
-            <Button onClick={onSelect} size="sm">
+            <Button onClick={onSelect} size="sm" variant="outline">
                 Configure
             </Button>
         </div>
@@ -1168,24 +1167,24 @@ function ZigbeeTips() {
                         <h2>Before you begin</h2>
                     </CardTitle>
                     <CardDescription>
-                        A few steps help devices join reliably.
+                        A few steps help Devices join reliably.
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                     <Tip
                         detail="Follow its reset instructions until the status light starts blinking."
                         number="1"
-                        title="Reset the device"
+                        title="Reset the Device"
                     />
                     <Separator />
                     <Tip
-                        detail="Place it within a few feet of your Nemu controller for pairing."
+                        detail="Place it within a few feet of your Controller."
                         number="2"
                         title="Bring it nearby"
                     />
                     <Separator />
                     <Tip
-                        detail="Leave the device powered while Nemu finishes configuration."
+                        detail="Leave the Device powered until Nemu finishes setting it up."
                         number="3"
                         title="Keep it awake"
                     />

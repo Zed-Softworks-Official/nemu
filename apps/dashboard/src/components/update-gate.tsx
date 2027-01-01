@@ -19,7 +19,6 @@ import {
 import { UpdatesProvider, useOsUpdatingPage } from '@nemu/controller/updates'
 import type { StepProgress, UpdateKind, UpdateStep } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import { cn } from '@nemu/ui/lib/utils'
 import {
     CircleCheckIcon,
     InfoIcon,
@@ -77,7 +76,7 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
         <PageFrame>
             {update.phase === 'rollbackStuck' ? (
                 <div className="space-y-2">
-                    <h1 className="font-semibold text-lg">
+                    <h1 className="font-semibold text-2xl tracking-tight">
                         The rollback is stuck
                     </h1>
                     <p className="text-muted-foreground text-sm">
@@ -90,7 +89,7 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
                     <div className="flex items-start gap-3">
                         <Spinner />
                         <div className="space-y-1">
-                            <h1 className="font-semibold text-lg">
+                            <h1 className="font-semibold text-2xl tracking-tight">
                                 {UPDATE_KIND_TITLES[update.kind]}
                             </h1>
                             {update.phase === 'updating' &&
@@ -110,10 +109,7 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
                             stepNumber={update.steps.indexOf(update.step) + 1}
                         />
                     ) : (
-                        <div className="space-y-2">
-                            <p className="font-medium text-sm">Restarting…</p>
-                            <Bar label="Restarting" percent={null} />
-                        </div>
+                        <p className="font-medium text-sm">Restarting…</p>
                     )}
                 </>
             )}
@@ -135,7 +131,9 @@ function OsUpdatingPage({
         <PageFrame>
             <div className="flex items-start gap-3">
                 {view.waiting ? <Spinner /> : null}
-                <h1 className="font-semibold text-lg">{view.title}</h1>
+                <h1 className="font-semibold text-2xl tracking-tight">
+                    {view.title}
+                </h1>
             </div>
             <div className="space-y-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
@@ -146,13 +144,15 @@ function OsUpdatingPage({
                         </p>
                     ) : null}
                 </div>
-                {view.waiting ? (
+                {view.waiting && view.percent !== null ? (
                     <Bar label={view.step} percent={view.percent} />
                 ) : null}
             </div>
-            <p className="text-muted-foreground text-sm">{view.detail}</p>
+            <p className="text-muted-foreground text-sm leading-relaxed">
+                {view.detail}
+            </p>
             {leave ? (
-                <Button onClick={leave} variant="secondary">
+                <Button onClick={leave} variant="outline">
                     Keep using Nemu
                 </Button>
             ) : null}
@@ -162,10 +162,8 @@ function OsUpdatingPage({
 
 function PageFrame({ children }: { children: React.ReactNode }) {
     return (
-        <main className="flex min-h-svh items-center justify-center p-5">
-            <div className="w-full max-w-md space-y-5 rounded-sm border border-border bg-card p-6 shadow-lg">
-                {children}
-            </div>
+        <main className="flex min-h-svh items-center justify-center bg-background p-6">
+            <div className="w-full max-w-md space-y-6">{children}</div>
         </main>
     )
 }
@@ -174,7 +172,7 @@ function Spinner() {
     return (
         <LoaderCircleIcon
             aria-hidden
-            className="mt-1 size-5 shrink-0 animate-spin text-muted-foreground"
+            className="mt-1.5 size-5 shrink-0 animate-spin text-muted-foreground"
         />
     )
 }
@@ -199,33 +197,27 @@ function StepBar(props: {
                     </p>
                 ) : null}
             </div>
-            <Bar
-                label={label}
-                percent={measured ? stepPercent(props.progress) : null}
-            />
+            {measured ? (
+                <Bar label={label} percent={stepPercent(props.progress)} />
+            ) : null}
         </div>
     )
 }
 
-function Bar({ label, percent }: { label: string; percent: number | null }) {
+function Bar({ label, percent }: { label: string; percent: number }) {
     return (
         <div
             aria-label={label}
             aria-valuemax={100}
             aria-valuemin={0}
-            aria-valuenow={percent ?? undefined}
-            className={cn(
-                'h-2 overflow-hidden rounded-full bg-muted',
-                percent === null && 'animate-pulse'
-            )}
+            aria-valuenow={percent}
+            className="h-2 overflow-hidden rounded-full bg-muted"
             role="progressbar"
         >
-            {percent === null ? null : (
-                <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-500"
-                    style={{ width: `${percent}%` }}
-                />
-            )}
+            <div
+                className="h-full rounded-full bg-primary transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+                style={{ transform: `translateX(${percent - 100}%)` }}
+            />
         </div>
     )
 }
@@ -248,7 +240,7 @@ function FinishedNotice({
     if (dismissed === result) return null
     return (
         <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-4">
-            <div className="flex items-center gap-2 rounded-sm border border-border bg-popover py-2 pr-2 pl-3 text-popover-foreground text-sm shadow-lg">
+            <div className="flex items-center gap-2 rounded-sm bg-popover py-2 pr-2 pl-3 text-popover-foreground text-sm shadow-md ring-1 ring-foreground/10">
                 <Icon aria-hidden className="size-4 shrink-0" />
                 <output className="max-w-md">{children}</output>
                 <Button

@@ -14,7 +14,7 @@ import {
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Switch } from '@nemu/ui/components/switch'
-import { CloudIcon } from 'lucide-react'
+import { CloudIcon, LoaderCircleIcon } from 'lucide-react'
 
 export function CloudBackupCard({
     status: status_,
@@ -162,10 +162,20 @@ export function CloudBackupCard({
                     type="button"
                     variant="outline"
                 >
-                    <CloudIcon className="size-4" />
-                    {status_?.running || busy === 'now'
-                        ? 'Backing up…'
-                        : 'Back up now'}
+                    {status_?.running || busy === 'now' ? (
+                        <>
+                            <LoaderCircleIcon
+                                className="animate-spin"
+                                data-icon="inline-start"
+                            />
+                            Backing up…
+                        </>
+                    ) : (
+                        <>
+                            <CloudIcon data-icon="inline-start" />
+                            Back up now
+                        </>
+                    )}
                 </Button>
             </CardContent>
         </Card>

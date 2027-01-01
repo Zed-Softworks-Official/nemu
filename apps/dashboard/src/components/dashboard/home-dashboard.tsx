@@ -1,8 +1,9 @@
 'use client'
 
 import { useCapabilityState, useController, useDevices } from '@nemu/controller'
-import type { Room } from '@nemu/protocol'
+import type { ConnectionStatus, Room } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
+import { Card } from '@nemu/ui/components/card'
 import {
     Empty,
     EmptyContent,
@@ -11,9 +12,11 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     ArrowRightIcon,
+    LampIcon,
     PlusIcon,
     RefreshCwIcon,
     ServerOffIcon,
@@ -27,6 +30,15 @@ import { Page } from './page'
 import { PageHeader } from './page-header'
 import { StatStrip } from './stat-strip'
 
+const DESCRIPTION = 'See what’s on and control your Devices.'
+
+const CONNECTION_DETAIL: Record<ConnectionStatus['mode'], string> = {
+    lan: 'Connected directly on the Home network',
+    relay: 'Connected through the encrypted Relay',
+    probing: 'Looking for the Controller',
+    offline: 'The Controller can’t be reached',
+}
+
 export function HomeDashboard() {
     const { devices, error, refresh, status } = useDevices()
     const { view } = useCapabilityState()
@@ -36,7 +48,7 @@ export function HomeDashboard() {
 
     useEffect(() => {
         if (status.mode !== 'lan') {
-            setRooms([])
+            if (status.mode === 'relay') setRooms([])
             setRoomsError(null)
             return
         }
@@ -86,6 +98,7 @@ export function HomeDashboard() {
                     id: 'all',
                     name: 'Devices',
                     devices: presentedDevices.slice(0, 12),
+                    total: presentedDevices.length,
                 },
             ]
         }
@@ -94,62 +107,59 @@ export function HomeDashboard() {
         const sortedRooms = [...rooms].sort(
             (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
         )
-        const sections = sortedRooms.map((room) => ({
-            id: room.id,
-            name: room.name,
-            devices: presentedDevices
-                .filter((device) => device.roomId === room.id)
-                .slice(0, 6),
-        }))
+        const sections = sortedRooms.map((room) => {
+            const inRoom = presentedDevices.filter(
+                (device) => device.roomId === room.id
+            )
+            return {
+                id: room.id,
+                name: room.name,
+                devices: inRoom.slice(0, 6),
+                total: inRoom.length,
+            }
+        })
         const unassigned = presentedDevices.filter(
             (device) => !device.roomId || !roomIds.has(device.roomId)
         )
         if (unassigned.length > 0) {
             sections.push({
                 id: 'unassigned',
-                name: 'Unassigned',
+                name: 'No Room',
                 devices: unassigned.slice(0, 6),
+                total: unassigned.length,
             })
         }
         return sections.filter((section) => section.devices.length > 0)
     }, [presentedDevices, rooms])
 
-    const today = formatToday()
-    const connectionLabel =
-        status.mode === 'lan'
-            ? 'Home'
-            : status.mode === 'relay'
-              ? 'Remote'
-              : status.mode === 'probing'
-                ? 'Connecting'
-                : 'Offline'
+    const stale =
+        error !== null || (status.mode !== 'lan' && status.mode !== 'relay')
 
-    if (!devices && error) {
+    if (!devices && error && status.mode !== 'offline') {
         return (
             <Page>
-                <PageHeader
-                    description="Nemu could not load devices from your controller."
-                    title={today}
-                />
-                <Empty className="rounded-sm border">
-                    <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                            <TriangleAlertIcon />
-                        </EmptyMedia>
-                        <EmptyTitle>Unable to load home</EmptyTitle>
-                        <EmptyDescription>{error.message}</EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent>
-                        <Button
-                            onClick={() => void refresh()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Try again
-                        </Button>
-                    </EmptyContent>
-                </Empty>
+                <PageHeader description={DESCRIPTION} title="Home" />
+                <Card>
+                    <Empty>
+                        <EmptyHeader>
+                            <EmptyMedia variant="icon">
+                                <TriangleAlertIcon />
+                            </EmptyMedia>
+                            <EmptyTitle>Couldn’t load the Devices</EmptyTitle>
+                            <EmptyDescription>{error.message}</EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                            <Button
+                                onClick={() => void refresh()}
+                                size="sm"
+                                variant="outline"
+                            >
+                                <RefreshCwIcon data-icon="inline-start" />
+                                Try again
+                            </Button>
+                        </EmptyContent>
+                    </Empty>
+                </Card>
             </Page>
         )
     }
@@ -157,31 +167,30 @@ export function HomeDashboard() {
     if (!devices && status.mode === 'offline') {
         return (
             <Page>
-                <PageHeader
-                    description="Connect to your Nemu controller to control devices."
-                    title={today}
-                />
-                <Empty className="rounded-sm border">
-                    <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                            <ServerOffIcon />
-                        </EmptyMedia>
-                        <EmptyTitle>Controller offline</EmptyTitle>
-                        <EmptyDescription>
-                            Quick control needs a Home or Remote connection.
-                        </EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent>
-                        <Button
-                            onClick={() => void reprobe()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Reconnect
-                        </Button>
-                    </EmptyContent>
-                </Empty>
+                <PageHeader description={DESCRIPTION} title="Home" />
+                <Card>
+                    <Empty>
+                        <EmptyHeader>
+                            <EmptyMedia variant="icon">
+                                <ServerOffIcon />
+                            </EmptyMedia>
+                            <EmptyTitle>Can’t reach the Controller</EmptyTitle>
+                            <EmptyDescription>
+                                Devices appear here once it can be reached.
+                            </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                            <Button
+                                onClick={() => void reprobe()}
+                                size="sm"
+                                variant="outline"
+                            >
+                                <RefreshCwIcon data-icon="inline-start" />
+                                Try again
+                            </Button>
+                        </EmptyContent>
+                    </Empty>
+                </Card>
             </Page>
         )
     }
@@ -189,10 +198,7 @@ export function HomeDashboard() {
     if (!devices) {
         return (
             <Page>
-                <div className="space-y-3">
-                    <Skeleton className="h-8 w-48" />
-                    <Skeleton className="h-4 w-72 max-w-full" />
-                </div>
+                <PageHeader description={DESCRIPTION} title="Home" />
                 <Skeleton className="h-28" />
                 <Skeleton className="h-64" />
             </Page>
@@ -206,62 +212,96 @@ export function HomeDashboard() {
                     <Button asChild>
                         <Link href="/devices/add">
                             <PlusIcon data-icon="inline-start" />
-                            Add device
+                            Add Device
                         </Link>
                     </Button>
                 }
-                description={
-                    status.mode === 'lan'
-                        ? 'Your home is connected and responding locally.'
-                        : status.mode === 'relay'
-                          ? 'Controlling your home over the remote relay.'
-                          : 'Waiting for a controller connection.'
-                }
-                title={today}
+                description={DESCRIPTION}
+                title="Home"
             />
+
+            {status.mode === 'offline' ? (
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void reprobe()}
+                            size="sm"
+                            variant="outline"
+                        >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Try again
+                        </Button>
+                    }
+                    description="What you see may be out of date, and controls are off. Nothing is saved to send later."
+                    icon={ServerOffIcon}
+                    title="Can’t reach the Controller"
+                    tone="warning"
+                />
+            ) : error ? (
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void refresh()}
+                            size="sm"
+                            variant="outline"
+                        >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Try again
+                        </Button>
+                    }
+                    description="What you see may be out of date, and controls are off."
+                    title="Couldn’t refresh the Devices"
+                    tone="destructive"
+                />
+            ) : null}
 
             <StatStrip
                 stats={[
                     {
                         label: 'Devices online',
                         value: `${onlineDevices.length} / ${presentedDevices.length}`,
-                        detail:
-                            offlineCount === 0
-                                ? 'None offline'
-                                : `${offlineCount} offline`,
+                        detail: stale
+                            ? 'Last known'
+                            : offlineCount === 0
+                              ? 'None offline'
+                              : `${offlineCount} offline`,
                     },
                     {
                         label: 'Currently active',
                         value: String(activeDevices.length),
-                        detail: `Across ${rooms.length || 'no'} room${rooms.length === 1 ? '' : 's'}`,
+                        detail: stale
+                            ? 'Last known'
+                            : `Out of ${onlineDevices.length} online`,
                     },
                     {
                         label: 'Connection',
-                        value: connectionLabel,
-                        detail: status.label,
+                        value: status.label,
+                        detail: CONNECTION_DETAIL[status.mode],
                     },
                 ]}
             />
 
             {roomsError ? (
-                <p className="text-muted-foreground text-sm">
-                    Rooms could not be loaded. Showing unassigned devices only.
-                </p>
+                <Notice
+                    description="Devices are shown without their Rooms."
+                    title="Couldn’t load the Rooms"
+                    tone="destructive"
+                />
             ) : null}
 
-            <section className="space-y-5">
+            <section className="space-y-4">
                 <div className="flex items-center justify-between gap-4">
                     <div>
                         <h2 className="font-heading font-medium text-lg">
-                            Your rooms
+                            Your Rooms
                         </h2>
                         <p className="text-muted-foreground text-sm">
-                            Quick control for the devices you use most.
+                            Turn Devices on and off.
                         </p>
                     </div>
                     <div className="flex gap-2">
                         <Button asChild size="sm" variant="ghost">
-                            <Link href="/rooms">Manage rooms</Link>
+                            <Link href="/rooms">Manage Rooms</Link>
                         </Button>
                         <Button asChild size="sm" variant="ghost">
                             <Link href="/devices">
@@ -273,38 +313,44 @@ export function HomeDashboard() {
                 </div>
 
                 {presentedDevices.length === 0 ? (
-                    <Empty className="rounded-sm border border-dashed">
-                        <EmptyHeader>
-                            <EmptyTitle>No devices yet</EmptyTitle>
-                            <EmptyDescription>
-                                Add a Zigbee device to start controlling your
-                                home.
-                            </EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent>
-                            <Button asChild size="sm">
-                                <Link href="/devices/add">
-                                    <PlusIcon data-icon="inline-start" />
-                                    Add device
-                                </Link>
-                            </Button>
-                        </EmptyContent>
-                    </Empty>
+                    <Card>
+                        <Empty>
+                            <EmptyHeader>
+                                <EmptyMedia variant="icon">
+                                    <LampIcon />
+                                </EmptyMedia>
+                                <EmptyTitle>No Devices yet</EmptyTitle>
+                                <EmptyDescription>
+                                    Add a Device to see and control it here.
+                                </EmptyDescription>
+                            </EmptyHeader>
+                            <EmptyContent>
+                                <Button asChild size="sm" variant="outline">
+                                    <Link href="/devices/add">
+                                        <PlusIcon data-icon="inline-start" />
+                                        Add Device
+                                    </Link>
+                                </Button>
+                            </EmptyContent>
+                        </Empty>
+                    </Card>
                 ) : (
-                    <div className="grid gap-x-4 gap-y-8 xl:grid-cols-2">
+                    <div className="grid gap-x-4 gap-y-6 xl:grid-cols-2">
                         {roomSections.map((room) => (
                             <div className="space-y-3" key={room.id}>
                                 <div className="flex items-baseline gap-2">
                                     <h3 className="font-heading font-medium">
                                         {room.name}
                                     </h3>
-                                    <span className="font-mono text-muted-foreground text-xs tabular-nums">
-                                        {room.devices.length}
+                                    <span className="text-muted-foreground text-xs tabular-nums">
+                                        {room.total > room.devices.length
+                                            ? `${room.devices.length} of ${room.total}`
+                                            : room.total}
                                     </span>
                                 </div>
                                 {room.devices.length === 0 ? (
                                     <p className="text-muted-foreground text-sm">
-                                        No devices in this room yet.
+                                        No Devices in this Room yet.
                                     </p>
                                 ) : (
                                     <div className="grid gap-4 sm:grid-cols-2">
@@ -312,6 +358,7 @@ export function HomeDashboard() {
                                             <DeviceCard
                                                 device={device}
                                                 key={device.id}
+                                                refreshFailed={error !== null}
                                             />
                                         ))}
                                     </div>
@@ -323,12 +370,4 @@ export function HomeDashboard() {
             </section>
         </Page>
     )
-}
-
-function formatToday(): string {
-    return new Intl.DateTimeFormat('en', {
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric',
-    }).format(new Date())
 }

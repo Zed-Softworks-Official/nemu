@@ -7,10 +7,22 @@ import {
     webAttentionDismissalStore,
 } from '@nemu/controller'
 import type { AttentionItem } from '@nemu/protocol'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
-import { ClockAlertIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { Notice } from '@nemu/ui/components/notice'
+import { ClockAlertIcon, XIcon } from 'lucide-react'
 import Link from 'next/link'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 
 export function AutomationBanners() {
     const [store] = useState(webAttentionDismissalStore)
@@ -39,41 +51,57 @@ function Banner({
     timezone: string | null
     onDismiss: () => void
 }) {
-    const titleId = useId()
     const { title, detail } = attentionBannerText(item, timezone)
     const automationId = 'automationId' in item ? item.automationId : null
-    const Icon =
-        item.kind === 'schedulesPaused' ? ClockAlertIcon : TriangleAlertIcon
     return (
-        <div
-            aria-labelledby={titleId}
-            className="flex flex-col gap-3 rounded-sm border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
-            role="alert"
-        >
-            <Icon className="size-5 shrink-0 text-destructive" />
-            <div className="min-w-0 flex-1">
-                <p className="font-medium text-sm" id={titleId}>
-                    {title}
-                </p>
-                <p className="text-muted-foreground text-sm">{detail}</p>
-            </div>
-            {automationId ? (
-                <div className="flex items-center gap-2">
-                    <Button asChild size="sm" variant="outline">
-                        <Link href={`/automations/${automationId}`}>
-                            View Automation
-                        </Link>
-                    </Button>
-                    <Button
-                        aria-label={`Dismiss: ${title}`}
-                        onClick={onDismiss}
-                        size="icon-sm"
-                        variant="ghost"
-                    >
-                        <XIcon />
-                    </Button>
-                </div>
-            ) : null}
-        </div>
+        <Notice
+            action={
+                automationId ? (
+                    <>
+                        <Button asChild size="sm" variant="outline">
+                            <Link href={`/automations/${automationId}`}>
+                                View Automation
+                            </Link>
+                        </Button>
+                        <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                                <Button
+                                    aria-label={`Dismiss: ${title}`}
+                                    size="icon-sm"
+                                    variant="ghost"
+                                >
+                                    <XIcon />
+                                </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                                <AlertDialogHeader>
+                                    <AlertDialogTitle>
+                                        Dismiss “{title}”?
+                                    </AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                        This notice won’t come back on this
+                                        browser. The Automation still shows what
+                                        happened.
+                                    </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                    <AlertDialogCancel>
+                                        Cancel
+                                    </AlertDialogCancel>
+                                    <AlertDialogAction onClick={onDismiss}>
+                                        Dismiss
+                                    </AlertDialogAction>
+                                </AlertDialogFooter>
+                            </AlertDialogContent>
+                        </AlertDialog>
+                    </>
+                ) : undefined
+            }
+            aria-label={title}
+            description={detail}
+            icon={item.kind === 'schedulesPaused' ? ClockAlertIcon : undefined}
+            title={title}
+            tone="warning"
+        />
     )
 }

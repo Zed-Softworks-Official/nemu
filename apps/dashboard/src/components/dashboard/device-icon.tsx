@@ -1,4 +1,8 @@
+import type { Device } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
 import {
+    BatteryLowIcon,
+    BatteryMediumIcon,
     LightbulbIcon,
     RadioIcon,
     ThermometerIcon,
@@ -26,4 +30,26 @@ export function DeviceIcon({
     }
 
     return <RadioIcon className={className} />
+}
+
+export function DeviceBatteryIcon({
+    device,
+    level,
+    className,
+}: {
+    device: Device
+    level: number
+    className?: string
+}) {
+    const low = level === 0 || device.state?.battery_low === true
+    const Icon = low ? BatteryLowIcon : BatteryMediumIcon
+    return (
+        <>
+            <Icon
+                aria-hidden
+                className={cn(className, low && 'text-warning')}
+            />
+            {low ? 'Low battery · ' : null}
+        </>
+    )
 }

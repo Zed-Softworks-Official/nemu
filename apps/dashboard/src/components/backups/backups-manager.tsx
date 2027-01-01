@@ -48,7 +48,14 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
-import { FileIcon, KeyRoundIcon, TriangleAlertIcon } from 'lucide-react'
+import { Notice } from '@nemu/ui/components/notice'
+import { Skeleton } from '@nemu/ui/components/skeleton'
+import {
+    CircleCheckIcon,
+    FileIcon,
+    KeyRoundIcon,
+    LoaderCircleIcon,
+} from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { navigateAway } from '~/lib/navigate-away'
 import { readFile } from '~/lib/read-file'
@@ -59,19 +66,39 @@ import {
     RecoveryKeyField,
     type RestoreRequest,
 } from './backup-dialog'
-import { BackupsPageFrame, Notice } from './backup-page-parts'
+import { BackupsPageFrame } from './backup-page-parts'
 import { BackupRow } from './backup-row'
 import { CloudBackupCard } from './cloud-backup-card'
 import { RetirementConfirmation } from './retirement-confirmation'
 
+type RestoreResult = {
+    tone: 'ok' | 'error'
+    title: string
+    message?: string
+}
+
 type RestoreState =
     | { kind: 'idle' }
     | { kind: 'running'; message: string }
-    | { kind: 'done'; tone: 'ok' | 'error'; message: string }
+    | ({ kind: 'done' } & RestoreResult)
 
 function errorText(error: unknown, fallback: string): string {
     return error instanceof Error && error.message ? error.message : fallback
 }
+
+const RESTORED = 'The Home was restored'
+
+const ACT_FAILED = {
+    save: 'Couldn’t save a backup file',
+    delete: 'Couldn’t delete the backup',
+    download: 'Couldn’t download the backup',
+    now: 'Couldn’t back up the Home',
+    time: 'Couldn’t save the backup time',
+    cloud: 'Couldn’t change Cloud backup',
+    recoveryKey: 'Couldn’t replace the Recovery Key',
+}
+
+type Act = keyof typeof ACT_FAILED
 
 function backupFileName(now = new Date()): string {
     return `nemu-home-${now.toISOString().slice(0, 16).replace(':', '-')}.nemubackup`
@@ -79,24 +106,27 @@ function backupFileName(now = new Date()): string {
 
 function restoreOutcomeMessage(
     outcome: Exclude<RestoreOutcome, { state: 'running' }>
-): { tone: 'ok' | 'error'; message: string } {
+): RestoreResult {
     if (outcome.state === 'restored') {
         return {
             tone: 'ok',
+            title: RESTORED,
             message: outcome.migrated
-                ? `The Home was restored. The backup came from Release ${outcome.platformVersion} and was brought up to date.`
-                : 'The Home was restored.',
+                ? `The backup came from Release ${outcome.platformVersion} and was brought up to date.`
+                : undefined,
         }
     }
     if (outcome.platformVersion) {
         return {
             tone: 'error',
+            title: 'Couldn’t restore this backup',
             message: `This backup comes from Release ${outcome.platformVersion}, newer than this Controller runs. Install that Release from Settings, then restore again. The Home was left as it was.`,
         }
     }
     return {
         tone: 'error',
-        message: `The restore failed, so the Home was put back as it was: ${outcome.message}`,
+        title: 'Couldn’t restore this backup',
+        message: `The Home was put back as it was: ${outcome.message}`,
     }
 }
 
@@ -115,8 +145,11 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
 
     const [overview, setOverview] = useState<BackupsOverview | null>(null)
     const [loadError, setLoadError] = useState<string | null>(null)
-    const [actionError, setActionError] = useState<string | null>(null)
-    const [busy, setBusy] = useState<string | null>(null)
+    const [actionError, setActionError] = useState<{
+        title: string
+        message?: string
+    } | null>(null)
+    const [busy, setBusy] = useState<Act | null>(null)
     const [pending, setPending] = useState<Pending | null>(null)
     const [retired, setRetired] = useState(false)
     const [recoveryKey, setRecoveryKey] = useState('')
@@ -134,7 +167,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
             setBackupTime(next.status?.backupTime ?? '')
             setLoadError(null)
         } catch (error) {
-            setLoadError(errorText(error, 'Could not read the backups'))
+            setLoadError(errorText(error, 'The Controller didn’t answer.'))
         }
     }, [cloud, connection, controllerId])
 
@@ -143,13 +176,16 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         void reload()
     }, [isOwner, connected, restoring, reload])
 
-    async function act(name: string, run: () => Promise<void>) {
+    async function act(name: Act, run: () => Promise<void>) {
         setBusy(name)
         setActionError(null)
         try {
             await run()
         } catch (error) {
-            setActionError(errorText(error, 'That didn’t work'))
+            setActionError({
+                title: ACT_FAILED[name],
+                message: error instanceof Error ? error.message : undefined,
+            })
         } finally {
             setBusy(null)
         }
@@ -157,22 +193,39 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
 
     const restoreNotice =
         restore.kind === 'running' ? (
-            <Notice tone="info">{restore.message}</Notice>
+            <Notice
+                className="[&_svg]:animate-spin"
+                description={restore.message}
+                icon={LoaderCircleIcon}
+                title="Restoring the Home…"
+            />
         ) : restore.kind === 'done' ? (
-            <Notice tone={restore.tone === 'ok' ? 'info' : 'error'}>
-                {restore.message}
-            </Notice>
+            restore.tone === 'ok' ? (
+                <Notice
+                    description={restore.message}
+                    icon={CircleCheckIcon}
+                    title={restore.title}
+                />
+            ) : (
+                <Notice
+                    description={restore.message}
+                    title={restore.title}
+                    tone="destructive"
+                />
+            )
         ) : null
 
     if (!session) {
         return (
             <BackupsPageFrame>
                 {restoreNotice}
-                <p className="text-muted-foreground text-sm">
-                    {connected
-                        ? 'Reading the Home…'
-                        : 'Connect to the Home to see its backups.'}
-                </p>
+                {connected ? (
+                    <Skeleton className="h-40 w-full" />
+                ) : (
+                    <p className="text-muted-foreground text-sm">
+                        Connect to the Home to see its backups.
+                    </p>
+                )}
             </BackupsPageFrame>
         )
     }
@@ -267,7 +320,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
             setRestore({
                 kind: 'running',
                 message:
-                    'Restoring. The Controller restarts, so the Home is unavailable for a few minutes.',
+                    'The Controller restarts, so the Home is unavailable for a few minutes.',
             })
         try {
             const outcome =
@@ -294,7 +347,8 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 setRestore({
                     kind: 'done',
                     tone: 'ok',
-                    message: `The Home was restored. ${PAIR_AGAIN_AFTER_RESTORE}`,
+                    title: RESTORED,
+                    message: PAIR_AGAIN_AFTER_RESTORE,
                 })
                 return
             }
@@ -324,6 +378,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
             setRestore({
                 kind: 'done',
                 tone: 'error',
+                title: 'Couldn’t restore this backup',
                 message: release
                     ? `This backup comes from Release ${release}, newer than this Controller runs. Install that Release from Settings, then restore again.`
                     : `The restore didn’t start: ${errorText(error, 'unknown error')}`,
@@ -379,22 +434,38 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
     return (
         <BackupsPageFrame>
             {status_?.banner ? (
-                <div
+                <Notice
                     aria-label="Cloud backup"
-                    className="flex gap-3 rounded-sm border border-destructive/40 bg-destructive/10 p-4 text-sm"
-                    role="alert"
-                >
-                    <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-                    <p>
-                        No Cloud backup has succeeded for{' '}
-                        {status_.nightsWithoutSuccess} nights in a row. Last
-                        backup: {lastBackupSummary(status_.lastBackup)}
-                    </p>
-                </div>
+                    description={`Last backup: ${lastBackupSummary(status_.lastBackup)}`}
+                    title={`No Cloud backup has succeeded for ${status_.nightsWithoutSuccess} nights in a row`}
+                    tone="destructive"
+                />
             ) : null}
 
-            {loadError ? <Notice tone="error">{loadError}</Notice> : null}
-            {actionError ? <Notice tone="error">{actionError}</Notice> : null}
+            {loadError ? (
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void reload()}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                        >
+                            Try again
+                        </Button>
+                    }
+                    description={loadError}
+                    title="Couldn’t load the backups"
+                    tone="destructive"
+                />
+            ) : null}
+            {actionError ? (
+                <Notice
+                    description={actionError.message}
+                    title={actionError.title}
+                    tone="destructive"
+                />
+            ) : null}
             {restoreNotice}
 
             {newRecoveryKey ? (
@@ -430,7 +501,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                     <CardTitle>Back up this Home</CardTitle>
                     <CardDescription>
                         A backup holds the whole Home: Devices, Rooms, History,
-                        Automations, people and paired devices. It is encrypted,
+                        Automations, people and Access Clients. It is encrypted,
                         and opens only with the Home’s Backup key or Recovery
                         Key.
                     </CardDescription>
@@ -453,7 +524,14 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                             }
                             type="button"
                         >
-                            <FileIcon className="size-4" />
+                            {busy === 'save' ? (
+                                <LoaderCircleIcon
+                                    className="animate-spin"
+                                    data-icon="inline-start"
+                                />
+                            ) : (
+                                <FileIcon data-icon="inline-start" />
+                            )}
                             {busy === 'save' ? 'Saving…' : 'Save a backup file'}
                         </Button>
                         <Button
@@ -492,7 +570,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                             type="button"
                             variant="outline"
                         >
-                            <KeyRoundIcon className="size-4" />
+                            <KeyRoundIcon data-icon="inline-start" />
                             Replace the Recovery Key
                         </Button>
                     </div>
@@ -545,6 +623,12 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
+                    {overview || loadError ? null : (
+                        <div className="space-y-3">
+                            <Skeleton className="h-12 w-full" />
+                            <Skeleton className="h-12 w-full" />
+                        </div>
+                    )}
                     {overview && entries.length === 0 ? (
                         <p className="text-muted-foreground text-sm">
                             No backups yet.

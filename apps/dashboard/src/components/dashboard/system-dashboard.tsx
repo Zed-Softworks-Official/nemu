@@ -14,6 +14,7 @@ import {
 } from '@nemu/controller/service-restart'
 import {
     formatReading,
+    formatReadingAge,
     formatSince,
     formatUsage,
     hasServiceLog,
@@ -52,6 +53,15 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
+import {
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyHeader,
+    EmptyMedia,
+    EmptyTitle,
+} from '@nemu/ui/components/empty'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
 import {
@@ -60,7 +70,6 @@ import {
     RefreshCwIcon,
     RotateCwIcon,
     ServerOffIcon,
-    ShieldCheckIcon,
     TriangleAlertIcon,
 } from 'lucide-react'
 import Link from 'next/link'
@@ -118,10 +127,9 @@ export function SystemDashboard() {
         <Page>
             <PageHeader
                 actions={
-                    <Badge variant="outline">
-                        <ShieldCheckIcon data-icon="inline-start" />
+                    <p className="text-muted-foreground text-xs">
                         Local-only data
-                    </Badge>
+                    </p>
                 }
                 description="Your Controller’s own health. Readings refresh every 5 seconds while this page is open."
                 title="System"
@@ -132,21 +140,39 @@ export function SystemDashboard() {
                     lastUpdated={
                         snapshot ? lastUpdatedLabel(snapshot.readAt, now) : null
                     }
-                    onReconnect={() => void reprobe()}
+                    onRetry={() => void reprobe()}
                     relay={unreachable.relay}
                 />
             ) : readFailed ? (
-                <Notice
-                    action="Retry"
-                    description={
-                        snapshot
-                            ? `Showing readings ${lastUpdatedLabel(snapshot.readAt, now)}.`
-                            : 'Nemu could not read the System status from your Controller.'
-                    }
-                    icon={TriangleAlertIcon}
-                    onAction={() => void read()}
-                    title="System status could not be refreshed"
-                />
+                snapshot ? (
+                    <Notice
+                        action={<TryAgain onClick={() => void read()} />}
+                        description={`Showing readings ${lastUpdatedLabel(snapshot.readAt, now)}.`}
+                        title="Couldn’t refresh the System status"
+                        tone="destructive"
+                    />
+                ) : (
+                    <Empty className="min-h-80 border" role="alert">
+                        <EmptyHeader>
+                            <EmptyMedia variant="icon">
+                                <TriangleAlertIcon />
+                            </EmptyMedia>
+                            <EmptyTitle>
+                                Couldn’t load the System status
+                            </EmptyTitle>
+                            <EmptyDescription>
+                                Your Controller didn’t return its readings.
+                            </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                            <TryAgain onClick={() => void read()} />
+                        </EmptyContent>
+                    </Empty>
+                )
+            ) : stale && snapshot ? (
+                <p className="text-muted-foreground text-sm">
+                    Last updated {formatReadingAge(snapshot.readAt, now)}.
+                </p>
             ) : null}
             {snapshot ? (
                 <SystemReadings
@@ -155,7 +181,9 @@ export function SystemDashboard() {
                     stale={stale}
                     status={snapshot.status}
                 />
-            ) : stale ? null : (
+            ) : unreachable ||
+              readFailed ||
+              status.mode === 'offline' ? null : (
                 <SystemSkeleton />
             )}
             {connected || snapshot ? (
@@ -196,26 +224,26 @@ function SystemReadings({
         <section
             aria-label="System readings"
             className={cn(
-                'flex flex-col gap-6 transition-opacity',
-                stale && 'opacity-50 grayscale'
+                'flex flex-col gap-6',
+                stale && 'grayscale [&_dd]:text-muted-foreground'
             )}
             data-stale={stale}
         >
-            {replaced ? (
-                <p className="text-destructive text-sm">{replaced}</p>
-            ) : null}
-            <div className="grid gap-4 md:grid-cols-3">
-                <ReadingCard label="CPU" reading={host.cpu} />
-                <ReadingCard
-                    label="CPU temperature"
-                    reading={host.cpuTemperature}
-                />
-                <ReadingCard
-                    label="Memory"
-                    of={host.memoryTotal}
-                    reading={host.memoryUsed}
-                />
-            </div>
+            {replaced ? <Notice title={replaced} tone="destructive" /> : null}
+            <Card className="gap-0 py-0">
+                <dl className="grid divide-y md:grid-cols-3 md:divide-x md:divide-y-0">
+                    <HeadlineReading label="CPU" reading={host.cpu} />
+                    <HeadlineReading
+                        label="CPU temperature"
+                        reading={host.cpuTemperature}
+                    />
+                    <HeadlineReading
+                        label="Memory"
+                        of={host.memoryTotal}
+                        reading={host.memoryUsed}
+                    />
+                </dl>
+            </Card>
             <div className="grid gap-4 lg:grid-cols-2">
                 <Card>
                     <CardHeader>
@@ -262,6 +290,7 @@ function SystemReadings({
                         <dl className="grid gap-4 sm:grid-cols-2">
                             <Fact
                                 label="Platform version"
+                                mono
                                 value={identity.platformVersion}
                             />
                             <Fact
@@ -299,12 +328,11 @@ function SystemReadings({
                                 badge={<ToneBadge tone={clock.level} />}
                                 label="Clock"
                                 level={clock.level}
-                                tone={clock.level}
                                 value={clock.value}
                             />
                         </dl>
                         {clock.note ? (
-                            <p className="mt-4 text-sm text-warning">
+                            <p className="mt-4 text-muted-foreground text-sm">
                                 {clock.note}
                             </p>
                         ) : null}
@@ -322,18 +350,11 @@ function SystemReadings({
     )
 }
 
-const toneText: Record<ReadingLevel, string> = {
-    ok: 'text-foreground',
-    warning: 'text-warning',
-    critical: 'text-destructive',
-    unavailable: 'text-muted-foreground',
-}
-
 function shownValue(reading: Reading, of: Reading | undefined) {
     return of ? formatUsage(reading, of) : formatReading(reading)
 }
 
-function ReadingCard({
+function HeadlineReading({
     label,
     reading,
     of,
@@ -342,30 +363,21 @@ function ReadingCard({
     reading: Reading
     of?: Reading
 }) {
-    const tone = reading.level
     return (
-        <Card size="sm">
-            <CardContent>
-                <dl>
-                    <div data-level={reading.level}>
-                        <div className="flex items-center justify-between gap-2">
-                            <dt className="text-muted-foreground text-xs">
-                                {label}
-                            </dt>
-                            <ToneBadge tone={tone} />
-                        </div>
-                        <dd
-                            className={cn(
-                                'mt-1 font-heading font-semibold text-2xl tabular-nums tracking-tight',
-                                toneText[tone]
-                            )}
-                        >
-                            {shownValue(reading, of) ?? levelLabel.unavailable}
-                        </dd>
-                    </div>
-                </dl>
-            </CardContent>
-        </Card>
+        <div className="px-6 py-5" data-level={reading.level}>
+            <dt className="flex min-h-6 items-center justify-between gap-2 text-muted-foreground text-xs">
+                {label}
+                <ToneBadge tone={reading.level} />
+            </dt>
+            <dd
+                className={cn(
+                    'mt-1 font-heading font-medium text-2xl tabular-nums tracking-tight',
+                    reading.level === 'unavailable' && 'text-muted-foreground'
+                )}
+            >
+                {shownValue(reading, of) ?? levelLabel.unavailable}
+            </dd>
+        </div>
     )
 }
 
@@ -378,13 +390,11 @@ function ReadingFact({
     reading: Reading
     of?: Reading
 }) {
-    const tone = reading.level
     return (
         <Fact
-            badge={<ToneBadge tone={tone} />}
+            badge={<ToneBadge tone={reading.level} />}
             label={label}
             level={reading.level}
-            tone={tone}
             value={shownValue(reading, of)}
         />
     )
@@ -394,14 +404,12 @@ function Fact({
     label,
     value,
     level,
-    tone = value === null ? 'unavailable' : 'ok',
     badge,
     mono = false,
 }: {
     label: string
     value: string | null
     level?: Reading['level']
-    tone?: ReadingLevel
     badge?: ReactNode
     mono?: boolean
 }) {
@@ -415,7 +423,7 @@ function Fact({
                 className={cn(
                     'mt-1 truncate font-medium text-sm tabular-nums',
                     mono && 'font-mono',
-                    toneText[tone]
+                    value === null && 'text-muted-foreground'
                 )}
             >
                 {value ?? levelLabel.unavailable}
@@ -546,14 +554,17 @@ function ServiceRow({
             ) : null}
             <LatestRestart isOwner={isOwner} now={now} report={report} />
             {refusal && report.status === 'down' ? (
-                <div className="text-destructive text-sm" role="alert">
-                    {refusal.message}
+                <Notice
+                    description={refusal.message}
+                    title={`Couldn’t restart ${label}`}
+                    tone="destructive"
+                >
                     {refusal.command ? (
-                        <code className="mt-1 block w-fit select-all rounded-sm bg-muted px-2 py-1 font-mono text-foreground text-xs">
+                        <code className="mt-2 block w-fit select-all rounded-sm bg-muted px-2 py-1 font-mono text-foreground text-xs">
                             {refusal.command}
                         </code>
                     ) : null}
-                </div>
+                </Notice>
             ) : null}
         </li>
     )
@@ -573,13 +584,22 @@ function RestartButton({
         <AlertDialog>
             <AlertDialogTrigger asChild>
                 <Button
-                    aria-label={`Restart ${serviceLabel(service)}`}
+                    aria-label={
+                        asking ? undefined : `Restart ${serviceLabel(service)}`
+                    }
                     disabled={asking}
                     size="sm"
                     variant="outline"
                 >
-                    <RotateCwIcon data-icon="inline-start" />
-                    Restart
+                    {asking ? (
+                        <LoaderCircleIcon
+                            className="animate-spin"
+                            data-icon="inline-start"
+                        />
+                    ) : (
+                        <RotateCwIcon data-icon="inline-start" />
+                    )}
+                    {asking ? 'Starting…' : 'Restart'}
                 </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
@@ -640,7 +660,7 @@ function ServiceSince({ since, now }: { since: string; now: number }) {
     const duration = formatSince(since, now)
     return (
         <time
-            className="text-muted-foreground text-xs"
+            className="text-muted-foreground text-xs tabular-nums"
             dateTime={since}
             title={new Date(since).toLocaleString()}
         >
@@ -653,7 +673,7 @@ const serviceBadgeVariant = {
     ok: 'soft',
     warning: 'warning-soft',
     critical: 'destructive',
-    unavailable: 'soft',
+    unavailable: 'outline',
 } as const satisfies Record<ReadingLevel, string>
 
 function ServiceBadge({ report }: { report: ServiceReport }) {
@@ -668,24 +688,24 @@ function UnreachableBanner({
     homeNetwork,
     relay,
     lastUpdated,
-    onReconnect,
+    onRetry,
 }: {
     homeNetwork: HomeNetworkReach
     relay: boolean
     lastUpdated: string | null
-    onReconnect: () => void
+    onRetry: () => void
 }) {
     return (
         <Notice
-            action="Reconnect"
+            action={<TryAgain onClick={onRetry} />}
             description={
                 lastUpdated
                     ? `These readings are not live: ${lastUpdated}.`
                     : 'Nemu has no readings from this Controller yet.'
             }
             icon={ServerOffIcon}
-            onAction={onReconnect}
-            title="Controller unreachable"
+            title="Can’t reach the Controller"
+            tone="warning"
         >
             <ul className="mt-2 flex flex-wrap gap-2">
                 <Reachability label="Home network" reachable={homeNetwork} />
@@ -699,9 +719,9 @@ function UnreachableBanner({
 }
 
 const reachabilityLabel = {
-    reached: 'reachable from this device',
-    unreached: 'not reachable from this device',
-    unknown: 'unknown from this device',
+    reached: 'reachable from this browser',
+    unreached: 'not reachable from this browser',
+    unknown: 'unknown from this browser',
 } as const
 
 function Reachability({
@@ -714,7 +734,7 @@ function Reachability({
     return (
         <li>
             <Badge
-                variant={reachable === 'unreached' ? 'destructive' : 'outline'}
+                variant={reachable === 'unreached' ? 'warning-soft' : 'outline'}
             >
                 {label}: {reachabilityLabel[reachable]}
             </Badge>
@@ -722,48 +742,19 @@ function Reachability({
     )
 }
 
-function Notice({
-    title,
-    description,
-    action,
-    onAction,
-    icon: Icon,
-    children,
-}: {
-    title: string
-    description: string
-    action: string
-    onAction: () => void
-    icon: typeof TriangleAlertIcon
-    children?: ReactNode
-}) {
+function TryAgain({ onClick }: { onClick: () => void }) {
     return (
-        <div
-            className="flex flex-col gap-3 rounded-sm border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
-            role="alert"
-        >
-            <Icon className="size-5 shrink-0 text-destructive" />
-            <div className="min-w-0 flex-1">
-                <p className="font-medium text-sm">{title}</p>
-                <p className="text-muted-foreground text-sm">{description}</p>
-                {children}
-            </div>
-            <Button onClick={onAction} size="sm" variant="outline">
-                <RefreshCwIcon data-icon="inline-start" />
-                {action}
-            </Button>
-        </div>
+        <Button onClick={onClick} size="sm" variant="outline">
+            <RefreshCwIcon data-icon="inline-start" />
+            Try again
+        </Button>
     )
 }
 
 function SystemSkeleton() {
     return (
         <div className="flex flex-col gap-6">
-            <div className="grid gap-4 md:grid-cols-3">
-                <Skeleton className="h-24" />
-                <Skeleton className="h-24" />
-                <Skeleton className="h-24" />
-            </div>
+            <Skeleton className="h-24" />
             <div className="grid gap-4 lg:grid-cols-2">
                 <Skeleton className="h-56" />
                 <Skeleton className="h-56" />

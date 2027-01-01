@@ -135,7 +135,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
     if (isUnresolved) {
         return (
             <div className="flex min-h-svh items-center justify-center text-muted-foreground text-sm">
-                Checking controller pairing…
+                Checking this browser’s access…
             </div>
         )
     }

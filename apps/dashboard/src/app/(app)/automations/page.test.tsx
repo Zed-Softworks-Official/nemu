@@ -205,7 +205,7 @@ describe('Automations list', () => {
 
         expect(
             await screen.findByText(
-                "This Controller doesn't run Automations yet. Update it to use them."
+                'This Controller doesn’t run Automations yet. Update it to use them.'
             )
         ).toBeInTheDocument()
         expect(

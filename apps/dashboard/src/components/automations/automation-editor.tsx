@@ -48,13 +48,14 @@ import {
     CardTitle,
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
 import { LoaderCircleIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useMemo, useState } from 'react'
-import { failureText, useHomeClock } from './automations-gate'
+import { failureText, LoadFailed, useHomeClock } from './automations-gate'
 import {
     PartFieldset,
     SelectField,
@@ -65,6 +66,23 @@ import {
 type Option = { value: string; label: string; disabled?: boolean }
 
 export function AutomationEditor({ automation }: { automation?: Automation }) {
+    const [attempt, setAttempt] = useState(0)
+    return (
+        <EditorLoader
+            automation={automation}
+            key={attempt}
+            onRetry={() => setAttempt((was) => was + 1)}
+        />
+    )
+}
+
+function EditorLoader({
+    automation,
+    onRetry,
+}: {
+    automation?: Automation
+    onRetry: () => void
+}) {
     const read = useStateFields()
     const { devices } = useDevices()
     const { timezone, location } = useHomeClock()
@@ -93,9 +111,11 @@ export function AutomationEditor({ automation }: { automation?: Automation }) {
 
     if (read.state === 'failed') {
         return (
-            <p className="text-destructive text-sm" role="alert">
-                {failureText(read.error)}
-            </p>
+            <LoadFailed
+                error={failureText(read.error)}
+                onRetry={onRetry}
+                title="Couldn’t load what your Devices can do"
+            />
         )
     }
     if (context === null) return <Skeleton className="h-64 w-full" />
@@ -106,6 +126,7 @@ export function EditAutomation({ automationId }: { automationId: string }) {
     const { getAutomation } = useController()
     const [automation, setAutomation] = useState<Automation | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [attempt, setAttempt] = useState(0)
 
     useEffect(() => {
         let current = true
@@ -120,13 +141,18 @@ export function EditAutomation({ automationId }: { automationId: string }) {
         return () => {
             current = false
         }
-    }, [automationId, getAutomation])
+    }, [automationId, getAutomation, attempt])
 
     if (error) {
         return (
-            <p className="text-destructive text-sm" role="alert">
-                {error}
-            </p>
+            <LoadFailed
+                error={error}
+                onRetry={() => {
+                    setError(null)
+                    setAttempt((was) => was + 1)
+                }}
+                title="Couldn’t load this Automation"
+            />
         )
     }
     if (automation === null) return <Skeleton className="h-64 w-full" />
@@ -330,9 +356,8 @@ function EditorForm({
             </PartsCard>
 
             {problems.length > 0 ? (
-                <div className="space-y-1.5 rounded-sm border border-dashed p-3">
-                    <p className="font-medium text-sm">Before saving</p>
-                    <ul className="list-disc space-y-1 pl-5 text-muted-foreground text-sm">
+                <Notice title="Before saving">
+                    <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground text-sm">
                         {problems.map((problem) => (
                             <li key={problem}>
                                 {problem}
@@ -345,33 +370,37 @@ function EditorForm({
                             </li>
                         ))}
                     </ul>
-                </div>
+                </Notice>
             ) : null}
             {conflict === 'deleted' ? (
-                <p className="text-sm text-warning" role="alert">
-                    Someone deleted this Automation since you opened it, so it
-                    can’t be saved.
-                </p>
+                <Notice
+                    description="Someone deleted this Automation since you opened it, so it can’t be saved."
+                    role="alert"
+                    tone="warning"
+                />
             ) : conflict === 'changed' ? (
-                <div className="flex flex-wrap items-center gap-3">
-                    <p className="text-sm text-warning" role="alert">
-                        Someone changed this Automation since you opened it.
-                        Saving replaces their changes.
-                    </p>
-                    <Button
-                        onClick={() => void startFromTheirs()}
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                    >
-                        Load their version
-                    </Button>
-                </div>
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void startFromTheirs()}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                        >
+                            Load their version
+                        </Button>
+                    }
+                    description="Someone changed this Automation since you opened it. Saving replaces their changes."
+                    role="alert"
+                    tone="warning"
+                />
             ) : null}
             {refusal ? (
-                <p className="text-destructive text-sm" role="alert">
-                    {refusal}
-                </p>
+                <Notice
+                    description={refusal}
+                    title="Couldn’t save the Automation"
+                    tone="destructive"
+                />
             ) : null}
             <div className="flex gap-2">
                 <Button
@@ -381,12 +410,16 @@ function EditorForm({
                     type="submit"
                 >
                     {saving ? (
-                        <LoaderCircleIcon
-                            className="animate-spin"
-                            data-icon="inline-start"
-                        />
-                    ) : null}
-                    Save Automation
+                        <>
+                            <LoaderCircleIcon
+                                className="animate-spin"
+                                data-icon="inline-start"
+                            />
+                            Saving…
+                        </>
+                    ) : (
+                        'Save Automation'
+                    )}
                 </Button>
                 <Button asChild variant="ghost">
                     <Link

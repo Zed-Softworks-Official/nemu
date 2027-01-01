@@ -108,7 +108,7 @@ export function presentDevice(
         category,
         manufacturer:
             readString(state, ['manufacturer', 'vendor']) ?? 'Unknown',
-        lastSeen: device.online ? 'Live now' : 'Last seen unavailable',
+        lastSeen: device.online ? 'Live now' : 'Last seen unknown',
         summary: getDeviceSummary({
             device,
             enabled,
@@ -247,11 +247,18 @@ function getDeviceSummary({
         parts.push(colorHex)
     }
 
-    if (parts.length > 1 || enabled) {
+    if (parts.length > 1 || enabled || reportsOff(device.state ?? {})) {
         return parts.join(' · ')
     }
 
-    return 'Ready'
+    return 'Online'
+}
+
+function reportsOff(state: DeviceState): boolean {
+    return (
+        readBoolean(state, ['on', 'enabled', 'power']) === false ||
+        readString(state, ['state'])?.toLowerCase() === 'off'
+    )
 }
 
 function readOutlets(state: DeviceState): PresentedOutlet[] | undefined {

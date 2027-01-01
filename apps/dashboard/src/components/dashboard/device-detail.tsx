@@ -56,12 +56,13 @@ import {
     EmptyTitle,
 } from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
+import { cn } from '@nemu/ui/lib/utils'
 import {
     ArrowLeftIcon,
-    BatteryMediumIcon,
     CheckIcon,
     ChevronDownIcon,
     CircleOffIcon,
@@ -94,10 +95,13 @@ import {
     presentDevice,
 } from '~/lib/device-presentation'
 import { DeviceControlSlider } from './device-control-slider'
-import { DeviceIcon } from './device-icon'
+import { DeviceBatteryIcon, DeviceIcon } from './device-icon'
 import { Page, PageColumns } from './page'
-import { PageHeader } from './page-header'
-import { useCommandConfirmation } from './use-command-confirmation'
+import { BackLink, PageHeader } from './page-header'
+import {
+    UnconfirmedCommandError,
+    useCommandConfirmation,
+} from './use-command-confirmation'
 
 export function DeviceDetail({ deviceId }: { deviceId: string }) {
     const { devices, error, refresh, status } = useDevices()
@@ -135,12 +139,13 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     const [colorDraft, setColorDraft] = useState('#FFFFFF')
     const device = devices?.find((candidate) => candidate.id === deviceId)
     const commitOnRelease = status.mode === 'relay'
-    const controlsDisabled =
-        status.mode === 'offline' || status.mode === 'probing'
+    const stale =
+        error !== null || status.mode === 'offline' || status.mode === 'probing'
+    const controlsDisabled = stale || !device?.online
 
     useEffect(() => {
         if (status.mode !== 'lan') {
-            setRooms([])
+            if (status.mode === 'relay') setRooms([])
             setRoomsError(null)
             setRoomsLoading(false)
             return
@@ -209,14 +214,14 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
         if (!editingName && device) setNameDraft(device.name)
     }, [device, editingName])
 
-    if (!devices && error) {
+    if (!devices && error && status.mode !== 'offline') {
         return (
             <DetailState
                 action="Try again"
-                description="Nemu could not load this device from your controller."
+                description="The Controller didn’t return its Devices."
                 icon={TriangleAlertIcon}
                 onAction={() => void refresh()}
-                title="Unable to load device"
+                title="Couldn’t load the Device"
             />
         )
     }
@@ -224,11 +229,11 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     if (!devices && status.mode === 'offline') {
         return (
             <DetailState
-                action="Reconnect"
-                description="Connect to your Nemu controller to view this device."
+                action="Try again"
+                description="The Device appears here once it can be reached."
                 icon={ServerOffIcon}
                 onAction={() => void reprobe()}
-                title="Controller offline"
+                title="Can’t reach the Controller"
             />
         )
     }
@@ -240,8 +245,8 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     if (!device) {
         return (
             <DetailState
-                action="Back to devices"
-                description="It may have been removed or may no longer be reported by this controller."
+                action="Go to Devices"
+                description="It may have been removed from this Home."
                 href="/devices"
                 icon={CircleOffIcon}
                 title="Device not found"
@@ -258,6 +263,13 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     const isMatter = device.protocol === 'matter'
     const protocolLabel = isMatter ? 'Matter' : 'Zigbee'
     const stripOutlets = presented.outlets
+    const lit =
+        !controlsDisabled && presented.supportsPower && presented.enabled
+    const roomLabel =
+        selectedRoom?.name ??
+        (presented.roomId && (status.mode !== 'lan' || roomsError)
+            ? 'Unknown'
+            : 'No Room')
 
     async function runCommand(payload: DeviceState) {
         setCommandError(null)
@@ -266,7 +278,8 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
             const result = await sendCommand({ deviceId, payload })
             if (!result.ok) {
                 throw new Error(
-                    result.error?.message ?? 'Command failed on the controller'
+                    result.error?.message ??
+                        'The Controller couldn’t carry out the Command.'
                 )
             }
             command.accepted(result)
@@ -379,24 +392,43 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     return (
         <Page>
             <PageHeader
-                back={{ href: '/devices', label: 'All devices' }}
-                description={`${presented.type} · ${presented.model ?? 'Unknown model'}`}
+                back={{ href: '/devices', label: 'All Devices' }}
+                description={`${formatStateKey(presented.type)} · ${presented.model ?? 'Unknown model'}`}
                 title={presented.name}
             />
 
             {status.mode === 'offline' ? (
-                <DetailNotice
-                    description="Showing the last available device snapshot."
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void reprobe()}
+                            size="sm"
+                            variant="outline"
+                        >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Try again
+                        </Button>
+                    }
+                    description="What you see may be out of date, and controls are off. Nothing is saved to send later."
                     icon={ServerOffIcon}
-                    title="Controller is offline"
+                    title="Can’t reach the Controller"
+                    tone="warning"
                 />
-            ) : null}
-            {error ? (
-                <DetailNotice
-                    description="This device may not reflect its latest state."
-                    icon={TriangleAlertIcon}
-                    title="Refresh failed"
-                    variant="error"
+            ) : error ? (
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void refresh()}
+                            size="sm"
+                            variant="outline"
+                        >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Try again
+                        </Button>
+                    }
+                    description="What you see may be out of date, and controls are off."
+                    title="Couldn’t refresh the Device"
+                    tone="destructive"
                 />
             ) : null}
 
@@ -404,15 +436,20 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                 <div className="space-y-4">
                     <Card>
                         <CardHeader>
-                            <div className="mb-4 flex size-11 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                                <DeviceIcon
-                                    category={presented.category}
-                                    className="size-6"
-                                />
+                            <div
+                                className={`mb-3 flex size-10 items-center justify-center rounded-sm ${
+                                    lit
+                                        ? 'bg-primary text-primary-foreground'
+                                        : 'bg-muted text-muted-foreground'
+                                }`}
+                            >
+                                <DeviceIcon category={presented.category} />
                             </div>
-                            <CardTitle>Device control</CardTitle>
+                            <CardTitle>Controls</CardTitle>
                             <CardDescription>
-                                {presented.summary}
+                                {stale
+                                    ? `Last known · ${presented.summary}`
+                                    : presented.summary}
                             </CardDescription>
                             {presented.supportsPower ? (
                                 <CardAction className="flex items-center gap-3">
@@ -432,7 +469,13 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                             presented.energy !== undefined ||
                             presented.voltage !== undefined ||
                             presented.current !== undefined ? (
-                                <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                                <div
+                                    className={`flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums ${
+                                        controlsDisabled
+                                            ? 'text-muted-foreground'
+                                            : ''
+                                    }`}
+                                >
                                     {presented.power !== undefined ? (
                                         <div>
                                             <p className="text-muted-foreground text-xs">
@@ -551,7 +594,11 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                                             size="icon-sm"
                                                             variant="ghost"
                                                         >
-                                                            <CheckIcon />
+                                                            {outletSaving ? (
+                                                                <LoaderCircleIcon className="animate-spin" />
+                                                            ) : (
+                                                                <CheckIcon />
+                                                            )}
                                                         </Button>
                                                     ) : (
                                                         <Button
@@ -645,13 +692,13 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                         <span className="font-medium">
                                             Color
                                         </span>
-                                        <span className="text-muted-foreground">
+                                        <span className="text-muted-foreground tabular-nums">
                                             {colorDraft}
                                         </span>
                                     </div>
                                     <input
                                         aria-label={`${presented.name} color`}
-                                        className="h-10 w-full cursor-pointer rounded-sm border bg-transparent p-1 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="h-10 w-full cursor-pointer rounded-sm border bg-transparent p-1 outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                                         disabled={controlsDisabled}
                                         onBlur={() => {
                                             if (!commitOnRelease) return
@@ -685,7 +732,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                             !presented.supportsColorTemp &&
                             !presented.supportsColor &&
                             !(stripOutlets && stripOutlets.length > 0) ? (
-                                <div className="rounded-sm bg-muted/50 p-4">
+                                <div>
                                     <p className="font-medium text-sm">
                                         Current reading
                                     </p>
@@ -696,17 +743,26 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                             ) : null}
 
                             {commandError ? (
-                                <div
-                                    className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
-                                    role="alert"
-                                >
-                                    {commandError.message}
-                                </div>
+                                <Notice
+                                    description={commandError.message}
+                                    {...(commandError instanceof
+                                    UnconfirmedCommandError
+                                        ? {
+                                              title: 'Change not confirmed',
+                                              tone: 'warning',
+                                          }
+                                        : {
+                                              title: 'Couldn’t change the Device',
+                                              tone: 'destructive',
+                                          })}
+                                />
                             ) : null}
                             {outletError ? (
-                                <p className="text-destructive text-sm">
-                                    {outletError.message}
-                                </p>
+                                <Notice
+                                    description={outletError.message}
+                                    title="Couldn’t rename the outlet"
+                                    tone="destructive"
+                                />
                             ) : null}
                         </CardContent>
                     </Card>
@@ -715,7 +771,9 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                         <CardHeader>
                             <CardTitle>Current state</CardTitle>
                             <CardDescription>
-                                Latest values reported by the controller.
+                                {controlsDisabled
+                                    ? 'Last known values from the Controller.'
+                                    : 'Latest values from the Controller.'}
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-4">
@@ -727,13 +785,14 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                         ) : null}
                                         <MetadataRow
                                             label={formatStateKey(key)}
+                                            muted={controlsDisabled}
                                             value={formatStateValue(value)}
                                         />
                                     </div>
                                 ))
                             ) : (
                                 <p className="text-muted-foreground text-sm">
-                                    No state values have been reported yet.
+                                    The Device hasn’t reported any values yet.
                                 </p>
                             )}
                         </CardContent>
@@ -744,15 +803,18 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                     <Card>
                         <CardHeader>
                             <CardTitle>Status</CardTitle>
-                            <CardAction className="flex items-center gap-2">
-                                <Badge variant="outline">{protocolLabel}</Badge>
-                                <Badge
-                                    variant={
-                                        presented.online ? 'soft' : 'secondary'
-                                    }
-                                >
-                                    {presented.online ? 'Online' : 'Offline'}
-                                </Badge>
+                            <CardAction>
+                                {stale ? (
+                                    <Badge variant="secondary">
+                                        Last known
+                                    </Badge>
+                                ) : presented.online ? (
+                                    <Badge variant="soft">Online</Badge>
+                                ) : (
+                                    <Badge variant="warning-soft">
+                                        Offline
+                                    </Badge>
+                                )}
                             </CardAction>
                         </CardHeader>
                         <CardContent className="space-y-4">
@@ -792,7 +854,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                             >
                                                 <DialogHeader>
                                                     <DialogTitle>
-                                                        Rename device
+                                                        Rename Device
                                                     </DialogTitle>
                                                     <DialogDescription>
                                                         Choose a name that is
@@ -812,12 +874,14 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                                     value={nameDraft}
                                                 />
                                                 {nameError ? (
-                                                    <p
-                                                        className="mt-3 text-destructive text-xs"
-                                                        role="alert"
-                                                    >
-                                                        {nameError.message}
-                                                    </p>
+                                                    <Notice
+                                                        className="mt-3"
+                                                        description={
+                                                            nameError.message
+                                                        }
+                                                        title="Couldn’t save the name"
+                                                        tone="destructive"
+                                                    />
                                                 ) : null}
                                                 <DialogFooter className="mt-6">
                                                     <DialogClose asChild>
@@ -838,21 +902,34 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                                         }
                                                         type="submit"
                                                     >
-                                                        <CheckIcon data-icon="inline-start" />
-                                                        Save name
+                                                        {nameSaving ? (
+                                                            <LoaderCircleIcon
+                                                                className="animate-spin"
+                                                                data-icon="inline-start"
+                                                            />
+                                                        ) : (
+                                                            <CheckIcon data-icon="inline-start" />
+                                                        )}
+                                                        {nameSaving
+                                                            ? 'Saving…'
+                                                            : 'Save name'}
                                                     </Button>
                                                 </DialogFooter>
                                             </form>
                                         </DialogContent>
                                     </Dialog>
                                 </div>
-                                {status.mode !== 'lan' ? (
+                                {status.mode === 'relay' ? (
                                     <p className="text-muted-foreground text-xs">
-                                        Renaming requires a Home connection.
+                                        Renaming works only on your Home
+                                        network.
                                     </p>
                                 ) : null}
                             </div>
-                            <MetadataRow label="Type" value={presented.type} />
+                            <MetadataRow
+                                label="Type"
+                                value={formatStateKey(presented.type)}
+                            />
                             <MetadataRow
                                 label="Protocol"
                                 value={protocolLabel}
@@ -881,16 +958,12 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                             size="sm"
                                             variant="outline"
                                         >
-                                            {status.mode !== 'lan'
-                                                ? (selectedRoom?.name ??
-                                                  presented.roomId ??
-                                                  'Unassigned')
-                                                : roomsLoading
-                                                  ? 'Loading rooms…'
-                                                  : roomPatching
-                                                    ? 'Saving…'
-                                                    : (selectedRoom?.name ??
-                                                      'Unassigned')}
+                                            {status.mode === 'lan' &&
+                                            roomsLoading
+                                                ? 'Loading Rooms…'
+                                                : roomPatching
+                                                  ? 'Saving…'
+                                                  : roomLabel}
                                             <ChevronDownIcon />
                                         </Button>
                                     </DropdownMenuTrigger>
@@ -899,7 +972,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                         className="w-(--radix-dropdown-menu-trigger-width)"
                                     >
                                         <DropdownMenuLabel>
-                                            Assign room
+                                            Choose a Room
                                         </DropdownMenuLabel>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuRadioGroup
@@ -915,7 +988,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                             }
                                         >
                                             <DropdownMenuRadioItem value="unassigned">
-                                                Unassigned
+                                                No Room
                                             </DropdownMenuRadioItem>
                                             {rooms.map((room) => (
                                                 <DropdownMenuRadioItem
@@ -928,25 +1001,30 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                         </DropdownMenuRadioGroup>
                                     </DropdownMenuContent>
                                 </DropdownMenu>
-                                {status.mode !== 'lan' ? (
+                                {status.mode === 'relay' ? (
                                     <p className="text-muted-foreground text-xs">
-                                        Changing rooms requires a Home
-                                        connection.
+                                        Changing the Room works only on your
+                                        Home network.
                                     </p>
                                 ) : null}
                                 {roomsError ? (
-                                    <p className="text-destructive text-xs">
-                                        {roomsError.message}
-                                    </p>
+                                    <Notice
+                                        description={roomsError.message}
+                                        title="Couldn’t load the Rooms"
+                                        tone="destructive"
+                                    />
                                 ) : null}
                                 {roomError ? (
-                                    <p className="text-destructive text-xs">
-                                        {roomError.message}
-                                    </p>
+                                    <Notice
+                                        description={roomError.message}
+                                        title="Couldn’t change the Room"
+                                        tone="destructive"
+                                    />
                                 ) : null}
                             </div>
                             <MetadataRow
                                 label="Device ID"
+                                mono
                                 value={presented.id}
                             />
                         </CardContent>
@@ -956,21 +1034,27 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                         <CardHeader>
                             <CardTitle>Connection</CardTitle>
                             <CardDescription>
-                                Data path between this dashboard and your
-                                controller.
+                                How this dashboard reaches your Controller.
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3 text-sm">
                             <div className="flex items-center gap-2 text-muted-foreground">
                                 <RadioTowerIcon className="size-4" />
                                 <span>
-                                    {status.label} · {presented.lastSeen}
+                                    {status.label} ·{' '}
+                                    {stale ? 'Last known' : presented.lastSeen}
                                 </span>
                             </div>
                             {presented.battery !== undefined ? (
                                 <div className="flex items-center gap-2 text-muted-foreground">
-                                    <BatteryMediumIcon className="size-4" />
-                                    <span>Battery · {presented.battery}%</span>
+                                    <DeviceBatteryIcon
+                                        className="size-4"
+                                        device={presented}
+                                        level={presented.battery}
+                                    />
+                                    <span className="tabular-nums">
+                                        {presented.battery}%
+                                    </span>
                                 </div>
                             ) : null}
                         </CardContent>
@@ -978,11 +1062,9 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>Forget device</CardTitle>
+                            <CardTitle>Remove Device</CardTitle>
                             <CardDescription>
-                                {isMatter
-                                    ? 'Unpair this device from your Matter fabric and Nemu controller.'
-                                    : 'Remove this device from your Zigbee network and Nemu controller.'}
+                                Take this Device out of your Home.
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
@@ -1002,7 +1084,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                         variant="destructive"
                                     >
                                         <Trash2Icon data-icon="inline-start" />
-                                        Forget device
+                                        Remove Device
                                     </Button>
                                 </AlertDialogTrigger>
                                 <AlertDialogContent>
@@ -1011,21 +1093,23 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                             <Trash2Icon />
                                         </AlertDialogMedia>
                                         <AlertDialogTitle>
-                                            Forget {presented.name}?
+                                            Remove {presented.name} from this
+                                            Home?
                                         </AlertDialogTitle>
                                         <AlertDialogDescription>
+                                            It will need to be set up again
+                                            before you can use it.{' '}
                                             {isMatter
-                                                ? 'Nemu will unpair the device from your Matter fabric. For multi-outlet devices like power strips, this removes the entire device — every outlet, not just this one.'
-                                                : 'Nemu will ask the device to leave this Zigbee network. Battery-powered devices may need to be awake for the request to succeed.'}
+                                                ? 'On a power strip, this removes every outlet.'
+                                                : 'If it runs on a battery, you may need to wake it first.'}
                                         </AlertDialogDescription>
                                     </AlertDialogHeader>
                                     {forgetError ? (
-                                        <div
-                                            className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
-                                            role="alert"
-                                        >
-                                            {forgetError.message}
-                                        </div>
+                                        <Notice
+                                            description={forgetError.message}
+                                            title={`Couldn’t remove ${presented.name}`}
+                                            tone="destructive"
+                                        />
                                     ) : null}
                                     <AlertDialogFooter>
                                         <AlertDialogCancel
@@ -1049,16 +1133,16 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                                 <Trash2Icon data-icon="inline-start" />
                                             )}
                                             {forgetting
-                                                ? 'Forgetting…'
-                                                : 'Forget device'}
+                                                ? 'Removing…'
+                                                : `Remove ${presented.name}`}
                                         </Button>
                                     </AlertDialogFooter>
                                 </AlertDialogContent>
                             </AlertDialog>
-                            {status.mode !== 'lan' ? (
+                            {status.mode === 'relay' ? (
                                 <p className="mt-2 text-muted-foreground text-xs">
-                                    Forgetting a device requires a Home
-                                    connection.
+                                    Removing a Device works only on your Home
+                                    network.
                                 </p>
                             ) : null}
                         </CardContent>
@@ -1073,7 +1157,8 @@ function DeviceDetailSkeleton() {
     return (
         <Page>
             <div className="space-y-3">
-                <Skeleton className="h-8 w-56" />
+                <BackLink href="/devices" label="All Devices" />
+                <Skeleton className="h-9 w-56" />
                 <Skeleton className="h-4 w-72 max-w-full" />
             </div>
             <PageColumns>
@@ -1129,48 +1214,29 @@ function DetailState({
     )
 }
 
-function DetailNotice({
-    title,
-    description,
-    icon: Icon,
-    variant = 'default',
+function MetadataRow({
+    label,
+    value,
+    mono = false,
+    muted = false,
 }: {
-    title: string
-    description: string
-    icon: typeof RadioTowerIcon
-    variant?: 'default' | 'error'
+    label: string
+    value: string
+    mono?: boolean
+    muted?: boolean
 }) {
-    return (
-        <div
-            className={`flex items-center gap-3 rounded-sm border px-4 py-3 text-sm ${
-                variant === 'error'
-                    ? 'border-destructive/20 bg-destructive/5'
-                    : 'bg-muted/30'
-            }`}
-            role={variant === 'error' ? 'alert' : 'status'}
-        >
-            <Icon
-                className={`size-4 shrink-0 ${
-                    variant === 'error'
-                        ? 'text-destructive'
-                        : 'text-muted-foreground'
-                }`}
-            />
-            <div>
-                <span className="font-medium">{title}. </span>
-                <span className="text-muted-foreground">{description}</span>
-            </div>
-        </div>
-    )
-}
-
-function MetadataRow({ label, value }: { label: string; value: string }) {
     return (
         <div className="flex items-start justify-between gap-4">
             <span className="shrink-0 text-muted-foreground text-sm">
                 {label}
             </span>
-            <span className="min-w-0 break-all text-right font-medium text-sm">
+            <span
+                className={cn(
+                    'min-w-0 break-all text-right font-medium text-sm tabular-nums',
+                    mono && 'font-mono',
+                    muted && 'text-muted-foreground'
+                )}
+            >
                 {value}
             </span>
         </div>
@@ -1186,7 +1252,7 @@ function formatStateKey(key: string): string {
 
 function formatStateValue(value: unknown): string {
     if (value === null) {
-        return 'None'
+        return 'Unknown'
     }
 
     if (

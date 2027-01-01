@@ -63,8 +63,11 @@ describe('An accepted Command on a Device card', () => {
         const { toggle } = await toggled()
         await act(() => vi.advanceTimersByTimeAsync(CONFIRMATION_WINDOW_MS))
         expect(toggle).toHaveAttribute('aria-checked', 'false')
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'The Device did not report the change.'
+        )
         expect(
-            screen.getByText('The Device did not report the change.')
+            screen.getByRole('alert').querySelector('.text-warning')
         ).toBeInTheDocument()
     })
 
@@ -127,5 +130,59 @@ describe('An accepted Command on a Device card', () => {
         expect(
             screen.getByText('The Device did not report the change.')
         ).toBeInTheDocument()
+    })
+})
+
+describe('A Device card', () => {
+    function card(change: Partial<Device>, refreshFailed = false) {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
+        })
+        const device = presentDevice({ ...LAMP_DEVICE, ...change })
+        const view = renderWithController(
+            <>
+                <DeviceCard device={device} refreshFailed={refreshFailed} />
+                <DeviceCard device={{ ...LAMP, name: 'Live Lamp' }} />
+            </>,
+            controller
+        )
+        return {
+            ...view,
+            connected: () =>
+                vi.waitFor(() =>
+                    expect(
+                        screen.getByRole('switch', { name: 'Toggle Live Lamp' })
+                    ).toBeEnabled()
+                ),
+        }
+    }
+
+    it('shows an empty battery', () => {
+        card({ state: { state: 'OFF', battery: 0 } })
+        expect(screen.getByText('Low battery · 0%')).toBeInTheDocument()
+    })
+
+    it('turns its switch off while the Device is offline', async () => {
+        const { connected, container } = card({
+            online: false,
+            state: { state: 'ON' },
+        })
+        await connected()
+        expect(screen.getByText('Offline')).toBeInTheDocument()
+        expect(
+            screen.getByRole('switch', { name: 'Toggle Lamp' })
+        ).toBeDisabled()
+        expect(container.querySelector('[data-lit=true]')).toBeNull()
+    })
+
+    it('shows the last known value, unlit, after a failed refresh', async () => {
+        const { connected, container } = card({ state: { state: 'ON' } }, true)
+        await connected()
+        expect(screen.getByText('Last known · On')).toBeInTheDocument()
+        expect(
+            screen.getByRole('switch', { name: 'Toggle Lamp' })
+        ).toBeDisabled()
+        expect(container.querySelector('[data-lit=true]')).toBeNull()
     })
 })

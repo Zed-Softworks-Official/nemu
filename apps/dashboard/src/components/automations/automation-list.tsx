@@ -24,6 +24,7 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { PlusIcon, TriangleAlertIcon, WorkflowIcon } from 'lucide-react'
 import Link from 'next/link'
@@ -31,6 +32,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import {
     failureText,
+    LoadFailed,
     useAutomationEvents,
     useHomeClock,
 } from './automations-gate'
@@ -43,7 +45,7 @@ export function HomeTimezoneSetup() {
         <section aria-label="Set up schedules" className="space-y-3">
             <p className="text-muted-foreground text-sm">
                 Set the Home timezone so Automations can run at set times. This
-                browser's timezone is filled in: check it, then save.
+                browser’s timezone is filled in: check it, then save.
             </p>
             <HomeTimeAndPlace />
         </section>
@@ -74,9 +76,11 @@ export function AutomationList() {
 
     if (error && automations === null) {
         return (
-            <p className="text-destructive text-sm" role="alert">
-                {error}
-            </p>
+            <LoadFailed
+                error={error}
+                onRetry={() => void refresh()}
+                title="Couldn’t load the Automations"
+            />
         )
     }
     if (automations === null) {
@@ -128,9 +132,20 @@ export function AutomationList() {
                 {newButton}
             </div>
             {error ? (
-                <p className="text-destructive text-sm" role="alert">
-                    {error}
-                </p>
+                <Notice
+                    action={
+                        <Button
+                            onClick={() => void refresh()}
+                            size="sm"
+                            variant="outline"
+                        >
+                            Try again
+                        </Button>
+                    }
+                    description={`These are the last known Automations. ${error}`}
+                    title="Couldn’t update the Automations"
+                    tone="destructive"
+                />
             ) : null}
             <ul className="divide-y rounded-sm bg-card shadow-xs ring-1 ring-foreground/10">
                 {automations.map((automation) => (
@@ -180,8 +195,11 @@ function AutomationRow({
                     : 'Never run'}
             </p>
             {needsAttention ? (
-                <p className="flex items-center gap-1.5 text-warning text-xs">
-                    <TriangleAlertIcon className="size-3.5 shrink-0" />
+                <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+                    <TriangleAlertIcon
+                        aria-hidden
+                        className="size-4 shrink-0 text-warning"
+                    />
                     {needsAttentionText(needsAttention)}
                 </p>
             ) : null}

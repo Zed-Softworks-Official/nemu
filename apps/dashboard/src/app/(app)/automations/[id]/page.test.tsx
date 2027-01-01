@@ -48,7 +48,7 @@ async function renderDetails(controller: FakeController, id: string) {
 }
 
 function history(): HTMLElement {
-    return screen.getByRole('list', { name: 'Recent runs' })
+    return screen.getByRole('list', { name: 'Run history' })
 }
 
 function scriptedRun(
@@ -196,6 +196,33 @@ describe.each([
 
         await waitFor(() => expect(push).toHaveBeenCalledWith('/automations'))
         expect(controller.automations.list()).toEqual([])
+    })
+})
+
+describe('An Automation that couldn’t be read again', () => {
+    it('keeps its last values with the controls off, until a read works', async () => {
+        const { controller, automationId } = morningHome()
+        await renderDetails(controller, automationId)
+        const read = vi
+            .spyOn(controller.automations, 'get')
+            .mockImplementation(() => {
+                throw new Error('The Controller didn’t answer.')
+            })
+        act(() => controller.emit({ type: 'homeEventsMissed' }))
+
+        expect(
+            await screen.findByText('Couldn’t update this Automation')
+        ).toBeInTheDocument()
+        expect(screen.getByRole('switch', { name: 'Enabled' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
+
+        read.mockRestore()
+        await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+        await waitFor(() =>
+            expect(
+                screen.getByRole('switch', { name: 'Enabled' })
+            ).toBeEnabled()
+        )
     })
 })
 

@@ -430,6 +430,15 @@ function endsWith(ending: FakeOsUpdateEnding, options: HomeOptions = {}) {
     return controller
 }
 
+function confirmDismissal() {
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    const dialog = screen.getByRole('alertdialog', {
+        name: 'Dismiss this notice?',
+    })
+    expect(screen.getByText(FELL_BACK)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' }))
+}
+
 describe('An OS update that fell back', () => {
     it('tells an Owner in plain words on every page, until they dismiss it', async () => {
         useFakeClock()
@@ -439,9 +448,9 @@ describe('An OS update that fell back', () => {
         await screen.findByText('Rooms')
         await pass(5 * MINUTE)
 
-        const notice = screen.getByRole('alert', { name: 'Last OS update' })
+        const notice = screen.getByRole('status', { name: 'Last OS update' })
         expect(within(notice).getByText(FELL_BACK)).toBeVisible()
-        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(screen.getAllByRole('status')).toEqual([notice])
         expect(within(notice).getByText(WHY)).not.toBeVisible()
         fireEvent.click(within(notice).getByText('Details'))
         expect(within(notice).getByText(WHY)).toBeVisible()
@@ -449,7 +458,7 @@ describe('An OS update that fell back', () => {
 
         const second = renderApp(controller)
         await pass(UPDATE_POLL_MS)
-        fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+        confirmDismissal()
         expect(screen.queryByText(FELL_BACK)).not.toBeInTheDocument()
         second.unmount()
 
@@ -468,7 +477,7 @@ describe('An OS update that fell back', () => {
         await pass(5 * MINUTE)
 
         expect(screen.getAllByText(FELL_BACK)).toHaveLength(1)
-        fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+        confirmDismissal()
         expect(screen.queryByText(FELL_BACK)).not.toBeInTheDocument()
     })
 
@@ -483,8 +492,7 @@ describe('An OS update that fell back', () => {
         renderApp(controller)
         await screen.findByText(FELL_BACK)
         controller.releaseStatus = null
-        const check = screen.getByRole('button', { name: 'Check' })
-        await waitFor(() => expect(check).toBeEnabled())
+        const check = await screen.findByRole('button', { name: 'Check' })
         fireEvent.click(check)
 
         expect(
@@ -507,8 +515,7 @@ describe('An OS update that fell back', () => {
         if (!os) throw new Error('No Nemu OS')
         os.lastUpdateResult = undefined
         controller.beginOsUpdate()
-        const check = screen.getByRole('button', { name: 'Check' })
-        await waitFor(() => expect(check).toBeEnabled())
+        const check = await screen.findByRole('button', { name: 'Check' })
         fireEvent.click(check)
 
         expect(
@@ -905,6 +912,65 @@ describe('The Release channel, rollback and last Release update', () => {
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })
 
+    async function openRollbackWarning(trigger: string): Promise<HTMLElement> {
+        fireEvent.click(await screen.findByRole('button', { name: trigger }))
+        return screen.findByRole('alertdialog', {
+            name: 'Roll back to the previous Release?',
+        })
+    }
+
+    async function confirmRollback(trigger: string) {
+        const warning = await openRollbackWarning(trigger)
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Roll back' })
+        )
+    }
+
+    it('says what a rollback loses, and rolls back nothing when cancelled', async () => {
+        const controller = home()
+        release(controller).rollbackSnapshotAvailable = true
+        const start = vi.spyOn(controller, 'startReleaseUpdate')
+        renderApp(controller)
+
+        const warning = await openRollbackWarning('Roll back')
+        expect(
+            within(warning).getByText(/Changes made since then are lost\./)
+        ).toBeInTheDocument()
+        fireEvent.click(within(warning).getByRole('button', { name: 'Cancel' }))
+
+        await waitFor(() =>
+            expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+        )
+        expect(start).not.toHaveBeenCalled()
+    })
+
+    it('rolls back once the Owner confirms', async () => {
+        const controller = home()
+        release(controller).rollbackSnapshotAvailable = true
+        const start = vi.spyOn(controller, 'startReleaseUpdate')
+        renderApp(controller)
+
+        await confirmRollback('Roll back')
+
+        await waitFor(() =>
+            expect(start).toHaveBeenCalledWith(
+                expect.objectContaining({ type: 'rollback' })
+            )
+        )
+    })
+
+    it('asks before trying a stuck rollback again', async () => {
+        const controller = home()
+        release(controller).rollbackStuck = true
+        const start = vi.spyOn(controller, 'startReleaseUpdate')
+        renderApp(controller)
+
+        await openRollbackWarning('Try again')
+
+        expect(screen.getByText('The rollback is stuck')).toBeInTheDocument()
+        expect(start).not.toHaveBeenCalled()
+    })
+
     it('tells the Owner when the Controller does not start the Update', async () => {
         const controller = offerRelease(home())
         release(controller).rollbackSnapshotAvailable = true
@@ -916,7 +982,7 @@ describe('The Release channel, rollback and last Release update', () => {
         expect(
             await screen.findByText('The Controller did not start the update')
         ).toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: 'Roll back' }))
+        await confirmRollback('Roll back')
         expect(
             await screen.findByText('The Controller did not start the rollback')
         ).toBeInTheDocument()
