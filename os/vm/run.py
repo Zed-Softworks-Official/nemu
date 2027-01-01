@@ -13,7 +13,7 @@ request = os.urandom(8).hex()
 connection = socket.socket(socket.AF_UNIX)
 connection.settimeout(float(sys.argv[1]))
 try:
-    connection.connect("/vm/shell.sock")
+    connection.connect("shell.sock")
     script = base64.b64encode(sys.stdin.buffer.read()).decode()
     connection.sendall(f"{request} {script}\n".encode())
     for line in connection.makefile():
