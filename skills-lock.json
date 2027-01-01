@@ -1,12 +1,26 @@
 {
     "version": 2,
     "skills": {
+        "animate-expo": {
+            "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
+            "computedHash": "44f81cd344d9e3c152a072bb2a0faac430f5d234ec1e8006b561c9242c82e133",
+            "skillPath": "skills/animate-expo/SKILL.md",
+            "source": "emilkowalski/skills",
+            "sourceType": "github"
+        },
         "babysit-pr": {
             "source": "t3dotgg/tstack",
             "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
             "skillPath": "skills/babysit-pr/SKILL.md",
             "computedHash": "b6f349b95dbf4cce64cf61608b4ed9a98ce3725afe29676e6614efc8dccb5c29"
+        },
+        "better-accessibility": {
+            "commit": "46f3c57bdbdf8667df2722cd2ae8a2ea6fde9df6",
+            "computedHash": "de0c2a3c51a13f64f17f534837a21539a5b30bb9c3e825bb5022667abb68638f",
+            "skillPath": "skills/better-accessibility/SKILL.md",
+            "source": "jakubkrehel/skills",
+            "sourceType": "github"
         },
         "code-review": {
             "source": "mattpocock/skills",
@@ -50,6 +64,13 @@
             "skillPath": "skills/engineering/domain-modeling/SKILL.md",
             "computedHash": "b78689833404148c769077355e12dbe5ad996a158a1e21e58ddf169e439d9d8c",
             "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
+        },
+        "emil-design-eng": {
+            "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
+            "computedHash": "cfc88d582afa9fc5bce16699a4f7c1cee1728e278cd433e6852f8164650e57ba",
+            "skillPath": "skills/emil-design-eng/SKILL.md",
+            "source": "emilkowalski/skills",
+            "sourceType": "github"
         },
         "file-pr": {
             "source": "t3dotgg/tstack",
@@ -114,6 +135,13 @@
             "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
             "computedHash": "f0820b18426a7d9a6c823a890988ba0ac70bf0fd596d30d7ef07c88558728c23",
             "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
+        },
+        "learn-taste": {
+            "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
+            "computedHash": "0aab0d9315aa10e211c3a43b66d8bf5924257777767e483773f2409576ccab83",
+            "skillPath": "skills/learn-taste/SKILL.md",
+            "source": "emilkowalski/skills",
+            "sourceType": "github"
         },
         "leaving-pr-comments": {
             "source": "t3dotgg/tstack",
