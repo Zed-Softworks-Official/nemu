@@ -1,5 +1,4 @@
 import { useLocalSearchParams } from 'expo-router'
-import { View } from 'react-native'
 
 import { DeviceSheet } from '~/components/device-sheet'
 import { useCloseSheet } from '~/components/use-close-sheet'
@@ -7,9 +6,5 @@ import { useCloseSheet } from '~/components/use-close-sheet'
 export default function DeviceSheetRoute() {
     const { deviceId } = useLocalSearchParams<{ deviceId: string }>()
     const close = useCloseSheet()
-    return (
-        <View className="flex-1 bg-background">
-            <DeviceSheet deviceId={deviceId} onClose={close} />
-        </View>
-    )
+    return <DeviceSheet deviceId={deviceId} onClose={close} />
 }
