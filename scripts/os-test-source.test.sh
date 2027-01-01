@@ -56,6 +56,7 @@ cd "$(dirname "$0")"
 mkdir -p out/pi5
 printf '{"osVersion":"%s","board":"pi5","build":"%s"}' "$3" "$5" >out/pi5/release.json
 for kind in img.xz rugixb packages.tsv; do echo "$kind" >"out/pi5/nemu-os-pi5.$kind"; done
+printf 'sha512-256:%064d\n' 7 >out/pi5/nemu-os-pi5.rugixb-hash
 { cat rugix-bakery.toml; find mixins recipes -type f | sort; } >out/pi5/recipe.txt 2>/dev/null || true
 BUILD
 printf '#!/bin/sh\ntouch "$(dirname "$0")/out/pi5/checked"\n' >"$tmp/repo/os/check.sh"
@@ -103,6 +104,8 @@ manifest releases/os/canary.json os canary
 expect "the version can be withdrawn" '["0.4.0"]' "$(jq -c .manifest.withdrawn "$tmp/served.json")"
 curl -fsS -o "$tmp/bundle" "$(jq -r .manifest.boards.pi5.bundle.url "$tmp/served.json")"
 expect "the bundle has the manifest's hash" "$(jq -r .manifest.boards.pi5.bundle.sha256 "$tmp/served.json")" "$(sha256 "$tmp/bundle")"
+expect "the manifest has the hash that the System slot wants" "$(printf 'sha512-256:%064d' 7)" \
+  "$(jq -r .manifest.boards.pi5.bundle.slotHash "$tmp/served.json")"
 expect "the key can't be downloaded" 404 "$(curl -s -o /dev/null -w '%{http_code}' "$url/key")"
 
 exit "$failed"

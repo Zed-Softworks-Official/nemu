@@ -44,7 +44,8 @@ plan() {
   decide
   if [ "$(jq -r .action "$work/decision.json")" = build ]; then
     builds=$(jq -n --arg dir "$BUILD_DIR" --arg identity "$OS_IDENTITY" --arg bundle "$OS_BUNDLE" \
-      --arg image "$OS_IMAGE" '[{$identity, $bundle, $image} | map_values("\($dir)/\(.)")]')
+      --arg bundleHash "$OS_BUNDLE_HASH" --arg image "$OS_IMAGE" \
+      '[{$identity, $bundle, $bundleHash, $image} | map_values("\($dir)/\(.)")]')
   fi
   jq -n --slurpfile facts "$work/facts.json" --argjson builds "$builds" \
     --arg version "$EXPECTED_VERSION" --arg commit "$EXPECTED_COMMIT" \

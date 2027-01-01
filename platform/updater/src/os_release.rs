@@ -10,6 +10,7 @@ use crate::host::DirectoryManifestHost;
 use crate::install::UpdaterArch;
 use crate::manifest::ManifestHost;
 use crate::os_manifest::{OsBoardFiles, OsManifest, OsVersion, verify_os_manifest};
+use crate::os_update::{self, OsUpdate, OsUpdateResult};
 use crate::version::PlatformVersion;
 use crate::{ReleaseChannel, ReleaseStatus, StatusError, read_stored_release};
 
@@ -29,6 +30,10 @@ pub struct OsStatus {
     pub os_version: OsVersion,
     pub board: String,
     pub os_release: OsReleaseCheck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<OsUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_update_result: Option<OsUpdateResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +89,13 @@ pub(crate) fn eligible_os_release<'a>(
     }
 }
 
+pub(crate) struct OsOffer {
+    pub(crate) os_version: OsVersion,
+    pub(crate) build: String,
+    pub(crate) release_notes: Option<String>,
+    pub(crate) files: OsBoardFiles,
+}
+
 pub(crate) struct OsHost<'a> {
     pub(crate) identity_file: &'a Path,
     pub(crate) manifests: &'a dyn ManifestHost,
@@ -98,7 +110,7 @@ pub(crate) fn status(
 ) -> Result<ReleaseStatus, StatusError> {
     std::thread::scope(|scope| {
         let os = scope.spawn(|| {
-            os_status(os.identity_file, |running| {
+            os_status(controller_dir, os.identity_file, |running| {
                 check(controller_dir, running, os.manifests, release_key)
                     .unwrap_or_else(|error| OsReleaseCheck::Failed { error })
             })
@@ -114,12 +126,15 @@ pub(crate) fn local_status(
     identity_file: &Path,
 ) -> Result<ReleaseStatus, StatusError> {
     Ok(ReleaseStatus {
-        os: os_status(identity_file, |_| OsReleaseCheck::NotChecked),
+        os: os_status(controller_dir, identity_file, |_| {
+            OsReleaseCheck::NotChecked
+        }),
         ..crate::local_status(controller_dir)?
     })
 }
 
 fn os_status(
+    controller_dir: &Path,
     identity_file: &Path,
     check: impl FnOnce(&OsIdentity) -> OsReleaseCheck,
 ) -> Option<Box<OsStatus>> {
@@ -135,10 +150,12 @@ fn os_status(
         os_version: running.os_version,
         board: running.board,
         os_release,
+        update: os_update::record(controller_dir),
+        last_update_result: os_update::last_result(controller_dir),
     }))
 }
 
-fn read_identity(path: &Path) -> Result<Option<OsIdentity>, String> {
+pub(crate) fn read_identity(path: &Path) -> Result<Option<OsIdentity>, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -155,6 +172,21 @@ fn check(
     manifests: &dyn ManifestHost,
     release_key: Option<&VerifyingKey>,
 ) -> Result<OsReleaseCheck, String> {
+    let offer = offered_os_release(controller_dir, running, manifests, release_key)?;
+    Ok(offer.map_or(OsReleaseCheck::NoneToInstall, |offer| {
+        OsReleaseCheck::Available {
+            os_version: offer.os_version,
+            release_notes: offer.release_notes,
+        }
+    }))
+}
+
+pub(crate) fn offered_os_release(
+    controller_dir: &Path,
+    running: &OsIdentity,
+    manifests: &dyn ManifestHost,
+    release_key: Option<&VerifyingKey>,
+) -> Result<Option<OsOffer>, String> {
     let release_key = release_key.ok_or("no release key is pinned")?;
     let stored = read_stored_release(controller_dir)
         .map_err(|error| error.to_string())?
@@ -167,17 +199,15 @@ fn check(
     let channel = stored.channel.unwrap_or(ReleaseChannel::Stable);
     let Some(manifest) = newest_os_manifest(controller_dir, channel, manifests, release_key)?
     else {
-        return Ok(OsReleaseCheck::NoneToInstall);
+        return Ok(None);
     };
-    Ok(
-        match eligible_os_release(controller_dir, &manifest, running, installed) {
-            Ok(_) => OsReleaseCheck::Available {
-                os_version: manifest.os_version,
-                release_notes: manifest.release_notes,
-            },
-            Err(_) => OsReleaseCheck::NoneToInstall,
-        },
-    )
+    let files = eligible_os_release(controller_dir, &manifest, running, installed).cloned();
+    Ok(files.ok().map(|files| OsOffer {
+        os_version: manifest.os_version,
+        build: manifest.build,
+        release_notes: manifest.release_notes,
+        files,
+    }))
 }
 
 const ACCEPTING_LOCK: &str = "updater/manifests/os/accepting.lock";

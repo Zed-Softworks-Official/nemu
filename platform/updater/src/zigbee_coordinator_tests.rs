@@ -296,7 +296,12 @@ fn a_running_update_backup_or_restore_is_not_disturbed() {
     let home = Home::new();
     home.plug_in(STICK, "ttyACM0");
 
-    for job in [HostJob::Update, HostJob::Backup, HostJob::Restore] {
+    for job in [
+        HostJob::Update,
+        HostJob::OsUpdate,
+        HostJob::Backup,
+        HostJob::Restore,
+    ] {
         let _held = HostLock::acquire(home.dir.path(), job).unwrap();
         assert_eq!(home.follow(), 0);
         assert_eq!(home.mapping(), None);

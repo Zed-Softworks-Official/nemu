@@ -30,6 +30,8 @@ pub struct BackupSummary {
 pub enum BackupError {
     #[error("skipped: Update running")]
     UpdateRunning,
+    #[error("skipped: OS update running")]
+    OsUpdateRunning,
     #[error("another backup, restore or Service restart is running")]
     Busy,
     #[error("the Home is in Maintenance mode")]
@@ -62,6 +64,7 @@ pub fn backup(
         HostLock::try_acquire(host.controller_dir, HostJob::Backup).map_err(
             |error| match error {
                 HostLockError::Busy(Some(HostJob::Update)) => BackupError::UpdateRunning,
+                HostLockError::Busy(Some(HostJob::OsUpdate)) => BackupError::OsUpdateRunning,
                 HostLockError::Busy(_) => BackupError::Busy,
                 HostLockError::Unavailable(message) => BackupError::Failed(message),
             },

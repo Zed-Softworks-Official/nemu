@@ -7,6 +7,8 @@ OS_RECIPE=os
 OS_BOARD=pi5
 OS_IDENTITY=release.json
 OS_BUNDLE=nemu-os-$OS_BOARD.rugixb
+# What the System slot checks the bundle with. It is not the file's SHA-256.
+OS_BUNDLE_HASH=$OS_BUNDLE-hash
 OS_IMAGE=nemu-os-$OS_BOARD.img.xz
 OS_PACKAGES=nemu-os-$OS_BOARD.packages.tsv
 

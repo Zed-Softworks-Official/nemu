@@ -27,6 +27,8 @@ pub struct RestoreSummary {
 pub enum RestoreError {
     #[error("an Update, backup, restore or Service restart is running")]
     Busy,
+    #[error("an OS update is running")]
+    OsUpdateRunning,
     #[error("the backup is from Release {platform_version}, newer than this Home's")]
     NewerRelease { platform_version: String },
     #[error("the installed Release is not known")]
@@ -62,6 +64,7 @@ pub fn restore_with(
     let _lock =
         HostLock::try_acquire(host.controller_dir, HostJob::Restore).map_err(
             |error| match error {
+                HostLockError::Busy(Some(HostJob::OsUpdate)) => RestoreError::OsUpdateRunning,
                 HostLockError::Busy(_) => RestoreError::Busy,
                 HostLockError::Unavailable(message) => RestoreError::RollbackFailed(message),
             },

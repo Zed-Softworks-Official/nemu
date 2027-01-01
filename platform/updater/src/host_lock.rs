@@ -8,6 +8,7 @@ pub const HOST_LOCK_FILE: &str = "updater/host.lock";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostJob {
     Update,
+    OsUpdate,
     Backup,
     Restore,
     Restart,
@@ -17,6 +18,7 @@ impl HostJob {
     fn as_str(self) -> &'static str {
         match self {
             Self::Update => "update",
+            Self::OsUpdate => "osUpdate",
             Self::Backup => "backup",
             Self::Restore => "restore",
             Self::Restart => "restart",
@@ -26,6 +28,7 @@ impl HostJob {
     fn parse(text: &str) -> Option<Self> {
         match text.trim() {
             "update" => Some(Self::Update),
+            "osUpdate" => Some(Self::OsUpdate),
             "backup" => Some(Self::Backup),
             "restore" => Some(Self::Restore),
             "restart" => Some(Self::Restart),

@@ -94,6 +94,8 @@ const REFUSAL_MESSAGES: Record<string, string> = {
         'The Restarter isn’t available. Restart it on the Controller, then try again.',
     [serviceRestartErrorCode.updateRunning]:
         'An Update is running. Try again after it.',
+    [serviceRestartErrorCode.osUpdateRunning]:
+        'An OS update is running. Try again after it.',
     [serviceRestartErrorCode.backupRunning]:
         'A Home backup is running. Try again after it.',
     [serviceRestartErrorCode.restoreRunning]:

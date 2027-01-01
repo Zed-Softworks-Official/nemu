@@ -1,0 +1,286 @@
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::files::{self, failed};
+use crate::host_lock::{HostJob, HostLock, HostLockError};
+use crate::install::{InstallEnv, UPDATE_HEADROOM_BYTES, maintenance_mode};
+use crate::os_manifest::{OsFile, OsVersion};
+use crate::os_publish::describe_file;
+use crate::os_release::{OsHost, OsIdentity, OsOffer, offered_os_release, read_identity};
+use crate::system_slot::{SystemSlot, SystemSlots};
+use crate::update::{self, Meter, StepProgress};
+
+const RECORD_FILE: &str = "updater/os-update.json";
+const RESULT_FILE: &str = "updater/os-update-result.json";
+const BUNDLE_FILE: &str = "updater/os-update.bundle";
+const MEGABYTE: u64 = 1_000_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "camelCase")]
+pub enum OsUpdateStep {
+    Downloading,
+    Writing,
+    ReadyToRestart { slot: SystemSlot },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OsUpdate {
+    pub target_os_version: OsVersion,
+    pub target_build: String,
+    pub previous_os_version: OsVersion,
+    pub started_at: u64,
+    #[serde(flatten)]
+    pub step: OsUpdateStep,
+    pub step_started_at: u64,
+    pub step_progress: StepProgress,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum OsUpdateResult {
+    Failed {
+        os_version: OsVersion,
+        error: String,
+    },
+}
+
+pub trait Downloads {
+    fn open(&self, url: &str) -> Result<Box<dyn Read>, String>;
+}
+
+pub struct OsUpdateEnv<'a> {
+    pub(crate) host: OsHost<'a>,
+    pub(crate) slots: &'a dyn SystemSlots,
+    pub(crate) downloads: &'a dyn Downloads,
+}
+
+pub(crate) fn record(controller_dir: &Path) -> Option<OsUpdate> {
+    update::read(&controller_dir.join(RECORD_FILE))
+}
+
+pub(crate) fn last_result(controller_dir: &Path) -> Option<OsUpdateResult> {
+    update::read(&controller_dir.join(RESULT_FILE))
+}
+
+pub(crate) fn recover(controller_dir: &Path, env: &InstallEnv<'_>) {
+    let recovered = env
+        .os
+        .as_ref()
+        .map_or(Ok(()), |os| clear_leftovers(controller_dir, os));
+    if let Err(error) = recovered {
+        eprintln!("updater: could not clear an OS update that was cut off: {error}");
+    }
+}
+
+pub(crate) fn prepare(controller_dir: &Path, env: &InstallEnv<'_>) {
+    let prepared = env
+        .os
+        .as_ref()
+        .map_or(Ok(()), |os| prepare_offered(controller_dir, env, os));
+    if let Err(error) = prepared {
+        eprintln!("updater: could not prepare an OS update: {error}");
+    }
+}
+
+fn clear_leftovers(controller_dir: &Path, os: &OsUpdateEnv<'_>) -> Result<(), String> {
+    let left = |file: &str| controller_dir.join(file).exists();
+    if !left(RECORD_FILE) && !left(BUNDLE_FILE) {
+        return Ok(());
+    }
+    let Some(running) = read_identity(os.host.identity_file)? else {
+        return Ok(());
+    };
+    if let Some(update) = record(controller_dir)
+        && let OsUpdateStep::ReadyToRestart { slot } = update.step
+        && update.target_build != running.build
+        && os.slots.running()?.slot != slot
+    {
+        return Ok(());
+    }
+    match lock(controller_dir)? {
+        Some(_host) => clear(controller_dir),
+        None => Ok(()),
+    }
+}
+
+fn prepare_offered(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+    os: &OsUpdateEnv<'_>,
+) -> Result<(), String> {
+    let Some(running) = read_identity(os.host.identity_file)? else {
+        return Ok(());
+    };
+    let offer = offered_os_release(controller_dir, &running, os.host.manifests, env.release_key)?;
+    let ready = record(controller_dir)
+        .filter(|update| matches!(update.step, OsUpdateStep::ReadyToRestart { .. }));
+    let nothing_to_do = match (&offer, ready) {
+        (Some(offer), Some(ready)) => {
+            ready.target_os_version == offer.os_version && ready.target_build == offer.build
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    if nothing_to_do {
+        return Ok(());
+    }
+    let Some(_host) = lock(controller_dir)? else {
+        return Ok(());
+    };
+    if maintenance_mode(controller_dir) {
+        return Ok(());
+    }
+    clear(controller_dir)?;
+    let Some(offer) = offer else {
+        return Ok(());
+    };
+    write_to_spare_slot(controller_dir, env, os, &running, &offer).inspect_err(|error| {
+        let _ = files::remove(&controller_dir.join(BUNDLE_FILE));
+        let _ = update::write(
+            &controller_dir.join(RESULT_FILE),
+            &OsUpdateResult::Failed {
+                os_version: offer.os_version,
+                error: error.clone(),
+            },
+        );
+        let _ = files::remove(&controller_dir.join(RECORD_FILE));
+    })
+}
+
+fn write_to_spare_slot(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+    os: &OsUpdateEnv<'_>,
+    running: &OsIdentity,
+    offer: &OsOffer,
+) -> Result<(), String> {
+    let running_slot = os.slots.running()?;
+    if running_slot.trial {
+        return Ok(());
+    }
+    let bundle = &offer.files.bundle;
+    let path = controller_dir.join(BUNDLE_FILE);
+    require_space(env, bundle.file.size)?;
+    files::remove(&controller_dir.join(RESULT_FILE))?;
+    let started_at = env.clock.now();
+    let enter = |step: OsUpdateStep, total: u64| {
+        let update = OsUpdate {
+            target_os_version: offer.os_version,
+            target_build: offer.build.clone(),
+            previous_os_version: running.os_version,
+            started_at,
+            step,
+            step_started_at: env.clock.now(),
+            step_progress: StepProgress { done: 0, total },
+        };
+        update::write(&controller_dir.join(RECORD_FILE), &update).map(|()| update)
+    };
+
+    let downloading = enter(OsUpdateStep::Downloading, bundle.file.size)?;
+    let meter = Meter::new(bundle.file.size, move |done| {
+        let mut update = downloading.clone();
+        update.step_progress.done = done;
+        let _ = update::write(&controller_dir.join(RECORD_FILE), &update);
+    });
+    download(os.downloads, &bundle.file, &path, meter)?;
+
+    enter(OsUpdateStep::Writing, 0)?;
+    os.slots.write_spare(&path, &bundle.slot_hash)?;
+    files::remove(&path)?;
+    files::sync();
+
+    let slot = running_slot.slot.other();
+    enter(OsUpdateStep::ReadyToRestart { slot }, 0).map(|_| ())
+}
+
+fn lock(controller_dir: &Path) -> Result<Option<HostLock>, String> {
+    match HostLock::try_acquire(controller_dir, HostJob::OsUpdate) {
+        Ok(host) => Ok(Some(host)),
+        Err(HostLockError::Busy(_)) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn clear(controller_dir: &Path) -> Result<(), String> {
+    files::remove(&controller_dir.join(BUNDLE_FILE))?;
+    files::remove(&controller_dir.join(RECORD_FILE))
+}
+
+fn require_space(env: &InstallEnv<'_>, bundle_bytes: u64) -> Result<(), String> {
+    let needed = bundle_bytes.saturating_add(UPDATE_HEADROOM_BYTES);
+    let free = env.space.report()?.free_bytes;
+    if free >= needed {
+        return Ok(());
+    }
+    Err(format!(
+        "not enough free space: {} MB needed, {} MB free",
+        needed.div_ceil(MEGABYTE),
+        free / MEGABYTE
+    ))
+}
+
+fn download(
+    downloads: &dyn Downloads,
+    wanted: &OsFile,
+    path: &Path,
+    meter: Meter<'_>,
+) -> Result<(), String> {
+    let failed_download = |error: String| format!("could not download {}: {error}", wanted.url);
+    let saved = Saved {
+        source: downloads.open(&wanted.url).map_err(failed_download)?,
+        file: File::create(path).map_err(failed("create", path))?,
+        size: 0,
+        limit: wanted.size,
+        meter,
+    };
+    let received = describe_file(saved, wanted.url.clone())
+        .map_err(|error| failed_download(error.to_string()))?;
+    if received.size != wanted.size {
+        return Err(failed_download(format!(
+            "it ended after {} of {} bytes",
+            received.size, wanted.size
+        )));
+    }
+    if received.sha256 != wanted.sha256 {
+        return Err(failed_download(
+            "its SHA-256 is not the one in the OS manifest".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+struct Saved<'a> {
+    source: Box<dyn Read>,
+    file: File,
+    size: u64,
+    limit: u64,
+    meter: Meter<'a>,
+}
+
+impl Read for Saved<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.source.read(buffer)?;
+        self.size += read as u64;
+        if self.size > self.limit {
+            return Err(io::Error::other(format!(
+                "it is larger than the {} bytes in the OS manifest",
+                self.limit
+            )));
+        }
+        self.file.write_all(&buffer[..read])?;
+        self.meter.set(self.size);
+        Ok(read)
+    }
+}
+
+#[cfg(test)]
+#[path = "os_update_tests.rs"]
+mod tests;

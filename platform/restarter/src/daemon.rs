@@ -67,6 +67,7 @@ fn refused(refusal: &Refusal) -> Value {
     match refusal {
         Refusal::NotManual => failure("badRequest", "an Owner can't restart this service"),
         Refusal::UpdateRunning => failure("updateRunning", "an Update is running"),
+        Refusal::OsUpdateRunning => failure("osUpdateRunning", "an OS update is running"),
         Refusal::BackupRunning => failure("backupRunning", "a Home backup is running"),
         Refusal::RestoreRunning => failure("restoreRunning", "a Home restore is running"),
         Refusal::InMaintenance => failure("inMaintenance", "the Home is in Maintenance mode"),

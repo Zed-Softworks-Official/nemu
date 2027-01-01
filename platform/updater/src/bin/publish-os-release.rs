@@ -12,10 +12,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use updater::{
-    OsBoardFiles, OsBuild, OsDecision, OsFacts, OsFile, OsPlanRequest, OsVersion, ReleaseChannel,
-    decide_os, describe_file, plan_os_publish, public_key_from_base64, signing_key_from_base64,
-    test_os_manifests, test_release_manifest, verify_manifest, verify_os_channel_manifest,
-    verify_os_cut,
+    OsBoardFiles, OsBuild, OsBundle, OsDecision, OsFacts, OsFile, OsPlanRequest, OsVersion,
+    ReleaseChannel, decide_os, describe_file, parse_slot_hash, plan_os_publish,
+    public_key_from_base64, signing_key_from_base64, test_os_manifests, test_release_manifest,
+    verify_manifest, verify_os_channel_manifest, verify_os_cut,
 };
 
 const USAGE: &str = "usage: publish-os-release <decide | plan | test-source | verify PUBLIC_KEY os CHANNEL | verify PUBLIC_KEY os-cut OS_VERSION | verify PUBLIC_KEY release>";
@@ -38,10 +38,11 @@ fn main() -> ExitCode {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BuiltFiles {
     identity: PathBuf,
     bundle: PathBuf,
+    bundle_hash: PathBuf,
     image: PathBuf,
 }
 
@@ -173,10 +174,18 @@ fn read_build(files: &BuiltFiles, files_url: &str) -> Result<OsBuild, String> {
     Ok(OsBuild {
         identity: serde_json::from_reader(identity).map_err(in_file(&files.identity))?,
         files: OsBoardFiles {
-            bundle: hashed(&files.bundle, files_url)?,
+            bundle: OsBundle {
+                file: hashed(&files.bundle, files_url)?,
+                slot_hash: slot_hash(&files.bundle_hash)?,
+            },
             image: hashed(&files.image, files_url)?,
         },
     })
+}
+
+fn slot_hash(path: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(in_file(path))?;
+    parse_slot_hash(&text).map_err(in_file(path))
 }
 
 fn hashed(path: &Path, files_url: &str) -> Result<OsFile, String> {
