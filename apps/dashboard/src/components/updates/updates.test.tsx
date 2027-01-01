@@ -170,7 +170,7 @@ describe('What waits', () => {
 
         expect(await screen.findByText(UP_TO_DATE)).toBeInTheDocument()
         expect(screen.getByText('2026.11.0')).toBeInTheDocument()
-        expect(screen.getByText('Nemu OS')).toBeInTheDocument()
+        expect(screen.getByText('NemuOS')).toBeInTheDocument()
         expect(screen.getByText('0.3.0')).toBeInTheDocument()
         expect(
             screen.queryByRole('button', { name: 'Install now' })
@@ -190,11 +190,11 @@ describe('What waits', () => {
         ).toBeInTheDocument()
     })
 
-    it('hides Nemu OS and its Update window on a Controller without Nemu OS', async () => {
+    it('hides NemuOS and its Update window on a Controller without NemuOS', async () => {
         renderApp(home())
 
         expect(await screen.findByText(UP_TO_DATE)).toBeInTheDocument()
-        expect(screen.queryByText('Nemu OS')).not.toBeInTheDocument()
+        expect(screen.queryByText('NemuOS')).not.toBeInTheDocument()
         expect(screen.queryByText('Update window')).not.toBeInTheDocument()
     })
 
@@ -553,7 +553,7 @@ describe('An OS update that fell back', () => {
         renderApp(controller)
         await screen.findByText(FELL_BACK)
         const os = release(controller).os
-        if (!os) throw new Error('No Nemu OS')
+        if (!os) throw new Error('No NemuOS')
         os.lastUpdateResult = undefined
         controller.beginOsUpdate()
         const check = await screen.findByRole('button', { name: 'Check' })
@@ -574,7 +574,7 @@ describe('An OS update that fell back', () => {
         expect(screen.getByText(FELL_BACK)).toBeInTheDocument()
 
         const os = release(controller).os
-        if (!os) throw new Error('No Nemu OS')
+        if (!os) throw new Error('No NemuOS')
         const now = new Date(Date.now() + MINUTE).toISOString()
         os.lastUpdateResult = {
             outcome: 'installed',
@@ -635,7 +635,7 @@ describe('The Update window', () => {
         const user = userEvent.setup()
         const controller = osHome()
         const os = release(controller).os
-        if (!os) throw new Error('No Nemu OS')
+        if (!os) throw new Error('No NemuOS')
         const old = os.updateWindow
         Object.defineProperty(os, 'updateWindow', {
             enumerable: true,
@@ -676,7 +676,7 @@ describe('The Update window', () => {
         await user.click(save())
         await screen.findByText('Saved.')
         const os = release(controller).os
-        if (!os) throw new Error('No Nemu OS')
+        if (!os) throw new Error('No NemuOS')
         for (const [time, label] of [
             ['02:00', '2:00 AM'],
             ['03:00', '3:00 AM'],

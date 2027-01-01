@@ -59,6 +59,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ConfirmButton } from '~/components/confirm-button'
+import { ControllerNetworkCard } from '~/components/controller-network-card'
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import { Page, PageColumns } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
@@ -386,6 +387,8 @@ export default function SettingsPage() {
                     </Card>
 
                     <UpdatesCard controllerId={controllerId} />
+
+                    <ControllerNetworkCard />
 
                     {isOwner ? (
                         <Card>

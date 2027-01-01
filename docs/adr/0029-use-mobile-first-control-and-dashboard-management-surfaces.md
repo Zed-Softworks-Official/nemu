@@ -15,3 +15,7 @@ Amended on 2026-11-30 for the System page. Mobile has a read-only System screen 
 ## Amended Service logs
 
 Amended on 2026-11-30 for Service logs (ADR-0042). For Owners only, a tap on a service on the mobile System screen opens that service's Service log in a read-only sheet: live tail over LAN, a snapshot over Relay. Members can't open it. Search, time ranges, download, and every other diagnostic stay dashboard-only. This replaces "logs" in the System screen amendment above; the rest of that amendment stands.
+
+## Amended Controller network
+
+Amended on 2027-01-01 for Controller Wi-Fi (NEM-566). Mobile Settings shows every Membership how the Controller is connected, over LAN or Relay. Owners on a Local link also join, change and forget Controller Wi-Fi there, because the phone is often the only Access Client in reach while a Controller moves to another network. This replaces "networking" in the lists of dashboard-only work above; Relay configuration stays dashboard-only.
