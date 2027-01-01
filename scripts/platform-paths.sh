@@ -20,6 +20,7 @@ PLATFORM_SOURCE_PATHS=(
   packages/protocol
   tooling/typescript-config
   tooling/biome-config
+  patches
 )
 
 PLATFORM_BUILD_FILES=(
