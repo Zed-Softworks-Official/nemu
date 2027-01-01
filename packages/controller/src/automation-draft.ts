@@ -15,6 +15,7 @@ import {
     observableFields,
     settableFields,
 } from './automation-checks.ts'
+import { automationCopy } from './automation-text.ts'
 
 export const ALL_WEEKDAYS: Weekday[] = [
     'mon',
@@ -213,6 +214,65 @@ export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
 
 export function removeAt<T>(list: readonly T[], index: number): T[] {
     return list.filter((_, at) => at !== index)
+}
+
+export function deviceLookup(
+    devices: readonly { id: string; name: string }[] | undefined,
+    automation: Automation | undefined
+): Pick<AutomationContext, 'deviceName' | 'hasDevice'> {
+    const names = new Map(devices?.map(({ id, name }) => [id, name]))
+    const saved = new Map(
+        [
+            ...(automation?.triggers ?? []),
+            ...(automation?.conditions ?? []),
+            ...(automation?.actions ?? []),
+        ].flatMap((part) =>
+            'deviceId' in part
+                ? [[part.deviceId, part.deviceName] as const]
+                : []
+        )
+    )
+    return {
+        deviceName: (id) =>
+            names.get(id) ?? saved.get(id) ?? automationCopy.unknownDevice,
+        hasDevice: (id) => devices === undefined || names.has(id),
+    }
+}
+
+export type DeviceUse = 'watch' | 'set'
+
+export type DeviceOption = {
+    value: string
+    label: string
+    disabled?: boolean
+}
+
+export function deviceOptions(
+    use: DeviceUse,
+    selected: string,
+    context: Pick<AutomationContext, 'fields' | 'deviceName' | 'hasDevice'>
+): DeviceOption[] {
+    const usable = use === 'watch' ? observableFields : settableFields
+    const deviceIds = [...context.fields.keys()].filter(
+        (id) => usable(context, id).length > 0
+    )
+    const options: DeviceOption[] = deviceIds
+        .map((id) => ({ value: id, label: context.deviceName(id) }))
+        .sort((a, b) => a.label.localeCompare(b.label))
+    if (!selected || deviceIds.includes(selected)) return options
+    const why = context.hasDevice(selected) ? `nothing to ${use}` : 'removed'
+    return [
+        ...options,
+        {
+            value: selected,
+            label: `${context.deviceName(selected)} (${why})`,
+            disabled: true,
+        },
+    ]
+}
+
+export function windowTime(end: boolean): string {
+    return end ? '06:00' : '22:00'
 }
 
 export function kindOptions<K extends string>(

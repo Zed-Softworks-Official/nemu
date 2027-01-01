@@ -25,6 +25,17 @@ export {
     type PairAgainReason,
 }
 
+const ALREADY_REMOVED_CODES: ReadonlySet<string> = new Set([
+    'unauthorized',
+    'not_found',
+    'inactive_membership',
+    ...PAIR_AGAIN_ERROR_CODES,
+])
+
+export function accessAlreadyRemoved(cause: unknown): boolean {
+    return cause instanceof ApiError && ALREADY_REMOVED_CODES.has(cause.code)
+}
+
 export type AccessClientKeys = {
     signingKey: Uint8Array
     encryptionKey: Uint8Array

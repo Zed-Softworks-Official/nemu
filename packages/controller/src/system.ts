@@ -10,12 +10,13 @@ import {
     serviceLogErrorCode,
     type ZigbeeCoordinator,
 } from '@nemu/protocol'
+import type { AccessClientWord } from './copy.ts'
 
 export const levelLabel: Record<ReadingLevel, string> = {
     ok: 'OK',
     warning: 'Warning',
     critical: 'Critical',
-    unavailable: 'Unavailable',
+    unavailable: 'Unknown',
 }
 
 export const releaseChannelLabel: Record<ReleaseChannel, string> = {
@@ -110,6 +111,95 @@ export function serviceLogFailureOf(error: unknown): ServiceLogFailure {
     }
 }
 
+export type ServiceLogCopy = {
+    title: string
+    description: string
+    action: string | null
+}
+
+export function serviceLogFailureCopy(
+    failure: ServiceLogFailure,
+    label: string,
+    accessClient: AccessClientWord
+): ServiceLogCopy {
+    switch (failure) {
+        case 'ownerRequired':
+            return {
+                title: 'Only Owners can read Service logs',
+                description:
+                    'Ask an Owner of this Home to read it, or to check the service for you.',
+                action: null,
+            }
+        case 'logReaderUnavailable':
+            return {
+                title: 'The Log reader can’t be reached',
+                description: `Nemu reads every Service log through the Log reader, so this says nothing about ${label} itself. ${label}’s own status is in System.`,
+                action: 'Try again',
+            }
+        case 'tailLimitReached':
+            return {
+                title: 'Four live tails are already open',
+                description:
+                    'The Controller runs at most four live tails at once. Close one on another phone or browser, then try again.',
+                action: 'Try again',
+            }
+        case 'tailNeedsLan':
+            return {
+                title: 'Live tail needs the Home network',
+                description: `This ${accessClient} left the Home network before the tail started. Try again to read a snapshot instead.`,
+                action: 'Try again',
+            }
+        case 'unreadable':
+            return {
+                title: `Couldn’t read the ${label} log`,
+                description: 'The Controller didn’t return this Service log.',
+                action: 'Try again',
+            }
+    }
+}
+
+export type ServiceLogPause = 'relaySnapshot' | 'lanLost' | 'idle' | 'closed'
+
+export function serviceLogPauseCopy(
+    pause: ServiceLogPause,
+    accessClient: AccessClientWord
+): ServiceLogCopy {
+    switch (pause) {
+        case 'relaySnapshot':
+            return {
+                title: 'Live tail needs the Home network',
+                description: 'This is a snapshot of the most recent lines.',
+                action: 'Refresh',
+            }
+        case 'lanLost':
+            return {
+                title: 'Live tail needs the Home network',
+                description: `This ${accessClient} lost the Home network, so these lines stopped updating.`,
+                action: 'Try again',
+            }
+        case 'idle':
+            return {
+                title: 'Live tail stopped after 30 minutes without activity',
+                description:
+                    'Nemu ends a live tail nobody is using, so these lines stopped updating.',
+                action: 'Resume live tail',
+            }
+        case 'closed':
+            return {
+                title: 'Live tail ended',
+                description:
+                    'The Controller ended this tail, so these lines stopped updating.',
+                action: 'Resume live tail',
+            }
+    }
+}
+
+export const serviceLogTruncatedCopy = {
+    title: 'Older lines were left out',
+    description:
+        'This snapshot hit its size limit, so it holds only the most recent lines.',
+} as const
+
 export function serviceLabel(service: string): string {
     const known = SERVICE_LABELS[service]
     if (known) return known
@@ -175,7 +265,7 @@ function oneDecimal(value: number): string {
     )
 }
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
     const units = ['B', 'KB', 'MB', 'GB', 'TB']
     let value = bytes
     let unit = 0

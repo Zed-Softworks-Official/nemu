@@ -8,13 +8,14 @@ import {
     type OsUpdateStep,
     type RollbackReason,
     type StepProgress,
+    type UpdateKind,
     type UpdateResult,
     type UpdateStatusResponse,
     type UpdateStep,
     type UpdateWindow,
     type UpdateWindowErrorCode,
 } from '@nemu/protocol'
-
+import type { AccessClientWord } from './copy.ts'
 import { type FollowedUpdate, homeWorksDuring } from './followed-update.ts'
 import { serviceLabel } from './system.ts'
 import { currentTimezoneName } from './timezones.ts'
@@ -51,6 +52,35 @@ export const updateStepLabel: Record<UpdateStep, string> = {
     checkingHealth: 'Checking health',
     rollingBack: 'Rolling back',
 }
+
+export const releaseUpdateTitle: Record<UpdateKind, string> = {
+    install: 'Installing an update',
+    rollback: 'Rolling back to the previous Release',
+}
+
+export const releaseUpdateTarget: Record<UpdateKind, string> = {
+    install: 'Installing Release',
+    rollback: 'Returning to Release',
+}
+
+export const CONTROLS_PAUSED = 'Controls are paused until the update finishes.'
+
+export const RESTARTING_TITLE = 'Restarting…'
+export const RESTARTING_AFTER_UPDATE =
+    'The Controller is restarting. Nemu reconnects on its own.'
+
+export const rollbackStuckCopy = {
+    title: 'The rollback is stuck',
+    retrying: 'The Controller couldn’t finish rolling back and is retrying.',
+    tryAgain: 'The Controller keeps trying, or you can try again now.',
+} as const
+
+export const MAINTENANCE_MODE =
+    'The Controller is in Maintenance mode while a Release is installed or rolled back.'
+
+export const UPDATE_NOTICE_MS = 10_000
+
+export const LAST_RELEASE_UPDATE = 'Last Release update'
 
 export const rollbackReasonCopy: Record<RollbackReason, string> = {
     healthCheckFailed: 'The new Release didn’t pass its health check.',
@@ -99,7 +129,7 @@ export function updateFinishedNotice(result: UpdateResult): string {
         case 'rolledBack':
             return 'Rolled back'
         case 'rollbackStuck':
-            return 'The rollback is stuck'
+            return rollbackStuckCopy.title
         default: {
             const _exhaustive: never = result
             return _exhaustive
@@ -326,7 +356,7 @@ export function waitingUpdates(
     installed: LocalReleaseStatus,
     checked: UpdateStatusResponse | null,
     now = Date.now(),
-    device = deviceTimezone()
+    local = localTimezone()
 ): WaitingUpdates {
     const os = (checked ?? installed).os
     const release = checked?.newerReleaseAvailable === true
@@ -337,20 +367,20 @@ export function waitingUpdates(
         const install = 'release'
         return os && osRelease
             ? {
-                  title: 'Updates are waiting.',
-                  detail: `Nemu installs the first within the hour. ${restartCopy(os, now, device)}`,
+                  title: 'Updates are waiting',
+                  detail: `Nemu installs the first within the hour. ${restartCopy(os, now, local)}`,
                   install,
               }
             : {
-                  title: 'An update is waiting.',
+                  title: 'An update is waiting',
                   detail: 'Nemu installs it within the hour.',
                   install,
               }
     }
     if (os && osRelease) {
         return {
-            title: 'An update is waiting.',
-            detail: restartCopy(os, now, device),
+            title: 'An update is waiting',
+            detail: restartCopy(os, now, local),
             install: checked ? 'osRelease' : null,
         }
     }
@@ -359,12 +389,12 @@ export function waitingUpdates(
     }
     return os?.osRelease.result === 'failed'
         ? {
-              title: 'Nemu couldn’t check for every update.',
+              title: 'Nemu couldn’t check for every update',
               detail: 'It tries again within the hour.',
               install: null,
           }
         : {
-              title: 'Your Controller is up to date.',
+              title: 'Your Controller is up to date',
               detail: null,
               install: null,
           }
@@ -373,10 +403,10 @@ export function waitingUpdates(
 function restartCopy(
     { restartExpectedAt, updateWindow }: OsStatus,
     now: number,
-    device: string
+    local: string
 ): string {
     const { timezone } = updateWindow
-    const inHomeTime = sameTimezone(timezone, device) ? '' : ' (Home time)'
+    const inHomeTime = sameTimezone(timezone, local) ? '' : ' (Home time)'
     if (restartExpectedAt === undefined) {
         return `The Controller restarts to update in the Update window, ${updateWindowCopy(updateWindow)}${inHomeTime}.`
     }
@@ -397,7 +427,7 @@ function homeTimeCopy(instant: string, timeZone: string): string {
     }).format(new Date(instant))
 }
 
-function deviceTimezone(): string {
+function localTimezone(): string {
     return Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
@@ -407,11 +437,12 @@ function sameTimezone(one: string, other: string): boolean {
 
 export function homeTimezoneCopy(
     timezone: string,
-    device = deviceTimezone()
+    accessClient: AccessClientWord,
+    local = localTimezone()
 ): string {
-    return sameTimezone(timezone, device)
+    return sameTimezone(timezone, local)
         ? `Times are in the Home timezone, ${timezone}.`
-        : `Times are in the Home timezone, ${timezone}. This device is set to ${currentTimezoneName(device)}.`
+        : `Times are in the Home timezone, ${timezone}. This ${accessClient} is set to ${currentTimezoneName(local)}.`
 }
 
 const WHOLE_HOURS: readonly string[] = Array.from(

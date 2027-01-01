@@ -64,6 +64,7 @@ const context: AutomationContext = {
             ],
         ],
     ]),
+    hasDevice: () => true,
     deviceName: (id) =>
         ({ [LAMP]: 'Reading Lamp', [SENSOR]: 'Hall Sensor', [STRIP]: 'Strip' })[
             id
@@ -104,9 +105,9 @@ describe('automationProblems', () => {
                 context
             ),
             [
-                'Action 1: Colour temperature must be from 150 to 500.',
+                'Action 1: Color temperature must be from 150 to 500.',
                 'Action 2: choose a value for On/off.',
-                'Action 3: enter a number for Colour temperature.',
+                'Action 3: enter a number for Color temperature.',
             ]
         )
     })
@@ -168,7 +169,7 @@ describe('automationProblems', () => {
                 },
                 context
             ),
-            ["Action 1: Hall Sensor can't be set."]
+            ['Action 1: Hall Sensor can’t be set.']
         )
     })
 
@@ -228,7 +229,7 @@ describe('refusalText', () => {
         )
         assert.equal(
             refusalText(refusal, context),
-            "Reading Lamp doesn't accept that value for colour temperature."
+            'Reading Lamp doesn’t accept that value for color temperature.'
         )
     })
 

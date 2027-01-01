@@ -50,6 +50,7 @@ import {
     type OsUpdateResult,
     type OsUpdateStep,
     type PatchDeviceRequest,
+    type PatchOutletRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
@@ -91,6 +92,7 @@ import {
     b64urlEncode,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
+import { z } from 'zod'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -1165,6 +1167,28 @@ export class FakeController {
         return structuredClone(device)
     }
 
+    renameOutlet(deviceId: string, outletId: string, name: string): void {
+        const device = this.requireDevice(deviceId)
+        if (device.protocol !== 'matter') {
+            throw new ApiError(
+                'outlet_rename_unsupported',
+                'only Matter power-strip outlets can be renamed',
+                400
+            )
+        }
+        const outlets = z
+            .array(z.looseObject({ id: z.string() }))
+            .parse(device.state?.outlets)
+        device.state = {
+            ...device.state,
+            outlets: outlets.map((outlet) =>
+                outlet.id === outletId
+                    ? { ...outlet, name: requireName(name) }
+                    : outlet
+            ),
+        }
+    }
+
     assignRoom({ deviceId, componentId, roomId }: AssignRoomRequest): Device {
         const device = this.requireDevice(deviceId)
         if (roomId !== null) this.requireRoom(roomId)
@@ -1427,6 +1451,16 @@ export class FakeTransport implements ControllerTransport {
         }
         if (!device) throw new ApiError('empty_patch', 'Nothing to change')
         return device
+    }
+
+    async patchOutlet(
+        deviceId: string,
+        outletId: string,
+        { name }: PatchOutletRequest
+    ): Promise<void> {
+        this.setup('patchOutlet', () =>
+            this.controller.renameOutlet(deviceId, outletId, name)
+        )
     }
 
     async createRoom(request: CreateRoomRequest): Promise<Room> {

@@ -198,7 +198,7 @@ function firstOwnerRecoveryKey(
     } catch {
         throw new ApiError(
             'protocol_mismatch',
-            'The Controller sent a Recovery Key this device could not read'
+            'The Controller sent a Recovery Key this phone or browser couldn’t read'
         )
     }
 }
@@ -249,12 +249,12 @@ async function awaitApproval(
             case 'denied':
                 throw new ApiError(
                     APPROVAL_DENIED_ERROR_CODE,
-                    'This device was denied'
+                    'Someone in the Home denied this request'
                 )
             case 'expired':
                 throw new ApiError(
                     APPROVAL_EXPIRED_ERROR_CODE,
-                    'Nobody approved this device in time'
+                    'Nobody approved this request in time'
                 )
             case 'pending': {
                 const next = Date.parse(status.expiresAt)
@@ -264,7 +264,7 @@ async function awaitApproval(
                 if (Date.now() > deadline) {
                     throw new ApiError(
                         APPROVAL_EXPIRED_ERROR_CODE,
-                        'Nobody approved this device in time'
+                        'Nobody approved this request in time'
                     )
                 }
             }

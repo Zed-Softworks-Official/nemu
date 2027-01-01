@@ -26,6 +26,7 @@ export type AutomationContext = {
     hasLocation: boolean
     fields: ReadonlyMap<string, StateField[]>
     deviceName: DeviceNames
+    hasDevice: (deviceId: string) => boolean
 }
 
 export function fieldsByDevice(
@@ -216,7 +217,7 @@ function actionProblems(
     if (!action.deviceId) return ['choose a Device.']
     const settable = settableFields(context, action.deviceId)
     if (settable.length === 0) {
-        return [`${context.deviceName(action.deviceId)} can't be set.`]
+        return [`${context.deviceName(action.deviceId)} can’t be set.`]
     }
     const entries = Object.entries(action.payload)
     if (entries.length === 0) return ['choose something to set.']
@@ -227,7 +228,7 @@ function actionProblems(
     }
     return entries.flatMap(([name, value]) => {
         const field = settable.find((f) => f.name === name)
-        if (!field) return [`${fieldLabel(name)} can't be set on this Device.`]
+        if (!field) return [`${fieldLabel(name)} can’t be set on this Device.`]
         const problem = valueProblem(field, value)
         return problem ? [problem] : []
     })
@@ -360,13 +361,13 @@ export function refusalText(
         case codes.deviceNotFound:
             return 'A Device it uses is no longer in this Home. Choose another.'
         case codes.fieldNotObservable:
-            return `${device} doesn't report ${field}.`
+            return `${device} doesn’t report ${field}.`
         case codes.fieldNotNumeric:
             return `${device} ${field} is not a number, so it has no above or below.`
         case codes.fieldNotSettable:
-            return `${device} can't set ${field}.`
+            return `${device} can’t set ${field}.`
         case codes.valueNotAllowed:
-            return `${device} doesn't accept that value for ${field}.`
+            return `${device} doesn’t accept that value for ${field}.`
         case codes.notFound:
             return 'This Automation was deleted.'
         default:

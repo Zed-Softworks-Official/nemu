@@ -1,19 +1,134 @@
-import type {
-    AccountRef,
-    ActionInput,
-    AutomationRunSummary,
-    CommandOutcome,
-    ConditionInput,
-    NeedsAttention,
-    RunStartedBy,
-    SkipReason,
-    StateField,
-    StateMatch,
-    TimePoint,
-    TriggerInput,
-    TriggerKind,
-    Weekday,
+import {
+    type AccountRef,
+    type ActionInput,
+    AUTOMATION_LIMITS,
+    type Automation,
+    type AutomationRunSummary,
+    type CommandOutcome,
+    type ConditionInput,
+    type NeedsAttention,
+    type RunStartedBy,
+    type SkipReason,
+    type StateField,
+    type StateMatch,
+    type TimePoint,
+    type TriggerInput,
+    type TriggerKind,
+    type Weekday,
 } from '@nemu/protocol'
+import { COMMAND_OUTCOME_LABEL } from './command-outcome.ts'
+
+export const automationCopy = {
+    noneYet: {
+        title: 'No Automations yet',
+        description:
+            'Automations run on the Controller at set times or when a Device changes, even without the internet.',
+    },
+    unsupported: {
+        title: 'Automations aren’t available',
+        description:
+            'This Controller doesn’t run Automations yet. Update it to use them.',
+    },
+    deleted: 'This Automation was deleted',
+    newAutomation: 'New Automation',
+    unknownDevice: 'A Device',
+    enabled: 'Enabled',
+    name: 'Name',
+    namePlaceholder: 'Porch light at sunset',
+    neverRun: 'Never run',
+    needsAttention: 'Needs attention',
+    runNow: { action: 'Run now', busy: 'Running…' },
+    triggers: {
+        title: 'When',
+        description: 'Any one of these starts it.',
+        add: 'Add trigger',
+    },
+    conditions: {
+        title: 'Only if',
+        description: 'Every one must hold when a trigger fires.',
+        empty: 'Runs whenever a trigger fires.',
+        add: 'Add condition',
+    },
+    actions: {
+        title: 'Then',
+        description: 'Sent together when it runs.',
+        add: 'Add action',
+    },
+    limits: `Up to ${AUTOMATION_LIMITS.conditions} conditions and ${AUTOMATION_LIMITS.actions} actions. A Home can have ${AUTOMATION_LIMITS.automations} Automations.`,
+    fields: {
+        type: 'Type',
+        time: 'Time',
+        date: 'Date',
+        event: 'Event',
+        device: 'Device',
+        chooseDevice: 'Choose a Device',
+        field: 'Field',
+        match: 'Match',
+        value: 'Value',
+        startsAt: 'Starts at',
+        endsAt: 'Ends at',
+        offset: 'Offset',
+        minutes: 'Minutes',
+        hold: 'Only after it holds for (minutes)',
+        holdHint: 'Leave empty to run at once.',
+        range: ({ min, max }: { min: number; max: number }) =>
+            `From ${min} to ${max}.`,
+    },
+    triggerKinds: {
+        time: 'Time of day',
+        oneOff: 'Once',
+        sun: 'Sunrise or sunset',
+        state: 'Device state',
+    } satisfies Record<TriggerKind, string>,
+    conditionKinds: {
+        timeWindow: 'Time window',
+        weekdays: 'Weekdays',
+        state: 'Device state',
+    } satisfies Record<ConditionInput['kind'], string>,
+    matchKinds: {
+        equals: 'Equal to',
+        above: 'Above',
+        below: 'Below',
+    } satisfies Record<StateMatch['kind'], string>,
+    timePoints: { time: 'A time', sunrise: 'Sunrise', sunset: 'Sunset' },
+    offsets: { at: 'At', before: 'Before', after: 'After' },
+    needsTimezone: 'Set the Home timezone so Automations can run at set times.',
+    needsLocation:
+        'Set the Home location in Settings to use sunrise and sunset.',
+    problems: 'Before saving',
+    conflict: {
+        changed: {
+            title: 'Someone changed this Automation since you opened it',
+            description:
+                'Saving replaces their changes. Loading their version replaces yours.',
+            action: 'Load their version',
+        },
+        deleted: {
+            title: 'Someone deleted this Automation since you opened it',
+            description: 'It can’t be saved.',
+        },
+    },
+    create: { action: 'Create Automation', busy: 'Creating…' },
+    save: { action: 'Save Automation', busy: 'Saving…' },
+    runHistory: {
+        title: 'Run history',
+        description: 'Kept for 30 days, up to 200 runs.',
+        empty: 'No runs yet.',
+        older: { action: 'Show older runs', busy: 'Loading…' },
+    },
+} as const
+
+export function automationAuthorText({
+    createdBy,
+    lastEditedBy,
+}: Pick<Automation, 'createdBy' | 'lastEditedBy'>): string[] {
+    return [
+        `Created by ${accountText(createdBy)}`,
+        ...(lastEditedBy
+            ? [`Last edited by ${accountText(lastEditedBy)}`]
+            : []),
+    ]
+}
 
 export const WEEKDAYS: readonly { value: Weekday; label: string }[] = [
     { value: 'mon', label: 'Mon' },
@@ -28,9 +143,9 @@ export const WEEKDAYS: readonly { value: Weekday; label: string }[] = [
 const FIELD_LABELS: Record<string, string> = {
     state: 'On/off',
     brightness: 'Brightness',
-    color_temp: 'Colour temperature',
-    color: 'Colour',
-    color_mode: 'Colour mode',
+    color_temp: 'Color temperature',
+    color: 'Color',
+    color_mode: 'Color mode',
     contact: 'Contact',
     occupancy: 'Occupancy',
     presence: 'Presence',
@@ -306,11 +421,8 @@ export function startedByText(
 
 const COMMAND_OUTCOMES: Record<CommandOutcome, string> = {
     pending_dispatch: 'Waiting to send',
-    accepted: 'Sent, waiting for the Device',
-    confirmed: 'Confirmed',
-    rejected: 'Rejected',
-    failed: 'Failed',
-    unconfirmed: 'Not confirmed by the Device',
+    accepted: 'Accepted, waiting for the Device',
+    ...COMMAND_OUTCOME_LABEL,
 }
 
 export function commandOutcomeText(

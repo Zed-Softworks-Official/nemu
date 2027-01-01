@@ -64,7 +64,6 @@ import {
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     serviceLogErrorCode,
-    statusFromMode,
     type UpdateStatusResponse,
     type UpdateWindow,
 } from '@nemu/protocol'
@@ -190,7 +189,7 @@ type RelayAttempt =
     | 'unpaired'
 
 export class ControllerConnection {
-    private status: ConnectionStatus = statusFromMode('probing')
+    private status: ConnectionStatus = { mode: 'probing' }
     private transport: ControllerTransport | null = null
     private readonly statusListeners = new Set<StatusListener>()
     private readonly eventListeners = new Set<(event: DeviceEvent) => void>()
@@ -336,12 +335,12 @@ export class ControllerConnection {
         this.closeUpdaterLink()
         this.teardownTransport()
         this.setUnreachable(null)
-        this.setStatus(statusFromMode('offline'))
+        this.setStatus({ mode: 'offline' })
     }
 
     async reprobe(): Promise<void> {
         await this.runAttempt((signal) => {
-            this.setStatus(statusFromMode('probing'))
+            this.setStatus({ mode: 'probing' })
             return this.connect(signal)
         })
     }
@@ -383,7 +382,7 @@ export class ControllerConnection {
         if (signal.aborted) return
         if (this.status.mode === 'offline' && !this.transport) return
         this.teardownTransport()
-        this.setStatus(statusFromMode('offline'))
+        this.setStatus({ mode: 'offline' })
     }
 
     private async settleWithoutLocalLink(
@@ -441,17 +440,17 @@ export class ControllerConnection {
                 await this.fallbackToRelayOrOffline()
             } else if (this.status.mode === 'relay') {
                 this.teardownTransport()
-                this.setStatus(statusFromMode('offline'))
+                this.setStatus({ mode: 'offline' })
             }
             throw err
         }
     }
 
     async permitJoin(seconds: number): Promise<PermitJoinResponse> {
-        const transport = this.requireConnectedTransport('Device pairing')
+        const transport = this.requireConnectedTransport('Adding Devices')
         if (!transport.permitJoin) {
             throw new Error(
-                'Device pairing is not supported by this controller'
+                'Adding Devices is not supported by this Controller'
             )
         }
         return await transport.permitJoin(seconds)
@@ -460,30 +459,36 @@ export class ControllerConnection {
     async commissionMatter(
         request: CommissionRequest
     ): Promise<CommissionResponse> {
-        const transport = this.requireHomeNetworkTransport('Matter pairing')
+        const transport = this.requireHomeNetworkTransport(
+            'Adding Matter Devices'
+        )
         if (!transport.commissionMatter) {
             throw new Error(
-                'Matter pairing is not supported by this controller'
+                'Adding Matter Devices is not supported by this Controller'
             )
         }
         return await transport.commissionMatter(request)
     }
 
     async cancelMatterCommission(): Promise<CommissionResponse> {
-        const transport = this.requireConnectedTransport('Matter pairing')
+        const transport = this.requireConnectedTransport(
+            'Adding Matter Devices'
+        )
         if (!transport.cancelMatterCommission) {
             throw new Error(
-                'Matter pairing is not supported by this controller'
+                'Adding Matter Devices is not supported by this Controller'
             )
         }
         return await transport.cancelMatterCommission()
     }
 
     async getMatterWifi(): Promise<MatterWifiResponse> {
-        const transport = this.requireHomeNetworkTransport('Matter pairing')
+        const transport = this.requireHomeNetworkTransport(
+            'Adding Matter Devices'
+        )
         if (!transport.getMatterWifi) {
             throw new Error(
-                'Matter pairing is not supported by this controller'
+                'Adding Matter Devices is not supported by this Controller'
             )
         }
         return await transport.getMatterWifi()
@@ -492,10 +497,12 @@ export class ControllerConnection {
     async saveMatterWifi(
         request: SaveMatterWifiRequest
     ): Promise<MatterWifiResponse> {
-        const transport = this.requireHomeNetworkTransport('Matter pairing')
+        const transport = this.requireHomeNetworkTransport(
+            'Adding Matter Devices'
+        )
         if (!transport.saveMatterWifi) {
             throw new Error(
-                'Matter pairing is not supported by this controller'
+                'Adding Matter Devices is not supported by this Controller'
             )
         }
         return await transport.saveMatterWifi(request)
@@ -504,7 +511,7 @@ export class ControllerConnection {
     async getRooms(): Promise<Room[]> {
         const transport = this.requireConnectedTransport('Room loading')
         if (!transport.getRooms) {
-            throw new Error('Rooms are not supported by this controller')
+            throw new Error('Rooms are not supported by this Controller')
         }
         return await transport.getRooms()
     }
@@ -568,10 +575,8 @@ export class ControllerConnection {
         outletId: string,
         patch: PatchOutletRequest
     ): Promise<void> {
-        const transport = this.transport
-        if (!transport?.patchOutlet) {
-            throw new Error('Outlet renaming requires a Home connection')
-        }
+        const transport = this.requireSetupTransport()
+        if (!transport.patchOutlet) throw unsupported('Renaming outlets')
         await transport.patchOutlet(deviceId, outletId, patch)
     }
 
@@ -600,7 +605,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Membership role')
         if (!transport.getSession) {
             throw new Error(
-                'Membership role is not supported by this controller'
+                'Membership role is not supported by this Controller'
             )
         }
         const session = await transport.getSession()
@@ -623,7 +628,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Installed Release')
         if (!transport.getReleaseStatus) {
             throw new Error(
-                'Installed Release is not supported by this controller'
+                'Installed Release is not supported by this Controller'
             )
         }
         let fullStatusArrived = false
@@ -654,7 +659,7 @@ export class ControllerConnection {
                 await this.fallbackToRelayOrOffline()
             } else if (this.status.mode === 'relay') {
                 this.teardownTransport()
-                this.setStatus(statusFromMode('offline'))
+                this.setStatus({ mode: 'offline' })
             }
             throw error
         }
@@ -719,7 +724,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('System status')
         const read = transport.getSystemStatus?.bind(transport)
         if (!read) {
-            throw new Error('System status is not supported by this controller')
+            throw new Error('System status is not supported by this Controller')
         }
         return await this.readingHealth(read)
     }
@@ -728,7 +733,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Health trend')
         const read = transport.getHealthTrend?.bind(transport)
         if (!read) {
-            throw new Error('Health trend is not supported by this controller')
+            throw new Error('Health trend is not supported by this Controller')
         }
         const trend: HealthTrend = { samples: [], events: [] }
         let cursor = since
@@ -748,7 +753,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Service log')
         const read = transport.getServiceLog?.bind(transport)
         if (!read) {
-            throw new Error('Service logs are not supported by this controller')
+            throw new Error('Service logs are not supported by this Controller')
         }
         return await this.readingHealth(() => read(request))
     }
@@ -784,7 +789,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Restart service')
         if (!transport.restartService) {
             throw new Error(
-                'Service restarts are not supported by this controller'
+                'Service restarts are not supported by this Controller'
             )
         }
         return await transport.restartService(service)
@@ -795,7 +800,7 @@ export class ControllerConnection {
     ): Promise<ApplyUpdateResponse> {
         const transport = this.requireConnectedTransport('Install Release')
         if (!transport.installRelease) {
-            throw new Error('Install is not supported by this controller')
+            throw new Error('Install is not supported by this Controller')
         }
         return this.expectingUpdate(
             'install',
@@ -806,7 +811,7 @@ export class ControllerConnection {
     async rollbackRelease(): Promise<ApplyUpdateResponse> {
         const transport = this.requireConnectedTransport('Roll back Release')
         if (!transport.rollbackRelease) {
-            throw new Error('Rollback is not supported by this controller')
+            throw new Error('Rollback is not supported by this Controller')
         }
         return this.expectingUpdate(
             'rollback',
@@ -818,7 +823,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Install OS release')
         if (!transport.installOsRelease) {
             throw new Error(
-                'Installing an OS release is not supported by this controller'
+                'Installing an OS release is not supported by this Controller'
             )
         }
         return this.expectingUpdate(
@@ -849,17 +854,17 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Release channel')
         if (!transport.switchReleaseChannel) {
             throw new Error(
-                'Release channel is not supported by this controller'
+                'Release channel is not supported by this Controller'
             )
         }
         return await transport.switchReleaseChannel(channel)
     }
 
     async getMembers(): Promise<HouseholdMember[]> {
-        const transport = this.requireConnectedTransport('Household members')
+        const transport = this.requireConnectedTransport('The list of people')
         if (!transport.getMembers) {
             throw new Error(
-                'Household members are not supported by this controller'
+                'The list of people is not supported by this Controller'
             )
         }
         return await transport.getMembers()
@@ -869,7 +874,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Inviting people')
         if (!transport.inviteMember) {
             throw new Error(
-                'Inviting people is not supported by this controller'
+                'Inviting people is not supported by this Controller'
             )
         }
         return await transport.inviteMember(email)
@@ -1001,27 +1006,31 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Removing people')
         if (!transport.removeMember) {
             throw new Error(
-                'Removing people is not supported by this controller'
+                'Removing people is not supported by this Controller'
             )
         }
         await transport.removeMember(memberId)
     }
 
     async listAccessClients(): Promise<AccessClient[]> {
-        const transport = this.requireConnectedTransport('Paired devices')
+        const transport = this.requireConnectedTransport(
+            'The list of phones and browsers'
+        )
         if (!transport.listAccessClients) {
             throw new Error(
-                'Paired devices are not supported by this controller'
+                'The list of phones and browsers is not supported by this Controller'
             )
         }
         return await transport.listAccessClients()
     }
 
     async revokeAccessClient(accessClientId: string): Promise<void> {
-        const transport = this.requireConnectedTransport('Revoking devices')
+        const transport = this.requireConnectedTransport(
+            'Revoking phones and browsers'
+        )
         if (!transport.revokeAccessClient) {
             throw new Error(
-                'Revoking devices is not supported by this controller'
+                'Revoking phones and browsers is not supported by this Controller'
             )
         }
         await transport.revokeAccessClient(accessClientId)
@@ -1031,7 +1040,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Approval requests')
         if (!transport.listAccessClientApprovals) {
             throw new Error(
-                'Approval requests are not supported by this controller'
+                'Approval requests are not supported by this Controller'
             )
         }
         return await transport.listAccessClientApprovals()
@@ -1041,10 +1050,12 @@ export class ControllerConnection {
         approvalId: string,
         decision: AccessClientApprovalDecision
     ): Promise<AccessClientApproval> {
-        const transport = this.requireConnectedTransport('Approving devices')
+        const transport = this.requireConnectedTransport(
+            'Approving phones and browsers'
+        )
         if (!transport.decideAccessClientApproval) {
             throw new Error(
-                'Approving devices is not supported by this controller'
+                'Approving phones and browsers is not supported by this Controller'
             )
         }
         return await transport.decideAccessClientApproval(approvalId, decision)
@@ -1056,7 +1067,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Channel handoff')
         if (!transport.approveChannelHandoff) {
             throw new Error(
-                'Channel handoff is not supported by this controller'
+                'Channel handoff is not supported by this Controller'
             )
         }
         const controllerId = this.activeControllerId()
@@ -1065,7 +1076,7 @@ export class ControllerConnection {
             : null
         if (!record) {
             throw notConnected(
-                'Channel handoff requires a paired Access Client'
+                'Channel handoff needs a paired phone or browser'
             )
         }
         const paired = await transport.approveChannelHandoff(offer)
@@ -1074,11 +1085,11 @@ export class ControllerConnection {
 
     async revokeCurrentAccessClient(): Promise<void> {
         const transport = this.requireConnectedTransport(
-            'Removing this Access Client'
+            'Removing this phone or browser'
         )
         if (!transport.revokeCurrentAccessClient) {
             throw new Error(
-                'Removing this Access Client is not supported by this controller'
+                'Removing this phone or browser is not supported by this Controller'
             )
         }
         await transport.revokeCurrentAccessClient()
@@ -1088,7 +1099,7 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Leaving the Home')
         if (!transport.leaveHome) {
             throw new Error(
-                'Leaving the Home is not supported by this controller'
+                'Leaving the Home is not supported by this Controller'
             )
         }
         await transport.leaveHome()
@@ -1213,7 +1224,9 @@ export class ControllerConnection {
             (this.status.mode !== 'lan' && this.status.mode !== 'relay') ||
             !this.transport
         ) {
-            throw notConnected(`${operation} requires a controller connection`)
+            throw notConnected(
+                `${operation} needs a connection to the Controller`
+            )
         }
         return this.transport
     }
@@ -1250,7 +1263,7 @@ export class ControllerConnection {
             return false
         }
         if (!this.attachIfCurrent(link, signal)) return false
-        this.setStatus({ ...statusFromMode('lan'), controllerId })
+        this.setStatus({ mode: 'lan', controllerId })
         this.keepUpdaterLink()
         this.keepBackupKey(controllerId)
         return true
@@ -1312,7 +1325,7 @@ export class ControllerConnection {
         }
         if (!this.attachIfCurrent(relay, signal)) return 'relayUnreached'
         this.setStatus({
-            ...statusFromMode('relay'),
+            mode: 'relay',
             controllerId,
         })
         this.keepBackupKey(controllerId)
@@ -1322,7 +1335,7 @@ export class ControllerConnection {
     private async fallbackToRelayOrOffline(): Promise<void> {
         await this.runAttempt(async (signal) => {
             this.teardownTransport()
-            this.setStatus(statusFromMode('probing'))
+            this.setStatus({ mode: 'probing' })
             await this.settleWithoutLocalLink(
                 signal,
                 await this.attachRelay(signal)
@@ -1356,7 +1369,7 @@ export class ControllerConnection {
         this.setPairingLoss({ controllerId, reason })
         this.attempt?.abort()
         this.teardownTransport()
-        this.setStatus(statusFromMode('offline'))
+        this.setStatus({ mode: 'offline' })
     }
 
     private async recoveredFromPairingLoss(): Promise<boolean> {
