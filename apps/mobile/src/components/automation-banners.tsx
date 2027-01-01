@@ -7,11 +7,12 @@ import {
 } from '@nemu/controller'
 import type { AttentionItem } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
+import { ClockAlert } from 'lucide-react-native'
 import { createContext, useContext, useState } from 'react'
 import { View } from 'react-native'
 
 import { Button } from '~/components/ui/button'
-import { Text } from '~/components/ui/text'
+import { Notice } from '~/components/ui/notice'
 import { automationSheetHref } from '~/lib/tab-routes'
 
 export const AttentionDismissalsContext =
@@ -51,42 +52,59 @@ function Banner({
     const segments = useSegments()
     const { title, detail } = attentionBannerText(item, timezone)
     const automationId = 'automationId' in item ? item.automationId : null
+    const [confirming, setConfirming] = useState(false)
     return (
-        <View
-            accessibilityLabel={title}
-            accessibilityRole="alert"
-            className="gap-3 rounded-sm border border-warning/40 bg-warning/10 p-4"
-        >
-            <View className="gap-1">
-                <Text className="font-medium text-foreground">{title}</Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {detail}
-                </Text>
-            </View>
-            {automationId ? (
-                <View className="flex-row gap-2">
-                    <Button
-                        accessibilityHint="Opens the Automation"
-                        accessibilityLabel={`View: ${title}`}
-                        onPress={() =>
-                            router.push(
-                                automationSheetHref(segments, automationId)
-                            )
-                        }
-                        size="sm"
-                        title="View"
-                        variant="outline"
-                    />
-                    <Button
-                        accessibilityHint={`Hides “${title}” on this phone`}
-                        accessibilityLabel={`Dismiss: ${title}`}
-                        onPress={onDismiss}
-                        size="sm"
-                        title="Dismiss"
-                        variant="ghost"
-                    />
-                </View>
-            ) : null}
+        <View accessibilityLabel={title}>
+            <Notice
+                description={
+                    confirming
+                        ? 'This notice won’t come back on this phone. The Automation still shows what happened.'
+                        : detail
+                }
+                icon={item.kind === 'schedulesPaused' ? ClockAlert : undefined}
+                title={confirming ? `Dismiss “${title}”?` : title}
+                tone="warning"
+            >
+                {automationId === null ? null : confirming ? (
+                    <>
+                        <Button
+                            accessibilityHint={`Hides “${title}” on this phone`}
+                            onPress={onDismiss}
+                            size="sm"
+                            title="Dismiss"
+                            variant="outline"
+                        />
+                        <Button
+                            onPress={() => setConfirming(false)}
+                            size="sm"
+                            title="Cancel"
+                            variant="ghost"
+                        />
+                    </>
+                ) : (
+                    <>
+                        <Button
+                            accessibilityHint="Opens the Automation"
+                            accessibilityLabel={`View Automation: ${title}`}
+                            onPress={() =>
+                                router.push(
+                                    automationSheetHref(segments, automationId)
+                                )
+                            }
+                            size="sm"
+                            title="View Automation"
+                            variant="outline"
+                        />
+                        <Button
+                            accessibilityLabel={`Dismiss: ${title}`}
+                            onPress={() => setConfirming(true)}
+                            size="sm"
+                            title="Dismiss"
+                            variant="ghost"
+                        />
+                    </>
+                )}
+            </Notice>
         </View>
     )
 }

@@ -164,7 +164,7 @@ export function cloudBackupPlanState(
     }
     return {
         kind: 'entitled',
-        message: `Included with an Owner's ${PLAN_NAMES[cloud.plan]} Plan.`,
+        message: `Included with an Owner’s ${PLAN_NAMES[cloud.plan]} Plan.`,
     }
 }
 

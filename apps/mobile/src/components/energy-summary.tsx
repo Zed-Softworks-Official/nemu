@@ -9,16 +9,23 @@ import {
     type TodayEnergy,
 } from '@nemu/controller/energy'
 import type { HomeMeterDesignation } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
+import { TriangleAlert, Zap } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, ScrollView, View } from 'react-native'
 
 import { ConnectionBanner } from '~/components/control-surface'
 import { useHomeControl } from '~/components/home-control'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 
-type Loaded<T> = { status: 'loaded'; value: T } | { status: 'failed' }
+type Loaded<T> =
+    | { status: 'loaded'; value: T; stale?: boolean }
+    | { status: 'failed' }
 
 const REFRESH_EVERY_MS = 60_000
 
@@ -31,7 +38,9 @@ function untilNextDay(now: Date): number {
 }
 
 function keepLoaded<T>(previous: Loaded<T> | undefined): Loaded<T> {
-    return previous?.status === 'loaded' ? previous : { status: 'failed' }
+    return previous?.status === 'loaded'
+        ? { ...previous, stale: true }
+        : { status: 'failed' }
 }
 
 export function EnergySummaryView({
@@ -114,6 +123,9 @@ export function EnergySummaryView({
 
     const retry = () => setAttempt((value) => value + 1)
     const designation = meter?.status === 'loaded' ? meter.value : undefined
+    const refreshFailed = [meter, today].some(
+        (read) => read?.status === 'loaded' && read.stale === true
+    )
 
     return (
         <ScrollView contentContainerClassName="gap-4 pb-8">
@@ -128,49 +140,71 @@ export function EnergySummaryView({
                 )
             ) : null}
             {meter?.status === 'failed' && designation === undefined ? (
-                <Failure
-                    onRetry={live ? retry : undefined}
-                    title="The Home meter could not be loaded"
-                />
+                <View accessibilityRole="alert">
+                    <Empty
+                        description="No figure is shown rather than a guess."
+                        icon={TriangleAlert}
+                        title="Couldn’t load the Home meter"
+                    >
+                        {live ? <Retry onPress={retry} /> : null}
+                    </Empty>
+                </View>
             ) : null}
             {designation === null ? (
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    No Home meter is set. An Owner can set one on the dashboard.
-                </Text>
+                <Empty
+                    description="An Owner can set one on the dashboard."
+                    icon={Zap}
+                    title="No Home meter is set"
+                />
             ) : null}
             {designation ? (
                 <>
-                    <PowerCard
-                        current={capabilitiesCurrent}
-                        reading={liveDesignatedPower(
-                            capabilities,
-                            designation.powerCapabilityId
-                        )}
-                        reported={designation.powerCapabilityId !== null}
-                    />
-                    {today === undefined && live ? (
-                        <ActivityIndicator color={colors.primary} />
-                    ) : null}
-                    {today?.status === 'failed' ? (
-                        <Failure
-                            onRetry={live ? retry : undefined}
-                            title="Today’s energy could not be loaded"
+                    <Card className="gap-6">
+                        <PowerFigure
+                            current={capabilitiesCurrent}
+                            reading={liveDesignatedPower(
+                                capabilities,
+                                designation.powerCapabilityId
+                            )}
+                            reported={designation.powerCapabilityId !== null}
                         />
-                    ) : null}
-                    {today?.status === 'loaded' ? (
-                        <>
-                            <TodayCard
-                                current={live}
-                                label="Imported today"
-                                summary={today.value.imported}
-                            />
-                            <TodayCard
-                                current={live}
-                                label="Exported today"
-                                summary={today.value.exported}
-                            />
-                        </>
-                    ) : null}
+                        {today === undefined && live && !refreshFailed ? (
+                            <ActivityIndicator color={colors.primary} />
+                        ) : null}
+                        {today?.status === 'loaded' && live && refreshFailed ? (
+                            <Notice
+                                description="These are the last known figures for today."
+                                title="Couldn’t refresh today’s energy"
+                                tone="destructive"
+                            >
+                                <Retry onPress={retry} />
+                            </Notice>
+                        ) : null}
+                        {today?.status === 'failed' ||
+                        (today === undefined && live && refreshFailed) ? (
+                            <Notice
+                                description="No figure is shown rather than a guess."
+                                title="Couldn’t load today’s energy"
+                                tone="destructive"
+                            >
+                                {live ? <Retry onPress={retry} /> : null}
+                            </Notice>
+                        ) : null}
+                        {today?.status === 'loaded' ? (
+                            <>
+                                <TodayFigure
+                                    current={live && !refreshFailed}
+                                    label="Imported today"
+                                    summary={today.value.imported}
+                                />
+                                <TodayFigure
+                                    current={live && !refreshFailed}
+                                    label="Exported today"
+                                    summary={today.value.exported}
+                                />
+                            </>
+                        ) : null}
+                    </Card>
                     <Text className="text-muted-foreground text-xs leading-relaxed">
                         Today runs from midnight, the same as on the dashboard.
                         Detailed History is on the dashboard.
@@ -181,7 +215,7 @@ export function EnergySummaryView({
     )
 }
 
-function PowerCard({
+function PowerFigure({
     reading,
     reported,
     current,
@@ -191,8 +225,9 @@ function PowerCard({
     current: boolean
 }) {
     return (
-        <Card
+        <Figure
             label="Current Home power"
+            stale={!current}
             status={
                 !reported
                     ? undefined
@@ -213,11 +248,11 @@ function PowerCard({
             {reported ? null : (
                 <Note>This Home meter does not report power.</Note>
             )}
-        </Card>
+        </Figure>
     )
 }
 
-function TodayCard({
+function TodayFigure({
     label,
     summary,
     current,
@@ -228,14 +263,15 @@ function TodayCard({
 }) {
     if (summary === null) {
         return (
-            <Card label={label} value="Not reported">
+            <Figure label={label} value="Not reported">
                 <Note>This Home meter does not report it.</Note>
-            </Card>
+            </Figure>
         )
     }
     return (
-        <Card
+        <Figure
             label={label}
+            stale={!current}
             status={
                 current
                     ? summary.kind === 'measured'
@@ -250,32 +286,31 @@ function TodayCard({
             }
         >
             {summary.coverageComplete ? null : (
-                <Text className="text-sm text-warning leading-relaxed">
+                <Note>
                     {summary.coverageLabel === 'Unknown'
                         ? 'Incomplete: History coverage for today is unknown. Missing periods are not counted.'
                         : `Incomplete: History covers ${summary.coverageLabel} of today. Missing periods are not counted.`}
-                </Text>
+                </Note>
             )}
-        </Card>
+        </Figure>
     )
 }
 
-function Card({
+function Figure({
     label,
     value,
     status,
+    stale = false,
     children,
 }: {
     label: string
     value: string
     status?: string
+    stale?: boolean
     children?: React.ReactNode
 }) {
     return (
-        <View
-            accessibilityLabel={label}
-            className="gap-2 rounded-sm border border-border p-4"
-        >
+        <View accessibilityLabel={label} className="gap-1">
             <View className="flex-row items-center justify-between gap-3">
                 <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
                     {label}
@@ -286,7 +321,12 @@ function Card({
                     </Text>
                 ) : null}
             </View>
-            <Text className="font-semibold text-2xl text-foreground">
+            <Text
+                className={cn(
+                    'font-medium text-2xl tabular-nums tracking-tight',
+                    stale && 'text-muted-foreground'
+                )}
+            >
                 {value}
             </Text>
             {children}
@@ -302,25 +342,6 @@ function Note({ children }: { children: React.ReactNode }) {
     )
 }
 
-function Failure({ title, onRetry }: { title: string; onRetry?: () => void }) {
-    return (
-        <View
-            accessibilityRole="alert"
-            className="gap-3 rounded-sm border border-destructive/40 p-4"
-        >
-            <Text className="font-medium text-foreground">{title}</Text>
-            <Text className="text-muted-foreground text-sm leading-relaxed">
-                No figure is shown rather than a guess.
-            </Text>
-            {onRetry ? (
-                <View className="flex-row">
-                    <Button
-                        onPress={onRetry}
-                        title="Try again"
-                        variant="outline"
-                    />
-                </View>
-            ) : null}
-        </View>
-    )
+function Retry({ onPress }: { onPress: () => void }) {
+    return <Button onPress={onPress} title="Try again" variant="outline" />
 }

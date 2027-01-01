@@ -13,6 +13,7 @@ import type {
 } from '@nemu/protocol'
 import {
     act,
+    fireEvent,
     render,
     screen,
     waitFor,
@@ -179,9 +180,10 @@ describe.each([
         await renderEnergy(home({ homeMeter: null }))
         await screen.findByText(banner)
 
-        await screen.findByText(
-            'No Home meter is set. An Owner can set one on the dashboard.'
-        )
+        await screen.findByText('No Home meter is set')
+        expect(
+            screen.getByText('An Owner can set one on the dashboard.')
+        ).toBeTruthy()
         expect(screen.queryByText(/kWh/)).toBeNull()
     })
 
@@ -277,7 +279,7 @@ describe.each([
             })
         )
 
-        await screen.findByText('Today’s energy could not be loaded')
+        await screen.findByText('Couldn’t load today’s energy')
         expect(screen.queryByText(/kWh/)).toBeNull()
     })
 
@@ -325,6 +327,33 @@ describe('refreshing today’s energy while the screen is open', () => {
             expect(importedQueries(controller).length).toBeGreaterThan(2)
         )
         expect(screen.getByLabelText('Imported today')).toBeTruthy()
+    })
+
+    it('marks today’s figures stale when a refresh fails, and reads them on Try again', async () => {
+        const controller = home()
+        await renderEnergy(controller, { everyMs: 30 })
+        await screen.findByLabelText('Imported today')
+
+        controller.history = () => {
+            throw new Error('History store unavailable')
+        }
+        await screen.findByText('Couldn’t refresh today’s energy')
+        const imported = screen.getByLabelText('Imported today')
+        expect(within(imported).getByText('1.5 kWh')).toBeTruthy()
+        expect(within(imported).getByText('Last known')).toBeTruthy()
+
+        controller.history = fullDay
+        await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+        await waitFor(() =>
+            expect(
+                screen.queryByText('Couldn’t refresh today’s energy')
+            ).toBeNull()
+        )
+        expect(
+            within(screen.getByLabelText('Imported today')).getByText(
+                'Measured'
+            )
+        ).toBeTruthy()
     })
 
     it('starts a new day when the day rolls over', async () => {

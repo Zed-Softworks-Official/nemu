@@ -11,17 +11,28 @@ import {
     type Device,
 } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
+import {
+    Check,
+    Circle,
+    CircleDot,
+    type LucideIcon,
+    TriangleAlert,
+} from 'lucide-react-native'
 import { type ComponentType, type ReactNode, useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
-import { DevicesView } from '~/components/control-surface'
+import { DevicesView, deviceIconKind } from '~/components/control-surface'
 import {
     ControllerSheet,
     useControllerSheet,
 } from '~/components/controller-sheet'
+import { DeviceIconTile } from '~/components/device-icon'
 import { DeviceNameAndRoom } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Input } from '~/components/ui/input'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { readMatterCode } from '~/lib/matter-code'
@@ -30,17 +41,17 @@ import { addDeviceHref } from '~/lib/tab-routes'
 export type CodeScanner = ComponentType<{ onCode: (data: string) => void }>
 
 export function DevicesTab() {
-    const { live } = useHomeControl()
+    const { devices, live } = useHomeControl()
     const router = useRouter()
     const segments = useSegments()
 
     return (
         <View className="min-h-0 flex-1 gap-4">
-            {live ? (
+            {live && devices?.length !== 0 ? (
                 <View className="flex-row">
                     <Button
                         onPress={() => router.push(addDeviceHref(segments))}
-                        title="Add a Device"
+                        title="Add Device"
                         variant="outline"
                     />
                 </View>
@@ -69,7 +80,7 @@ export function AddDeviceSheet({
                     : undefined
             }
             onClose={onClose}
-            title="Add a Device"
+            title="Add Device"
         >
             <AddDeviceSteps onClose={onClose} Scanner={Scanner} />
         </ControllerSheet>
@@ -116,33 +127,23 @@ function AddDeviceSteps({
                     ? pairing.commissioningStep
                     : null
             return (
-                <View accessibilityRole="alert" className="gap-3">
-                    <Text className="font-medium text-foreground">
-                        The Device wasn’t added
-                    </Text>
-                    {failed ? (
-                        <>
-                            <Text className="text-foreground text-sm leading-relaxed">
-                                {commissioningFailedStepLabel(failed.step)}
-                            </Text>
-                            <Text className="text-muted-foreground text-sm leading-relaxed">
-                                {commissioningFailureGuidance(failed.reason)}
-                            </Text>
-                        </>
-                    ) : (
-                        <Text className="text-muted-foreground text-sm leading-relaxed">
-                            {pairing.error?.message ??
-                                'Put the Device back in pairing mode and try again.'}
-                        </Text>
-                    )}
-                    <View className="flex-row">
-                        <Button
-                            disabled={!reachable}
-                            onPress={pairing.reset}
-                            title="Start over"
-                        />
-                    </View>
-                </View>
+                <Notice
+                    description={
+                        failed
+                            ? `${commissioningFailedStepLabel(failed.step)} ${commissioningFailureGuidance(failed.reason)}`
+                            : (pairing.error?.message ??
+                              'Put the Device back in pairing mode and try again.')
+                    }
+                    title="Couldn’t add the Device"
+                    tone="destructive"
+                >
+                    <Button
+                        disabled={!reachable}
+                        onPress={pairing.reset}
+                        title="Start over"
+                        variant="outline"
+                    />
+                </Notice>
             )
         }
         if (phase === 'discovering' && pairingKind === 'matter') {
@@ -225,7 +226,7 @@ function AddDeviceSteps({
                     What kind of Device is it? Look for the Matter logo on the
                     Device or its box.
                 </Text>
-                <View className="flex-row gap-3">
+                <View className="flex-row gap-2">
                     <Button
                         disabled={!reachable || pairing.matterNeedsHomeNetwork}
                         onPress={() => {
@@ -269,11 +270,11 @@ function AddDeviceSteps({
 
 function MatterNeedsHomeNetwork() {
     return (
-        <Text accessibilityRole="alert" className="text-sm leading-relaxed">
-            Matter Devices can only be added on your Home network, because the
-            pairing code isn’t sent over Relay. Connect this phone to your Home
-            network to add one.
-        </Text>
+        <Notice
+            description="Matter Devices can only be added on your Home network, because the pairing code isn’t sent over Relay. Connect this phone to your Home network to add one."
+            title="Matter needs the Home network"
+            tone="warning"
+        />
     )
 }
 
@@ -315,12 +316,7 @@ function MatterCodeStep({
                 <View className="gap-3">
                     <Scanner onCode={scanned} />
                     {scanProblem ? (
-                        <Text
-                            accessibilityRole="alert"
-                            className="text-destructive text-sm"
-                        >
-                            {scanProblem}
-                        </Text>
+                        <CodeProblem>{scanProblem}</CodeProblem>
                     ) : null}
                     <View className="flex-row">
                         <Button
@@ -333,27 +329,23 @@ function MatterCodeStep({
                 </View>
             ) : (
                 <View className="gap-3">
-                    <TextInput
+                    <Input
                         accessibilityLabel="Pairing code"
                         autoCorrect={false}
-                        className="h-11 rounded-sm border border-border px-3 text-foreground"
                         editable={reachable}
                         inputMode="numeric"
                         onChangeText={setEntry}
                         placeholder="11-digit code"
-                        placeholderTextColor={colors.mutedForeground}
                         value={entry}
                     />
                     {!typed.ok && typed.problem ? (
-                        <Text className="text-destructive text-sm">
-                            {typed.problem}
-                        </Text>
+                        <CodeProblem>{typed.problem}</CodeProblem>
                     ) : null}
-                    <View className="flex-row gap-3">
+                    <View className="flex-row flex-wrap gap-2">
                         <Button
                             disabled={!reachable || !typed.ok}
                             onPress={() => typed.ok && onCode(typed.code)}
-                            title="Add device"
+                            title="Add Device"
                         />
                         {Scanner ? (
                             <Button
@@ -366,6 +358,20 @@ function MatterCodeStep({
                     </View>
                 </View>
             )}
+        </View>
+    )
+}
+
+function CodeProblem({ children }: { children: string }) {
+    return (
+        <View className="flex-row gap-2">
+            <TriangleAlert color={colors.destructive} size={16} />
+            <Text
+                accessibilityRole="alert"
+                className="min-w-0 flex-1 text-sm leading-relaxed"
+            >
+                {children}
+            </Text>
         </View>
     )
 }
@@ -385,12 +391,15 @@ function Working({
 
     return (
         <View className="gap-3">
-            <Text
-                accessibilityLiveRegion="polite"
-                className="font-medium text-foreground"
-            >
-                {title}
-            </Text>
+            <View className="flex-row items-center gap-3">
+                <ActivityIndicator color={colors.primary} />
+                <Text
+                    accessibilityLiveRegion="polite"
+                    className="min-w-0 flex-1 font-medium text-base"
+                >
+                    {title}
+                </Text>
+            </View>
             {children}
             <Text className="text-muted-foreground text-sm leading-relaxed">
                 {detail}
@@ -420,10 +429,17 @@ function stepState(
     return index === at ? 'current' : 'upcoming'
 }
 
-const STEP_MARK: Record<StepState, string> = {
-    done: '✓',
-    current: '•',
-    upcoming: '○',
+const STEP_MARK: Record<
+    StepState,
+    { icon: LucideIcon; color: string; word: string }
+> = {
+    done: { icon: Check, color: colors.primary, word: 'done' },
+    current: { icon: CircleDot, color: colors.foreground, word: 'in progress' },
+    upcoming: {
+        icon: Circle,
+        color: colors.mutedForeground,
+        word: 'not started',
+    },
 }
 
 function CommissioningSteps({ progress }: { progress: CommissioningProgress }) {
@@ -431,18 +447,26 @@ function CommissioningSteps({ progress }: { progress: CommissioningProgress }) {
         <View accessibilityLabel="Commissioning steps" className="gap-1">
             {COMMISSIONING_STEPS.map((step) => {
                 const state = stepState(step, progress)
+                const { icon: Icon, color, word } = STEP_MARK[state]
+                const label = COMMISSIONING_STEP_LABELS[step]
                 return (
-                    <Text
-                        accessibilityState={{ selected: state === 'current' }}
-                        className={
-                            state === 'upcoming'
-                                ? 'text-muted-foreground text-sm'
-                                : 'text-foreground text-sm'
-                        }
+                    <View
+                        accessibilityLabel={`${label}, ${word}`}
+                        accessible
+                        className="flex-row items-center gap-2"
                         key={step}
                     >
-                        {`${STEP_MARK[state]} ${COMMISSIONING_STEP_LABELS[step]}`}
-                    </Text>
+                        <Icon color={color} size={16} />
+                        <Text
+                            className={
+                                state === 'upcoming'
+                                    ? 'text-muted-foreground text-sm'
+                                    : 'text-sm'
+                            }
+                        >
+                            {label}
+                        </Text>
+                    </View>
                 )
             })}
         </View>
@@ -474,11 +498,9 @@ function ZigbeeSearch({
                 title="Searching for Devices…"
             />
             {devices.map((device) => (
-                <View
-                    className="flex-row items-center justify-between gap-3 rounded-sm border border-border p-3"
-                    key={device.id}
-                >
-                    <Text className="min-w-0 flex-1 text-foreground">
+                <Card className="flex-row items-center gap-3" key={device.id}>
+                    <DeviceIconTile kind={deviceIconKind(device)} />
+                    <Text className="min-w-0 flex-1 font-medium text-base">
                         {device.name}
                     </Text>
                     <Button
@@ -486,8 +508,9 @@ function ZigbeeSearch({
                         disabled={!reachable}
                         onPress={() => onSelect(device)}
                         title="Set up"
+                        variant="outline"
                     />
-                </View>
+                </Card>
             ))}
         </View>
     )
@@ -502,7 +525,7 @@ function NameNewDevice({
 }) {
     return (
         <View className="gap-3">
-            <Text className="text-foreground">
+            <Text className="text-sm leading-relaxed">
                 The Device joined your Home. Name it and choose its Room.
             </Text>
             <DeviceNameAndRoom

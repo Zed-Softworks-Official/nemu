@@ -182,7 +182,7 @@ describe.each([
 })
 
 describe('Settings when the Controller is unreachable over LAN and Relay', () => {
-    it('offers only Remove this phone, with its warning', async () => {
+    it('offers only Remove this phone, and asks first with its warning', async () => {
         const controller = new FakeController({
             controllerId: 'lake',
             lanReachable: false,
@@ -194,11 +194,6 @@ describe('Settings when the Controller is unreachable over LAN and Relay', () =>
             name: 'Remove this phone',
         })
         expect(
-            screen.getByText(
-                /Lake House still trusts this phone until an Owner revokes it/
-            )
-        ).toBeTruthy()
-        expect(
             screen.queryByRole('button', {
                 name: 'Remove this phone from Lake House',
             })
@@ -208,6 +203,23 @@ describe('Settings when the Controller is unreachable over LAN and Relay', () =>
         ).toBeNull()
 
         await fireEvent.press(forget)
+        expect(
+            screen.getByText('Remove this phone from Lake House?')
+        ).toBeTruthy()
+        expect(
+            screen.getByText(
+                /Lake House still trusts this phone until an Owner revokes it/
+            )
+        ).toBeTruthy()
+        await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+        expect(await paired('lake')).toBe('phone')
+
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Remove this phone' })
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Remove this phone' })
+        )
 
         await screen.findByText('Pair with Lake House')
         expect(await paired('lake')).toBeNull()

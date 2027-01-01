@@ -335,5 +335,10 @@ describe('Restore a Home on new hardware', () => {
         ).toBeTruthy()
         expect(screen.getByText('health_gate_failed')).toBeTruthy()
         expect(target.claimed).toBe(false)
+
+        target.homeRestoreAnswer = { fail: 'health_gate_failed_again' }
+        await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+        await confirmRetiredAndRestore()
+        expect(await screen.findByText('health_gate_failed_again')).toBeTruthy()
     })
 })

@@ -77,11 +77,32 @@ describe.each([
             screen.getByRole('button', { name: 'Deny Unknown tablet' })
         )
         expect(
-            await screen.findByText('No devices are waiting for approval.')
+            await screen.findByText(
+                'No phones or browsers are waiting for approval.'
+            )
         ).toBeTruthy()
         expect(controller.approvalDecisions).toEqual([
             { approvalId: 'apr_phone', decision: 'approve', via: mode },
             { approvalId: 'apr_tablet', decision: 'deny', via: mode },
         ])
+    })
+
+    it('says the requests could not be read, not that there are none', async () => {
+        const controller = lake()
+        jest.spyOn(controller, 'pendingApprovals').mockImplementation(() => {
+            throw new Error('The Controller did not answer')
+        })
+        await renderApprovals(controller)
+
+        await screen.findByText(
+            'Couldn’t load the approval requests',
+            {},
+            { timeout: 5000 }
+        )
+        expect(
+            screen.queryByText(
+                'No phones or browsers are waiting for approval.'
+            )
+        ).toBeNull()
     })
 })

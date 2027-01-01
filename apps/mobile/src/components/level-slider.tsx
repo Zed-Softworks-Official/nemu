@@ -1,3 +1,4 @@
+import { cn } from '@nemu/ui/lib/utils'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 
@@ -10,12 +11,14 @@ const WARM_TO_COOL = 'linear-gradient(90deg, #ff9329, #fff1e0, #bcd4ff)'
 export function LevelSlider({
     control,
     value,
+    current,
     enabled,
     name,
     onRelease,
 }: {
     control: Extract<DeviceControl, { kind: 'level' }>
     value: number
+    current: boolean
     enabled: boolean
     name: string
     onRelease: (value: number) => void
@@ -36,7 +39,12 @@ export function LevelSlider({
                 <Text className="min-w-0 flex-1 text-foreground text-sm">
                     {control.label}
                 </Text>
-                <Text className="text-foreground text-sm">
+                <Text
+                    className={cn(
+                        'text-sm tabular-nums',
+                        !current && 'text-muted-foreground'
+                    )}
+                >
                     {control.format(shown)}
                 </Text>
             </View>

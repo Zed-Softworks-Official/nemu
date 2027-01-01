@@ -178,6 +178,30 @@ describe.each([
         )
     })
 
+    it('offers to read the settings again after the first read failed', async () => {
+        const controller = lake('member')
+        controller.automations.timezone = 'Europe/London'
+        const read = jest
+            .spyOn(controller.automations, 'homeTimezone')
+            .mockImplementation(() => {
+                throw new Error('The Controller is starting.')
+            })
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText('Couldn’t load the Home time and place')
+        ).toBeTruthy()
+        expect(screen.getByText('The Controller is starting.')).toBeTruthy()
+
+        read.mockRestore()
+        for (const again of screen.getAllByRole('button', {
+            name: 'Try again',
+        })) {
+            await fireEvent.press(again)
+        }
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+    })
+
     it('only saves a timezone from the list', async () => {
         await renderSettings(lake('owner'))
 
@@ -238,6 +262,14 @@ describe.each([
         await fireEvent.press(
             screen.getByRole('button', { name: 'Clear location' })
         )
+        expect(screen.getByText('Clear the Home location?')).toBeTruthy()
+        await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+        expect(controller.automations.location).not.toBeNull()
+
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Clear location' })
+        )
+        await fireEvent.press(screen.getByRole('button', { name: 'Clear' }))
         await waitFor(() => expect(controller.automations.location).toBeNull())
         expect(screen.getByLabelText('Latitude').props.value).toBe('')
     })
@@ -256,7 +288,7 @@ describe.each([
 
         await fireEvent.press(
             await screen.findByRole('button', {
-                name: "Use this phone's location",
+                name: 'Use this phone’s location',
             })
         )
 
@@ -280,7 +312,7 @@ describe.each([
 
         await fireEvent.press(
             await screen.findByRole('button', {
-                name: "Use this phone's location",
+                name: 'Use this phone’s location',
             })
         )
         expect(

@@ -124,7 +124,7 @@ describe('browsing Rooms and Devices', () => {
         const headers = screen
             .getAllByRole('header')
             .map((header) => header.props.children)
-        expect(headers).toEqual(['Living Room', 'Bedroom', 'Not in a Room'])
+        expect(headers).toEqual(['Living Room', 'Bedroom', 'No Room'])
         expect(screen.getByText('No Devices in this Room.')).toBeTruthy()
         expect(screen.getByText('Desk Plug')).toBeTruthy()
     })
@@ -139,13 +139,37 @@ describe('browsing Rooms and Devices', () => {
     it('shows reported state, and a Device that is offline', async () => {
         await renderSurface(home())
         const lamp = await screen.findByLabelText('Reading Lamp')
-        expect(within(lamp).getByText('Online')).toBeTruthy()
+        expect(within(lamp).getByText('On')).toBeTruthy()
+        expect(lamp.props.accessibilityValue).toEqual({ text: 'On' })
         expect(within(lamp).getByText('50%')).toBeTruthy()
         expect(
+            within(screen.getByLabelText('Desk Plug')).getByText('Offline')
+        ).toBeTruthy()
+    })
+
+    it('shows battery, and says when it is low', async () => {
+        const controller = home()
+        controller.devices = [
+            { ...LAMP, state: { contact: true, battery: 91 } },
+            { ...PLUG, online: true, state: { battery: 9, battery_low: true } },
+        ]
+        await renderSurface(controller)
+        const lamp = await screen.findByLabelText('Reading Lamp')
+        expect(within(lamp).getByText('Online')).toBeTruthy()
+        expect(within(lamp).getByText('91%')).toBeTruthy()
+        expect(
             within(screen.getByLabelText('Desk Plug')).getByText(
-                'Device offline'
+                'Low battery · 9%'
             )
         ).toBeTruthy()
+    })
+
+    it('offers to add a Device when the Home has none', async () => {
+        const controller = home()
+        controller.devices = []
+        await renderSurface(controller)
+        await screen.findByText('No Devices yet')
+        expect(screen.getByRole('button', { name: 'Add Device' })).toBeTruthy()
     })
 
     it('updates when the Device reports new state', async () => {
@@ -230,7 +254,7 @@ describe('connection status', () => {
         await screen.findByText('Away from home')
         await screen.findByText('Living Room')
         expect(screen.getByText('Bedroom')).toBeTruthy()
-        expect(screen.queryByText(/Rooms couldn’t be loaded/)).toBeNull()
+        expect(screen.queryByText('Couldn’t load the Rooms')).toBeNull()
     })
 
     it('does not call Devices unassigned when the Controller returns no Rooms', async () => {
@@ -238,8 +262,8 @@ describe('connection status', () => {
         controller.roomsAvailable = false
         await renderSurface(controller)
         await screen.findByText('Reading Lamp')
-        await screen.findByText(/Rooms couldn’t be loaded/)
-        expect(screen.queryByText('Not in a Room')).toBeNull()
+        await screen.findByText('Couldn’t load the Rooms')
+        expect(screen.queryByText('No Room')).toBeNull()
     })
 
     it('says when it is still connecting', async () => {
@@ -295,7 +319,7 @@ describe('offline with state already seen', () => {
         expect(screen.getByText(/last state this phone saw/)).toBeTruthy()
         const lamp = screen.getByLabelText('Reading Lamp')
         expect(within(lamp).getByText('Last known')).toBeTruthy()
-        expect(within(lamp).queryByText('Online')).toBeNull()
+        expect(within(lamp).queryByText('On')).toBeNull()
         expect(within(lamp).getByText('50%')).toBeTruthy()
     })
 

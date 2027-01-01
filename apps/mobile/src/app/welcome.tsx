@@ -31,11 +31,14 @@ export default function Welcome() {
                         contentFit="contain"
                         source={nemuLogo}
                     />
-                    <Text className="text-left text-4xl text-foreground">
-                        Control everything.
-                    </Text>
-                    <Text className="text-left text-4xl text-primary">
-                        Share nothing.
+                    <Text
+                        accessibilityRole="header"
+                        className="font-semibold text-3xl"
+                    >
+                        Control everything.{'\n'}
+                        <Text className="font-semibold text-3xl text-primary">
+                            Share nothing.
+                        </Text>
                     </Text>
                 </View>
                 <View className="w-full max-w-sm flex-col gap-4 px-4">
@@ -46,7 +49,7 @@ export default function Welcome() {
                     <Button
                         onPress={() => handleAuth('sign-up')}
                         title="Sign up"
-                        variant="secondary"
+                        variant="outline"
                     />
                 </View>
             </StyledSafeAreaView>

@@ -152,14 +152,14 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
             <StyledSafeAreaView className="flex-1 justify-center gap-6 p-8">
                 <Text
                     accessibilityRole="header"
-                    className="font-semibold text-2xl text-foreground"
+                    className="font-semibold text-3xl text-foreground"
                 >
                     {heading}
                 </Text>
                 <View accessibilityLiveRegion="polite" className="gap-3">
                     <UpdateState update={update} />
                 </View>
-                <Text className="text-muted-foreground text-sm">
+                <Text className="text-muted-foreground text-sm leading-relaxed">
                     Controls are paused until the update finishes.
                 </Text>
             </StyledSafeAreaView>
@@ -179,7 +179,7 @@ function OsUpdatingPage({
             <StyledSafeAreaView className="flex-1 justify-center gap-6 p-8">
                 <Text
                     accessibilityRole="header"
-                    className="font-semibold text-2xl text-foreground"
+                    className="font-semibold text-3xl text-foreground"
                 >
                     {view.title}
                 </Text>
@@ -198,7 +198,7 @@ function OsUpdatingPage({
                         />
                     )}
                     {view.progress ? (
-                        <Text className="text-muted-foreground text-sm">
+                        <Text className="text-muted-foreground text-sm tabular-nums">
                             {view.progress}
                         </Text>
                     ) : null}
@@ -211,7 +211,7 @@ function OsUpdatingPage({
                         <Button
                             onPress={leave}
                             title="Keep using Nemu"
-                            variant="secondary"
+                            variant="outline"
                         />
                     </View>
                 ) : null}
@@ -275,10 +275,11 @@ function UpdateProgress({
     return (
         <>
             {target ? (
-                <Text className="font-mono text-foreground text-sm">
+                <Text className="text-sm">
                     {kind === 'install'
-                        ? `Installing Release ${target}`
-                        : `Returning to Release ${target}`}
+                        ? 'Installing Release '
+                        : 'Returning to Release '}
+                    <Text className="font-mono text-sm">{target}</Text>
                 </Text>
             ) : null}
             <Text className="text-foreground">
@@ -287,7 +288,7 @@ function UpdateProgress({
             {stepMeasured(stepProgress) ? (
                 <>
                     <StepBar progress={stepProgress} />
-                    <Text className="text-muted-foreground text-sm">
+                    <Text className="text-muted-foreground text-sm tabular-nums">
                         {stepProgressCopy(step, stepProgress)}
                     </Text>
                 </>

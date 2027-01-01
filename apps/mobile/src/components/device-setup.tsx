@@ -1,15 +1,15 @@
 import { useController } from '@nemu/controller'
 import type { Device, Room } from '@nemu/protocol'
-import { cn } from '@nemu/ui/lib/utils'
 import { useCallback, useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { View } from 'react-native'
 
 import { useControllerSheet } from '~/components/controller-sheet'
 import { type SetupState, useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
 import { Button } from '~/components/ui/button'
+import { Input } from '~/components/ui/input'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
-import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
 export function useSetupAction(key: string) {
@@ -50,43 +50,37 @@ function describeRefusal(cause: unknown): string {
 
 export function SetupStatus({
     state,
+    failure,
     onDismiss,
 }: {
     state: SetupState
+    failure: string
     onDismiss: () => void
 }) {
     switch (state.phase) {
         case 'idle':
-            return null
         case 'saving':
-            return <StatusLine>Saving…</StatusLine>
+            return null
         case 'done':
             return <StatusLine>{state.message}</StatusLine>
         default:
             return (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-2 rounded-sm bg-destructive/10 p-3"
+                <Notice
+                    description={state.message}
+                    title={failure}
+                    tone="destructive"
                 >
-                    <Text className="font-medium text-foreground text-sm">
-                        Not saved
-                    </Text>
-                    <Text className="text-muted-foreground text-sm leading-relaxed">
-                        {state.message}
-                    </Text>
-                    <View className="flex-row">
-                        <Button
-                            onPress={onDismiss}
-                            title="Dismiss"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
+                    <Button
+                        onPress={onDismiss}
+                        title="Dismiss"
+                        variant="outline"
+                    />
+                </Notice>
             )
     }
 }
 
-function StatusLine({ children }: { children: React.ReactNode }) {
+export function StatusLine({ children }: { children: React.ReactNode }) {
     return (
         <Text
             accessibilityLiveRegion="polite"
@@ -111,17 +105,12 @@ export function SetupTextInput({
     placeholder?: string
 }) {
     return (
-        <TextInput
+        <Input
             accessibilityLabel={label}
             autoCapitalize="words"
-            className={cn(
-                'h-11 rounded-sm border border-border px-3 text-foreground',
-                !editable && 'opacity-50'
-            )}
             editable={editable}
             onChangeText={onChangeText}
             placeholder={placeholder}
-            placeholderTextColor={colors.mutedForeground}
             value={value}
         />
     )
@@ -174,12 +163,17 @@ export function DeviceNameAndRoom({
             />
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={!enabled || name.trim() === ''}
                     onPress={save}
-                    title={saveTitle}
+                    title={busy ? 'Saving…' : saveTitle}
                 />
             </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure="Couldn’t save the Device"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
@@ -200,8 +194,7 @@ export function RoomChoice({
     if (rooms === undefined) {
         return (
             <Text className="text-muted-foreground text-sm">
-                Rooms couldn’t be loaded, so the Room can’t be changed right
-                now.
+                Couldn’t load the Rooms, so the Room can’t be changed right now.
             </Text>
         )
     }
@@ -212,7 +205,7 @@ export function RoomChoice({
             onChange={(value) => onChange(value === NO_ROOM ? null : value)}
             options={[
                 ...rooms.map((room) => ({ value: room.id, label: room.name })),
-                { value: NO_ROOM, label: 'Not in a Room' },
+                { value: NO_ROOM, label: 'No Room' },
             ]}
             selected={selected ?? NO_ROOM}
         />

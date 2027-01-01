@@ -280,7 +280,7 @@ describe.each([
         const controller = home()
         await openSheet(controller, 'Reading Lamp')
 
-        await press('Not in a Room')
+        await press('No Room')
 
         await screen.findByText('Moved out of its Room')
         expect(controller.devices.find((d) => d.id === 'lamp')?.roomId).toBe(
@@ -292,10 +292,13 @@ describe.each([
         const controller = home()
         const rendered = await openSheet(controller, 'Reading Lamp')
 
-        await press('Remove device')
+        await press('Remove Device')
+        expect(
+            screen.getByText('Remove Reading Lamp from this Home?')
+        ).toBeTruthy()
         expect(
             screen.getByText(
-                'Remove Reading Lamp from this Home? It will need to be set up again before you can use it.'
+                'It will need to be set up again before you can use it.'
             )
         ).toBeTruthy()
         expect(controller.setupRequests).toEqual([])
@@ -303,7 +306,7 @@ describe.each([
         await press('Cancel')
         expect(controller.removedDevices).toEqual([])
 
-        await press('Remove device')
+        await press('Remove Device')
         await press('Remove Reading Lamp')
 
         await screen.findByText('Removed Reading Lamp.')
@@ -340,7 +343,7 @@ describe.each([
         await press('Bedroom')
 
         await screen.findByText('This Membership is not active')
-        expect(screen.getByText('Not saved')).toBeTruthy()
+        expect(screen.getByText('Couldn’t change the Room')).toBeTruthy()
         expect(controller.devices.find((d) => d.id === 'lamp')?.roomId).toBe(
             'living'
         )
@@ -355,7 +358,7 @@ describe.each([
                 'Sofa Lamp'
             )
         })
-        await press('Remove device')
+        await press('Remove Device')
 
         controller.goOffline()
         await act(() => reprobe())
@@ -372,7 +375,7 @@ describe.each([
             'Save name',
             'Remove Reading Lamp',
             'Bedroom',
-            'Not in a Room',
+            'No Room',
         ]) {
             expect(isDisabled(name)).toBe(true)
             await press(name)

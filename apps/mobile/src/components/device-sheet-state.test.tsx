@@ -91,6 +91,17 @@ describe.each([
         expect(screen.queryByText(NOTHING_TO_SHOW)).toBeNull()
     })
 
+    it('labels what an offline Device last reported', async () => {
+        const controller = home('sensor', { temperature: 21.4 })
+        controller.devices = controller.devices.map((device) => ({
+            ...device,
+            online: false,
+        }))
+        await show(controller)
+        await screen.findByText('21.4 °C (last known)')
+        expect(screen.getByText('Offline')).toBeTruthy()
+    })
+
     it('controls each gang of a switch by its own endpoint', async () => {
         const controller = home('switch', {
             state_left: 'ON',
@@ -125,15 +136,15 @@ describe.each([
         controller.devicesAvailable = false
         await show(controller)
 
-        await screen.findByText('Devices couldn’t be loaded')
-        expect(screen.getByText('Relay command timed out')).toBeTruthy()
+        await screen.findByText('Couldn’t load the Devices')
+        expect(screen.getByText(/Relay command timed out/)).toBeTruthy()
 
         controller.devicesAvailable = true
         await act(async () => {
             fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
         })
         await screen.findByLabelText('Thing Power')
-        expect(screen.queryByText('Devices couldn’t be loaded')).toBeNull()
+        expect(screen.queryByText('Couldn’t load the Devices')).toBeNull()
     })
 
     it('keeps the last values and says a refresh failed', async () => {
@@ -154,9 +165,14 @@ describe.each([
             })
 
             expect(
-                screen.getAllByText('Devices couldn’t be refreshed')
+                screen.getAllByText('Couldn’t refresh the Devices')
             ).toHaveLength(2)
             expect(screen.getAllByLabelText('Thing Power')).toHaveLength(2)
+            expect(screen.getAllByText('Last known')).toHaveLength(2)
+            expect(screen.queryByText('On')).toBeNull()
+            for (const power of screen.getAllByLabelText('Thing Power')) {
+                expect(power.props.disabled).toBe(true)
+            }
         } finally {
             jest.useRealTimers()
         }

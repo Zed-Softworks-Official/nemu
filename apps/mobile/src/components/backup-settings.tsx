@@ -5,13 +5,17 @@ import {
     useController,
 } from '@nemu/controller'
 import type { CloudBackupStatus } from '@nemu/protocol'
+import { KeyRound, TriangleAlert } from 'lucide-react-native'
 import { useCallback, useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import { useHomeSession } from '~/components/home-session'
 import { OwnerOnly } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { shareBackupFile } from '~/lib/backup-file'
 import { phoneBackupKeySeenStore } from '~/lib/backup-key-seen'
 import { errorMessage, isConnected } from '~/lib/connection'
@@ -41,6 +45,7 @@ function OwnerBackups() {
     const live = isConnected(status)
     const home = activeHome?.name ?? 'this Home'
     const [read, setRead] = useState<Read>({ kind: 'reading' })
+    const [attempt, setAttempt] = useState(0)
     const [busy, setBusy] = useState(false)
     const [actionError, setActionError] = useState<string | null>(null)
     const [save, setSave] = useState<Save>({ kind: 'idle' })
@@ -65,6 +70,7 @@ function OwnerBackups() {
     useEffect(() => {
         if (!live) return
         void status.mode
+        void attempt
         let current = true
         connection.getCloudBackupStatus().then(
             (next) => {
@@ -85,7 +91,7 @@ function OwnerBackups() {
         return () => {
             current = false
         }
-    }, [connection, live, status.mode])
+    }, [attempt, connection, live, status.mode])
 
     const backUpNow = useCallback(async () => {
         setBusy(true)
@@ -111,55 +117,77 @@ function OwnerBackups() {
         } catch (cause) {
             setSave({
                 kind: 'error',
-                message: errorMessage(cause, 'The backup was not saved.'),
+                message: errorMessage(cause, ''),
             })
         }
     }, [connection, home])
 
     return (
         <View className="gap-3">
-            <Text className="font-semibold text-foreground text-lg">
+            <Text
+                accessibilityRole="header"
+                className="font-medium text-foreground text-lg"
+            >
                 Backups
             </Text>
             {keyChanged ? (
-                <View className="gap-1 rounded-sm border border-border p-3">
-                    <Text className="font-medium">The Backup key changed.</Text>
-                    <Text className="text-muted-foreground text-sm">
-                        {OLD_FILES_KEEP_OLD_KEY}
-                    </Text>
-                </View>
+                <Notice
+                    description={OLD_FILES_KEEP_OLD_KEY}
+                    icon={KeyRound}
+                    title="The Backup key changed"
+                />
             ) : null}
             {!live ? (
                 <Text className="text-muted-foreground text-sm">
                     Connect to {home} to see its backups.
                 </Text>
             ) : read.kind === 'reading' ? (
-                <Text className="text-muted-foreground text-sm">
-                    Reading the Last backup…
-                </Text>
+                <ActivityIndicator
+                    accessibilityLabel="Reading the Last backup…"
+                    color={colors.primary}
+                />
             ) : read.kind === 'error' ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {read.message}
-                </Text>
+                <View accessibilityRole="alert">
+                    <Empty
+                        description={read.message}
+                        icon={TriangleAlert}
+                        title="Couldn’t load the backups"
+                    >
+                        <Button
+                            onPress={() => {
+                                setRead({ kind: 'reading' })
+                                setAttempt((was) => was + 1)
+                            }}
+                            title="Try again"
+                            variant="outline"
+                        />
+                    </Empty>
+                </View>
             ) : (
                 <CloudBackup
                     busy={busy}
-                    home={home}
                     onBackUpNow={backUpNow}
                     status={read.status}
                 />
             )}
             {actionError ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {actionError}
-                </Text>
+                <Notice
+                    description={actionError}
+                    title="Couldn’t take a Cloud backup"
+                    tone="destructive"
+                />
             ) : null}
             {status.mode === 'lan' ? (
                 <View className="flex-row">
                     <Button
+                        busy={save.kind === 'saving'}
                         disabled={save.kind === 'saving'}
                         onPress={saveToPhone}
-                        title="Save a backup to this phone"
+                        title={
+                            save.kind === 'saving'
+                                ? 'Saving…'
+                                : 'Save a backup to this phone'
+                        }
                         variant="outline"
                     />
                 </View>
@@ -175,9 +203,11 @@ function OwnerBackups() {
             ) : save.kind === 'saved' ? (
                 <Text className="text-sm">Backup saved.</Text>
             ) : save.kind === 'error' ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {save.message}
-                </Text>
+                <Notice
+                    description={save.message}
+                    title="Couldn’t save the backup"
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )
@@ -185,12 +215,10 @@ function OwnerBackups() {
 
 function CloudBackup({
     status,
-    home,
     busy,
     onBackUpNow,
 }: {
     status: CloudBackupStatus
-    home: string
     busy: boolean
     onBackUpNow: () => void
 }) {
@@ -198,17 +226,15 @@ function CloudBackup({
     return (
         <View className="gap-2">
             {status.banner ? (
-                <View className="gap-1 rounded-sm border border-destructive p-3">
-                    <Text accessibilityRole="alert" className="font-medium">
-                        {home} has gone {status.nightsWithoutSuccess} nights
-                        without a Cloud backup.
-                    </Text>
-                </View>
+                <Notice
+                    title={`No Cloud backup has succeeded for ${status.nightsWithoutSuccess} nights in a row`}
+                    tone="destructive"
+                />
             ) : null}
             {last === null ? (
                 <Text className="text-sm">No Cloud backup yet.</Text>
             ) : (
-                <View className="gap-0.5">
+                <View className="gap-1">
                     <Text className="text-sm">
                         Last backup {LAST_STATE[last.state]}{' '}
                         {formatWhen(last.at)}
@@ -228,9 +254,11 @@ function CloudBackup({
             {status.enabled ? (
                 <View className="flex-row">
                     <Button
+                        busy={busy}
                         disabled={busy || status.running}
                         onPress={onBackUpNow}
-                        title="Back up now"
+                        title={busy ? 'Backing up…' : 'Back up now'}
+                        variant="outline"
                     />
                 </View>
             ) : (

@@ -1,4 +1,5 @@
 import { type FollowedUpdate, useController } from '@nemu/controller'
+import { releaseChannelLabel } from '@nemu/controller/system'
 import {
     backgroundUpdateCopy,
     homeTimezoneCopy,
@@ -22,7 +23,7 @@ import type {
 } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
 import { useHomeSession } from '~/components/home-session'
 import { useInstallAccepted } from '~/components/install-accepted'
@@ -30,14 +31,11 @@ import { useLastKnownRole } from '~/components/membership-role'
 import { NativePicker } from '~/components/native-picker'
 import { OsFallback } from '~/components/os-fallback'
 import { Button } from '~/components/ui/button'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
 import { updateSheetHref } from '~/lib/tab-routes'
-
-const CHANNEL_LABELS: Record<LocalReleaseStatus['channel'], string> = {
-    stable: 'Stable',
-    canary: 'Canary',
-}
 
 export function UpdatesSettings() {
     const { activeHome } = useHomeSession()
@@ -50,8 +48,8 @@ export function UpdatesSettings() {
     }, [refresh])
 
     return (
-        <View className="gap-5">
-            <Text className="font-semibold text-foreground text-lg">
+        <View className="gap-4">
+            <Text accessibilityRole="header" className="font-medium text-lg">
                 Updates
             </Text>
             {live ? null : (
@@ -67,16 +65,27 @@ export function UpdatesSettings() {
                     live={live}
                 />
             ) : !live ? null : read.kind === 'error' ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {errorMessage(
+                <Notice
+                    description={errorMessage(
                         read.error,
-                        'Nemu couldn’t check for updates.'
+                        'The Controller gave no reason.'
                     )}
-                </Text>
+                    title="Couldn’t check for updates"
+                    tone="destructive"
+                >
+                    <Button
+                        onPress={() => void refresh()}
+                        title="Try again"
+                        variant="outline"
+                    />
+                </Notice>
             ) : (
-                <Text className="text-muted-foreground text-sm">
-                    Checking for updates…
-                </Text>
+                <View className="flex-row items-center gap-3">
+                    <ActivityIndicator color={colors.primary} />
+                    <Text className="text-muted-foreground text-sm">
+                        Checking for updates…
+                    </Text>
+                </View>
             )}
         </View>
     )
@@ -158,7 +167,7 @@ function WhatWaits({
         return (
             <Text
                 accessibilityLiveRegion="polite"
-                className="text-foreground leading-relaxed"
+                className="text-sm leading-relaxed"
             >
                 {underWay}
             </Text>
@@ -168,7 +177,7 @@ function WhatWaits({
     return (
         <View className="gap-3">
             <View className="gap-1">
-                <Text className="font-medium text-foreground">{title}</Text>
+                <Text className="font-medium text-base">{title}</Text>
                 {detail ? (
                     <Text className="text-muted-foreground text-sm leading-relaxed">
                         {detail}
@@ -253,7 +262,7 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
         } catch (cause) {
             setRefusal(
                 updateWindowRefusalCopy(cause) ??
-                    errorMessage(cause, 'The Update window wasn’t saved.')
+                    errorMessage(cause, 'The Controller gave no reason.')
             )
         } finally {
             setSaving(false)
@@ -262,11 +271,9 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
 
     const reason = problem ?? refusal
     return (
-        <View className="gap-2">
+        <View className="gap-3">
             <View className="gap-1">
-                <Text className="font-medium text-foreground">
-                    Update window
-                </Text>
+                <Text className="font-medium text-base">Update window</Text>
                 <Text className="text-muted-foreground text-sm leading-relaxed">
                     {UPDATE_WINDOW_DETAIL}
                 </Text>
@@ -289,16 +296,16 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
                 {homeTimezoneCopy(timezone)}
             </Text>
             {reason ? (
-                <Text
-                    accessibilityRole="alert"
-                    className="text-destructive text-sm"
-                >
-                    {reason}
-                </Text>
+                <Notice
+                    description={problem ? undefined : reason}
+                    title={problem ?? 'Couldn’t save the Update window'}
+                    tone="destructive"
+                />
             ) : null}
-            <View className="flex-row pt-1">
+            <View className="flex-row">
                 <Button
                     accessibilityLabel="Save Update window"
+                    busy={saving}
                     disabled={!live || saving || !changed || problem !== null}
                     onPress={() => void save()}
                     title={saving ? 'Saving…' : 'Save'}
@@ -346,35 +353,46 @@ function ReleaseMaintenance({
             <View className="gap-2">
                 <View className="flex-row justify-between gap-4">
                     <Text className="text-muted-foreground text-sm">
-                        Channel
+                        Release channel
                     </Text>
                     <Text className="text-foreground text-sm">
-                        {CHANNEL_LABELS[installed.channel]}
+                        {releaseChannelLabel[installed.channel]}
                     </Text>
                 </View>
                 {lastUpdateResult ? (
                     <LastReleaseUpdate result={lastUpdateResult} />
                 ) : null}
             </View>
-            {maintenanceMode ? (
+            {maintenanceMode && rollbackStuck ? (
+                <Notice
+                    description="The Controller keeps trying, or you can try again now."
+                    title="The rollback is stuck"
+                    tone="destructive"
+                />
+            ) : maintenanceMode ? (
                 <Text accessibilityRole="alert" className="text-sm">
-                    {rollbackStuck
-                        ? 'A rollback could not finish. The Controller keeps retrying, or you can retry it now.'
-                        : 'The Controller is in maintenance while a Release is installed or rolled back.'}
+                    The Controller is in Maintenance mode while a Release is
+                    installed or rolled back.
                 </Text>
             ) : null}
             {canRollBack && confirming ? (
                 <View className="gap-3">
-                    <Text className="text-sm">
-                        The Controller restarts and goes back to the previous
-                        Release with the Home data saved before the last update.
-                        Changes made since then are lost.
-                    </Text>
-                    <View className="flex-row gap-3">
+                    <View className="gap-1">
+                        <Text className="font-medium text-sm">
+                            Roll back to the previous Release?
+                        </Text>
+                        <Text className="text-muted-foreground text-sm leading-relaxed">
+                            The Controller restarts and goes back to the
+                            previous Release with the Home data saved before the
+                            last update. Changes made since then are lost.
+                        </Text>
+                    </View>
+                    <View className="flex-row gap-2">
                         <Button
+                            busy={starting}
                             disabled={rollbackOff}
                             onPress={rollBack}
-                            title="Roll back now"
+                            title={starting ? 'Starting…' : 'Roll back'}
                             variant="destructive"
                         />
                         <Button
@@ -390,15 +408,17 @@ function ReleaseMaintenance({
                     <Button
                         disabled={rollbackOff}
                         onPress={() => setConfirming(true)}
-                        title="Roll back"
+                        title={rollbackStuck ? 'Try again' : 'Roll back'}
                         variant="outline"
                     />
                 </View>
             ) : null}
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error}
+                    title="Couldn’t roll back"
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )

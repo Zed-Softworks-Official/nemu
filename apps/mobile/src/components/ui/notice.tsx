@@ -1,7 +1,7 @@
 import { cn } from '@nemu/ui/lib/utils'
 import { type LucideIcon, TriangleAlert } from 'lucide-react-native'
-import type { ReactNode } from 'react'
-import { View } from 'react-native'
+import { type ReactNode, useEffect } from 'react'
+import { AccessibilityInfo, Platform, View } from 'react-native'
 
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
@@ -30,6 +30,7 @@ export function Notice({
     description,
     children,
     className,
+    announce = true,
 }: {
     tone?: NoticeTone
     icon?: LucideIcon
@@ -37,7 +38,16 @@ export function Notice({
     description?: ReactNode
     children?: ReactNode
     className?: string
+    announce?: boolean
 }) {
+    const spoken = [title, typeof description === 'string' ? description : null]
+        .filter(Boolean)
+        .join('. ')
+    const speaks = announce && Platform.OS === 'ios' && tone === 'destructive'
+    useEffect(() => {
+        if (speaks && spoken) AccessibilityInfo.announceForAccessibility(spoken)
+    }, [speaks, spoken])
+
     return (
         <View
             accessibilityLiveRegion={

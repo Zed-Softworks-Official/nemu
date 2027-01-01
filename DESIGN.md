@@ -108,6 +108,10 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | Problem, offline | `TriangleAlert`, `ServerOff` |
 | Retry or refresh, busy | `RefreshCw`, `LoaderCircle` |
 | Add, edit, delete, close | `Plus`, `Pencil`, `Trash2`, `X` |
+| Restart, log, backup | `RotateCw`, `Logs`, `Archive` |
+| Relay connection | `Wifi` |
+| Step: done, current, upcoming | `CircleCheck`, `CircleDot`, `Circle` |
+| Opens a page | `ArrowUpRight` on the dashboard, `ChevronRight` in a mobile row |
 
 - Icons are 16px in buttons and rows, and 20px in tiles and notices. An icon tile is a `size-10 rounded-sm bg-muted` square, or `size-9` in a dense row.
 - Add an icon when it identifies a Device, a state or an action. Otherwise use the word alone.

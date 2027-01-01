@@ -28,10 +28,12 @@ import type {
     SystemStatus,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
+import { ServerOff, TriangleAlert } from 'lucide-react-native'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
     AccessibilityInfo,
     ActivityIndicator,
+    Platform,
     Pressable,
     ScrollView,
     View,
@@ -39,6 +41,8 @@ import {
 
 import { useMembershipRole } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
@@ -66,7 +70,7 @@ export function SystemStatusView({
     now?: () => Date
     onOpenServiceLog: (service: LoggedService) => void
 }) {
-    const { status, unreachable, getSystemStatus } = useController()
+    const { status, unreachable, getSystemStatus, reprobe } = useController()
     const connected = isConnected(status)
     const polling = active && connected
     const [last, setLast] = useState<LastRead | null>(null)
@@ -98,7 +102,7 @@ export function SystemStatusView({
             setFailure(null)
         } catch (cause) {
             if (!settle()) return
-            setFailure(errorMessage(cause, 'Could not read the System status'))
+            setFailure(errorMessage(cause, 'The Controller gave no reason.'))
         }
     }, [getSystemStatus, now])
 
@@ -120,30 +124,55 @@ export function SystemStatusView({
     return (
         <ScrollView contentContainerClassName="gap-6 pb-8">
             {unreachable ? (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-1 rounded-sm border border-warning/40 bg-warning/10 p-4"
-                >
-                    <Text className="font-medium text-foreground">
-                        Controller unreachable
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
-                        {homeNetworkLabel[unreachable.homeNetwork]}
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
-                        {unreachable.relay
+                <Notice
+                    description={`${homeNetworkLabel[unreachable.homeNetwork]} ${
+                        unreachable.relay
                             ? 'This phone reaches the Relay.'
-                            : 'This phone cannot reach the Relay.'}
-                    </Text>
-                </View>
+                            : 'This phone can’t reach the Relay.'
+                    }`}
+                    icon={ServerOff}
+                    title="Can’t reach the Controller"
+                    tone="warning"
+                >
+                    <Button
+                        onPress={() => void reprobe()}
+                        title="Try again"
+                        variant="outline"
+                    />
+                </Notice>
             ) : null}
-            {failure ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {failure}
-                </Text>
+            {failure && last && !unreachable ? (
+                <Notice
+                    description={failure}
+                    title="Couldn’t refresh the System status"
+                    tone="destructive"
+                >
+                    <Button
+                        onPress={() => void read()}
+                        title="Try again"
+                        variant="outline"
+                    />
+                </Notice>
             ) : null}
             {last === null ? (
-                connected ? (
+                connected && failure ? (
+                    <View accessibilityRole="alert">
+                        <Empty
+                            description={failure}
+                            icon={TriangleAlert}
+                            title="Couldn’t load the System status"
+                        >
+                            <Button
+                                onPress={() => {
+                                    setFailure(null)
+                                    void read()
+                                }}
+                                title="Try again"
+                                variant="outline"
+                            />
+                        </Empty>
+                    </View>
+                ) : connected ? (
                     <ActivityIndicator color={colors.primary} />
                 ) : (
                     <Text className="text-muted-foreground text-sm">
@@ -181,10 +210,8 @@ function Readings({
     const clock = trustworthyTimeFact(last.status.trustworthyTime)
     const replaced = replacedNotice(last.status.replaced)
     return (
-        <View className={cn('gap-6', stale && 'opacity-60')}>
-            {replaced ? (
-                <Text className="text-destructive text-sm">{replaced}</Text>
-            ) : null}
+        <View className="gap-6">
+            {replaced ? <Notice title={replaced} tone="destructive" /> : null}
             {stale ? (
                 <Text className="text-muted-foreground text-sm">
                     Last updated{' '}
@@ -199,7 +226,7 @@ function Readings({
                     stale={stale}
                 />
                 <ReadingRow
-                    label="RAM"
+                    label="Memory"
                     of={host.memoryTotal}
                     reading={host.memoryUsed}
                     stale={stale}
@@ -255,10 +282,13 @@ function Readings({
             <Section title="Controller">
                 <Row
                     label="Platform version"
+                    mono={Boolean(identity.platformVersion)}
+                    stale={stale}
                     value={identity.platformVersion ?? 'Unavailable'}
                 />
                 <Row
                     label="Release channel"
+                    stale={stale}
                     value={
                         identity.releaseChannel
                             ? releaseChannelLabel[identity.releaseChannel]
@@ -275,9 +305,10 @@ function Readings({
                     reading={identity.hostUptime}
                     stale={stale}
                 />
-                <Row label="Controller ID" value={identity.controllerId} />
+                <Row label="Controller ID" mono value={identity.controllerId} />
                 <Row
                     label="Hardware"
+                    stale={stale}
                     value={identity.hardware?.name ?? 'Unavailable'}
                 />
                 <Row
@@ -287,7 +318,9 @@ function Readings({
                     value={clock.value}
                 />
                 {clock.note ? (
-                    <Text className="text-sm text-warning">{clock.note}</Text>
+                    <Text className="text-muted-foreground text-sm leading-relaxed">
+                        {clock.note}
+                    </Text>
                 ) : null}
             </Section>
         </View>
@@ -303,7 +336,7 @@ function Section({
 }) {
     return (
         <View className="gap-2">
-            <Text className="font-semibold text-foreground text-lg">
+            <Text accessibilityRole="header" className="font-medium text-lg">
                 {title}
             </Text>
             {children}
@@ -325,8 +358,15 @@ function ReadingRow({
     const value =
         (of ? formatUsage(reading, of) : formatReading(reading)) ??
         levelLabel.unavailable
+    const flagged = reading.level === 'warning' || reading.level === 'critical'
     return (
-        <Row label={label} stale={stale} tone={reading.level} value={value} />
+        <Row
+            label={label}
+            level={flagged ? levelLabel[reading.level] : undefined}
+            stale={stale}
+            tone={reading.level}
+            value={value}
+        />
     )
 }
 
@@ -382,11 +422,14 @@ function ServiceRow({
                 label={label}
                 open={open}
                 stale={stale}
+                tall={isOwner}
                 tone={report.level}
                 value={`${status} for ${duration}`}
             />
             {note ? (
-                <Text className="text-muted-foreground text-sm">{note}</Text>
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {note}
+                </Text>
             ) : null}
             <LatestRestart at={now} onOpenLog={open?.onPress} report={report} />
             {refusal && report.status === 'down' ? (
@@ -450,8 +493,7 @@ function LatestRestart({
                 <Pressable
                     accessibilityLabel={`See the Service log for ${label}`}
                     accessibilityRole="link"
-                    className="py-2"
-                    hitSlop={8}
+                    className="min-h-12 justify-center"
                     onPress={onOpenLog}
                 >
                     <Text className="text-muted-foreground text-xs underline">
@@ -471,18 +513,18 @@ function Refusal({
     refusal: ServiceRestartRefusal
 }) {
     useEffect(() => {
+        if (Platform.OS === 'android') return
         AccessibilityInfo.announceForAccessibility(
             `${label}: ${refusal.message}`
         )
     }, [label, refusal])
     return (
-        <View className="gap-1">
-            <Text
-                accessibilityRole="alert"
-                className="text-destructive text-sm"
-            >
-                {refusal.message}
-            </Text>
+        <Notice
+            announce={false}
+            description={refusal.message}
+            title={`Couldn’t restart ${label}`}
+            tone="destructive"
+        >
             {refusal.command ? (
                 <Text
                     className="self-start rounded-sm bg-muted px-2 py-1 font-mono text-foreground text-xs"
@@ -491,7 +533,7 @@ function Refusal({
                     {refusal.command}
                 </Text>
             ) : null}
-        </View>
+        </Notice>
     )
 }
 
@@ -512,9 +554,10 @@ function RestartAction({
             <View className="flex-row">
                 <Button
                     accessibilityLabel={accessibilityLabel}
+                    busy={asking}
                     disabled={asking}
                     onPress={() => setConfirming(true)}
-                    title={action}
+                    title={asking ? 'Starting…' : action}
                     variant="outline"
                 />
             </View>
@@ -526,9 +569,11 @@ function RestartAction({
                 <Text className="font-medium text-foreground text-sm">
                     {title}
                 </Text>
-                <Text className="text-muted-foreground text-sm">{body}</Text>
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {body}
+                </Text>
             </View>
-            <View className="flex-row gap-3">
+            <View className="flex-row gap-2">
                 <Button
                     accessibilityLabel={accessibilityLabel}
                     onPress={() => {
@@ -558,13 +603,19 @@ function Row({
     label,
     value,
     tone = 'ok',
+    level,
     stale = false,
+    mono = false,
+    tall = false,
     open,
 }: {
     label: string
     value: string
     tone?: ReadingLevel
+    level?: string
     stale?: boolean
+    mono?: boolean
+    tall?: boolean
     open?: { hint: string; onPress: () => void }
 }) {
     const qualifiers = [
@@ -580,20 +631,22 @@ function Row({
             accessibilityRole={open ? 'button' : undefined}
             accessible
             className={cn(
-                'flex-row justify-between gap-4',
-                open && '-mx-2 rounded-sm px-2 py-1 active:bg-muted'
+                'flex-row items-center justify-between gap-4',
+                tall && 'min-h-12',
+                open && '-mx-2 rounded-sm px-2 active:bg-muted'
             )}
             onPress={open?.onPress}
         >
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <Text
                 className={cn(
-                    'shrink text-right text-sm',
+                    'shrink text-right text-sm tabular-nums',
+                    mono && 'font-mono',
                     stale ? TONE_TEXT.unavailable : TONE_TEXT[tone]
                 )}
                 testID={`${label} value`}
             >
-                {value}
+                {level ? `${value} · ${level}` : value}
             </Text>
         </Container>
     )

@@ -1,15 +1,31 @@
-import type { Device, Room } from '@nemu/protocol'
+import type { Device, DeviceType, Room } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
 import { useRouter, useSegments } from 'expo-router'
-import { ChevronRight } from 'lucide-react-native'
+import {
+    BatteryLow,
+    BatteryMedium,
+    ChevronRight,
+    CircleCheck,
+    House,
+    Lamp,
+    LoaderCircle,
+    ServerOff,
+    TriangleAlert,
+    Wifi,
+} from 'lucide-react-native'
 import { useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 
 import { AutomationBanners } from '~/components/automation-banners'
 import { useControllerSheet } from '~/components/controller-sheet'
+import { type DeviceIconKind, DeviceIconTile } from '~/components/device-icon'
 import { useHomeControl } from '~/components/home-control'
 import { LevelSlider } from '~/components/level-slider'
 import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import type { TrackedCommand } from '~/components/use-command-tracker'
 import { colors } from '~/constants/colors'
@@ -17,15 +33,31 @@ import {
     capabilitiesForDevice,
     controlsForDevice,
     type DeviceControl,
+    stateReadingsForDevice,
 } from '~/lib/device-control'
 import { sortRooms } from '~/lib/room-presentation'
 import {
+    addDeviceHref,
     createRoomSheetHref,
     deviceSheetHref,
     roomSheetHref,
 } from '~/lib/tab-routes'
 
-const UNASSIGNED = 'Not in a Room'
+const UNASSIGNED = 'No Room'
+
+const ICON_BY_TYPE: Record<DeviceType, DeviceIconKind> = {
+    light: 'light',
+    switch: 'outlet',
+    strip: 'outlet',
+    climate: 'climate',
+    lock: 'other',
+    cover: 'other',
+    fan: 'other',
+    contact: 'other',
+    occupancy: 'other',
+    sensor: 'other',
+    other: 'other',
+}
 
 export function ConnectionBanner() {
     const { status, stale, reconnect } = useHomeControl()
@@ -33,62 +65,85 @@ export function ConnectionBanner() {
     switch (status.mode) {
         case 'lan':
             return (
-                <Banner
-                    detail="Connected directly on the Home network."
+                <Notice
+                    description="Connected directly on the Home network."
+                    icon={House}
                     title="At home"
                 />
             )
         case 'relay':
             return (
-                <Banner
-                    detail="Connected through the encrypted Relay."
+                <Notice
+                    description="Connected through the encrypted Relay."
+                    icon={Wifi}
                     title="Away from home"
                 />
             )
         case 'probing':
             return (
-                <Banner
-                    detail={
+                <Notice
+                    description={
                         stale
                             ? 'Showing the last state this phone saw. Controls are off until it reconnects.'
                             : 'Looking for the Controller on this network, then through the Relay.'
                     }
+                    icon={LoaderCircle}
                     title="Connecting…"
                 />
             )
         default:
             return (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-3 rounded-sm border border-warning/40 bg-warning/10 p-4"
+                <Notice
+                    description={`${
+                        stale
+                            ? 'What you see is the last state this phone saw and may be out of date. '
+                            : ''
+                    }Controls are off. Nothing is saved to send later.`}
+                    icon={ServerOff}
+                    title="Can’t reach the Controller"
+                    tone="warning"
                 >
-                    <View className="gap-1">
-                        <Text className="font-medium text-foreground">
-                            Can’t reach the Controller
-                        </Text>
-                        <Text className="text-muted-foreground text-sm leading-relaxed">
-                            {stale
-                                ? 'What you see is the last state this phone saw and may be out of date. '
-                                : ''}
-                            Controls are off. Nothing is saved to send later.
-                        </Text>
-                    </View>
-                    <View className="flex-row">
-                        <Button
-                            onPress={reconnect}
-                            title="Try again"
-                            variant="outline"
-                        />
-                    </View>
-                </View>
+                    <Button
+                        onPress={reconnect}
+                        title="Try again"
+                        variant="outline"
+                    />
+                </Notice>
             )
     }
 }
 
 export function LoadErrorBanner() {
-    const { devices, loadError, refreshInventory } = useHomeControl()
-    const [retrying, setRetrying] = useState(false)
+    const { devices, loadError } = useHomeControl()
     if (loadError === null) return null
+
+    if (devices === undefined) {
+        return (
+            <View accessibilityRole="alert">
+                <Empty
+                    description={`Connected, but the Controller did not return its Devices. ${loadError}`}
+                    icon={TriangleAlert}
+                    title="Couldn’t load the Devices"
+                >
+                    <RefreshButton />
+                </Empty>
+            </View>
+        )
+    }
+    return (
+        <Notice
+            description={`What you see may be out of date. ${loadError}`}
+            title="Couldn’t refresh the Devices"
+            tone="destructive"
+        >
+            <RefreshButton />
+        </Notice>
+    )
+}
+
+export function RefreshButton() {
+    const { refreshInventory } = useHomeControl()
+    const [retrying, setRetrying] = useState(false)
 
     async function retry() {
         setRetrying(true)
@@ -97,48 +152,13 @@ export function LoadErrorBanner() {
     }
 
     return (
-        <View
-            accessibilityRole="alert"
-            className="gap-3 rounded-sm bg-destructive/10 p-4"
-        >
-            <View className="gap-1">
-                <Text className="font-medium text-foreground">
-                    {devices === undefined
-                        ? 'Devices couldn’t be loaded'
-                        : 'Devices couldn’t be refreshed'}
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {devices === undefined
-                        ? 'Connected, but the Controller did not return its Devices.'
-                        : 'What you see may be out of date.'}
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {loadError}
-                </Text>
-            </View>
-            <View className="flex-row">
-                <Button
-                    disabled={retrying}
-                    onPress={retry}
-                    title="Try again"
-                    variant="outline"
-                />
-            </View>
-        </View>
-    )
-}
-
-function Banner({ title, detail }: { title: string; detail: string }) {
-    return (
-        <View
-            accessibilityLiveRegion="polite"
-            className="gap-1 rounded-sm border border-border p-4"
-        >
-            <Text className="font-medium text-foreground">{title}</Text>
-            <Text className="text-muted-foreground text-sm leading-relaxed">
-                {detail}
-            </Text>
-        </View>
+        <Button
+            busy={retrying}
+            disabled={retrying}
+            onPress={retry}
+            title={retrying ? 'Trying again…' : 'Try again'}
+            variant="outline"
+        />
     )
 }
 
@@ -177,14 +197,18 @@ export function groupDevicesByRoom(
 export function RoomsView() {
     const router = useRouter()
     const segments = useSegments()
-    const { devices, live, rooms, roomsFailed } = useHomeControl()
+    const { devices, live, loadError, rooms, roomsFailed } = useHomeControl()
     if (rooms === undefined) {
         return (
             <SurfaceBody>
-                {live && roomsFailed ? (
-                    <Text className="text-muted-foreground text-sm">
-                        Rooms couldn’t be loaded from the Controller.
-                    </Text>
+                {live && roomsFailed && loadError === null ? (
+                    <Notice
+                        description="Devices are shown without their Rooms."
+                        title="Couldn’t load the Rooms"
+                        tone="destructive"
+                    >
+                        <RefreshButton />
+                    </Notice>
                 ) : null}
                 {(devices ?? []).map((device) => (
                     <DeviceCard device={device} key={device.id} />
@@ -197,7 +221,7 @@ export function RoomsView() {
             <View className="flex-row">
                 <Button
                     onPress={() => router.push(createRoomSheetHref(segments))}
-                    title="New room"
+                    title="New Room"
                     variant="outline"
                 />
             </View>
@@ -215,7 +239,7 @@ function RoomSection({ section }: { section: Section }) {
     const title = (
         <Text
             accessibilityRole="header"
-            className="min-w-0 flex-1 font-semibold text-foreground text-lg"
+            className="min-w-0 flex-1 font-medium text-foreground text-lg"
         >
             {section.title}
         </Text>
@@ -230,7 +254,7 @@ function RoomSection({ section }: { section: Section }) {
                     accessibilityHint="Opens the Room’s Devices and settings"
                     accessibilityLabel={room.name}
                     accessibilityRole="button"
-                    className="min-h-11 flex-row items-center gap-3 active:opacity-70"
+                    className="min-h-12 flex-row items-center gap-3 rounded-sm active:bg-muted"
                     onPress={() =>
                         router.push(roomSheetHref(segments, room.id))
                     }
@@ -268,6 +292,8 @@ export function DevicesView() {
 function SurfaceBody({ children }: { children: React.ReactNode }) {
     const { devices, live, loadFailed, notice, dismissNotice, status } =
         useHomeControl()
+    const router = useRouter()
+    const segments = useSegments()
     return (
         <ScrollView
             contentContainerClassName="gap-6 pb-8"
@@ -276,20 +302,14 @@ function SurfaceBody({ children }: { children: React.ReactNode }) {
             <ConnectionBanner />
             <AutomationBanners />
             {notice ? (
-                <View
-                    accessibilityLiveRegion="polite"
-                    className="flex-row items-center justify-between gap-3 rounded-sm border border-border p-3"
-                >
-                    <Text className="min-w-0 flex-1 text-foreground text-sm">
-                        {notice}
-                    </Text>
+                <Notice description={notice} icon={CircleCheck}>
                     <Button
                         onPress={dismissNotice}
                         size="sm"
                         title="Dismiss"
-                        variant="ghost"
+                        variant="outline"
                     />
-                </View>
+                </Notice>
             ) : null}
             <LoadErrorBanner />
             {devices === undefined &&
@@ -298,9 +318,16 @@ function SurfaceBody({ children }: { children: React.ReactNode }) {
                 <ActivityIndicator color={colors.primary} />
             ) : null}
             {live && devices?.length === 0 ? (
-                <Text className="text-muted-foreground text-sm">
-                    This Home has no Devices yet. Add one from the Devices tab.
-                </Text>
+                <Empty
+                    description="Add one to see and control it here."
+                    icon={Lamp}
+                    title="No Devices yet"
+                >
+                    <Button
+                        onPress={() => router.push(addDeviceHref(segments))}
+                        title="Add Device"
+                    />
+                </Empty>
             ) : null}
             {children}
         </ScrollView>
@@ -308,8 +335,8 @@ function SurfaceBody({ children }: { children: React.ReactNode }) {
 }
 
 export function DeviceCard({ device }: { device: Device }) {
-    const { capabilities, capabilitiesCurrent, commandFor, stale } =
-        useHomeControl()
+    const { capabilities, capabilitiesCurrent, commandFor } = useHomeControl()
+    const lastKnown = useLastKnown()
     const router = useRouter()
     const segments = useSegments()
     const controls = controlsForDevice(device)
@@ -319,29 +346,48 @@ export function DeviceCard({ device }: { device: Device }) {
     )
     const levels = controls.filter((control) => control.kind === 'level')
     const presented = capabilitiesForDevice(device, capabilities)
+    const current = device.online && !lastKnown
+    const status = deviceStatus(device, lastKnown)
+    const lit = status === 'On'
 
     return (
-        <View className="rounded-sm border border-border">
+        <Card className={cn('p-0', lit && 'border-primary/25 bg-primary/10')}>
             <View className="flex-row items-center">
                 <Pressable
                     accessibilityHint="Opens its controls and settings"
                     accessibilityLabel={device.name}
                     accessibilityRole="button"
-                    className="min-w-0 flex-1 gap-3 p-4 active:opacity-70"
+                    accessibilityValue={{ text: status }}
+                    className="min-w-0 flex-1 gap-3 rounded-sm p-4 active:bg-muted"
                     onPress={() =>
                         router.push(deviceSheetHref(segments, device.id))
                     }
                 >
-                    <View className="flex-row items-center justify-between gap-3">
-                        <Text
-                            className="min-w-0 flex-1 font-medium text-foreground"
-                            numberOfLines={1}
-                        >
-                            {device.name}
-                        </Text>
-                        <Text className="text-muted-foreground text-xs">
-                            {availabilityLabel(device, stale)}
-                        </Text>
+                    <View className="flex-row items-center gap-3">
+                        <DeviceIconTile
+                            kind={deviceIconKind(device)}
+                            lit={lit}
+                        />
+                        <View className="min-w-0 flex-1 gap-1">
+                            <Text
+                                className={cn(
+                                    'font-medium text-base',
+                                    !current && 'text-muted-foreground'
+                                )}
+                                numberOfLines={1}
+                            >
+                                {device.name}
+                            </Text>
+                            <View className="flex-row flex-wrap items-center gap-x-2">
+                                {status === 'Offline' ? (
+                                    <View className="size-1.5 rounded-full bg-warning" />
+                                ) : null}
+                                <Text className="text-muted-foreground text-xs">
+                                    {status}
+                                </Text>
+                                <DeviceBattery device={device} />
+                            </View>
+                        </View>
                     </View>
                     {levels.map((level) => (
                         <View
@@ -351,7 +397,12 @@ export function DeviceCard({ device }: { device: Device }) {
                             <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
                                 {level.label}
                             </Text>
-                            <Text className="text-foreground text-sm">
+                            <Text
+                                className={cn(
+                                    'text-sm tabular-nums',
+                                    !current && 'text-muted-foreground'
+                                )}
+                            >
                                 {level.format(level.value)}
                             </Text>
                         </View>
@@ -372,13 +423,50 @@ export function DeviceCard({ device }: { device: Device }) {
                     <ControlStatus control={power} device={device} />
                 </View>
             ) : null}
+        </Card>
+    )
+}
+
+function DeviceBattery({ device }: { device: Device }) {
+    const readings = stateReadingsForDevice(device)
+    const level = readings.find(({ id }) => id === 'state:battery')?.reading
+    const low =
+        level === '0%' ||
+        readings.some(
+            ({ id, reading }) => id === 'state:battery_low' && reading === 'Low'
+        )
+    if (!level && !low) return null
+    const Icon = low ? BatteryLow : BatteryMedium
+    return (
+        <View className="flex-row items-center gap-1">
+            <Icon
+                color={low ? colors.warning : colors.mutedForeground}
+                size={16}
+            />
+            <Text className="text-muted-foreground text-xs tabular-nums">
+                {[low ? 'Low battery' : null, level]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </Text>
         </View>
     )
 }
 
-export function availabilityLabel(device: Device, stale: boolean): string {
-    if (stale) return 'Last known'
-    return device.online ? 'Online' : 'Device offline'
+export function deviceIconKind(device: Device): DeviceIconKind {
+    return ICON_BY_TYPE[device.type]
+}
+
+export function useLastKnown(): boolean {
+    const { loadError, stale } = useHomeControl()
+    return stale || loadError !== null
+}
+
+export function deviceStatus(device: Device, lastKnown: boolean): string {
+    if (lastKnown) return 'Last known'
+    if (!device.online) return 'Offline'
+    const power = controlsForDevice(device).find(({ key }) => key === 'power')
+    if (power?.kind !== 'toggle') return 'Online'
+    return power.on ? 'On' : 'Off'
 }
 
 export function CapabilityReadings({
@@ -396,7 +484,12 @@ export function CapabilityReadings({
             <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
                 {capability.label}
             </Text>
-            <Text className="text-foreground text-sm">
+            <Text
+                className={cn(
+                    'text-sm tabular-nums',
+                    !(capability.reading && current) && 'text-muted-foreground'
+                )}
+            >
                 {capability.reading ?? 'Unavailable'}
                 {capability.reading && !current ? ' (last known)' : ''}
             </Text>
@@ -430,10 +523,11 @@ export function ControlRow({
 function useControl(device: Device, control: DeviceControl) {
     const { commandFor, sendControl, dismissCommand } = useHomeControl()
     const { reachable } = useControllerSheet()
+    const lastKnown = useLastKnown()
     const command = commandFor(device.id, control.key)
     const inFlight =
         command?.phase === 'sending' || command?.phase === 'pending'
-    const canSend = reachable && device.online
+    const canSend = reachable && device.online && !lastKnown
     return {
         command,
         canSend,
@@ -481,10 +575,12 @@ function LevelRow({
         device,
         control
     )
+    const lastKnown = useLastKnown()
     return (
         <View className="gap-2">
             <LevelSlider
                 control={control}
+                current={device.online && !lastKnown}
                 enabled={enabled}
                 name={name}
                 onRelease={send}
@@ -557,30 +653,27 @@ function CommandStatus({
             return <StatusLine>Confirmed: {desired}</StatusLine>
         default:
             return (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-2 rounded-sm bg-destructive/10 p-3"
+                <Notice
+                    description={command.message}
+                    title={`${FINAL_TITLES[command.phase]}: ${desired}`}
+                    tone={
+                        command.phase === 'unconfirmed'
+                            ? 'warning'
+                            : 'destructive'
+                    }
                 >
-                    <Text className="font-medium text-foreground text-sm">
-                        {FINAL_TITLES[command.phase]}: {desired}
-                    </Text>
-                    <Text className="text-muted-foreground text-sm leading-relaxed">
-                        {command.message}
-                    </Text>
-                    <View className="flex-row gap-2">
-                        <Button
-                            disabled={!canRetry}
-                            onPress={onRetry}
-                            title="Try again"
-                            variant="outline"
-                        />
-                        <Button
-                            onPress={onDismiss}
-                            title="Dismiss"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
+                    <Button
+                        disabled={!canRetry}
+                        onPress={onRetry}
+                        title="Try again"
+                        variant="outline"
+                    />
+                    <Button
+                        onPress={onDismiss}
+                        title="Dismiss"
+                        variant="ghost"
+                    />
+                </Notice>
             )
     }
 }

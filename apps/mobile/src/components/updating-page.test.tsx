@@ -156,11 +156,11 @@ describe.each([
         controller.restart()
         await pass(44 * 60_000)
         expect(screen.getByText('Restarting…')).toBeTruthy()
-        expect(screen.queryByText('Controller unreachable')).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
 
         await pass(2 * 60_000)
         expect(screen.queryByText('Updating Lake House')).toBeNull()
-        expect(screen.getByText('Controller unreachable')).toBeTruthy()
+        expect(screen.getByText('Can’t reach the Controller')).toBeTruthy()
     })
 
     it('says a stuck rollback is being retried, without a bar', async () => {

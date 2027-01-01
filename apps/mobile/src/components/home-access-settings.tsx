@@ -1,44 +1,57 @@
 import { PAIR_AGAIN_ERROR_CODES, useController } from '@nemu/controller'
 import { ApiError } from '@nemu/protocol'
+import { ServerOff } from 'lucide-react-native'
 import { useState } from 'react'
 import { View } from 'react-native'
 
 import { useHomeSession } from '~/components/home-session'
 import { Button } from '~/components/ui/button'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { errorMessage, isConnected } from '~/lib/connection'
 
 type Pending = 'remove' | 'leave'
+
+type Refusal = { action: Pending; message: string }
 
 export function HomeAccessSettings() {
     const { activeHome, clearPairing, switchHome } = useHomeSession()
     const { status, revokeCurrentAccessClient, leaveHome } = useController()
     const [confirming, setConfirming] = useState<Pending | null>(null)
     const [busy, setBusy] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const [error, setError] = useState<Refusal | null>(null)
 
     if (!activeHome) return null
     const home = activeHome.name
     const live = isConnected(status)
 
     if (status.mode === 'offline') {
+        if (confirming === 'remove') {
+            return (
+                <Confirmation
+                    body={`This only clears ${home} from this phone. ${home} still trusts this phone until an Owner revokes it from the dashboard.`}
+                    busy={busy}
+                    busyTitle="Removing…"
+                    confirmTitle="Remove this phone"
+                    onCancel={() => setConfirming(null)}
+                    onConfirm={() => clearPairing()}
+                    title={`Remove this phone from ${home}?`}
+                />
+            )
+        }
         return (
-            <View className="gap-3">
-                <Text accessibilityRole="alert" className="text-sm">
-                    This phone can’t reach {home} on the Home network or
-                    remotely. Removing it here only clears {home} from this
-                    phone.
-                    {` ${home}`} still trusts this phone until an Owner revokes
-                    it from the dashboard.
-                </Text>
-                <View className="flex-row">
-                    <Button
-                        onPress={() => clearPairing()}
-                        title="Remove this phone"
-                        variant="destructive"
-                    />
-                </View>
-            </View>
+            <Notice
+                description={`This phone can’t reach ${home} on the Home network or remotely. You can still clear ${home} from this phone.`}
+                icon={ServerOff}
+                title="Can’t reach the Controller"
+                tone="warning"
+            >
+                <Button
+                    onPress={() => setConfirming('remove')}
+                    title="Remove this phone"
+                    variant="destructive"
+                />
+            </Notice>
         )
     }
 
@@ -62,7 +75,7 @@ export function HomeAccessSettings() {
                 clearPairing(`This phone was already removed from ${home}.`)
                 return
             }
-            setError(describeRefusal(cause, home))
+            setError({ action, message: describeRefusal(cause, home) })
             setBusy(false)
             setConfirming(null)
         }
@@ -73,9 +86,11 @@ export function HomeAccessSettings() {
             <Confirmation
                 body={`Only this phone loses access to ${home}. Your other phones and browsers keep working.`}
                 busy={busy}
+                busyTitle="Removing…"
                 confirmTitle="Remove this phone"
                 onCancel={() => setConfirming(null)}
                 onConfirm={() => run('remove')}
+                title={`Remove this phone from ${home}?`}
             />
         )
     }
@@ -85,9 +100,11 @@ export function HomeAccessSettings() {
             <Confirmation
                 body={`Your Membership in ${home} ends. Every phone and browser you use with ${home} loses access, including this one.`}
                 busy={busy}
+                busyTitle="Leaving…"
                 confirmTitle="Leave"
                 onCancel={() => setConfirming(null)}
                 onConfirm={() => run('leave')}
+                title={`Leave ${home}?`}
             />
         )
     }
@@ -116,35 +133,56 @@ export function HomeAccessSettings() {
                 />
             </View>
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error.message}
+                    title={
+                        error.action === 'leave'
+                            ? `Couldn’t leave ${home}`
+                            : 'Couldn’t remove this phone'
+                    }
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )
 }
 
 function Confirmation({
+    title,
     body,
     busy,
+    busyTitle,
     confirmTitle,
     onCancel,
     onConfirm,
 }: {
+    title: string
     body: string
     busy: boolean
+    busyTitle: string
     confirmTitle: string
     onCancel: () => void
     onConfirm: () => void
 }) {
     return (
         <View className="gap-3">
-            <Text className="text-sm">{body}</Text>
-            <View className="flex-row gap-3">
+            <View className="gap-1">
+                <Text
+                    accessibilityRole="header"
+                    className="font-medium text-base"
+                >
+                    {title}
+                </Text>
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {body}
+                </Text>
+            </View>
+            <View className="flex-row gap-2">
                 <Button
+                    busy={busy}
                     disabled={busy}
                     onPress={onConfirm}
-                    title={confirmTitle}
+                    title={busy ? busyTitle : confirmTitle}
                     variant="destructive"
                 />
                 <Button

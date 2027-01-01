@@ -1,7 +1,7 @@
 import type { AccessClientPairingState } from '@nemu/controller'
 import { styled } from 'nativewind'
 import { useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { ActivityIndicator, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import {
@@ -12,6 +12,8 @@ import {
 import { LinkAttemptList, TypedAddressField } from '~/components/local-address'
 import { RestoreHomeScreen } from '~/components/restore-home-screen'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { clientLabel } from '~/lib/client-label'
@@ -52,8 +54,11 @@ export function PairHomeScreen() {
     return (
         <View className="flex-1 bg-background">
             <StyledSafeAreaView className="flex-1 justify-between gap-6 p-8">
-                <View className="gap-6">
-                    <View className="gap-1.5">
+                <ScrollView
+                    contentContainerClassName="gap-6"
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <View className="gap-1">
                         <Text className="text-muted-foreground text-sm">
                             {homeName}
                         </Text>
@@ -65,9 +70,7 @@ export function PairHomeScreen() {
                         </Text>
                     </View>
                     {pairingNotice && state.phase === 'idle' ? (
-                        <Text accessibilityRole="alert" className="text-sm">
-                            {pairingNotice}
-                        </Text>
+                        <Notice description={pairingNotice} tone="warning" />
                     ) : null}
                     <PairingBody
                         homeName={homeName}
@@ -86,7 +89,7 @@ export function PairHomeScreen() {
                             onChange={setTypedAddress}
                         />
                     ) : null}
-                </View>
+                </ScrollView>
 
                 <View className="gap-3">
                     {state.phase === 'idle' ? (
@@ -272,16 +275,14 @@ function PairingBody({
                 </Message>
             )
         case 'failed':
-            return <Message role="alert">{state.message}</Message>
+            return <Notice description={state.message} tone="destructive" />
     }
 }
 
 function RecoveryKeyNotice({ recoveryKey }: { recoveryKey: string }) {
     return (
-        <View className="gap-2 rounded-sm border border-border p-4">
-            <Text className="font-medium text-foreground">
-                Your Recovery Key
-            </Text>
+        <Card className="gap-3">
+            <Text className="font-medium text-base">Your Recovery Key</Text>
             <Text
                 className="font-mono text-foreground text-lg tracking-wide"
                 selectable
@@ -298,7 +299,7 @@ function RecoveryKeyNotice({ recoveryKey }: { recoveryKey: string }) {
                 Store it apart from your backups and your devices, so one loss
                 can’t take both.
             </Text>
-        </View>
+        </Card>
     )
 }
 
@@ -308,18 +309,12 @@ function formatTime(iso: string): string {
     return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function Message({
-    children,
-    role,
-}: {
-    children: React.ReactNode
-    role?: 'alert'
-}) {
+function Message({ children }: { children: React.ReactNode }) {
     return (
         <Text
-            accessibilityLiveRegion={role ? 'assertive' : 'polite'}
-            accessibilityRole={role ?? 'text'}
-            className="text-base text-muted-foreground leading-relaxed"
+            accessibilityLiveRegion="polite"
+            accessibilityRole="text"
+            className="shrink text-muted-foreground text-sm leading-relaxed"
         >
             {children}
         </Text>

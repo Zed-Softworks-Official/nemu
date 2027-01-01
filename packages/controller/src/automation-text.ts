@@ -246,7 +246,7 @@ export function actionText(
 
 const SKIP_REASONS: Record<SkipReason, string> = {
     conditionNotMet: 'a condition was not met',
-    conditionUnavailable: "a condition couldn't be checked",
+    conditionUnavailable: 'a condition couldn’t be checked',
     missed: 'it was due more than 15 minutes before the Controller could run it',
     chainDepthCap: 'it was started by too long a chain of Automations',
     rateCap: 'it ran more than 10 times in a minute',
@@ -327,7 +327,7 @@ export function needsAttentionText(needs: NeedsAttention): string {
 
 export function needsAttentionReason(needs: NeedsAttention): string {
     if (needs.reason === 'homeLocationMissing') {
-        return 'the Home location was cleared, so sunrise and sunset are unknown. Set it in Home settings, then edit this Automation.'
+        return 'The Home location was cleared, so sunrise and sunset are unknown. Set it in Home settings, then edit this Automation.'
     }
     const names = needs.devices.map(({ deviceName }) => deviceName)
     const listed =

@@ -86,6 +86,27 @@ describe('Backups in Settings', () => {
         expect(screen.getByText('The backup is over 4 GiB.')).toBeTruthy()
     })
 
+    it('offers to read the backups again after the read failed', async () => {
+        const controller = lake('owner')
+        const read = jest
+            .spyOn(controller, 'cloudBackupStatus')
+            .mockImplementation(() => {
+                throw new Error('The Controller is starting.')
+            })
+        await renderSettings(controller)
+        expect(
+            await screen.findByText('Couldn’t load the backups')
+        ).toBeTruthy()
+
+        read.mockRestore()
+        for (const again of screen.getAllByRole('button', {
+            name: 'Try again',
+        })) {
+            await fireEvent.press(again)
+        }
+        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
+    })
+
     it('warns an Owner after three nights without a Cloud backup', async () => {
         const controller = lake('owner')
         controller.cloudBackupNightsWithoutSuccess = 3
@@ -93,7 +114,7 @@ describe('Backups in Settings', () => {
 
         expect(
             await screen.findByText(
-                'Lake House has gone 3 nights without a Cloud backup.'
+                'No Cloud backup has succeeded for 3 nights in a row'
             )
         ).toBeTruthy()
     })

@@ -10,6 +10,17 @@ import type {
     ServiceLogSnapshot,
     ServiceLogTailEndReason,
 } from '@nemu/protocol'
+import {
+    CircleStop,
+    Home,
+    Lock,
+    type LucideIcon,
+    Scissors,
+    Server,
+    TimerOff,
+    TriangleAlert,
+    WifiOff,
+} from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import {
     ActivityIndicator,
@@ -19,6 +30,8 @@ import {
 } from 'react-native'
 
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
@@ -154,11 +167,11 @@ export function ServiceLogSheet({
                     <View className="min-w-0 flex-1 gap-1">
                         <Text
                             accessibilityRole="header"
-                            className="font-semibold text-foreground text-xl"
+                            className="font-medium text-foreground text-xl"
                         >
                             {`${label} log`}
                         </Text>
-                        <Text className="text-muted-foreground text-sm">
+                        <Text className="text-muted-foreground text-sm leading-relaxed">
                             Redacted output from this service, read from your
                             Controller.
                         </Text>
@@ -176,11 +189,15 @@ export function ServiceLogSheet({
                         <FeedNotice feed={read.feed} onRestart={again} />
                         {read.truncated ? <TruncatedNotice /> : null}
                         {read.lines.length === 0 ? (
-                            <Text className="text-muted-foreground text-sm">
-                                {read.feed === 'tailing'
-                                    ? 'No lines yet. New lines appear here as the service writes them.'
-                                    : 'This service has written no lines.'}
-                            </Text>
+                            <Empty
+                                description={
+                                    read.feed === 'tailing'
+                                        ? 'New lines appear here as the service writes them.'
+                                        : 'This service has written nothing to its log.'
+                                }
+                                icon={Server}
+                                title="No lines yet"
+                            />
                         ) : null}
                     </>
                 ) : connected || start !== null ? (
@@ -236,30 +253,34 @@ function Lines({ lines }: { lines: string[] }) {
 
 const FEED_COPY: Record<
     Exclude<Feed, 'tailing'>,
-    { title: string; description: string; action: string }
+    { icon: LucideIcon; title: string; description: string; action: string }
 > = {
     relaySnapshot: {
+        icon: Home,
         title: 'Live tail needs the Home network',
         description: 'This is a snapshot of the most recent lines.',
         action: 'Refresh',
     },
     lanLost: {
+        icon: WifiOff,
         title: 'Live tail needs the Home network',
         description:
             'This phone lost the Home network, so these lines stopped updating.',
-        action: 'Read again',
+        action: 'Try again',
     },
     idle: {
-        title: 'Live tail stopped',
+        icon: TimerOff,
+        title: 'Live tail stopped after 30 minutes without activity',
         description:
-            'It ended after 30 minutes, so these lines stopped updating.',
-        action: 'Tail again',
+            'Nemu ends a live tail nobody is using, so these lines stopped updating.',
+        action: 'Resume live tail',
     },
     closed: {
+        icon: CircleStop,
         title: 'Live tail ended',
         description:
             'The Controller ended this tail, so these lines stopped updating.',
-        action: 'Read again',
+        action: 'Resume live tail',
     },
 }
 
@@ -279,40 +300,25 @@ function FeedNotice({
     }
     const copy = FEED_COPY[feed]
     return (
-        <View
-            accessibilityRole={feed === 'relaySnapshot' ? undefined : 'alert'}
-            className="gap-3 rounded-sm border border-warning/40 bg-warning/10 p-4"
+        <Notice
+            description={copy.description}
+            icon={copy.icon}
+            title={copy.title}
+            tone={feed === 'relaySnapshot' ? 'neutral' : 'warning'}
         >
-            <View className="gap-1">
-                <Text className="font-medium text-foreground">
-                    {copy.title}
-                </Text>
-                <Text className="text-muted-foreground text-sm">
-                    {copy.description}
-                </Text>
-            </View>
-            <View className="flex-row">
-                <Button
-                    onPress={onRestart}
-                    title={copy.action}
-                    variant="outline"
-                />
-            </View>
-        </View>
+            <Button onPress={onRestart} title={copy.action} variant="outline" />
+        </Notice>
     )
 }
 
 function TruncatedNotice() {
     return (
-        <View className="gap-1 rounded-sm border border-warning/40 bg-warning/10 p-4">
-            <Text className="font-medium text-foreground">
-                Older lines were left out
-            </Text>
-            <Text className="text-muted-foreground text-sm">
-                This snapshot hit its size limit, so it holds only the most
-                recent lines.
-            </Text>
-        </View>
+        <Notice
+            description="This snapshot hit its size limit, so it holds only the most recent lines."
+            icon={Scissors}
+            title="Older lines were left out"
+            tone="warning"
+        />
     )
 }
 
@@ -327,53 +333,54 @@ function FailureNotice({
 }) {
     const copy = {
         ownerRequired: {
+            icon: Lock,
             title: 'Only Owners can read Service logs',
             description:
                 'Ask an Owner of this Home to read it, or to check the service for you.',
             retry: false,
         },
         logReaderUnavailable: {
-            title: "The Log reader can't be reached",
+            icon: TriangleAlert,
+            title: 'The Log reader can’t be reached',
             description: `Nemu reads every Service log through the Log reader, so this says nothing about ${label} itself. ${label}’s own status is on the System screen.`,
             retry: true,
         },
         tailLimitReached: {
+            icon: TriangleAlert,
             title: 'Four live tails are already open',
             description:
-                'The Controller runs at most four live tails at once. Close one on another device, then try again.',
+                'The Controller runs at most four live tails at once. Close one on another phone or browser, then try again.',
             retry: true,
         },
         tailNeedsLan: {
+            icon: WifiOff,
             title: 'Live tail needs the Home network',
             description:
                 'This phone left the Home network before the tail started.',
             retry: true,
         },
         unreadable: {
-            title: `The ${label} log could not be read`,
-            description:
-                'Nemu could not read this Service log from your Controller.',
+            icon: TriangleAlert,
+            title: `Couldn’t read the ${label} log`,
+            description: 'The Controller didn’t return this Service log.',
             retry: true,
         },
     }[failure]
     return (
-        <View
-            accessibilityRole="alert"
-            className="gap-3 rounded-sm border border-destructive/30 bg-destructive/10 p-4"
-        >
-            <View className="gap-1">
-                <Text className="font-medium text-foreground">
-                    {copy.title}
-                </Text>
-                <Text className="text-muted-foreground text-sm">
-                    {copy.description}
-                </Text>
-            </View>
-            {copy.retry ? (
-                <View className="flex-row">
-                    <Button onPress={onRetry} title="Retry" variant="outline" />
-                </View>
-            ) : null}
+        <View accessibilityRole="alert">
+            <Empty
+                description={copy.description}
+                icon={copy.icon}
+                title={copy.title}
+            >
+                {copy.retry ? (
+                    <Button
+                        onPress={onRetry}
+                        title="Try again"
+                        variant="outline"
+                    />
+                ) : null}
+            </Empty>
         </View>
     )
 }

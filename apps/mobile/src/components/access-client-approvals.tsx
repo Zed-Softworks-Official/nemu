@@ -6,6 +6,8 @@ import {
 import { View } from 'react-native'
 
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { isConnected } from '~/lib/connection'
 
@@ -15,14 +17,15 @@ export function AccessClientApprovals() {
         useAccessClientApprovalDecisions()
     const live = isConnected(status)
 
-    const shownError = decideError ?? (live ? error?.message : null)
+    const loadError = live ? error?.message : undefined
+    const shownError = decideError ?? loadError
 
     return (
         <View className="gap-3">
             <View className="gap-1">
                 <Text
                     accessibilityRole="header"
-                    className="font-semibold text-foreground text-lg"
+                    className="font-medium text-foreground text-lg"
                 >
                     Approval requests
                 </Text>
@@ -33,21 +36,23 @@ export function AccessClientApprovals() {
                 </Text>
             </View>
             {approvals.length === 0 ? (
-                <Text className="text-muted-foreground text-sm">
-                    {live
-                        ? 'No devices are waiting for approval.'
-                        : 'Connect to your Home to see approval requests.'}
-                </Text>
+                loadError ? null : (
+                    <Text className="text-muted-foreground text-sm">
+                        {live
+                            ? 'No phones or browsers are waiting for approval.'
+                            : 'Connect to your Home to see approval requests.'}
+                    </Text>
+                )
             ) : (
                 approvals.map((approval) => (
-                    <View
+                    <Card
                         accessibilityLabel={`Approval request from ${approval.label}`}
-                        className="gap-3 rounded-sm border border-border p-4"
+                        className="gap-3"
                         key={approval.approvalId}
                     >
-                        <View className="gap-0.5">
+                        <View className="gap-1">
                             <Text
-                                className="font-medium text-foreground"
+                                className="font-medium text-base"
                                 numberOfLines={1}
                             >
                                 {approval.label}
@@ -60,7 +65,7 @@ export function AccessClientApprovals() {
                                 {formatRequestedAt(approval.createdAt)}
                             </Text>
                         </View>
-                        <View className="flex-row gap-3">
+                        <View className="flex-row gap-2">
                             <Button
                                 accessibilityLabel={`Approve ${approval.label}`}
                                 disabled={busyApprovalId !== null}
@@ -75,13 +80,19 @@ export function AccessClientApprovals() {
                                 variant="ghost"
                             />
                         </View>
-                    </View>
+                    </Card>
                 ))
             )}
             {shownError ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {shownError}
-                </Text>
+                <Notice
+                    description={shownError}
+                    title={
+                        decideError
+                            ? 'Couldn’t answer the request'
+                            : 'Couldn’t load the approval requests'
+                    }
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )

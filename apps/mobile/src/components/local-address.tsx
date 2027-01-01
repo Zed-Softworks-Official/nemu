@@ -1,9 +1,10 @@
+import { cn } from '@nemu/ui/lib/utils'
 import { useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { View } from 'react-native'
 
 import { Button } from '~/components/ui/button'
+import { Input } from '~/components/ui/input'
 import { Text } from '~/components/ui/text'
-import { colors } from '~/constants/colors'
 import {
     attemptText,
     type LinkAttempt,
@@ -52,11 +53,14 @@ export function TypedAddressField(props: {
                 this phone.
             </Text>
             <View className="flex-row items-center gap-2">
-                <TextInput
+                <Input
                     accessibilityLabel={LABEL}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="h-11 min-w-0 flex-1 rounded-sm border border-border px-3 text-foreground"
+                    className={cn(
+                        'min-w-0 flex-1',
+                        invalid && 'border-destructive'
+                    )}
                     inputMode="decimal"
                     onChangeText={(value) => {
                         setText(value)
@@ -64,12 +68,12 @@ export function TypedAddressField(props: {
                     }}
                     onSubmitEditing={use}
                     placeholder="192.168.1.20"
-                    placeholderTextColor={colors.mutedForeground}
                     value={text}
                 />
                 <Button
                     disabled={text.trim() === ''}
                     onPress={use}
+                    size="lg"
                     title="Use address"
                     variant="outline"
                 />

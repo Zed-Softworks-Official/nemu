@@ -171,10 +171,16 @@ describe.each([
         const controller = lake()
         await openSettings(controller)
         await press('Roll back')
+        expect(
+            screen.getByText('Roll back to the previous Release?')
+        ).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([])
         await press('Cancel')
+        expect(
+            screen.queryByText('Roll back to the previous Release?')
+        ).toBeNull()
         await press('Roll back')
-        await press('Roll back now')
+        await press('Roll back')
 
         expect(await screen.findByText('Rolling back Lake House')).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([{ type: 'rollback', via }])
@@ -193,16 +199,12 @@ describe.each([
             rollbackStuck: true,
         })
         await openSettings(controller)
-        expect(
-            screen.getByText(
-                'A rollback could not finish. The Controller keeps retrying, or you can retry it now.'
-            )
-        ).toBeTruthy()
+        expect(screen.getByText('The rollback is stuck')).toBeTruthy()
         expect(isDisabled('Install now')).toBe(true)
-        expect(isDisabled('Roll back')).toBe(false)
+        expect(isDisabled('Try again')).toBe(false)
 
+        await press('Try again')
         await press('Roll back')
-        await press('Roll back now')
         expect(controller.releaseUpdates).toEqual([{ type: 'rollback', via }])
     })
 
@@ -227,7 +229,9 @@ describe.each([
             expect(isDisabled(name)).toBe(true)
             await press(name)
         }
-        expect(screen.queryByText('Roll back now')).toBeNull()
+        expect(
+            screen.queryByText('Roll back to the previous Release?')
+        ).toBeNull()
 
         controller.lanReachable = lanReachable
         controller.relayReachable = true

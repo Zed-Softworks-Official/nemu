@@ -5,15 +5,22 @@ import {
     type Room,
     roomDeletionSummary,
 } from '@nemu/protocol'
+import { DoorOpen, TriangleAlert } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
-import { availabilityLabel } from '~/components/control-surface'
+import {
+    deviceIconKind,
+    deviceStatus,
+    RefreshButton,
+    useLastKnown,
+} from '~/components/control-surface'
 import {
     ControllerSheet,
     SheetSection,
     useControllerSheet,
 } from '~/components/controller-sheet'
+import { DeviceIconTile } from '~/components/device-icon'
 import {
     SetupStatus,
     SetupTextInput,
@@ -22,6 +29,7 @@ import {
 import { useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { roomDeletedNotice, sortRooms } from '~/lib/room-presentation'
@@ -36,7 +44,7 @@ export function RoomSheet({
     roomId: string
     onClose: () => void
 }) {
-    const { rooms, roomsFailed, devices, status, setSetupState } =
+    const { rooms, roomsFailed, devices, live, status, setSetupState } =
         useHomeControl()
     const room = rooms?.find((candidate) => candidate.id === roomId)
 
@@ -53,11 +61,26 @@ export function RoomSheet({
             <ControllerSheet onClose={onClose} title="Room">
                 {loading ? (
                     <ActivityIndicator color={colors.primary} />
+                ) : rooms !== undefined ? (
+                    <Empty
+                        description="This Room is no longer in this Home."
+                        icon={DoorOpen}
+                        title="Room not found"
+                    />
+                ) : live ? (
+                    <View accessibilityRole="alert">
+                        <Empty
+                            description="Connected, but the Controller did not return its Rooms."
+                            icon={TriangleAlert}
+                            title="Couldn’t load the Room"
+                        >
+                            <RefreshButton />
+                        </Empty>
+                    </View>
                 ) : (
                     <Text className="text-muted-foreground text-sm">
-                        {rooms === undefined
-                            ? 'This Room couldn’t be loaded from the Controller.'
-                            : 'This Room is no longer in this Home.'}
+                        This Room can’t be shown until the Controller is
+                        reached.
                     </Text>
                 )}
             </ControllerSheet>
@@ -90,7 +113,7 @@ function RoomDevices({
     room: Room
     contents: Device[] | undefined
 }) {
-    const { stale } = useHomeControl()
+    const lastKnown = useLastKnown()
     if (contents === undefined) {
         return (
             <Text className="text-muted-foreground text-sm">
@@ -110,6 +133,10 @@ function RoomDevices({
             className="flex-row items-center justify-between gap-3"
             key={device.id}
         >
+            <DeviceIconTile
+                kind={deviceIconKind(device)}
+                lit={deviceStatus(device, lastKnown) === 'On'}
+            />
             <View className="min-w-0 flex-1">
                 <Text className="text-foreground text-sm">{device.name}</Text>
                 {device.roomId === room.id ? null : (
@@ -119,7 +146,7 @@ function RoomDevices({
                 )}
             </View>
             <Text className="text-muted-foreground text-xs">
-                {availabilityLabel(device, stale)}
+                {deviceStatus(device, lastKnown)}
             </Text>
         </View>
     ))
@@ -145,6 +172,7 @@ function RoomRename({ room }: { room: Room }) {
             />
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={
                         !enabled || trimmed === '' || trimmed === room.name
                     }
@@ -155,11 +183,15 @@ function RoomRename({ room }: { room: Room }) {
                             `Renamed to ${trimmed}`
                         )
                     }
-                    title="Save name"
+                    title={busy ? 'Saving…' : 'Save name'}
                     variant="outline"
                 />
             </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure="Couldn’t rename the Room"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
@@ -192,7 +224,7 @@ function RoomDeletion({
                         setChosen(NO_ROOM_VALUE)
                         setConfirming(true)
                     }}
-                    title="Delete room"
+                    title="Delete Room"
                     variant="destructive"
                 />
             </View>
@@ -224,13 +256,11 @@ function RoomDeletion({
 
     return (
         <View className="gap-3">
-            <Text className="font-medium text-foreground text-sm">
-                Delete {room.name}?
-            </Text>
+            <Text className="font-medium text-base">Delete {room.name}?</Text>
             {count > 0 ? (
                 <NativePicker
                     disabled={!enabled}
-                    label="Move devices to"
+                    label="Move Devices to"
                     onChange={setChosen}
                     options={options}
                     selected={destinationId ?? NO_ROOM_VALUE}
@@ -242,11 +272,12 @@ function RoomDeletion({
             >
                 {roomDeletionSummary(count, destinationName)}
             </Text>
-            <View className="flex-row gap-3">
+            <View className="flex-row flex-wrap gap-2">
                 <Button
+                    busy={busy}
                     disabled={!enabled}
                     onPress={remove}
-                    title={`Delete ${room.name}`}
+                    title={busy ? 'Deleting…' : `Delete ${room.name}`}
                     variant="destructive"
                 />
                 <Button
@@ -259,7 +290,11 @@ function RoomDeletion({
                     variant="ghost"
                 />
             </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure="Couldn’t delete the Room"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
@@ -272,7 +307,7 @@ export function CreateRoomSheet({ onClose }: { onClose: () => void }) {
     }, [setSetupState])
 
     return (
-        <ControllerSheet onClose={onClose} title="New room">
+        <ControllerSheet onClose={onClose} title="New Room">
             <NewRoom onCreated={onClose} />
         </ControllerSheet>
     )
@@ -300,19 +335,24 @@ function NewRoom({ onCreated }: { onCreated: () => void }) {
         <View className="gap-2">
             <SetupTextInput
                 editable={enabled}
-                label="New room name"
+                label="New Room name"
                 onChangeText={setName}
-                placeholder="New room"
+                placeholder="New Room"
                 value={name}
             />
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={!enabled || trimmed === ''}
                     onPress={create}
-                    title="Create room"
+                    title={busy ? 'Creating…' : 'Create Room'}
                 />
             </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure="Couldn’t create the Room"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }

@@ -41,8 +41,9 @@ import {
     type Weekday,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
+import { Plus, TriangleAlert } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
-import { Pressable, TextInput, View } from 'react-native'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 
 import {
     ControllerSheet,
@@ -55,6 +56,10 @@ import { NativePicker } from '~/components/native-picker'
 import { NativeTimeField } from '~/components/native-time-field'
 import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Empty } from '~/components/ui/empty'
+import { Input } from '~/components/ui/input'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
@@ -81,21 +86,29 @@ export function AutomationEditor({
     onCancel: () => void
     onSaved: (automation: Automation) => void
 }) {
+    const [attempt, setAttempt] = useState(0)
     return (
         <ControllerSheet
             onClose={onCancel}
-            title={automation ? `Edit ${automation.name}` : 'New automation'}
+            title={automation ? `Edit ${automation.name}` : 'New Automation'}
         >
-            <EditorLoader automation={automation} onSaved={onSaved} />
+            <EditorLoader
+                automation={automation}
+                key={attempt}
+                onRetry={() => setAttempt((was) => was + 1)}
+                onSaved={onSaved}
+            />
         </ControllerSheet>
     )
 }
 
 function EditorLoader({
     automation,
+    onRetry,
     onSaved,
 }: {
     automation?: Automation
+    onRetry: () => void
     onSaved: (automation: Automation) => void
 }) {
     const { loaded: home, error: homeError } = useHomeTimeAndPlace()
@@ -105,18 +118,41 @@ function EditorLoader({
 
     const failed =
         read.state === 'failed'
-            ? errorMessage(read.error, 'Could not read what Devices do.')
+            ? {
+                  title: 'Couldn’t load what your Devices can do',
+                  message: errorMessage(read.error, ''),
+              }
             : homeError
-              ? errorMessage(homeError, HOME_READ_FAILED)
+              ? {
+                    title: HOME_READ_FAILED,
+                    message: errorMessage(homeError, ''),
+                }
               : null
     if (failed) {
         return (
-            <Text accessibilityRole="alert" className="text-destructive">
-                {failed}
-            </Text>
+            <View accessibilityRole="alert">
+                <Empty
+                    description={failed.message}
+                    icon={TriangleAlert}
+                    title={failed.title}
+                >
+                    <Button
+                        onPress={onRetry}
+                        title="Try again"
+                        variant="outline"
+                    />
+                </Empty>
+            </View>
         )
     }
-    if (!fields || !home) return null
+    if (!fields || !home) {
+        return (
+            <ActivityIndicator
+                accessibilityLabel="Reading what the Devices can do…"
+                color={colors.primary}
+            />
+        )
+    }
     return (
         <EditorForm
             automation={automation}
@@ -159,19 +195,17 @@ function EditorForm({
         <>
             <View className="gap-1">
                 <Text className="text-muted-foreground text-sm">Name</Text>
-                <TextInput
+                <Input
                     accessibilityLabel="Name"
-                    className="h-11 rounded-sm border border-border px-3 text-foreground"
                     editable={!busy}
                     maxLength={100}
                     onChangeText={(name) => change({ name })}
                     placeholder="e.g. Porch light at sunset"
-                    placeholderTextColor={colors.mutedForeground}
                     value={draft.name}
                 />
             </View>
             <View className="min-h-11 flex-row items-center justify-between gap-3">
-                <Text className="text-foreground">Enabled</Text>
+                <Text className="text-foreground text-sm">Enabled</Text>
                 <NativeToggle
                     disabled={busy}
                     label="Enabled"
@@ -310,13 +344,10 @@ function EditorForm({
             </Text>
 
             {problems.length > 0 ? (
-                <View className="gap-2 rounded-sm border border-warning/40 bg-warning/10 p-4">
-                    <Text className="font-medium text-foreground">
-                        Before you save
-                    </Text>
+                <Notice title="Before saving">
                     <View
-                        accessibilityLabel="Before you save"
-                        className="gap-1"
+                        accessibilityLabel="Before saving"
+                        className="min-w-0 flex-1 gap-1"
                     >
                         {problems.map((problem) => (
                             <Text
@@ -327,43 +358,57 @@ function EditorForm({
                             </Text>
                         ))}
                     </View>
-                </View>
+                </Notice>
             ) : null}
             {conflict === 'deleted' ? (
-                <Text accessibilityRole="alert" className="text-warning">
-                    Someone deleted this Automation since you opened it, so it
-                    can’t be saved.
-                </Text>
+                <Notice
+                    description="It can’t be saved."
+                    title="Someone deleted this Automation since you opened it"
+                    tone="warning"
+                />
             ) : conflict === 'changed' ? (
-                <View className="gap-2">
-                    <Text accessibilityRole="alert" className="text-warning">
-                        Someone changed this Automation since you opened it.
-                        Saving replaces their changes.
-                    </Text>
-                    <View className="flex-row">
-                        <Button
-                            disabled={disabled}
-                            onPress={() => void startFromTheirs()}
-                            title="Load their version"
-                            variant="outline"
-                        />
-                    </View>
-                </View>
+                <Notice
+                    description="Saving replaces their changes. Loading their version replaces yours."
+                    title="Someone changed this Automation since you opened it"
+                    tone="warning"
+                >
+                    <Button
+                        disabled={disabled}
+                        onPress={() => void startFromTheirs()}
+                        title="Load their version"
+                        variant="outline"
+                    />
+                </Notice>
             ) : null}
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error}
+                    title={
+                        automation
+                            ? 'Couldn’t save the Automation'
+                            : 'Couldn’t create the Automation'
+                    }
+                    tone="destructive"
+                />
             ) : null}
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={
                         disabled ||
                         problems.length > 0 ||
                         conflict === 'deleted'
                     }
                     onPress={() => void save()}
-                    title={automation ? 'Save Automation' : 'Create Automation'}
+                    title={
+                        automation
+                            ? busy
+                                ? 'Saving…'
+                                : 'Save Automation'
+                            : busy
+                              ? 'Creating…'
+                              : 'Create Automation'
+                    }
                 />
             </View>
         </>
@@ -389,6 +434,7 @@ function AddButton({
             <View className="flex-row">
                 <Button
                     disabled={disabled || full}
+                    icon={Plus}
                     onPress={onAdd}
                     title={`Add ${noun}`}
                     variant="outline"
@@ -417,12 +463,11 @@ function PartCard({
     children: React.ReactNode
 }) {
     return (
-        <View
-            accessibilityLabel={label}
-            className="gap-3 rounded-sm border border-border p-4"
-        >
+        <Card accessibilityLabel={label} className="gap-3">
             <View className="flex-row items-center justify-between">
-                <Text className="font-medium text-foreground">{label}</Text>
+                <Text className="font-medium text-base text-foreground">
+                    {label}
+                </Text>
                 <Button
                     accessibilityLabel={removeLabel}
                     disabled={disabled}
@@ -433,7 +478,7 @@ function PartCard({
                 />
             </View>
             {children}
-        </View>
+        </Card>
     )
 }
 
@@ -793,13 +838,14 @@ function WeekdayChips({
                         accessibilityRole="button"
                         accessibilityState={{ selected: on, disabled }}
                         className={cn(
-                            'h-9 justify-center rounded-sm border px-3',
+                            'h-11 justify-center rounded-sm border px-3',
                             on
                                 ? 'border-primary bg-primary/10'
                                 : 'border-border',
                             disabled && 'opacity-50'
                         )}
                         disabled={disabled}
+                        hitSlop={2}
                         key={day.value}
                         onPress={() =>
                             onChange(
@@ -848,12 +894,8 @@ function NumberField({
     return (
         <View className="min-w-0 flex-1 gap-1">
             <Text className="text-muted-foreground text-sm">{label}</Text>
-            <TextInput
+            <Input
                 accessibilityLabel={label}
-                className={cn(
-                    'h-11 rounded-sm border border-border px-3 text-foreground',
-                    disabled && 'opacity-50'
-                )}
                 editable={!disabled}
                 keyboardType="numbers-and-punctuation"
                 onChangeText={(next) => {
@@ -868,7 +910,6 @@ function NumberField({
                     )
                 }}
                 placeholder={placeholder}
-                placeholderTextColor={colors.mutedForeground}
                 value={text}
             />
         </View>
@@ -1099,7 +1140,7 @@ function ActionCard({
                 return (
                     <View className="gap-2" key={field.name}>
                         <View className="min-h-11 flex-row items-center justify-between gap-3">
-                            <Text className="text-foreground">
+                            <Text className="text-foreground text-sm">
                                 Set {fieldLabel(field.name)}
                             </Text>
                             <NativeToggle

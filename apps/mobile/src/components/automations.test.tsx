@@ -146,7 +146,7 @@ const pressIn = (cardLabel: string, name: string) =>
         fireEvent.press(card(cardLabel).getByRole('button', { name }))
     })
 const problems = () =>
-    within(screen.getByLabelText('Before you save'))
+    within(screen.getByLabelText('Before saving'))
         .queryAllByText(/.+/)
         .map((problem) => problem.props.children)
 
@@ -233,7 +233,7 @@ describe.each([
             second.getByText('When Hall Sensor contact is open for 5 minutes')
         ).toBeTruthy()
         expect(second.getByText('Off')).toBeTruthy()
-        expect(second.getByText('Not run yet')).toBeTruthy()
+        expect(second.getByText('Never run')).toBeTruthy()
     })
 
     it("offers an Owner the phone's timezone when the Home has none, saving only when they do (story 49)", async () => {
@@ -265,7 +265,7 @@ describe.each([
 
         await openList(controller)
 
-        await screen.findByRole('button', { name: 'New automation' })
+        await screen.findByRole('button', { name: 'New Automation' })
         expect(screen.queryByLabelText('Set up schedules')).toBeNull()
     })
 
@@ -286,7 +286,7 @@ describe.each([
             )
         ).toBeTruthy()
         expect(
-            screen.queryByRole('button', { name: 'New automation' })
+            screen.queryByRole('button', { name: 'New Automation' })
         ).toBeNull()
     })
 
@@ -430,6 +430,56 @@ describe.each([
         expect(await screen.findByLabelText('Away mode', behind)).toBeTruthy()
     })
 
+    it('keeps the last known Automations when a refresh fails, and reads them on Try again', async () => {
+        const controller = home()
+        controller.automations.create(MORNING)
+        await openList(controller)
+        await screen.findByLabelText('Morning lights')
+
+        const read = jest
+            .spyOn(controller.automations, 'list')
+            .mockImplementation(() => {
+                throw new Error('The Controller is busy.')
+            })
+        await act(async () => {
+            controller.automations.create({ ...MORNING, name: 'Away mode' })
+        })
+        expect(
+            await screen.findByText('Couldn’t update the Automations')
+        ).toBeTruthy()
+        expect(screen.getByLabelText('Morning lights')).toBeTruthy()
+
+        read.mockRestore()
+        await press('Try again')
+        expect(await screen.findByLabelText('Away mode')).toBeTruthy()
+        expect(screen.queryByText('Couldn’t update the Automations')).toBeNull()
+    })
+
+    it('keeps the open Automation with its controls off when a refresh fails', async () => {
+        const controller = home()
+        const morning = controller.automations.create(MORNING)
+        await openAutomation(controller, 'Morning lights')
+
+        const read = jest
+            .spyOn(controller.automations, 'get')
+            .mockImplementation(() => {
+                throw new Error('The Controller is busy.')
+            })
+        await act(async () => {
+            controller.automations.losePushes(() => undefined)
+        })
+        expect(
+            await screen.findByText('Couldn’t update this Automation')
+        ).toBeTruthy()
+        expect(screen.getByText('At 07:00 on Mon, Tue, Wed')).toBeTruthy()
+        expect(isDisabled('Run now')).toBe(true)
+
+        read.mockRestore()
+        await press('Try again')
+        await waitFor(() => expect(isDisabled('Run now')).toBe(false))
+        expect(controller.automations.get(morning.id).enabled).toBe(true)
+    })
+
     it('runs an Automation now and lists each action’s Command outcome', async () => {
         const controller = home()
         const morning = controller.automations.create({
@@ -535,12 +585,12 @@ describe.each([
         controller.automations.create(MORNING)
         const rendered = await openAutomation(controller, 'Morning lights')
 
-        await press('Delete automation')
+        await press('Delete Automation')
         expect(screen.getByText('Delete Morning lights?')).toBeTruthy()
         await press('Cancel')
         expect(controller.automations.list()).toHaveLength(1)
 
-        await press('Delete automation')
+        await press('Delete Automation')
         await press('Delete')
 
         await waitFor(() =>
@@ -606,7 +656,7 @@ describe.each([
 
     async function openNew(controller: FakeController) {
         const rendered = await openList(controller)
-        await press('New automation')
+        await press('New Automation')
         await screen.findByLabelText('Action 1')
         return rendered
     }
@@ -864,7 +914,12 @@ describe.each([
         })
         expect(
             await screen.findByText(
-                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+                'Someone changed this Automation since you opened it'
+            )
+        ).toBeTruthy()
+        expect(
+            screen.getByText(
+                'Saving replaces their changes. Loading their version replaces yours.'
             )
         ).toBeTruthy()
         expect(screen.getByLabelText('Name').props.value).toBe('Morning lights')
@@ -874,7 +929,7 @@ describe.each([
         })
         expect(
             await screen.findByText(
-                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                'Someone deleted this Automation since you opened it'
             )
         ).toBeTruthy()
         expect(isDisabled('Save Automation')).toBe(true)
@@ -901,7 +956,12 @@ describe.each([
         })
         expect(
             await screen.findByText(
-                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+                'Someone changed this Automation since you opened it'
+            )
+        ).toBeTruthy()
+        expect(
+            screen.getByText(
+                'Saving replaces their changes. Loading their version replaces yours.'
             )
         ).toBeTruthy()
 
@@ -912,7 +972,7 @@ describe.each([
         })
         expect(
             await screen.findByText(
-                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                'Someone deleted this Automation since you opened it'
             )
         ).toBeTruthy()
         expect(isDisabled('Save Automation')).toBe(true)

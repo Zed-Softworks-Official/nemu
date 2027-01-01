@@ -13,7 +13,7 @@ export function Input({
     return (
         <TextInput
             className={cn(
-                'h-12 rounded-sm border border-input bg-input/30 px-3 text-base text-foreground focus:border-ring',
+                'h-12 rounded-sm border border-input bg-input/30 px-3 text-[16px] text-foreground focus:border-ring',
                 editable === false && 'opacity-50',
                 className
             )}

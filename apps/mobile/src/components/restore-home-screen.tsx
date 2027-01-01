@@ -4,21 +4,18 @@ import type {
     RestorableCloudBackup,
 } from '@nemu/controller'
 import { BACKUP_NEWER_RELEASE_ERROR_CODE } from '@nemu/protocol'
-import { ChevronRight } from 'lucide-react-native'
+import { Archive, ChevronRight, TriangleAlert } from 'lucide-react-native'
 import { styled } from 'nativewind'
 import { useEffect, useState } from 'react'
-import {
-    ActivityIndicator,
-    Pressable,
-    ScrollView,
-    TextInput,
-    View,
-} from 'react-native'
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import type { HomeRestore } from '~/components/home-session'
 import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Input } from '~/components/ui/input'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
@@ -74,7 +71,7 @@ export function RestoreHomeScreen(props: {
                         kind: 'list-error',
                         message: errorMessage(
                             cause,
-                            'Nemu couldn’t list your Cloud backups.'
+                            'Nemu’s cloud gave no reason.'
                         ),
                     })
                 }
@@ -126,8 +123,11 @@ export function RestoreHomeScreen(props: {
     return (
         <View className="flex-1 bg-background">
             <StyledSafeAreaView className="flex-1 justify-between gap-6 p-8">
-                <ScrollView contentContainerClassName="gap-6">
-                    <View className="gap-1.5">
+                <ScrollView
+                    contentContainerClassName="gap-6"
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <View className="gap-1">
                         <Text className="text-muted-foreground text-sm">
                             {controllerName}
                         </Text>
@@ -155,6 +155,19 @@ export function RestoreHomeScreen(props: {
                                 setStep({ kind: 'listing' })
                                 setRound((n) => n + 1)
                             }}
+                            size="lg"
+                            title="Try again"
+                            variant="outline"
+                        />
+                    ) : null}
+                    {step.kind === 'failed' ? (
+                        <Button
+                            onPress={() =>
+                                setStep({
+                                    kind: 'confirm',
+                                    backup: step.backup,
+                                })
+                            }
                             size="lg"
                             title="Try again"
                             variant="outline"
@@ -210,16 +223,20 @@ function Body({
             return (
                 <View className="flex-row items-center gap-3">
                     <ActivityIndicator color={colors.primary} />
-                    <Text className="text-base text-muted-foreground">
+                    <Text className="text-muted-foreground text-sm">
                         Looking for your Cloud backups…
                     </Text>
                 </View>
             )
         case 'list-error':
             return (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {step.message}
-                </Text>
+                <View accessibilityRole="alert">
+                    <Empty
+                        description={step.message}
+                        icon={TriangleAlert}
+                        title="Couldn’t list your Cloud backups"
+                    />
+                </View>
             )
         case 'list':
             return <BackupList backups={step.backups} onChoose={onChoose} />
@@ -245,7 +262,7 @@ function Body({
                     <ActivityIndicator color={colors.primary} />
                     <Text
                         accessibilityLiveRegion="polite"
-                        className="flex-1 text-base text-muted-foreground"
+                        className="flex-1 text-muted-foreground text-sm leading-relaxed"
                     >
                         {step.started
                             ? `${controllerName} is restoring ${step.backup.homeName} and will restart. Keep this phone on the Home network.`
@@ -270,13 +287,16 @@ function Body({
         case 'failed':
             return (
                 <View className="gap-2">
-                    <Text accessibilityRole="alert" className="text-sm">
-                        {step.code === BACKUP_NEWER_RELEASE_ERROR_CODE &&
-                        step.platformVersion
-                            ? `This backup was taken on Release ${step.platformVersion}, newer than ${controllerName} runs. Update ${controllerName} to that Release, then restore again.`
-                            : `${controllerName} kept no Home from this backup, so you can set it up or try again.`}
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
+                    <Notice
+                        description={
+                            step.code === BACKUP_NEWER_RELEASE_ERROR_CODE &&
+                            step.platformVersion
+                                ? `This backup was taken on Release ${step.platformVersion}, newer than ${controllerName} runs. Update ${controllerName} to that Release, then restore again.`
+                                : `${controllerName} kept no Home from this backup, so you can set it up or try again.`
+                        }
+                        tone="destructive"
+                    />
+                    <Text className="text-muted-foreground text-xs">
                         {step.message}
                     </Text>
                 </View>
@@ -293,10 +313,11 @@ function BackupList({
 }) {
     if (backups.length === 0) {
         return (
-            <Text className="text-muted-foreground text-sm leading-relaxed">
-                There are no Cloud backups of Homes you own. To restore from a
-                backup file, use Restore a Home on the dashboard.
-            </Text>
+            <Empty
+                description="To restore from a backup file, use Restore a Home on the dashboard."
+                icon={Archive}
+                title="No Cloud backups of Homes you own"
+            />
         )
     }
     return (
@@ -308,13 +329,13 @@ function BackupList({
                 <Pressable
                     accessibilityLabel={`${backup.homeName}, ${describe(backup)}`}
                     accessibilityRole="button"
-                    className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4 active:bg-muted"
+                    className="flex-row items-center justify-between gap-4 rounded-sm border border-border bg-card p-4 active:bg-muted"
                     key={backup.backupId}
                     onPress={() => onChoose(backup)}
                 >
-                    <View className="min-w-0 flex-1 gap-0.5">
+                    <View className="min-w-0 flex-1 gap-1">
                         <Text
-                            className="font-medium text-foreground text-lg"
+                            className="font-medium text-base text-foreground"
                             numberOfLines={1}
                         >
                             {backup.homeName}
@@ -323,7 +344,7 @@ function BackupList({
                             {describe(backup)}
                         </Text>
                     </View>
-                    <ChevronRight color={colors.mutedForeground} size={20} />
+                    <ChevronRight color={colors.mutedForeground} size={16} />
                 </Pressable>
             ))}
         </View>
@@ -384,20 +405,22 @@ function RecoveryKeyEntry({
     const [typed, setTyped] = useState('')
     return (
         <View className="gap-3">
-            <Text
-                accessibilityRole={reason === 'no_key' ? undefined : 'alert'}
-                className="text-sm leading-relaxed"
-            >
-                {RECOVERY_KEY_PROMPTS[reason]}
-            </Text>
-            <TextInput
+            {reason === 'no_key' ? (
+                <Text className="text-sm leading-relaxed">
+                    {RECOVERY_KEY_PROMPTS[reason]}
+                </Text>
+            ) : (
+                <Notice
+                    description={RECOVERY_KEY_PROMPTS[reason]}
+                    tone="destructive"
+                />
+            )}
+            <Input
                 accessibilityLabel="Recovery Key"
                 autoCapitalize="characters"
                 autoCorrect={false}
-                className="h-11 rounded-sm border border-border px-3 text-foreground"
                 onChangeText={setTyped}
-                placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-                placeholderTextColor={colors.mutedForeground}
+                placeholder="XXXX-XXXX-XXXX-…"
                 secureTextEntry={false}
                 value={typed}
             />
@@ -407,7 +430,7 @@ function RecoveryKeyEntry({
                 size="lg"
                 title="Restore with the Recovery Key"
             />
-            <Text className="text-muted-foreground text-xs">
+            <Text className="text-muted-foreground text-xs leading-relaxed">
                 {backup.homeName}’s Recovery Key is the one Nemu showed when the
                 Home was set up, or the newest one an Owner made since.
             </Text>

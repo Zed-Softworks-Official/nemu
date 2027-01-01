@@ -19,28 +19,42 @@ import {
 import { useHomeTimeAndPlace } from '@nemu/controller/home-time-and-place'
 import type { AutomationSummary } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
+import { Plus, ServerOff, TriangleAlert, Workflow } from 'lucide-react-native'
 import { useCallback, useEffect, useState } from 'react'
-import { Pressable, View } from 'react-native'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 import { useHomeControl } from '~/components/home-control'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
 
 export function AutomationsBody() {
     const supported = useControllerFeature('automations')
-    if (supported === null) return null
+    if (supported === null) return <ReadingAutomations />
     if (!supported) {
         return (
-            <Text className="text-muted-foreground">
-                This Controller doesn’t run Automations yet. Update it to use
-                them.
-            </Text>
+            <Empty
+                description="This Controller doesn’t run Automations yet. Update it to use them."
+                icon={ServerOff}
+                title="Automations aren’t available"
+            />
         )
     }
     return <AutomationList />
+}
+
+function ReadingAutomations() {
+    return (
+        <ActivityIndicator
+            accessibilityLabel="Reading the Automations…"
+            color={colors.primary}
+        />
+    )
 }
 
 function useAutomationList() {
@@ -55,7 +69,7 @@ function useAutomationList() {
             setAutomations(await listAutomations())
             setError(null)
         } catch (cause) {
-            setError(errorMessage(cause, 'Could not read the Automations.'))
+            setError(errorMessage(cause, ''))
         }
     }, [listAutomations])
 
@@ -66,13 +80,13 @@ function useAutomationList() {
         })
     }, [connection, refresh])
 
-    return { automations, error }
+    return { automations, error, refresh }
 }
 
 function AutomationList() {
     const router = useRouter()
     const segments = useSegments()
-    const { automations, error } = useAutomationList()
+    const { automations, error, refresh } = useAutomationList()
     const { loaded } = useHomeTimeAndPlace()
     const timezone = loaded?.timezone.timezone ?? null
     const owner = useControllerSession()?.role === 'owner'
@@ -83,12 +97,26 @@ function AutomationList() {
             'A Device',
         fields: useStateFieldsIfAny(),
     }
+    const newButton = (
+        <Button
+            icon={Plus}
+            onPress={() => router.push(newAutomationSheetHref(segments))}
+            title="New Automation"
+        />
+    )
+    const tryAgain = (
+        <Button
+            onPress={() => void refresh()}
+            title="Try again"
+            variant="outline"
+        />
+    )
 
     return (
         <View className="gap-4">
             {owner && loaded?.timezone.timezone === null ? (
                 <View accessibilityLabel="Set up schedules" className="gap-3">
-                    <Text className="text-muted-foreground">
+                    <Text className="text-muted-foreground text-sm leading-relaxed">
                         Set the Home timezone so Automations can run at set
                         times. This phone’s timezone is filled in: check it,
                         then save.
@@ -98,33 +126,45 @@ function AutomationList() {
                     </MembershipRoleProvider>
                 </View>
             ) : null}
-            {automations !== null && atAutomationLimit(automations.length) ? (
-                <Text className="text-muted-foreground">
+            {automations === null ? (
+                error === null ? (
+                    <ReadingAutomations />
+                ) : (
+                    <View accessibilityRole="alert">
+                        <Empty
+                            description={error}
+                            icon={TriangleAlert}
+                            title="Couldn’t load the Automations"
+                        >
+                            {tryAgain}
+                        </Empty>
+                    </View>
+                )
+            ) : null}
+            {automations !== null && error !== null ? (
+                <Notice
+                    description={`These are the last known Automations. ${error}`.trim()}
+                    title="Couldn’t update the Automations"
+                    tone="destructive"
+                >
+                    {tryAgain}
+                </Notice>
+            ) : null}
+            {automations === null ? null : automations.length === 0 ? (
+                <Empty
+                    description="Automations run on the Controller at set times or when a Device changes, even without the internet."
+                    icon={Workflow}
+                    title="No Automations yet"
+                >
+                    {newButton}
+                </Empty>
+            ) : atAutomationLimit(automations.length) ? (
+                <Text className="text-muted-foreground text-sm">
                     {AUTOMATION_LIMIT_TEXT}
                 </Text>
             ) : (
-                <View className="flex-row">
-                    <Button
-                        onPress={() =>
-                            router.push(newAutomationSheetHref(segments))
-                        }
-                        title="New automation"
-                        variant="outline"
-                    />
-                </View>
+                <View className="flex-row">{newButton}</View>
             )}
-            {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
-            ) : null}
-            {automations?.length === 0 ? (
-                <Text className="text-muted-foreground">
-                    No Automations yet. They turn Devices on and off on a
-                    schedule, at sunrise or sunset, or when another Device
-                    changes.
-                </Text>
-            ) : null}
             {(automations ?? []).map((automation) => (
                 <AutomationRow
                     automation={automation}
@@ -159,11 +199,11 @@ function AutomationRow({
             accessibilityHint="Opens the Automation"
             accessibilityLabel={automation.name}
             accessibilityRole="button"
-            className="gap-1 rounded-sm border border-border p-4 active:bg-muted"
+            className="gap-1 rounded-sm border border-border bg-card p-4 active:bg-muted"
             onPress={onPress}
         >
             <View className="flex-row items-center justify-between gap-3">
-                <Text className="min-w-0 flex-1 font-semibold text-foreground">
+                <Text className="min-w-0 flex-1 font-medium text-base text-foreground">
                     {automation.name}
                 </Text>
                 <Text
@@ -183,15 +223,18 @@ function AutomationRow({
                     lookup
                 )}
             </Text>
-            <Text className="text-muted-foreground text-sm">
+            <Text className="text-muted-foreground text-xs">
                 {last
                     ? `Last run ${instantText(last.dueAt, timezone)} · ${runResultText(last)}`
-                    : 'Not run yet'}
+                    : 'Never run'}
             </Text>
             {automation.needsAttention ? (
-                <Text className="text-destructive text-sm">
-                    {needsAttentionText(automation.needsAttention)}
-                </Text>
+                <View className="flex-row gap-2 pt-1">
+                    <TriangleAlert color={colors.warning} size={16} />
+                    <Text className="min-w-0 flex-1 text-foreground text-sm">
+                        {needsAttentionText(automation.needsAttention)}
+                    </Text>
+                </View>
             ) : null}
         </Pressable>
     )

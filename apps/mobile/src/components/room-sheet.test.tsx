@@ -150,12 +150,12 @@ describe.each([
 
     async function openDelete(controller: FakeController, name: string) {
         const rendered = await openRoom(controller, name)
-        await press('Delete room')
+        await press('Delete Room')
         return rendered
     }
 
     const destinations = () =>
-        within(screen.getByLabelText('Move devices to'))
+        within(screen.getByLabelText('Move Devices to'))
             .getAllByRole('button')
             .map((option) => option.props.accessibilityLabel)
     const deviceRoom = (controller: FakeController, id: string) =>
@@ -203,15 +203,15 @@ describe.each([
         const controller = home()
         const rendered = await start(controller)
 
-        await press('New room')
+        await press('New Room')
         expect(rendered.getSegments().slice(2)).toEqual([
             '(home)',
             'room',
             'new',
         ])
-        expect(isDisabled('Create room')).toBe(true)
-        await type('New room name', '  Kitchen ')
-        await press('Create room')
+        expect(isDisabled('Create Room')).toBe(true)
+        await type('New Room name', '  Kitchen ')
+        await press('Create Room')
 
         await screen.findByText('Created Kitchen.')
         expect(rendered.getSegments()).not.toContain('room')
@@ -223,15 +223,15 @@ describe.each([
     it('keeps the create sheet and its name when the Controller refuses', async () => {
         const controller = home()
         const rendered = await start(controller)
-        await press('New room')
-        await type('New room name', 'Kitchen')
+        await press('New Room')
+        await type('New Room name', 'Kitchen')
         controller.membershipActive = false
 
-        await press('Create room')
+        await press('Create Room')
 
         await screen.findByText('This Membership is not active')
         expect(rendered.getSegments()).toContain('room')
-        expect(screen.getByLabelText('New room name').props.value).toBe(
+        expect(screen.getByLabelText('New Room name').props.value).toBe(
             'Kitchen'
         )
         expect(controller.rooms).toHaveLength(3)
@@ -290,7 +290,7 @@ describe.each([
         ])
         expect(deviceRoom(controller, 'strip')).toBeNull()
         expect(
-            within(screen.getByLabelText('Devices in Not in a Room')).getByText(
+            within(screen.getByLabelText('Devices in No Room')).getByText(
                 'Power Strip'
             )
         ).toBeTruthy()
@@ -301,7 +301,7 @@ describe.each([
         await openDelete(controller, 'Attic')
 
         expect(screen.getByText('No Devices are in this Room.')).toBeTruthy()
-        expect(screen.queryByLabelText('Move devices to')).toBeNull()
+        expect(screen.queryByLabelText('Move Devices to')).toBeNull()
         await press('Delete Attic')
 
         await screen.findByText('Deleted Attic.')
@@ -319,7 +319,7 @@ describe.each([
         await press('Delete Living Room')
 
         await screen.findByText('The destination Room no longer exists')
-        expect(screen.getByText('Not saved')).toBeTruthy()
+        expect(screen.getByText('Couldn’t delete the Room')).toBeTruthy()
         expect(rendered.getSegments()).toContain('room')
         expect(controller.deletedRooms).toEqual([])
         expect(deviceRoom(controller, 'lamp')).toBe('living')
@@ -366,19 +366,19 @@ describe.each([
     it('disables creating a Room, and queues nothing, when the Controller is unreachable', async () => {
         const controller = home()
         await start(controller)
-        await press('New room')
-        await type('New room name', 'Kitchen')
+        await press('New Room')
+        await type('New Room name', 'Kitchen')
 
         controller.goOffline()
         await act(() => reprobe())
 
         await screen.findByText('Showing the last known state')
-        expect(screen.getByLabelText('New room name').props).toMatchObject({
+        expect(screen.getByLabelText('New Room name').props).toMatchObject({
             value: 'Kitchen',
             editable: false,
         })
-        expect(isDisabled('Create room')).toBe(true)
-        await press('Create room')
+        expect(isDisabled('Create Room')).toBe(true)
+        await press('Create Room')
 
         await backOnline(controller)
         expect(controller.setupRequests).toEqual([])
@@ -407,10 +407,28 @@ describe('the Room list', () => {
         await renderRouter(routes(controller), { initialUrl: '/' })
         await screen.findByText('Living Room')
 
-        expect(screen.queryByLabelText('New room name')).toBeNull()
+        expect(screen.queryByLabelText('New Room name')).toBeNull()
         expect(
             screen.queryByRole('button', { name: /Rename|Delete|Create/ })
         ).toBeNull()
+    })
+
+    it('offers to try again when a Room sheet’s Room did not load', async () => {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: ['phone-access-client'],
+            rooms: [{ id: 'living', name: 'Living Room', sortOrder: 1 }],
+        })
+        controller.roomsAvailable = false
+        await renderRouter(routes(controller), { initialUrl: '/room/living' })
+        await screen.findByText('Couldn’t load the Room')
+
+        controller.roomsAvailable = true
+        await press('Try again')
+
+        expect((await screen.findByLabelText('Room name')).props.value).toBe(
+            'Living Room'
+        )
     })
 
     it('says when a Room sheet’s Room has left the Home', async () => {

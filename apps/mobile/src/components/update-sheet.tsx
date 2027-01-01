@@ -6,16 +6,20 @@ import {
 } from '@nemu/controller/update-copy'
 import { useUpdates } from '@nemu/controller/updates'
 import type { LocalReleaseStatus, UpdateStatusResponse } from '@nemu/protocol'
+import { TriangleAlert } from 'lucide-react-native'
 import { useState } from 'react'
 import { View } from 'react-native'
 
 import {
     ControllerSheet,
+    SheetSection,
     useControllerSheet,
 } from '~/components/controller-sheet'
 import { useInstallAccepted } from '~/components/install-accepted'
 import { useLastKnownRole } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { errorMessage } from '~/lib/connection'
 
@@ -28,7 +32,7 @@ type Offer = {
 }
 
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
-    const { read } = useUpdates()
+    const { read, refresh } = useUpdates()
     const role = useLastKnownRole()
     const installed =
         read.kind === 'checking' || read.kind === 'read' ? read.installed : null
@@ -50,12 +54,22 @@ export function UpdateSheet({ onClose }: { onClose: () => void }) {
     return (
         <ControllerSheet onClose={onClose} title="Install update">
             {read.kind === 'error' && role !== 'member' ? (
-                <Text accessibilityRole="alert" className="text-sm">
-                    {errorMessage(
-                        read.error,
-                        'Nemu couldn’t check for updates.'
-                    )}
-                </Text>
+                <View accessibilityRole="alert">
+                    <Empty
+                        description={errorMessage(
+                            read.error,
+                            'The Controller gave no reason.'
+                        )}
+                        icon={TriangleAlert}
+                        title="Couldn’t check for updates"
+                    >
+                        <Button
+                            onPress={() => void refresh()}
+                            title="Try again"
+                            variant="outline"
+                        />
+                    </Empty>
+                </View>
             ) : (
                 <Text className="text-muted-foreground text-sm">
                     {role === 'member'
@@ -149,27 +163,24 @@ function Confirmation({
     return (
         <View className="gap-6">
             {offer.whatsNew ? (
-                <View className="gap-2">
-                    <Text
-                        accessibilityRole="header"
-                        className="font-medium text-foreground"
-                    >
-                        {offer.whatsNew.title}
-                    </Text>
+                <SheetSection title={offer.whatsNew.title}>
                     <Text className="text-muted-foreground text-sm leading-relaxed">
                         {offer.whatsNew.notes}
                     </Text>
-                </View>
+                </SheetSection>
             ) : null}
             <Button
+                busy={starting}
                 disabled={!reachable || busy}
                 onPress={install}
                 title={starting ? 'Starting…' : 'Install now'}
             />
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error}
+                    title="Couldn’t start the update"
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )

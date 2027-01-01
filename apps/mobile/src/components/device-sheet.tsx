@@ -1,13 +1,15 @@
 import { useController } from '@nemu/controller'
 import type { Device } from '@nemu/protocol'
+import { Lamp } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
 import {
-    availabilityLabel,
     CapabilityReadings,
     ControlRow,
+    deviceStatus,
     LoadErrorBanner,
+    useLastKnown,
 } from '~/components/control-surface'
 import {
     ControllerSheet,
@@ -18,10 +20,12 @@ import {
     RoomChoice,
     SetupStatus,
     SetupTextInput,
+    StatusLine,
     useSetupAction,
 } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import {
@@ -40,12 +44,12 @@ export function DeviceSheet({
     const {
         devices,
         status,
-        stale,
         loadFailed,
         capabilities,
         capabilitiesCurrent,
         setSetupState,
     } = useHomeControl()
+    const lastKnown = useLastKnown()
     const device = devices?.find((candidate) => candidate.id === deviceId)
 
     useEffect(() => {
@@ -61,12 +65,17 @@ export function DeviceSheet({
                 {loadFailed ? null : devices === undefined &&
                   status.mode !== 'offline' ? (
                     <ActivityIndicator color={colors.primary} />
-                ) : (
+                ) : devices === undefined ? (
                     <Text className="text-muted-foreground text-sm">
-                        {devices === undefined
-                            ? 'This Device can’t be shown until the Controller is reached.'
-                            : 'This Device is no longer in this Home.'}
+                        This Device can’t be shown until the Controller is
+                        reached.
                     </Text>
+                ) : (
+                    <Empty
+                        description="This Device is no longer in this Home."
+                        icon={Lamp}
+                        title="Device not found"
+                    />
                 )}
             </ControllerSheet>
         )
@@ -80,7 +89,7 @@ export function DeviceSheet({
 
     return (
         <ControllerSheet
-            detail={availabilityLabel(device, stale)}
+            detail={deviceStatus(device, lastKnown)}
             onClose={onClose}
             title={device.name}
         >
@@ -100,7 +109,7 @@ export function DeviceSheet({
                 <SheetSection title="Readings">
                     <CapabilityReadings
                         capabilities={readings}
-                        current={!stale}
+                        current={device.online && !lastKnown}
                     />
                     <CapabilityReadings
                         capabilities={measurements}
@@ -146,6 +155,7 @@ function DeviceRename({ device }: { device: Device }) {
             />
             <View className="flex-row">
                 <Button
+                    busy={busy}
                     disabled={
                         !enabled || trimmed === '' || trimmed === device.name
                     }
@@ -159,11 +169,15 @@ function DeviceRename({ device }: { device: Device }) {
                             `Renamed to ${trimmed}`
                         )
                     }
-                    title="Save name"
+                    title={busy ? 'Saving…' : 'Save name'}
                     variant="outline"
                 />
             </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure="Couldn’t rename the Device"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
@@ -194,7 +208,12 @@ function DeviceRoom({ device }: { device: Device }) {
                 rooms={rooms}
                 selected={current}
             />
-            <SetupStatus onDismiss={dismiss} state={state} />
+            {busy ? <StatusLine>Saving…</StatusLine> : null}
+            <SetupStatus
+                failure="Couldn’t change the Room"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
@@ -229,15 +248,21 @@ function DeviceRemoval({
         <View className="gap-3">
             {confirming ? (
                 <View className="gap-3">
-                    <Text className="text-foreground text-sm leading-relaxed">
-                        Remove {device.name} from this Home? It will need to be
-                        set up again before you can use it.
-                    </Text>
-                    <View className="flex-row gap-3">
+                    <View className="gap-1">
+                        <Text className="font-medium text-base">
+                            {`Remove ${device.name} from this Home?`}
+                        </Text>
+                        <Text className="text-muted-foreground text-sm leading-relaxed">
+                            It will need to be set up again before you can use
+                            it.
+                        </Text>
+                    </View>
+                    <View className="flex-row flex-wrap gap-2">
                         <Button
+                            busy={busy}
                             disabled={!reachable || busy}
                             onPress={remove}
-                            title={`Remove ${device.name}`}
+                            title={busy ? 'Removing…' : `Remove ${device.name}`}
                             variant="destructive"
                         />
                         <Button
@@ -253,12 +278,16 @@ function DeviceRemoval({
                     <Button
                         disabled={!reachable || busy}
                         onPress={() => setConfirming(true)}
-                        title="Remove device"
+                        title="Remove Device"
                         variant="destructive"
                     />
                 </View>
             )}
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure="Couldn’t remove the Device"
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }

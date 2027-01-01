@@ -86,7 +86,7 @@ async function passWithoutUnreachable(ms: number) {
     for (let passed = 0; passed < ms; passed += 1_000) {
         await pass(1_000)
         expect(screen.queryByText(DID_NOT_COME_BACK)).toBeNull()
-        expect(screen.queryByText('Controller unreachable')).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
     }
 }
 
@@ -289,6 +289,7 @@ describe.each([
         await press('Details')
         expect(screen.getByText(REASON)).toBeTruthy()
         await press('Dismiss')
+        await press('Dismiss')
         expect(screen.queryByText(WENT_BACK)).toBeNull()
     })
 
@@ -304,6 +305,7 @@ describe.each([
         await openApp(controller)
         expect(screen.getByText(WENT_BACK)).toBeTruthy()
         await press('Dismiss')
+        await press('Dismiss')
         expect(screen.queryByText(WENT_BACK)).toBeNull()
 
         for (const url of ['/', '/settings']) {
@@ -312,6 +314,21 @@ describe.each([
             await pass()
             expect(screen.queryByText(WENT_BACK)).toBeNull()
         }
+    })
+
+    it('asks before it dismisses the fallback for good', async () => {
+        await openApp(
+            lake({ os: { lastUpdateResult: FELL_BACK } }),
+            '/settings'
+        )
+        await press('Dismiss')
+        expect(screen.getByText('Dismiss this notice?')).toBeTruthy()
+        expect(
+            screen.getByText('This notice won’t come back on this phone.')
+        ).toBeTruthy()
+
+        await press('Cancel')
+        expect(screen.getByText(WENT_BACK)).toBeTruthy()
     })
 
     it('shows the fallback once on the Settings screen', async () => {
@@ -449,7 +466,7 @@ describe.each([
             'Dismiss',
             'Update window',
             'Roll back',
-            'Channel',
+            'Release channel',
         ]) {
             expect(screen.queryByText(control)).toBeNull()
         }
