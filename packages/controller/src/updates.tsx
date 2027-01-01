@@ -102,10 +102,16 @@ export function UpdatesProvider({
         if (live && settled) void refresh()
     }, [live, refresh, settled, status.mode])
 
-    const lastOsResult =
-        followedUpdate.phase === 'osFinished'
-            ? followedUpdate.result
-            : readOsResult
+    const osUpdateRuns = followedUpdate.phase === 'osUpdating'
+    useEffect(() => {
+        if (osUpdateRuns) setReadOsResult(null)
+    }, [osUpdateRuns])
+
+    const followedOsResult =
+        followedUpdate.phase === 'osFinished' ? followedUpdate.result : null
+    const lastOsResult = osUpdateRuns
+        ? null
+        : laterResult(followedOsResult, readOsResult)
     const fallback =
         lastOsResult?.outcome === 'fellBack' &&
         !dismissed.includes(lastOsResult.finishedAt)
@@ -127,6 +133,16 @@ export function UpdatesProvider({
         [read, refresh, lastOsResult, fallback, dismissFallback]
     )
     return <UpdatesContext value={value}>{children}</UpdatesContext>
+}
+
+function laterResult(
+    followed: OsUpdateResult | null,
+    read: OsUpdateResult | null
+): OsUpdateResult | null {
+    if (!followed || !read) return followed ?? read
+    return Date.parse(read.finishedAt) > Date.parse(followed.finishedAt)
+        ? read
+        : followed
 }
 
 export function useUpdates(): Updates {

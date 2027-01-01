@@ -800,6 +800,28 @@ describe('An OS update nobody here asked for', () => {
         assert.equal(osUpdateNotice(ended, true), null)
     })
 
+    it('stays in the background after one that was asked for here', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        const first = { ...OFFERED, update: osUpdate('downloading') }
+        const before = follow([first], { store })
+        await before.follower.observe(release(first))
+        before.follower.expectUpdate('osUpdate')
+        await settle()
+        before.follower.stop()
+
+        const next = {
+            ...OFFERED,
+            update: {
+                ...osUpdate('downloading'),
+                startedAt: '2026-01-08T00:00:00Z',
+            },
+        }
+        const after = follow([next], { store })
+        await after.follower.resume()
+        await pass(UPDATE_POLL_MS)
+        assert.equal('inBackground' in after.follower.current(), true)
+    })
+
     it('comes to the front once an Owner asks for it, also after a reload', async () => {
         const store = createMemoryUpdateMemoryStore()
         const downloading = { ...OFFERED, update: osUpdate('downloading') }

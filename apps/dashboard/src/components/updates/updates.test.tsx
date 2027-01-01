@@ -1,4 +1,8 @@
-import { OS_UPDATE_SILENCE_LIMIT_MS, UPDATE_POLL_MS } from '@nemu/controller'
+import {
+    ControllerConnection,
+    OS_UPDATE_SILENCE_LIMIT_MS,
+    UPDATE_POLL_MS,
+} from '@nemu/controller'
 import {
     FakeController,
     type FakeOsUpdateEnding,
@@ -489,12 +493,60 @@ describe('An OS update that fell back', () => {
         expect(screen.getByText(FELL_BACK)).toBeInTheDocument()
     })
 
+    it('stops telling the Owner once the next one downloads by itself', async () => {
+        const controller = osHome({
+            lastUpdateResult: {
+                outcome: 'fellBack',
+                startedAt: '2026-01-01T03:00:00Z',
+                finishedAt: '2026-01-01T03:10:00Z',
+            },
+        })
+        renderApp(controller)
+        await screen.findByText(FELL_BACK)
+        const os = release(controller).os
+        if (!os) throw new Error('No Nemu OS')
+        os.lastUpdateResult = undefined
+        controller.beginOsUpdate()
+        const check = screen.getByRole('button', { name: 'Check' })
+        await waitFor(() => expect(check).toBeEnabled())
+        fireEvent.click(check)
+
+        expect(
+            await screen.findByText(/Downloading an update/)
+        ).toBeInTheDocument()
+        expect(screen.queryByText(FELL_BACK)).not.toBeInTheDocument()
+    })
+
+    it('tells how a later one ended that this browser did not follow', async () => {
+        useFakeClock()
+        const controller = endsWith('fellBack')
+        renderApp(controller)
+        await screen.findByText('Updates')
+        await pass(5 * MINUTE)
+        expect(screen.getByText(FELL_BACK)).toBeInTheDocument()
+
+        const os = release(controller).os
+        if (!os) throw new Error('No Nemu OS')
+        const now = new Date(Date.now() + MINUTE).toISOString()
+        os.lastUpdateResult = {
+            outcome: 'installed',
+            startedAt: now,
+            finishedAt: now,
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+        await pass(1_000)
+        expect(screen.queryByText(FELL_BACK)).not.toBeInTheDocument()
+    })
+
     it('tells a Member once it ends, without the reason or a lasting notice', async () => {
         useFakeClock()
         site.pathname = '/rooms'
         renderApp(endsWith('fellBack', { role: 'member' }))
         await screen.findByText('Rooms')
-        await pass(3 * MINUTE + 40_000)
+        await pass(3 * MINUTE + 30_000)
+        for (let s = 0; s < 30 && !screen.queryByRole('status'); s++) {
+            await pass(1_000)
+        }
 
         expect(screen.getByRole('status')).toHaveTextContent(FELL_BACK)
         expect(screen.queryByText('Details')).not.toBeInTheDocument()
@@ -587,6 +639,45 @@ describe('The Update window', () => {
             await user.click(check)
             await waitFor(() => expect(start()).toHaveTextContent(label))
         }
+    })
+
+    it('keeps a change made while it saves', async () => {
+        const user = userEvent.setup()
+        const controller = osHome()
+        let answer = () => {}
+        const answered = new Promise<void>((resolve) => {
+            answer = resolve
+        })
+        const original = ControllerConnection.prototype.setUpdateWindow
+        const held = vi
+            .spyOn(ControllerConnection.prototype, 'setUpdateWindow')
+            .mockImplementation(async function (
+                this: ControllerConnection,
+                window
+            ) {
+                await answered
+                return original.call(this, window)
+            })
+        renderApp(controller)
+        await chooseOption(
+            user,
+            await screen.findByRole('combobox', { name: 'Start' }),
+            '1:00 AM'
+        )
+        await user.click(save())
+        await chooseOption(
+            user,
+            screen.getByRole('combobox', { name: 'End' }),
+            '6:00 AM'
+        )
+        await act(async () => answer())
+        await waitFor(() => expect(controller.updateWindow.start).toBe('01:00'))
+
+        expect(screen.getByRole('combobox', { name: 'End' })).toHaveTextContent(
+            '6:00 AM'
+        )
+        await waitFor(() => expect(save()).toBeEnabled())
+        held.mockRestore()
     })
 
     it('says why a window that is too short can’t be saved', async () => {

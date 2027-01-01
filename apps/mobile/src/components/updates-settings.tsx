@@ -1,14 +1,13 @@
 import { type FollowedUpdate, useController } from '@nemu/controller'
 import {
     backgroundUpdateCopy,
-    clockTimeCopy,
     homeTimezoneCopy,
     INSTALL_ACCEPTED,
     lastUpdateCopy,
     osUpdateResultCopy,
     rollbackReasonCopy,
     UPDATE_WINDOW_DETAIL,
-    UPDATE_WINDOW_TIMES,
+    updateWindowOptions,
     updateWindowProblem,
     updateWindowRefusalCopy,
     waitingUpdates,
@@ -200,10 +199,6 @@ function LastOsUpdate({ owner }: { owner: boolean }) {
     )
 }
 
-const WINDOW_OPTIONS = UPDATE_WINDOW_TIMES.map((time) => ({
-    value: time,
-    label: clockTimeCopy(time),
-}))
 const STATUS_FOLLOWS_SAVE_MS = 35_000
 
 function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
@@ -214,6 +209,7 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
     const [picked, setPicked] = useState<UpdateWindow | null>(null)
     const [saving, setSaving] = useState(false)
     const [refusal, setRefusal] = useState<string | null>(null)
+    const savedHere = useRef(false)
     const shown = picked ?? saved
     const problem = updateWindowProblem(shown)
     const changed = shown.start !== saved.start || shown.end !== saved.end
@@ -225,7 +221,7 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
         let current = true
         connection.getUpdateWindow().then(
             (window) => {
-                if (current) setSaved(window)
+                if (current && !savedHere.current) setSaved(window)
             },
             () => {}
         )
@@ -249,7 +245,9 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
         setSaving(true)
         setRefusal(null)
         try {
-            setSaved(await connection.setUpdateWindow(shown))
+            const window = await connection.setUpdateWindow(shown)
+            savedHere.current = true
+            setSaved(window)
             setPicked(null)
             void refresh()
         } catch (cause) {
@@ -277,14 +275,14 @@ function UpdateWindowSetting({ os, live }: { os: OsStatus; live: boolean }) {
                 disabled={!live || saving}
                 label="Start"
                 onChange={(next) => pick({ start: next })}
-                options={WINDOW_OPTIONS}
+                options={updateWindowOptions(shown.start)}
                 selected={shown.start}
             />
             <NativePicker
                 disabled={!live || saving}
                 label="End"
                 onChange={(next) => pick({ end: next })}
-                options={WINDOW_OPTIONS}
+                options={updateWindowOptions(shown.end)}
                 selected={shown.end}
             />
             <Text className="text-muted-foreground text-sm leading-relaxed">

@@ -1,3 +1,4 @@
+import { ControllerConnection } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import type {
     OsStatus,
@@ -601,6 +602,24 @@ describe.each([
             await comeBackAfter(0)
             await pass()
             expect(picked('Start')).toMatch(/^1:00.AM$/)
+        })
+
+        it('keeps the saved window when the first read answers late', async () => {
+            const controller = nothingWaits()
+            let answer = (_: { start: string; end: string }) => {}
+            const read = jest
+                .spyOn(ControllerConnection.prototype, 'getUpdateWindow')
+                .mockReturnValue(
+                    new Promise((resolve) => {
+                        answer = resolve
+                    })
+                )
+            await openApp(controller, '/settings')
+            await pick('End', /^6:00.AM$/)
+            await press('Save Update window')
+            await act(async () => answer({ start: '03:00', end: '05:00' }))
+            expect(picked('End')).toMatch(/^6:00.AM$/)
+            read.mockRestore()
         })
 
         it('won’t save a window without a length, and says why', async () => {

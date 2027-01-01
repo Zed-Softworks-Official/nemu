@@ -10,6 +10,7 @@ import {
     isShownOsUpdate,
     osUpdateView,
     type ShownOsUpdate,
+    updateWindowOptions,
     updateWindowProblem,
     updateWindowRefusalCopy,
     waitingUpdates,
@@ -94,11 +95,10 @@ describe('What waits to be installed', () => {
         }
     })
 
-    it('is known before the check for a newer one ends', () => {
-        assert.equal(
-            waitingUpdates(home(READY), null, NOW).install,
-            'osRelease'
-        )
+    it('is known before the check for a newer Release ends, but not offered yet', () => {
+        const { title, install } = waitingUpdates(home(READY), null, NOW)
+        assert.equal(title, 'An update is waiting.')
+        assert.equal(install, null)
     })
 
     it('says so when the restart is due', () => {
@@ -116,6 +116,15 @@ describe('What waits to be installed', () => {
         assert.equal(both.title, 'Updates are waiting.')
         assert.match(both.detail ?? '', /Jan 2/)
         assert.equal(both.install, 'release')
+    })
+})
+
+describe('The times to pick for an Update window', () => {
+    it('are whole hours and the one that is set', () => {
+        const values = (selected: string) =>
+            updateWindowOptions(selected).map(({ value }) => value)
+        assert.equal(values('03:00').length, 24)
+        assert.deepEqual(values('03:30').slice(3, 5), ['03:00', '03:30'])
     })
 })
 

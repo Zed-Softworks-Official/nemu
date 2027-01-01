@@ -351,7 +351,7 @@ export function waitingUpdates(
         return {
             title: 'An update is waiting.',
             detail: restartCopy(os, now, device),
-            install: 'osRelease',
+            install: checked ? 'osRelease' : null,
         }
     }
     if (!checked) {
@@ -414,10 +414,18 @@ export function homeTimezoneCopy(
         : `Times are in the Home timezone, ${timezone}. This device is set to ${currentTimezoneName(device)}.`
 }
 
-export const UPDATE_WINDOW_TIMES: readonly string[] = Array.from(
+const WHOLE_HOURS: readonly string[] = Array.from(
     { length: 24 },
     (_, hour) => `${String(hour).padStart(2, '0')}:00`
 )
+
+export function updateWindowOptions(
+    selected: string
+): { value: string; label: string }[] {
+    return [...new Set([...WHOLE_HOURS, selected])]
+        .sort()
+        .map((value) => ({ value, label: clockTimeCopy(value) }))
+}
 
 export function clockTimeCopy(time: string): string {
     return new Intl.DateTimeFormat(undefined, {

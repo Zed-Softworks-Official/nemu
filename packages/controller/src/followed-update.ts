@@ -359,6 +359,9 @@ function readOsUpdate(
     const update = os?.update
     const result = os?.lastUpdateResult
     if (update && update.step !== 'readyToRestart') {
+        const asked =
+            seen?.asked === true &&
+            (seen.startedAt ?? update.startedAt) === update.startedAt
         const ownerDetails = osOwnerDetailsOf(update)
         return {
             now: 'running',
@@ -368,7 +371,7 @@ function readOsUpdate(
                 startedAt: update.startedAt,
                 lastStep: update.step,
                 earlierResultAt: result?.finishedAt ?? null,
-                ...(seen?.asked && { asked: true }),
+                ...(asked && { asked }),
             },
             state: {
                 phase: 'osUpdating',
@@ -376,7 +379,7 @@ function readOsUpdate(
                 stepProgress: update.stepProgress,
                 ...(ownerDetails && { ownerDetails }),
                 ...backgroundFlag({
-                    asked: seen?.asked,
+                    ...(asked && { asked }),
                     lastStep: update.step,
                 }),
             },

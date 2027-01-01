@@ -7,7 +7,6 @@ import {
 } from '@nemu/controller'
 import {
     backgroundUpdateCopy,
-    clockTimeCopy,
     homeTimezoneCopy,
     INSTALL_ACCEPTED,
     INSTALL_CONFIRMATION,
@@ -16,7 +15,7 @@ import {
     osUpdateResultCopy,
     rollbackReasonCopy,
     UPDATE_WINDOW_DETAIL,
-    UPDATE_WINDOW_TIMES,
+    updateWindowOptions,
     updateWindowProblem,
     updateWindowRefusalCopy,
     type WaitingUpdates,
@@ -364,7 +363,7 @@ function UpdateWindowForm({
         run(async () => {
             setCurrent(await connection.setUpdateWindow(shown))
             setSaved(true)
-            setDraft(null)
+            setDraft((latest) => (latest === draft ? null : latest))
             onSaved()
         })
 
@@ -380,13 +379,13 @@ function UpdateWindowForm({
                 <SelectField
                     label="Start"
                     onChange={(start) => change({ start })}
-                    options={timeOptions(shown.start)}
+                    options={updateWindowOptions(shown.start)}
                     value={shown.start}
                 />
                 <SelectField
                     label="End"
                     onChange={(end) => change({ end })}
-                    options={timeOptions(shown.end)}
+                    options={updateWindowOptions(shown.end)}
                     value={shown.end}
                 />
                 <Button
@@ -411,12 +410,6 @@ function UpdateWindowForm({
 
 function sameWindow(one: UpdateWindow, other: UpdateWindow): boolean {
     return one.start === other.start && one.end === other.end
-}
-
-function timeOptions(selected: string) {
-    return [...new Set([...UPDATE_WINDOW_TIMES, selected])]
-        .sort()
-        .map((value) => ({ value, label: clockTimeCopy(value) }))
 }
 
 function ReleaseControls({
