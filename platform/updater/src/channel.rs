@@ -320,6 +320,7 @@ mod tests {
             convex_reachable: false,
             devices_online: false,
             log_reader_answers: false,
+            commissioning: false,
         }
     }
 

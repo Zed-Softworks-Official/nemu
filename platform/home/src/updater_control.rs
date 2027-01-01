@@ -240,6 +240,10 @@ pub trait UpdaterControl: Send + Sync {
     fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
         None
     }
+    fn set_update_window(&self, start: &str, end: &str, timezone: &str) -> Result<(), String> {
+        let _ = (start, end, timezone);
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
 }
 
 pub(crate) async fn check_status(

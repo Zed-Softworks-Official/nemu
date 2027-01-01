@@ -67,6 +67,7 @@ import {
     statusFromMode,
     type UpdateKind,
     type UpdateStatusResponse,
+    type UpdateWindow,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import { ZodError } from 'zod'
@@ -955,6 +956,18 @@ export class ControllerConnection {
         const transport = this.requireHomeNetworkTransport('Restoring a Home')
         if (!transport.restoreCloudBackup) throw unsupported('Restoring a Home')
         return await transport.restoreCloudBackup(request)
+    }
+
+    async getUpdateWindow(): Promise<UpdateWindow> {
+        const transport = this.requireConnectedTransport('The Update window')
+        if (!transport.getUpdateWindow) throw unsupported('The Update window')
+        return await transport.getUpdateWindow()
+    }
+
+    async setUpdateWindow(window: UpdateWindow): Promise<UpdateWindow> {
+        const transport = this.requireConnectedTransport('The Update window')
+        if (!transport.setUpdateWindow) throw unsupported('The Update window')
+        return await transport.setUpdateWindow(window)
     }
 
     async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {

@@ -5,7 +5,7 @@ use crate::build_identity::decline_build;
 use crate::files;
 use crate::gate_service::{GateService, healthy_services};
 use crate::host_lock::{HostJob, HostLock};
-use crate::install::{DATA_SERVICES, HEALTH_GATE_SECS, InstallEnv, maintenance_mode};
+use crate::install::{CoreHealth, DATA_SERVICES, HEALTH_GATE_SECS, InstallEnv, maintenance_mode};
 use crate::os_release::read_identity;
 use crate::os_update::{
     self, FallBackReason, GateFailure, OsUpdate, OsUpdateEnv, OsUpdateResult, OsUpdateStep,
@@ -31,7 +31,7 @@ pub(crate) struct Accepted {
     interrupted_starts: u8,
 }
 
-pub(crate) fn accept(controller_dir: &Path) -> Result<Accepted, String> {
+pub(crate) fn accept(controller_dir: &Path, health: &dyn CoreHealth) -> Result<Accepted, String> {
     let host = HostLock::try_acquire(controller_dir, HostJob::OsUpdate)
         .map_err(|error| error.to_string())?;
     let refused = |reason: &str| Err(reason.to_string());
@@ -57,6 +57,9 @@ pub(crate) fn accept(controller_dir: &Path) -> Result<Accepted, String> {
     else {
         return refused("no OS release is ready to install");
     };
+    if health.before_install().commissioning {
+        return refused("a device is being added");
+    }
     Ok(Accepted {
         _host: host,
         update,
@@ -82,12 +85,11 @@ impl Accepted {
             }
             .restart_into_spare(),
             Err(error) => {
-                os_update::write_result(
+                os_update::start_failed(
                     controller_dir,
-                    &OsUpdateResult::Failed {
-                        os_version: self.update.target_os_version,
-                        error: error.clone(),
-                    },
+                    self.update.target_os_version,
+                    error.clone(),
+                    env.clock.now(),
                 )?;
                 Err(error)
             }
@@ -232,10 +234,13 @@ impl Trial<'_> {
             Err(error) => error,
         };
         self.bring_services_back()?;
-        self.finish(&OsUpdateResult::Failed {
-            os_version: self.update.target_os_version,
-            error: error.clone(),
-        })?;
+        os_update::start_failed(
+            self.controller_dir,
+            self.update.target_os_version,
+            error.clone(),
+            self.env.clock.now(),
+        )?;
+        os_update::clear(self.controller_dir)?;
         Err(error)
     }
 

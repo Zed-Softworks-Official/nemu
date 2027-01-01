@@ -52,6 +52,7 @@ pub struct HealthFlags {
     pub(crate) mqtt_connected: AtomicBool,
     pub(crate) zigbee_online: AtomicBool,
     pub(crate) matter_online: AtomicBool,
+    pub adding: crate::devices_being_added::DevicesBeingAdded,
     wifi_online: Reported,
     relay_connected: Reported,
 }

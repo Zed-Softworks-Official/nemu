@@ -644,6 +644,7 @@ pub(crate) fn healthy() -> HealthView {
         convex_reachable: true,
         devices_online: true,
         log_reader_answers: true,
+        commissioning: false,
     }
 }
 
@@ -1142,6 +1143,10 @@ impl FakeDaemon {
         })
     }
 
+    fn trusted_now(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        crate::update_window::trusted_now(self.world.as_ref(), self.world.as_ref())
+    }
+
     pub(crate) fn hourly(&self) {
         let _ = self.with_env(|env| hourly_check(&self.home, env));
     }
@@ -1157,6 +1162,7 @@ impl crate::UpdaterOps for FakeDaemon {
                 &os.host(),
                 Some(&key),
                 UpdaterArch::Amd64,
+                self.trusted_now(),
             ),
             None => crate::status(
                 &self.home,
@@ -1170,7 +1176,9 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn local_status(&self) -> Result<crate::ReleaseStatus, String> {
         match &self.os {
-            Some(os) => crate::os_release::local_status(&self.home, &os.identity_file),
+            Some(os) => {
+                crate::os_release::local_status(&self.home, &os.identity_file, self.trusted_now())
+            }
             None => crate::local_status(&self.home),
         }
         .map_err(|error| error.to_string())
@@ -1191,9 +1199,13 @@ impl crate::UpdaterOps for FakeDaemon {
     }
 
     fn start_os_release_install(&self) -> Result<(), String> {
-        let accepted = crate::os_trial::accept(&self.home)?;
+        let accepted = crate::os_trial::accept(&self.home, self.world.as_ref())?;
         let _ = self.with_env(|env| accepted.install(&self.home, env));
         Ok(())
+    }
+
+    fn set_update_window(&self, window: &crate::UpdateWindow) -> Result<(), String> {
+        window.store(&self.home)
     }
 
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<crate::SwitchOutcome, String> {

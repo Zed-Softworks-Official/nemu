@@ -16,6 +16,7 @@ pub(crate) struct HealthResponse {
     pub db: bool,
     pub convex: bool,
     pub internet: bool,
+    pub commissioning: bool,
 }
 
 pub(crate) async fn health_check(State(state): State<ApiState>) -> Json<HealthResponse> {
@@ -37,5 +38,6 @@ pub(crate) async fn health_check(State(state): State<ApiState>) -> Json<HealthRe
         db: db_ok,
         convex: cloud,
         internet: cloud,
+        commissioning: state.home.health.adding.any(),
     })
 }

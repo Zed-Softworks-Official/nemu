@@ -59,6 +59,7 @@ import type {
     SwitchReleaseChannelResponse,
     SystemStatus,
     UpdateStatusResponse,
+    UpdateWindow,
 } from '@nemu/protocol'
 
 export interface ControllerTransport {
@@ -123,6 +124,8 @@ export interface ControllerTransport {
         request: RestoreCloudBackupRequest
     ): Promise<CloudRestoreProgress | null>
     getCloudRestoreProgress?(): Promise<CloudRestoreProgress | null>
+    getUpdateWindow?(): Promise<UpdateWindow>
+    setUpdateWindow?(window: UpdateWindow): Promise<UpdateWindow>
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
     listAccessClientApprovals?(): Promise<AccessClientApproval[]>

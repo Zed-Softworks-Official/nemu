@@ -708,6 +708,7 @@ async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() 
             "db": true,
             "convex": false,
             "internet": false,
+            "commissioning": false,
         })
     );
 }

@@ -410,10 +410,8 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
             }
         };
         let mut loop_state = LoopState {
-            was_online: BridgeOnlineFlags::default(),
             zigbee_journal,
-            adapter_manifests: HashMap::new(),
-            adapter_reports: HashMap::new(),
+            ..LoopState::default()
         };
 
         loop {
@@ -482,6 +480,7 @@ async fn resolve_topic_device(
     }
 }
 
+#[derive(Default)]
 struct LoopState {
     was_online: BridgeOnlineFlags,
     zigbee_journal: ZigbeeJournal,
@@ -569,6 +568,7 @@ async fn handle_publish(
         IncomingTopic::BridgeCommissioning => {
             let progress =
                 nemu_home::commissioning_progress::parse_commissioning_progress(payload)?;
+            state.health.adding.matter_progress(&progress);
             state.emit(DeviceEvent::CommissioningStep(progress));
             Ok(())
         }
@@ -681,6 +681,13 @@ async fn handle_bridge_event(
                 );
             }
         }
+    }
+
+    if protocol == Protocol::Zigbee
+        && event.event_type == "device_interview"
+        && let Some((external_id, status)) = z2m::interview_status(&event.event_type, &event.data)
+    {
+        state.health.adding.zigbee_interview(&external_id, &status);
     }
 
     if event.event_type == "command_failed"
@@ -934,6 +941,55 @@ mod tests {
 
         let (_, eventloop) = super::create_client(&config(None));
         assert!(eventloop.mqtt_options.credentials().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_home_is_commissioning_while_an_adapter_adds_a_device() {
+        let bridges = [
+            (super::Protocol::Zigbee, "zigbee2mqtt"),
+            (super::Protocol::Matter, "matter"),
+        ]
+        .map(|(protocol, base_topic)| crate::BridgeConfig {
+            protocol,
+            base_topic: base_topic.into(),
+        });
+        let (mqtt, _eventloop) = super::create_client(&crate::MqttConfig {
+            host: "127.0.0.1".into(),
+            port: 1,
+            client_id: "commissioning-test".into(),
+            credentials: None,
+            bridges: bridges.into(),
+        });
+        let pool = nemu_home::test_support::unreachable_pool();
+        let home = nemu_home::test_support::home(pool, "nemu_00000000a11ce5ee");
+        let state = super::MqttState { home, mqtt };
+        let mut loop_state = super::LoopState::default();
+        let interview = |status: &str| {
+            json!({
+                "type": "device_interview",
+                "data": { "ieee_address": "0xa1", "friendly_name": "0xa1", "status": status },
+            })
+        };
+        let step = |status: &str| json!({ "status": status, "step": "connecting" });
+
+        for (topic, payload, commissioning) in [
+            ("zigbee2mqtt/bridge/event", interview("started"), true),
+            ("zigbee2mqtt/bridge/event", interview("successful"), false),
+            ("zigbee2mqtt/bridge/event", interview("started"), true),
+            ("zigbee2mqtt/bridge/event", interview("failed"), false),
+            ("matter/bridge/commissioning", step("active"), true),
+            (
+                "matter/bridge/commissioning",
+                json!({ "status": "completed" }),
+                false,
+            ),
+        ] {
+            let text = payload.to_string();
+            super::handle_publish(&state, topic, &text, false, &mut loop_state)
+                .await
+                .unwrap();
+            assert_eq!(state.health.adding.any(), commissioning, "{text}");
+        }
     }
 
     #[test]

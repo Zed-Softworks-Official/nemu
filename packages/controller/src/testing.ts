@@ -79,6 +79,8 @@ import {
     type UpdateKind,
     type UpdateStatusResponse,
     type UpdateStep,
+    type UpdateWindow,
+    updateWindowErrorCode,
 } from '@nemu/protocol'
 import {
     b64urlDecode,
@@ -240,6 +242,7 @@ export class FakeController {
         lastSuccessAt: null,
     }
     cloudBackupNightsWithoutSuccess = 0
+    updateWindow: UpdateWindow = { start: '03:00', end: '05:00' }
     cloudRestoreProgress: CloudRestoreProgress | null = null
     backupTransfers = {
         download: null as { id: string; offset: number } | null,
@@ -1534,6 +1537,34 @@ export class FakeTransport implements ControllerTransport {
         }
         this.controller.cloudBackup.backupTime = time
         return this.controller.cloudBackupStatus()
+    }
+
+    async getUpdateWindow(): Promise<UpdateWindow> {
+        this.authorize()
+        this.controller.requireActiveMembership()
+        return { ...this.controller.updateWindow }
+    }
+
+    async setUpdateWindow(window: UpdateWindow): Promise<UpdateWindow> {
+        this.ownerRequest('setUpdateWindow')
+        const [start, end] = [window.start, window.end].map((time) => {
+            const parts = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time)
+            if (!parts) {
+                throw new SignedRefusal(
+                    updateWindowErrorCode.invalidTime,
+                    'The Update window starts and ends at HH:MM, 00:00 to 23:59.'
+                )
+            }
+            return Number(parts[1]) * 60 + Number(parts[2])
+        }) as [number, number]
+        if ((end - start + 24 * 60) % (24 * 60) < 60) {
+            throw new SignedRefusal(
+                updateWindowErrorCode.tooShort,
+                'The Update window must last at least 1 hour.'
+            )
+        }
+        this.controller.updateWindow = { ...window }
+        return { ...window }
     }
 
     async backUpNow(): Promise<CloudBackupStatus> {

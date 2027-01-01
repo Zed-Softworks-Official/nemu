@@ -193,6 +193,8 @@ fn an_offered_os_release_ends_ready_in_the_spare_slot() {
             "board": "pi5",
             "osRelease": { "result": "notChecked" },
             "update": ready,
+            "updateWindow": { "start": "03:00", "end": "05:00", "timezone": "UTC" },
+            "restartExpectedAt": "1970-01-01T03:00:00Z",
         })
     );
     controller.assert_ready();

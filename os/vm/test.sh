@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Starts the image in out/vm/ and checks what a Controller must do: first start
 # with and without a network, the layout, what survives a restart, what
-# listens, and the trial guard. The Home it installs is the live Stable
-# Release, so this needs the internet.
+# listens, the trial guard, and what this checkout's Updater does with an OS
+# release. The Home it installs is the live Stable Release, so this needs the
+# internet. "test.sh updates" checks only the Updater, after a fresh start.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+case "${1:-}" in '' | updates) only=${1:-} ;; *) echo "Usage: os/vm/test.sh [updates]" >&2; exit 2 ;; esac
 
 # Shorter than the image's, and long enough to start and confirm a slot.
 GUARD_S=${GUARD_S:-240}
 START_S=$((GUARD_S + 600))
 # From a network to a Home that can be claimed, on an emulated processor.
 FIRST_START_S=${FIRST_START_S:-1800}
+# From an offered OS release to one in the spare slot.
+OS_UPDATE_S=${OS_UPDATE_S:-2400}
 
 failed=0
 cleanup() {
@@ -103,6 +108,64 @@ systemctl is-active nemu-updater nemu-logs nemu-archiver nemu-restarter &&
 EOF
 }
 
+# ask_updater REQUEST: the running Updater's answer, in the VM.
+ask_updater='perl -MIO::Socket::UNIX -e '\''
+  $updater = IO::Socket::UNIX->new("/opt/nemu/run/updater.sock") or die "no Updater: $!";
+  print $updater "$ARGV[0]\n";
+  print <$updater>'\'
+# os_release KIND RESULT: what the Updater says of the bundle that
+# test-source.sh offers.
+os_release() {
+  check "the Updater says the $1 bundle is $2" 120 <<EOF
+$ask_updater '{"op":"status"}' | tee /dev/stderr | jq -e '.status.os.osRelease |
+  .result == "$2" and .osVersion == "$(jq -r .osVersion "out/vm/test-source/$1/release.json")"'
+EOF
+}
+# prepared KIND SLOT: the Updater puts the bundle in this slot, and says so.
+prepared() {
+  local since=$SECONDS os=null
+  while [ $((SECONDS - since)) -lt "$OS_UPDATE_S" ]; do
+    os=$(guest 60 2>/dev/null <<<"$ask_updater '{\"op\":\"localStatus\"}'" | jq -c .status.os) || os=null
+    if jq -e --arg slot "$2" '.update | .step == "readyToRestart" and .slot == $slot' <<<"$os" >/dev/null; then
+      echo "ok    the $1 bundle is ready in slot $2 after $((SECONDS - since))s"
+      return
+    fi
+    ! jq -e .lastUpdateResult <<<"$os" >/dev/null || break
+    sleep 5
+  done
+  guest <<<'journalctl -b -u nemu-updater --no-pager | tail -n 40' || true
+  die "the $1 bundle is not ready in slot $2 after $((SECONDS - since))s: $os"
+}
+# updates SLOT: SLOT is the one that runs. Leaves the VM with this checkout's
+# Updater on the test source.
+updates() {
+  local spare=b partition=/dev/vda5
+  if [ "$1" = b ]; then spare=a partition=/dev/vda4; fi
+  echo "== this checkout's Updater and an OS release"
+  vm/test-source.sh offer good
+  vm/test-source.sh inject || die "this checkout's Updater doesn't run in the VM"
+  echo "ok    this checkout's Updater runs"
+  check "the Updater names the OS that runs" <<EOF
+$ask_updater '{"op":"localStatus"}' | tee /dev/stderr | jq -e '.status.os |
+  .osVersion == "$(jq -r .osVersion out/vm/release.json)" and .board == "vm"'
+EOF
+  os_release good available
+  prepared good $spare
+  check "slot $spare holds the good bundle" <<EOF
+spare=\$(mktemp -d) && mount -o ro $partition "\$spare" || exit 1
+diff "\$spare/etc/nemu-os/release.json" - <<'JSON'
+$(cat out/vm/test-source/good/release.json)
+JSON
+status=\$?
+umount "\$spare"
+exit \$status
+EOF
+  slots "slot $1 still runs and is confirmed" "$1" "$1"
+  check "the Updater keeps no copy of the bundle" <<<'! ls /opt/nemu/updater/os-update.bundle'
+}
+
+vm/test-source.sh build
+vm/test-source.sh bundle good
 vm/vm.sh new
 vm/vm.sh on "$GUARD_S"
 
@@ -114,6 +177,10 @@ screen "fresh start" "Ready to claim at app.nemu.sh"
 screen "fresh start" "Nemu Controller: Home"
 screen "fresh start" "Address: 10.0.2.15"
 host_daemons "fresh start"
+if [ "$only" = updates ]; then
+  updates a
+  exit $failed
+fi
 first_id=$(guest <<<"$identify | jq -r .controllerId")
 if vm/vm.sh convex | awk -v id="$first_id" \
   '/^\/controllers\/register / && index($0, id) { registered = 1 }
@@ -251,6 +318,8 @@ restart
 started "restart"
 slots "slot b runs and is confirmed" b b
 survived "slot switch"
+
+updates b
 
 echo "== a second Controller, with no network"
 vm/vm.sh new

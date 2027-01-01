@@ -28,4 +28,5 @@ mod service_status_tests;
 mod state_trigger_tests;
 mod system_status_tests;
 mod time_trigger_tests;
+mod update_window_tests;
 mod updates_tests;

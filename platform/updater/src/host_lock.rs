@@ -39,7 +39,7 @@ impl HostJob {
     }
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum HostLockError {
     #[error("{}", describe(.0))]
     Busy(Option<HostJob>),

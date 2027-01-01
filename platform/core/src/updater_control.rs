@@ -19,6 +19,7 @@ const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 const CLOCK_SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 const ZIGBEE_COORDINATOR_TIMEOUT: Duration = Duration::from_secs(2);
+const UPDATE_WINDOW_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct SocketUpdater {
     socket: PathBuf,
@@ -192,6 +193,13 @@ impl UpdaterControl for SocketUpdater {
         .ok()
         .and_then(|value| readable(&value, "zigbeeCoordinator"))
     }
+
+    fn set_update_window(&self, start: &str, end: &str, timezone: &str) -> Result<(), String> {
+        let request = json!({
+            "op": "setUpdateWindow", "start": start, "end": end, "timezone": timezone,
+        });
+        self.request(request, UPDATE_WINDOW_TIMEOUT).map(drop)
+    }
 }
 
 fn available_release(status: &Value) -> Option<AvailableRelease> {
@@ -238,6 +246,30 @@ mod tests {
             seen
         });
         (socket, handle)
+    }
+
+    #[test]
+    fn the_update_window_is_sent_to_the_updater_and_its_refusal_comes_back() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"updateWindow":{"start":"01:00","end":"02:30","timezone":"Asia/Tokyo"}}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let set = || updater.set_update_window("01:00", "02:30", "Asia/Tokyo");
+        assert_eq!(set(), Ok(()));
+        assert_eq!(set(), Err("unknown request".to_string()));
+
+        let sent: serde_json::Value = serde_json::from_str(&server.join().unwrap()[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "op": "setUpdateWindow",
+                "start": "01:00",
+                "end": "02:30",
+                "timezone": "Asia/Tokyo",
+            })
+        );
     }
 
     #[test]

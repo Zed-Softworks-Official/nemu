@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::boot::Boot;
@@ -15,9 +16,11 @@ use crate::os_publish::describe_file;
 use crate::os_release::{OsHost, OsIdentity, OsOffer, offered_os_release, read_identity};
 use crate::system_slot::{SystemSlot, SystemSlots};
 use crate::update::{self, Meter, StepProgress};
+use crate::update_window::at_unix_seconds;
 
 const RECORD_FILE: &str = "updater/os-update.json";
 const RESULT_FILE: &str = "updater/os-update-result.json";
+const FAILED_START_FILE: &str = "updater/os-update-failed-start.json";
 const BUNDLE_FILE: &str = "updater/os-update.bundle";
 const MEGABYTE: u64 = 1_000_000;
 
@@ -103,6 +106,17 @@ pub struct OsUpdate {
     pub step_progress: StepProgress,
 }
 
+impl OsUpdate {
+    pub(crate) fn is_ready(&self) -> bool {
+        matches!(self.step, OsUpdateStep::ReadyToRestart { .. })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct FailedStart {
+    at: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "outcome",
@@ -162,6 +176,27 @@ pub(crate) fn clear_result(controller_dir: &Path) -> Result<(), String> {
     files::remove(&controller_dir.join(RESULT_FILE))
 }
 
+pub(crate) fn start_failed(
+    controller_dir: &Path,
+    os_version: OsVersion,
+    error: String,
+    at: u64,
+) -> Result<(), String> {
+    let noted = update::write(&controller_dir.join(FAILED_START_FILE), &FailedStart { at });
+    if let Err(error) = noted {
+        eprintln!("updater: {error}");
+    }
+    write_result(
+        controller_dir,
+        &OsUpdateResult::Failed { os_version, error },
+    )
+}
+
+pub(crate) fn start_failed_at(controller_dir: &Path) -> Option<DateTime<Utc>> {
+    let failed: FailedStart = update::read(&controller_dir.join(FAILED_START_FILE))?;
+    at_unix_seconds(failed.at)
+}
+
 pub(crate) fn recover(controller_dir: &Path, env: &InstallEnv<'_>) {
     let recovered = env
         .os
@@ -212,8 +247,7 @@ fn prepare_offered(
         return Ok(());
     };
     let offer = offered_os_release(controller_dir, &running, os.host.manifests, env.release_key)?;
-    let ready = record(controller_dir)
-        .filter(|update| matches!(update.step, OsUpdateStep::ReadyToRestart { .. }));
+    let ready = record(controller_dir).filter(OsUpdate::is_ready);
     let nothing_to_do = match (&offer, ready) {
         (Some(offer), Some(ready)) => {
             ready.target_os_version == offer.os_version && ready.target_build == offer.build
