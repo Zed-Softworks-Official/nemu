@@ -1,5 +1,4 @@
 mod automatic;
-mod command;
 mod controller_host;
 pub mod daemon;
 #[cfg(test)]

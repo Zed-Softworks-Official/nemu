@@ -17,15 +17,15 @@ use crate::test_support::*;
 const INTERVAL: u64 = 7200;
 const BUNDLE: &[u8] = b"the bundle of OS version 0.4.0";
 
-struct Controller {
-    daemon: FakeDaemon,
-    os: Arc<FakeOs>,
-    world: Arc<World>,
-    home: TempHome,
+pub(crate) struct Controller {
+    pub(crate) daemon: FakeDaemon,
+    pub(crate) os: Arc<FakeOs>,
+    pub(crate) world: Arc<World>,
+    pub(crate) home: TempHome,
 }
 
 impl Controller {
-    fn offering(version: &str) -> Self {
+    pub(crate) fn offering(version: &str) -> Self {
         let controller = Self::with_releases(FakeHost {
             manifests: Vec::new(),
         });
@@ -33,7 +33,7 @@ impl Controller {
         controller
     }
 
-    fn with_releases(releases: FakeHost) -> Self {
+    pub(crate) fn with_releases(releases: FakeHost) -> Self {
         let home = TempHome::new();
         seed_home(home.path());
         let world = Arc::new(World::new(home.path()));
@@ -62,17 +62,17 @@ impl Controller {
         *self.os.served.lock().unwrap() = Ok(Some(signed_os(manifest, &release_signing_key())));
     }
 
-    fn tick(&self) -> Result<bool, InstallError> {
+    pub(crate) fn tick(&self) -> Result<bool, InstallError> {
         self.daemon
             .with_env(|env| hourly_check(self.home.path(), env))
     }
 
-    fn an_hour_later(&self) -> Result<bool, InstallError> {
+    pub(crate) fn an_hour_later(&self) -> Result<bool, InstallError> {
         self.world.now.fetch_add(INTERVAL, Ordering::SeqCst);
         self.tick()
     }
 
-    fn status(&self) -> Value {
+    pub(crate) fn status(&self) -> Value {
         let answer = handle_line(r#"{"op":"localStatus"}"#, &self.daemon);
         serde_json::to_value(answer).unwrap()["status"]["os"].clone()
     }
@@ -94,11 +94,11 @@ impl Controller {
         self.home.path().join(BUNDLE_FILE)
     }
 
-    fn writes(&self) -> usize {
+    pub(crate) fn writes(&self) -> usize {
         self.calls("write ")
     }
 
-    fn calls(&self, call: &str) -> usize {
+    pub(crate) fn calls(&self, call: &str) -> usize {
         let log = self.os.slots.log();
         log.iter().filter(|line| line.starts_with(call)).count()
     }
@@ -142,7 +142,7 @@ fn offer(version: &str) -> OsManifest {
     manifest
 }
 
-fn newer_release() -> FakeHost {
+pub(crate) fn newer_release() -> FakeHost {
     host_for(signed_with(
         &release_manifest(pinned_services(9), false),
         &release_signing_key(),

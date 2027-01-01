@@ -7,6 +7,7 @@ use ed25519_dalek::VerifyingKey;
 use crate::HostBinary;
 use crate::files::{self, failed};
 use crate::manifest::{ManifestHost, ReleaseManifest, ServiceImage, SettingMigration};
+use crate::os_trial;
 use crate::os_update::{self, OsUpdateEnv};
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
@@ -132,6 +133,8 @@ pub trait ContainerRuntime {
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
+    fn running(&self) -> Result<Vec<String>, String>;
+    fn host_binary_runs(&self, binary: HostBinary) -> bool;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
@@ -526,6 +529,8 @@ pub(crate) fn install_missing_host_binaries(
 }
 
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
+    os_trial::resume(controller_dir, env)
+        .map_err(|error| InstallError::Unavailable(format!("OS update: {error}")))?;
     os_update::recover(controller_dir, env);
     let recovered = crate::rollback::recover(controller_dir, env)
         .map_err(|error| InstallError::Unavailable(format!("rollback failed: {error}")))?;

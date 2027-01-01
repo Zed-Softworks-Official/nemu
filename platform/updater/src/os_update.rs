@@ -1,10 +1,13 @@
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::boot::Boot;
 use crate::files::{self, failed};
+use crate::gate_service::GateService;
 use crate::host_lock::{HostJob, HostLock, HostLockError};
 use crate::install::{InstallEnv, UPDATE_HEADROOM_BYTES, maintenance_mode};
 use crate::os_manifest::{OsFile, OsVersion};
@@ -18,12 +21,73 @@ const RESULT_FILE: &str = "updater/os-update-result.json";
 const BUNDLE_FILE: &str = "updater/os-update.bundle";
 const MEGABYTE: u64 = 1_000_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "step", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrialStart {
+    pub slot: SystemSlot,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub interrupted_starts: u8,
+    pub healthy_before: BTreeSet<GateService>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "step",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum OsUpdateStep {
     Downloading,
     Writing,
-    ReadyToRestart { slot: SystemSlot },
+    ReadyToRestart {
+        slot: SystemSlot,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        interrupted_starts: u8,
+    },
+    StoppingServices(TrialStart),
+    Restarting {
+        #[serde(flatten)]
+        start: TrialStart,
+        boot_id: String,
+    },
+    CheckingHealth(TrialStart),
+    FallingBack {
+        #[serde(flatten)]
+        start: TrialStart,
+        reason: GateFailure,
+    },
+}
+
+impl OsUpdateStep {
+    pub(crate) fn trial_start(&self) -> Option<&TrialStart> {
+        match self {
+            Self::Downloading | Self::Writing | Self::ReadyToRestart { .. } => None,
+            Self::StoppingServices(start)
+            | Self::Restarting { start, .. }
+            | Self::CheckingHealth(start)
+            | Self::FallingBack { start, .. } => Some(start),
+        }
+    }
+}
+
+fn is_zero(count: &u8) -> bool {
+    *count == 0
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum GateFailure {
+    Unhealthy { service: GateService },
+    NotConfirmed { error: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FallBackReason {
+    DidNotStart,
+    Interrupted,
+    #[serde(untagged)]
+    Gate(GateFailure),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +114,13 @@ pub enum OsUpdateResult {
         os_version: OsVersion,
         error: String,
     },
+    Installed {
+        os_version: OsVersion,
+    },
+    FellBack {
+        os_version: OsVersion,
+        reason: FallBackReason,
+    },
 }
 
 pub trait Downloads {
@@ -60,14 +131,35 @@ pub struct OsUpdateEnv<'a> {
     pub(crate) host: OsHost<'a>,
     pub(crate) slots: &'a dyn SystemSlots,
     pub(crate) downloads: &'a dyn Downloads,
+    pub(crate) boot: &'a dyn Boot,
 }
 
 pub(crate) fn record(controller_dir: &Path) -> Option<OsUpdate> {
     update::read(&controller_dir.join(RECORD_FILE))
 }
 
+pub(crate) fn write_record(controller_dir: &Path, update: &OsUpdate) -> Result<(), String> {
+    update::write(&controller_dir.join(RECORD_FILE), update)
+}
+
+pub(crate) fn record_is_unreadable(controller_dir: &Path) -> bool {
+    controller_dir.join(RECORD_FILE).exists() && record(controller_dir).is_none()
+}
+
+pub(crate) fn trial_start_underway(controller_dir: &Path) -> bool {
+    record(controller_dir).is_some_and(|update| update.step.trial_start().is_some())
+}
+
 pub(crate) fn last_result(controller_dir: &Path) -> Option<OsUpdateResult> {
     update::read(&controller_dir.join(RESULT_FILE))
+}
+
+pub(crate) fn write_result(controller_dir: &Path, result: &OsUpdateResult) -> Result<(), String> {
+    update::write(&controller_dir.join(RESULT_FILE), result)
+}
+
+pub(crate) fn clear_result(controller_dir: &Path) -> Result<(), String> {
+    files::remove(&controller_dir.join(RESULT_FILE))
 }
 
 pub(crate) fn recover(controller_dir: &Path, env: &InstallEnv<'_>) {
@@ -99,7 +191,7 @@ fn clear_leftovers(controller_dir: &Path, os: &OsUpdateEnv<'_>) -> Result<(), St
         return Ok(());
     };
     if let Some(update) = record(controller_dir)
-        && let OsUpdateStep::ReadyToRestart { slot } = update.step
+        && let OsUpdateStep::ReadyToRestart { slot, .. } = update.step
         && update.target_build != running.build
         && os.slots.running()?.slot != slot
     {
@@ -144,8 +236,8 @@ fn prepare_offered(
     };
     write_to_spare_slot(controller_dir, env, os, &running, &offer).inspect_err(|error| {
         let _ = files::remove(&controller_dir.join(BUNDLE_FILE));
-        let _ = update::write(
-            &controller_dir.join(RESULT_FILE),
+        let _ = write_result(
+            controller_dir,
             &OsUpdateResult::Failed {
                 os_version: offer.os_version,
                 error: error.clone(),
@@ -169,7 +261,7 @@ fn write_to_spare_slot(
     let bundle = &offer.files.bundle;
     let path = controller_dir.join(BUNDLE_FILE);
     require_space(env, bundle.file.size)?;
-    files::remove(&controller_dir.join(RESULT_FILE))?;
+    clear_result(controller_dir)?;
     let started_at = env.clock.now();
     let enter = |step: OsUpdateStep, total: u64| {
         let update = OsUpdate {
@@ -181,14 +273,14 @@ fn write_to_spare_slot(
             step_started_at: env.clock.now(),
             step_progress: StepProgress { done: 0, total },
         };
-        update::write(&controller_dir.join(RECORD_FILE), &update).map(|()| update)
+        write_record(controller_dir, &update).map(|()| update)
     };
 
     let downloading = enter(OsUpdateStep::Downloading, bundle.file.size)?;
     let meter = Meter::new(bundle.file.size, move |done| {
         let mut update = downloading.clone();
         update.step_progress.done = done;
-        let _ = update::write(&controller_dir.join(RECORD_FILE), &update);
+        let _ = write_record(controller_dir, &update);
     });
     download(os.downloads, &bundle.file, &path, meter)?;
 
@@ -198,7 +290,11 @@ fn write_to_spare_slot(
     files::sync();
 
     let slot = running_slot.slot.other();
-    enter(OsUpdateStep::ReadyToRestart { slot }, 0).map(|_| ())
+    let ready = OsUpdateStep::ReadyToRestart {
+        slot,
+        interrupted_starts: 0,
+    };
+    enter(ready, 0).map(|_| ())
 }
 
 fn lock(controller_dir: &Path) -> Result<Option<HostLock>, String> {
@@ -209,7 +305,7 @@ fn lock(controller_dir: &Path) -> Result<Option<HostLock>, String> {
     }
 }
 
-fn clear(controller_dir: &Path) -> Result<(), String> {
+pub(crate) fn clear(controller_dir: &Path) -> Result<(), String> {
     files::remove(&controller_dir.join(BUNDLE_FILE))?;
     files::remove(&controller_dir.join(RECORD_FILE))
 }
@@ -283,4 +379,4 @@ impl Read for Saved<'_> {
 
 #[cfg(test)]
 #[path = "os_update_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -3,14 +3,17 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
+mod boot;
 mod bootstrap;
 mod build_identity;
 mod channel;
 mod clock_sync;
+mod command;
 mod daemon;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes;
 mod files;
+mod gate_service;
 mod home_env;
 mod host;
 mod host_binary;
@@ -23,6 +26,7 @@ mod os_manifest;
 mod os_publish;
 mod os_release;
 mod os_test_source;
+mod os_trial;
 mod os_update;
 mod publish;
 #[cfg(test)]
@@ -44,11 +48,13 @@ pub use channel::{
     ChannelError, ChannelSwitch, canary_convex_site_url_of, save_channel, switch_channel,
 };
 pub use clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
+pub use command::run_within;
 pub use daemon::{
     DEFAULT_CLIENT_UID, EXIT_RESTART_FOR_BINARY, HostOps, Request, Response, SOCKET_PATH,
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
     serve as serve_control_socket,
 };
+pub use gate_service::GateService;
 pub use home_env::{MQTT_PASSWORDS, MQTT_SERVICES, renew_passwords};
 pub use host::{
     DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
@@ -84,7 +90,9 @@ pub use os_publish::{
 };
 pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
 pub use os_test_source::{TestSourceError, test_os_manifests, test_release_manifest};
-pub use os_update::{OsUpdate, OsUpdateResult, OsUpdateStep};
+pub use os_update::{
+    FallBackReason, GateFailure, OsUpdate, OsUpdateResult, OsUpdateStep, TrialStart,
+};
 pub use system_slot::SystemSlot;
 
 pub use publish::{

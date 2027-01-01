@@ -6,12 +6,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 
+use crate::boot::Boot;
 use crate::fakes::FakeSlots;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
@@ -90,9 +91,37 @@ struct Killed;
 thread_local! {
     static SYNCS: Cell<u64> = const { Cell::new(0) };
     static DIE_BEFORE_SYNC: Cell<bool> = const { Cell::new(false) };
+    static MOMENTS_LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub(crate) fn moment() {
+    match MOMENTS_LEFT.get() {
+        Some(0) => {
+            MOMENTS_LEFT.set(None);
+            resume_unwind(Box::new(Killed));
+        }
+        left => MOMENTS_LEFT.set(left.map(|left| left - 1)),
+    }
+}
+
+pub(crate) fn die_after(moments: Option<usize>) {
+    MOMENTS_LEFT.set(moments);
+}
+
+pub(crate) fn is_about_to_die() -> bool {
+    MOMENTS_LEFT.get().is_some()
+}
+
+pub(crate) fn lived<T>(run: impl FnOnce() -> T) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(value) => Some(value),
+        Err(cause) if cause.is::<Killed>() => None,
+        Err(cause) => resume_unwind(cause),
+    }
 }
 
 pub(crate) fn syncing() {
+    moment();
     if DIE_BEFORE_SYNC.take() {
         resume_unwind(Box::new(Killed));
     }
@@ -142,6 +171,9 @@ pub(crate) struct World {
     pub(crate) clock_step: AtomicU64,
     pub(crate) paused: AtomicBool,
     pub(crate) stopped: Mutex<Vec<String>>,
+    pub(crate) docker_down: AtomicBool,
+    pub(crate) unstartable: Mutex<Vec<String>>,
+    pub(crate) host_binaries_down: Mutex<Vec<crate::HostBinary>>,
     kill_at: Mutex<Option<(String, usize)>>,
 }
 
@@ -174,6 +206,9 @@ impl World {
             clock_step: AtomicU64::new(1),
             paused: AtomicBool::new(false),
             stopped: Mutex::new(Vec::new()),
+            docker_down: AtomicBool::new(false),
+            unstartable: Mutex::new(Vec::new()),
+            host_binaries_down: Mutex::new(Vec::new()),
             kill_at: Mutex::new(None),
         }
     }
@@ -225,6 +260,19 @@ impl World {
         !self.paused.load(Ordering::SeqCst) && self.stopped.lock().expect("stopped").is_empty()
     }
 
+    fn core_runs(&self) -> bool {
+        let unstartable = self.unstartable.lock().expect("unstartable");
+        let stopped = self.stopped.lock().expect("stopped");
+        !self.paused.load(Ordering::SeqCst) && stopped.iter().all(|name| unstartable.contains(name))
+    }
+
+    fn docker(&self) -> Result<(), String> {
+        if self.docker_down.load(Ordering::SeqCst) {
+            return Err("docker is down".to_string());
+        }
+        Ok(())
+    }
+
     fn mark_started(&self, services: &[&str]) {
         self.stopped
             .lock()
@@ -253,6 +301,7 @@ impl World {
         }
         self.matter_writes_its_data();
         self.die_if_killed(phase);
+        moment();
     }
 
     fn write_log(&self, phase: &str) {
@@ -472,6 +521,7 @@ impl crate::install::ContainerRuntime for World {
 
     fn stop(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("stop {}", services.join(" ")));
+        self.docker()?;
         self.paused.store(false, Ordering::SeqCst);
         self.stopped
             .lock()
@@ -480,8 +530,33 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
+    fn running(&self) -> Result<Vec<String>, String> {
+        self.note("running");
+        self.docker()?;
+        let stopped = self.stopped.lock().expect("stopped");
+        let paused = self.paused.load(Ordering::SeqCst);
+        Ok(RELEASE_SERVICES
+            .iter()
+            .map(|service| (*service).to_string())
+            .filter(|service| !paused && !stopped.contains(service))
+            .collect())
+    }
+
+    fn host_binary_runs(&self, binary: crate::HostBinary) -> bool {
+        let down = self.host_binaries_down.lock().expect("host binaries");
+        !down.contains(&binary)
+    }
+
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("start {}", services.join(" ")));
+        self.docker()?;
+        let unstartable = self.unstartable.lock().expect("unstartable");
+        if let Some(name) = services
+            .iter()
+            .find(|name| unstartable.iter().any(|service| service == *name))
+        {
+            return Err(format!("{name} does not start"));
+        }
         self.mark_started(services);
         Ok(())
     }
@@ -517,7 +592,7 @@ impl crate::install::CoreHealth for World {
         if let Some(hook) = self.during_hook.lock().expect("hook").as_ref() {
             hook(at_seconds);
         }
-        if !self.containers_run() || self.runs_a_damaged_image() {
+        if !self.core_runs() || self.runs_a_damaged_image() {
             return HealthView {
                 answered: false,
                 ..healthy()
@@ -928,6 +1003,9 @@ pub(crate) struct FakeOs {
     pub(crate) on_fetch: Mutex<Option<FetchHook>>,
     pub(crate) slots: FakeSlots,
     pub(crate) bundle: Mutex<Result<Vec<u8>, String>>,
+    pub(crate) boots: AtomicU64,
+    pub(crate) uptime_secs: AtomicU64,
+    pub(crate) restart_hangs: AtomicBool,
     world: Arc<World>,
 }
 
@@ -942,6 +1020,9 @@ impl FakeOs {
             on_fetch: Mutex::new(None),
             slots,
             bundle: Mutex::new(Err("no bundle is served".to_string())),
+            boots: AtomicU64::new(1),
+            uptime_secs: AtomicU64::new(90_000),
+            restart_hangs: AtomicBool::new(false),
             world: Arc::clone(world),
         }
     }
@@ -958,6 +1039,31 @@ impl FakeOs {
             host: self.host(),
             slots: &self.slots,
             downloads: self,
+            boot: self,
+        }
+    }
+}
+
+const TRIAL_GUARD_SECS: u64 = 600;
+
+impl Boot for FakeOs {
+    fn id(&self) -> Result<String, String> {
+        Ok(format!("boot-{}", self.boots.load(Ordering::SeqCst)))
+    }
+
+    fn uptime(&self) -> Duration {
+        Duration::from_secs(self.uptime_secs.load(Ordering::SeqCst))
+    }
+
+    fn sleep(&self, duration: Duration) {
+        let (active, default) = self.slots.active_and_default();
+        let slept = duration.as_secs();
+        let uptime = self.uptime_secs.fetch_add(slept, Ordering::SeqCst) + slept;
+        self.world.now.fetch_add(slept, Ordering::SeqCst);
+        self.world.note("sleep");
+        let goes_down = self.slots.is_restarting() && !self.restart_hangs.load(Ordering::SeqCst);
+        if goes_down || (active != default && uptime >= TRIAL_GUARD_SECS) {
+            resume_unwind(Box::new(Killed));
         }
     }
 }
@@ -1081,6 +1187,12 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn start_rollback(&self) -> Result<(), String> {
         let _ = self.with_env(|env| crate::rollback::rollback(&self.home, env));
+        Ok(())
+    }
+
+    fn start_os_release_install(&self) -> Result<(), String> {
+        let accepted = crate::os_trial::accept(&self.home)?;
+        let _ = self.with_env(|env| accepted.install(&self.home, env));
         Ok(())
     }
 

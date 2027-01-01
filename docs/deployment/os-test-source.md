@@ -71,13 +71,45 @@ NEMU_RELEASE_BASE_URL="$url" /opt/nemu/updater/wrapper status
 
 ## 4. Wait for the bundle to be written
 
-The Controller downloads the bundle and writes it to its spare System slot by itself, at its next hourly check. Run `status` again to follow it. `os.update.step` goes from `downloading` to `writing` to `readyToRestart`, and `slot` names the slot that holds the bundle. The Controller doesn't restart into it yet.
+The Controller downloads the bundle and writes it to its spare System slot by itself, at its next hourly check. Run `status` again to follow it. `os.update.step` goes from `downloading` to `writing` to `readyToRestart`, and `slot` names the slot that holds the bundle. The Controller restarts into it only when you ask.
 
 If it fails, `os.lastUpdateResult.error` says why, and the Controller tries again at the next hourly check. While it runs, the Controller refuses an Update, a Home backup and a Home restore.
 
 If you withdraw the version or serve another bundle, the Controller drops the one it wrote at its next hourly check. If you only stop the command, it keeps it.
 
-## 5. Point the Controller back
+## 5. Install it
+
+Run this on the Controller as root. The Controller stops the Home's services and restarts.
+
+```bash
+perl -MIO::Socket::UNIX -e '
+  $updater = IO::Socket::UNIX->new("/opt/nemu/run/updater.sock") or die "no Updater: $!";
+  print $updater qq({"op":"installOsRelease"}\n);
+  print <$updater>'
+```
+
+The answer is `{"ok":true,"started":true}`, or `"ok":false` with the reason. The Controller refuses when no OS release is ready, when another job holds the host, in Maintenance mode, and when an Update or a Rollback that was cut off isn't finished.
+
+`os.update.step` goes through `stoppingServices`, `restarting` and `checkingHealth`, and `fallingBack` if the check fails. Without a shell, read the same step from another computer with `curl http://<controller>:6369`. Nothing answers while the Controller restarts.
+
+Then `os.update` goes away and `os.lastUpdateResult` says how it ended:
+
+| `outcome` | What happened |
+| --- | --- |
+| `installed` | The Controller runs the new OS version and has confirmed its slot |
+| `fellBack` with reason `unhealthy` | The service in `reason.service` worked before and not for a full minute by 8 minutes of uptime. Expect `docker` from the `no-docker` bundle |
+| `fellBack` with reason `didNotStart` | The new slot never reached the Updater. Expect this from the `no-start` bundle |
+| `fellBack` with reason `interrupted` | The Controller went down during the health check, twice |
+| `fellBack` with reason `notConfirmed` | The services worked, but Rugix gave `reason.error` |
+| `failed` | The Controller never restarted. `error` says why |
+
+After `fellBack` the Controller runs the previous OS version, and it never writes that build again. To try again, build the bundle again under a newer OS version.
+
+If the Controller goes down once during the health check, it returns to the previous OS version without a result. `os.update` is `readyToRestart` again with `interruptedStarts` at 1, and you can ask once more. The same happens, without the count, if it goes down while it stops the services.
+
+The `no-docker` bundle needs a `nemu-updater.service` with `Wants=docker.service`. A Controller that was first started before that change has `Requires=docker.service` in `/etc/systemd/system/nemu-updater.service`. There the Updater never runs without Docker, so the trial guard ends the Trial start after 10 minutes and the reason is `didNotStart`.
+
+## 6. Point the Controller back
 
 Run this on the Controller as root.
 

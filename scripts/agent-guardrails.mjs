@@ -23,6 +23,10 @@ export const ROOT_AGENTS_MAX_BYTES = 4096
 export const NESTED_AGENTS_MAX_BYTES = 2048
 export const CODING_STANDARDS_MAX_BYTES = 1024
 
+const TRIAL_GATE = 'platform/updater/src/os_trial.rs'
+const TRIAL_GUARD =
+    'os/recipes/nemu/files/usr/lib/systemd/system/nemu-trial-guard.service'
+const TRIAL_GUARD_MARGIN_SECS = 120
 const SKILL_ROOTS = ['.', 'packages/cloud']
 const FOREIGN_LOCKFILES = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?)$/
 const PUBLISHER_LOCKFILE = 'scripts/channel-publisher/package-lock.json'
@@ -230,6 +234,25 @@ export function checkDashboardWidths(root, tracked) {
     return errors
 }
 
+export function checkTrialGuard(root) {
+    const gate = join(root, TRIAL_GATE)
+    const guard = join(root, TRIAL_GUARD)
+    if (!existsSync(gate) && !existsSync(guard)) return []
+    const seconds = (file, pattern) =>
+        Number(
+            existsSync(file) && readFileSync(file, 'utf8').match(pattern)?.[1]
+        )
+    const gateEnds = seconds(
+        gate,
+        /^pub\(crate\) const GATE_ENDS_BEFORE_TRIAL_GUARD_SECS: u64 = (\d+);$/m
+    )
+    const guardActs = seconds(guard, /^Environment=GUARD_S=(\d+)$/m)
+    if (gateEnds && guardActs >= gateEnds + TRIAL_GUARD_MARGIN_SECS) return []
+    return [
+        `${TRIAL_GUARD} restarts a Trial start after GUARD_S=${guardActs} seconds, but the health gate in ${TRIAL_GATE} ends at GATE_ENDS_BEFORE_TRIAL_GUARD_SECS=${gateEnds}: keep the guard at least ${TRIAL_GUARD_MARGIN_SECS} seconds later, so the Updater can still stop the services`,
+    ]
+}
+
 export function runAll(root) {
     const tracked = execFileSync(
         'git',
@@ -248,6 +271,7 @@ export function runAll(root) {
         ...checkDocLinks(root, tracked),
         ...checkMobileLayout(tracked),
         ...checkDashboardWidths(root, tracked),
+        ...checkTrialGuard(root),
     ]
 }
 

@@ -3,6 +3,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
+use crate::os_update;
+
 pub const HOST_LOCK_FILE: &str = "updater/host.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,10 +41,21 @@ impl HostJob {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HostLockError {
-    #[error("the host is busy")]
+    #[error("{}", describe(.0))]
     Busy(Option<HostJob>),
     #[error("could not open the host lock: {0}")]
     Unavailable(String),
+}
+
+fn describe(holder: &Option<HostJob>) -> &'static str {
+    match holder {
+        Some(HostJob::Update) => "an Update is running",
+        Some(HostJob::OsUpdate) => "an OS update is running, try again after it",
+        Some(HostJob::Backup) => "a Home backup is running",
+        Some(HostJob::Restore) => "a Home restore is running",
+        Some(HostJob::Restart) => "a service is being restarted",
+        None => "another job is running on the host",
+    }
 }
 
 #[derive(Debug)]
@@ -53,8 +66,9 @@ pub struct HostLock {
 impl HostLock {
     pub fn acquire(controller_dir: &Path, job: HostJob) -> Result<Self, HostLockError> {
         let file = open(controller_dir)?;
+        keep_for_trial_start(controller_dir, job)?;
         flock(&file, libc::LOCK_EX).map_err(unavailable)?;
-        Self::held(file, job)
+        Self::held(controller_dir, file, job)
     }
 
     pub fn try_acquire(controller_dir: &Path, job: HostJob) -> Result<Self, HostLockError> {
@@ -67,19 +81,22 @@ impl HostLock {
             flock(&file, libc::LOCK_UN).map_err(unavailable)?;
             std::thread::yield_now();
         }
-        Self::held(file, job)
+        Self::held(controller_dir, file, job)
     }
 
     pub fn look(controller_dir: &Path) -> Result<(), HostLockError> {
         let file = open(controller_dir)?;
-        if try_flock(&file, libc::LOCK_SH)? {
-            Ok(())
-        } else {
+        if !try_flock(&file, libc::LOCK_SH)? {
             Err(HostLockError::Busy(holder(file)))
+        } else if os_update::trial_start_underway(controller_dir) {
+            Err(HostLockError::Busy(Some(HostJob::OsUpdate)))
+        } else {
+            Ok(())
         }
     }
 
-    fn held(mut file: File, job: HostJob) -> Result<Self, HostLockError> {
+    fn held(controller_dir: &Path, mut file: File, job: HostJob) -> Result<Self, HostLockError> {
+        keep_for_trial_start(controller_dir, job)?;
         let write = |file: &mut File| -> std::io::Result<()> {
             file.set_len(0)?;
             file.seek(SeekFrom::Start(0))?;
@@ -96,6 +113,13 @@ impl Drop for HostLock {
         let _ = self.file.set_len(0);
         let _ = flock(&self.file, libc::LOCK_UN);
     }
+}
+
+fn keep_for_trial_start(controller_dir: &Path, job: HostJob) -> Result<(), HostLockError> {
+    if job != HostJob::OsUpdate && os_update::trial_start_underway(controller_dir) {
+        return Err(HostLockError::Busy(Some(HostJob::OsUpdate)));
+    }
+    Ok(())
 }
 
 fn lock_path(controller_dir: &Path) -> PathBuf {
