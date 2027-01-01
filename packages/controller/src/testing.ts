@@ -1709,6 +1709,8 @@ export class FakeTransport implements ControllerTransport {
             )
         }
         this.controller.updateWindow = { ...window }
+        const os = this.controller.releaseStatus?.os
+        if (os) os.updateWindow = { ...os.updateWindow, ...window }
         return { ...window }
     }
 

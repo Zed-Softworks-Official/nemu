@@ -204,6 +204,7 @@ export {
     setRememberedControllerId,
     webAttentionDismissalStore,
     webBackupKeySeenStore,
+    webFallbackDismissalStore,
     webUpdateMemoryStore,
 } from './storage.ts'
 export type { LocalLinkOptions } from './transports/local-link.ts'
