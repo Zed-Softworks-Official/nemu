@@ -63,6 +63,9 @@ export function UpdatesProvider({
         ? followedUpdate.phase
         : null
     const [read, setRead] = useState<ReleaseRead>({ kind: 'reading' })
+    const [readOsResult, setReadOsResult] = useState<OsUpdateResult | null>(
+        null
+    )
     const [dismissed, setDismissed] = useState(() => dismissals.load())
     const latest = useRef(0)
 
@@ -71,13 +74,18 @@ export function UpdatesProvider({
     useEffect(() => {
         latest.current += 1
         setRead({ kind: 'reading' })
+        setReadOsResult(null)
     }, [connection])
 
     const refresh = useCallback(async () => {
         latest.current += 1
         const own = latest.current
         const show = (next: ReleaseRead) => {
-            if (own === latest.current) setRead(next)
+            if (own !== latest.current) return
+            setRead(next)
+            if ('installed' in next) {
+                setReadOsResult(next.installed.os?.lastUpdateResult ?? null)
+            }
         }
         try {
             const installed = await getReleaseStatus({
@@ -97,9 +105,7 @@ export function UpdatesProvider({
     const lastOsResult =
         followedUpdate.phase === 'osFinished'
             ? followedUpdate.result
-            : read.kind === 'checking' || read.kind === 'read'
-              ? (read.installed.os?.lastUpdateResult ?? null)
-              : null
+            : readOsResult
     const fallback =
         lastOsResult?.outcome === 'fellBack' &&
         !dismissed.includes(lastOsResult.finishedAt)

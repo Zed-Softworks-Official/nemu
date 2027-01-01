@@ -325,7 +325,8 @@ export type WaitingUpdates = {
 export function waitingUpdates(
     installed: LocalReleaseStatus,
     checked: UpdateStatusResponse | null,
-    now = Date.now()
+    now = Date.now(),
+    device = deviceTimezone()
 ): WaitingUpdates {
     const os = (checked ?? installed).os
     const release = checked?.newerReleaseAvailable === true
@@ -337,7 +338,7 @@ export function waitingUpdates(
         return os && osRelease
             ? {
                   title: 'Updates are waiting.',
-                  detail: `Nemu installs the first within the hour. ${restartCopy(os, now)}`,
+                  detail: `Nemu installs the first within the hour. ${restartCopy(os, now, device)}`,
                   install,
               }
             : {
@@ -349,7 +350,7 @@ export function waitingUpdates(
     if (os && osRelease) {
         return {
             title: 'An update is waiting.',
-            detail: restartCopy(os, now),
+            detail: restartCopy(os, now, device),
             install: 'osRelease',
         }
     }
@@ -371,15 +372,18 @@ export function waitingUpdates(
 
 function restartCopy(
     { restartExpectedAt, updateWindow }: OsStatus,
-    now: number
+    now: number,
+    device: string
 ): string {
+    const { timezone } = updateWindow
+    const inHomeTime = sameTimezone(timezone, device) ? '' : ' (Home time)'
     if (restartExpectedAt === undefined) {
-        return `The Controller restarts to update in the Update window, ${updateWindowCopy(updateWindow)}.`
+        return `The Controller restarts to update in the Update window, ${updateWindowCopy(updateWindow)}${inHomeTime}.`
     }
     const at = Date.parse(restartExpectedAt)
     return at <= now + 60_000
         ? 'The Controller restarts to update any minute now.'
-        : `The Controller restarts to update on ${homeTimeCopy(restartExpectedAt, updateWindow.timezone)}.`
+        : `The Controller restarts to update on ${homeTimeCopy(restartExpectedAt, timezone)}${inHomeTime}.`
 }
 
 function homeTimeCopy(instant: string, timeZone: string): string {
@@ -393,14 +397,21 @@ function homeTimeCopy(instant: string, timeZone: string): string {
     }).format(new Date(instant))
 }
 
+function deviceTimezone(): string {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+function sameTimezone(one: string, other: string): boolean {
+    return currentTimezoneName(one) === currentTimezoneName(other)
+}
+
 export function homeTimezoneCopy(
     timezone: string,
-    device = Intl.DateTimeFormat().resolvedOptions().timeZone
+    device = deviceTimezone()
 ): string {
-    const own = currentTimezoneName(device)
-    return currentTimezoneName(timezone) === own
+    return sameTimezone(timezone, device)
         ? `Times are in the Home timezone, ${timezone}.`
-        : `Times are in the Home timezone, ${timezone}. This device is set to ${own}.`
+        : `Times are in the Home timezone, ${timezone}. This device is set to ${currentTimezoneName(device)}.`
 }
 
 export const UPDATE_WINDOW_TIMES: readonly string[] = Array.from(

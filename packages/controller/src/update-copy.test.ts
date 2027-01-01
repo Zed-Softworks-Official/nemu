@@ -56,8 +56,11 @@ const READY = {
     restartExpectedAt: '2026-01-02T02:00:00Z',
 } as const
 
-const waiting = (status: UpdateStatusResponse, now = NOW) =>
-    waitingUpdates(status, status, now)
+const waiting = (
+    status: UpdateStatusResponse,
+    now = NOW,
+    device = 'Europe/Berlin'
+) => waitingUpdates(status, status, now, device)
 
 describe('What waits to be installed', () => {
     it('is nothing once both checks found nothing', () => {
@@ -80,7 +83,15 @@ describe('What waits to be installed', () => {
         assert.equal(title, 'An update is waiting.')
         assert.match(detail ?? '', /Jan 2/)
         assert.match(detail ?? '', /3:00/)
+        assert.doesNotMatch(detail ?? '', /Home time/)
         assert.equal(install, 'osRelease')
+    })
+
+    it('says that a time is Home time on a device in another timezone', () => {
+        for (const os of [READY, OFFERED]) {
+            const { detail } = waiting(home(os), NOW, 'America/New_York')
+            assert.match(detail ?? '', /3:00.* \(Home time\)\.$/)
+        }
     })
 
     it('is known before the check for a newer one ends', () => {
