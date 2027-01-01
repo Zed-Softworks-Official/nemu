@@ -27,3 +27,6 @@ The Updater now pulls a Release's images before it enters Maintenance mode. A fa
 - The Updater holds no long-lived key. The browser trusts an Updater link because Core signed its answer, DTLS fingerprint included.
 - A browser opened while Core is already down for an Update can't open an Updater link, so it shows "Restarting…" until Core answers (ADR-0044).
 - Relay clients still can't see the step while Core is down. After 45 minutes without hearing from the Controller they show "Controller unreachable". During an OS update that is 30 minutes, on a Local link too: the trial guard's 10 minutes, the health gate's 8 and a margin of 12.
+- An OS update takes over the screen only from the moment the services stop, because the Home works while it downloads. A device that asked for it with Install now shows it from the start. The Updates section shows a download that nobody asked for.
+- A phone that slept through a restart listens for a minute before it shows "Controller unreachable", because the limit may have passed while it couldn't hear anything.
+- An Owner sees that an OS update fell back until they dismiss it on that device. The Updater removes the result when it starts to download the next OS release, and the notice goes with it.

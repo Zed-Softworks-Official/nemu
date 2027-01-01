@@ -18,6 +18,7 @@ import {
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from './testing.ts'
+import { osUpdateNotice } from './update-copy.ts'
 import {
     createMemoryUpdateMemoryStore,
     UPDATE_POLL_MS,
@@ -364,6 +365,7 @@ describe('What a Member sees of an OS update', () => {
             phase: 'osUpdating',
             step: 'downloading',
             stepProgress: { done: 0, total: 100 },
+            inBackground: true,
         })
 
         await pass(1_000)
@@ -752,5 +754,129 @@ describe('An OS update next to an Update', () => {
             'updating',
             'finished',
         ])
+    })
+})
+
+describe('An OS update nobody here asked for', () => {
+    it('stays in the background until the Controller stops its services', async () => {
+        const { follower } = follow([
+            { ...OFFERED, update: osUpdate('writing') },
+            { ...OFFERED, update: osUpdate('stoppingServices') },
+        ])
+        await follower.observe(release({ update: osUpdate('downloading') }))
+        const background = () => {
+            const update = follower.current()
+            return 'inBackground' in update && update.inBackground === true
+        }
+        assert.equal(background(), true)
+
+        await pass(UPDATE_POLL_MS)
+        assert.equal(background(), true)
+
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(follower.current(), {
+            phase: 'osUpdating',
+            step: 'stoppingServices',
+            stepProgress: { done: 0, total: 0 },
+        })
+    })
+
+    it('does not announce a download that failed', async () => {
+        const { follower } = follow([
+            {
+                ...OFFERED,
+                lastUpdateResult: {
+                    ...EARLIER_RESULT,
+                    startedAt: '2026-01-01T00:00:00Z',
+                    finishedAt: '2026-01-01T00:00:04Z',
+                },
+            },
+        ])
+        await follower.observe(release({ update: osUpdate('downloading') }))
+        await pass(UPDATE_POLL_MS)
+
+        const ended = follower.current()
+        assert.equal(ended.phase, 'osFinished')
+        assert.equal(osUpdateNotice(ended, true), null)
+    })
+
+    it('stays in the background after one that was asked for here', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        const first = { ...OFFERED, update: osUpdate('downloading') }
+        const before = follow([first], { store })
+        await before.follower.observe(release(first))
+        before.follower.expectUpdate('osUpdate')
+        await settle()
+        before.follower.stop()
+
+        const next = {
+            ...OFFERED,
+            update: {
+                ...osUpdate('downloading'),
+                startedAt: '2026-01-08T00:00:00Z',
+            },
+        }
+        const after = follow([next], { store })
+        await after.follower.resume()
+        await pass(UPDATE_POLL_MS)
+        assert.equal('inBackground' in after.follower.current(), true)
+    })
+
+    it('comes to the front once an Owner asks for it, also after a reload', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        const downloading = { ...OFFERED, update: osUpdate('downloading') }
+        const before = follow([downloading], { store })
+        await before.follower.observe(release(downloading))
+        before.follower.expectUpdate('osUpdate')
+        await settle()
+        assert.equal('inBackground' in before.follower.current(), false)
+        before.follower.stop()
+
+        const after = follow([downloading], { store })
+        await after.follower.resume()
+        await pass(UPDATE_POLL_MS)
+        assert.equal(after.follower.current().phase, 'osUpdating')
+        assert.equal('inBackground' in after.follower.current(), false)
+    })
+})
+
+describe('A device that slept through the silence of an OS update', () => {
+    it('listens again before it says that the Controller is unreachable', async () => {
+        const { follower, heard } = follow([
+            ...Array(3).fill('silent'),
+            {
+                ...OFFERED,
+                lastUpdateResult: {
+                    outcome: 'installed',
+                    startedAt: '2026-01-01T00:00:00Z',
+                    finishedAt: '2026-01-01T00:10:00Z',
+                },
+            },
+        ])
+        await follower.observe(release({ update: osUpdate('restarting') }))
+        await pass(2 * UPDATE_POLL_MS)
+
+        mock.timers.tick(5 * 60 * MINUTE)
+        await settle()
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(heard, [
+            'idle',
+            'osUpdating',
+            'osRestarting',
+            'osFinished',
+        ])
+    })
+
+    it('says so when the Controller still does not answer', async () => {
+        const { follower } = follow(['silent'])
+        await follower.observe(release({ update: osUpdate('restarting') }))
+
+        mock.timers.tick(5 * 60 * MINUTE)
+        await settle()
+        assert.equal(follower.current().phase, 'osRestarting')
+
+        await pass(MINUTE + UPDATE_POLL_MS)
+        assert.equal(follower.current().phase, 'osUnreachable')
     })
 })

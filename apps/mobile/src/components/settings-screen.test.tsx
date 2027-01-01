@@ -4,6 +4,7 @@ import { act, render, screen } from '@testing-library/react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
+import { UpdatesHost } from '~/test/updates-host'
 import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
 jest.mock('expo-router', () => ({
@@ -26,14 +27,16 @@ const NEWER: UpdateStatusResponse = {
     rollbackStuck: false,
 }
 
-const OWNER_ONLY = 'Install update'
-const MEMBER_NOTE = 'An Owner of Lake House can install it.'
+const WAITING = 'An update is waiting.'
+const OWNER_ONLY = 'Install now'
 
 async function renderSettings(controller: FakeController) {
     const { services } = await pairedServices(controller)
     await render(
         <HomeSessionProvider homes={[LAKE]} services={services}>
-            <SettingsScreen />
+            <UpdatesHost>
+                <SettingsScreen />
+            </UpdatesHost>
         </HomeSessionProvider>
     )
 }
@@ -41,7 +44,7 @@ async function renderSettings(controller: FakeController) {
 describe.each([
     ['LAN', 'lan', true],
     ['Relay', 'relay', false],
-] as const)('Settings Release over %s', (_label, mode, lanReachable) => {
+] as const)('Updates in Settings over %s', (_label, mode, lanReachable) => {
     function lake(role: SessionRole): FakeController {
         const controller = new FakeController({
             controllerId: 'lake',
@@ -60,9 +63,8 @@ describe.each([
 
         expect(await screen.findByText('2026.11.0')).toBeTruthy()
         expect(screen.getByText('Stable')).toBeTruthy()
-        expect(screen.getByText('A newer Release is available.')).toBeTruthy()
+        expect(screen.getByText(WAITING)).toBeTruthy()
         expect(await screen.findByText(OWNER_ONLY)).toBeTruthy()
-        expect(screen.queryByText(MEMBER_NOTE)).toBeNull()
         expect(controller.releaseStatusRequests).toEqual([mode])
         expect(screen.queryByText('Controller health')).toBeNull()
         expect(screen.queryByLabelText(/^(Relay|MQTT|Database):/)).toBeNull()
@@ -74,14 +76,14 @@ describe.each([
         await renderSettings(controller)
 
         expect(await screen.findByText('2026.11.0')).toBeTruthy()
-        expect(screen.getByText('A newer Release is available.')).toBeTruthy()
-        expect(await screen.findByText(MEMBER_NOTE)).toBeTruthy()
+        expect(screen.getByText(WAITING)).toBeTruthy()
+        expect(screen.queryByText('Stable')).toBeNull()
         expect(screen.queryByText(OWNER_ONLY)).toBeNull()
         expect(controller.releaseStatusRequests).toEqual([mode])
     })
 
-    it('says when the installed Release is the latest', async () => {
-        const controller = lake('member')
+    it('says when nothing waits', async () => {
+        const controller = lake('owner')
         controller.releaseStatus = {
             ...NEWER,
             channel: 'canary',
@@ -91,8 +93,7 @@ describe.each([
 
         expect(await screen.findByText('2026.11.0')).toBeTruthy()
         expect(screen.getByText('Canary')).toBeTruthy()
-        expect(screen.getByText('This is the latest Release.')).toBeTruthy()
-        expect(screen.queryByText(MEMBER_NOTE)).toBeNull()
+        expect(screen.getByText('Your Controller is up to date.')).toBeTruthy()
     })
 
     function holdReleaseCheck(controller: FakeController): () => Promise<void> {
@@ -113,36 +114,15 @@ describe.each([
 
         expect(await screen.findByText('2026.11.0')).toBeTruthy()
         expect(screen.getByText('Stable')).toBeTruthy()
-        expect(screen.getByText('Checking for a newer Release…')).toBeTruthy()
-        expect(screen.queryByText('A newer Release is available.')).toBeNull()
+        expect(screen.getByText('Checking for updates…')).toBeTruthy()
+        expect(screen.queryByText(WAITING)).toBeNull()
         expect(screen.queryByText(OWNER_ONLY)).toBeNull()
 
         await finishCheck()
 
-        expect(
-            await screen.findByText('A newer Release is available.')
-        ).toBeTruthy()
+        expect(await screen.findByText(WAITING)).toBeTruthy()
         expect(screen.getByText(OWNER_ONLY)).toBeTruthy()
-        expect(screen.queryByText('Checking for a newer Release…')).toBeNull()
-        expect(controller.releaseStatusRequests).toEqual([mode])
-    })
-
-    it('shows the installed Release once the update check finishes on a Controller without the local Release status', async () => {
-        const controller = lake('owner')
-        controller.reportsLocalReleaseStatus = false
-        const finishCheck = holdReleaseCheck(controller)
-        await renderSettings(controller)
-
-        expect(
-            await screen.findByText('Reading the installed Release…')
-        ).toBeTruthy()
-        expect(screen.queryByText('2026.11.0')).toBeNull()
-
-        await finishCheck()
-
-        expect(await screen.findByText('2026.11.0')).toBeTruthy()
-        expect(screen.getByText('A newer Release is available.')).toBeTruthy()
-        expect(screen.getByText(OWNER_ONLY)).toBeTruthy()
+        expect(screen.queryByText('Checking for updates…')).toBeNull()
         expect(controller.releaseStatusRequests).toEqual([mode])
     })
 
@@ -158,7 +138,7 @@ describe.each([
     })
 })
 
-describe('Settings Release while offline', () => {
+describe('Updates in Settings while offline', () => {
     it('asks for a connection and hides the Owner-only parts', async () => {
         const controller = new FakeController({
             controllerId: 'lake',
@@ -172,9 +152,7 @@ describe('Settings Release while offline', () => {
         await renderSettings(controller)
 
         expect(
-            await screen.findByText(
-                'Connect to Lake House to see its installed Release.'
-            )
+            await screen.findByText('Connect to Lake House to see its updates.')
         ).toBeTruthy()
         expect(screen.queryByText(OWNER_ONLY)).toBeNull()
         expect(controller.releaseStatusRequests).toEqual([])

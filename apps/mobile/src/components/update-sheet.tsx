@@ -1,5 +1,11 @@
 import { useController } from '@nemu/controller'
-import type { UpdateStatusResponse } from '@nemu/protocol'
+import {
+    INSTALL_CONFIRMATION,
+    installOsReleaseRefusalCopy,
+    waitingUpdates,
+} from '@nemu/controller/update-copy'
+import { useUpdates } from '@nemu/controller/updates'
+import type { LocalReleaseStatus, UpdateStatusResponse } from '@nemu/protocol'
 import { useState } from 'react'
 import { View } from 'react-native'
 
@@ -7,109 +13,154 @@ import {
     ControllerSheet,
     useControllerSheet,
 } from '~/components/controller-sheet'
+import { useInstallAccepted } from '~/components/install-accepted'
 import { useLastKnownRole } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { useReleaseStatus } from '~/components/use-release-status'
 import { errorMessage } from '~/lib/connection'
 
+const NOT_STARTED = 'The Controller did not start the update'
+
+type Offer = {
+    whatsNew: { title: string; notes: string } | null
+    install: () => Promise<{ started: boolean }>
+    refusalCopy: (cause: unknown) => string | null
+}
+
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
-    const read = useReleaseStatus()
+    const { read } = useUpdates()
     const role = useLastKnownRole()
+    const installed =
+        read.kind === 'checking' || read.kind === 'read' ? read.installed : null
+    const offer = useOffer(
+        installed,
+        read.kind === 'read' ? read.installed : null
+    )
+    if (role === 'owner' && installed && offer) {
+        return (
+            <ControllerSheet onClose={onClose} {...INSTALL_CONFIRMATION}>
+                <Confirmation
+                    maintenanceMode={installed.maintenanceMode}
+                    offer={offer}
+                    onAccepted={onClose}
+                />
+            </ControllerSheet>
+        )
+    }
     return (
         <ControllerSheet onClose={onClose} title="Install update">
-            {role === 'member' ? (
-                <Text className="text-muted-foreground text-sm">
-                    Only an Owner can install an update.
-                </Text>
-            ) : read.kind === 'error' ? (
+            {read.kind === 'error' && role !== 'member' ? (
                 <Text accessibilityRole="alert" className="text-sm">
-                    {read.message}
+                    {errorMessage(
+                        read.error,
+                        'Nemu couldn’t check for updates.'
+                    )}
                 </Text>
-            ) : read.kind !== 'read' || role !== 'owner' ? (
-                <Text className="text-muted-foreground text-sm">
-                    Reading the available Release…
-                </Text>
-            ) : read.release.newerReleaseAvailable ? (
-                <Confirmation onStarted={onClose} release={read.release} />
             ) : (
                 <Text className="text-muted-foreground text-sm">
-                    This is the latest Release.
+                    {role === 'member'
+                        ? 'Only an Owner can install an update.'
+                        : role === 'owner' && read.kind === 'read'
+                          ? 'There’s nothing to install.'
+                          : 'Checking for updates…'}
                 </Text>
             )}
         </ControllerSheet>
     )
 }
 
-const NOT_STARTED = 'The Controller did not start the update'
+function useOffer(
+    installed: LocalReleaseStatus | null,
+    checked: UpdateStatusResponse | null
+): Offer | null {
+    const { installRelease, installOsRelease } = useController()
+    if (!installed) return null
+    switch (waitingUpdates(installed, checked).install) {
+        case 'release': {
+            const version = checked?.availableRelease?.platformVersion
+            return {
+                whatsNew: whatsNewIn(
+                    `Release ${version}`,
+                    checked?.availableRelease?.releaseNotes
+                ),
+                install: () => installRelease(version),
+                refusalCopy: () => null,
+            }
+        }
+        case 'osRelease': {
+            const osRelease = installed.os?.osRelease
+            return {
+                whatsNew:
+                    osRelease?.result === 'available'
+                        ? whatsNewIn(
+                              `Nemu OS ${osRelease.osVersion}`,
+                              osRelease.releaseNotes
+                          )
+                        : null,
+                install: installOsRelease,
+                refusalCopy: installOsReleaseRefusalCopy,
+            }
+        }
+        case null:
+            return null
+    }
+}
+
+function whatsNewIn(
+    name: string,
+    releaseNotes: string | null | undefined
+): Offer['whatsNew'] {
+    const notes = releaseNotes?.trim()
+    return notes ? { title: `What’s new in ${name}`, notes } : null
+}
 
 function Confirmation({
-    release,
-    onStarted,
+    offer,
+    maintenanceMode,
+    onAccepted,
 }: {
-    release: UpdateStatusResponse
-    onStarted: () => void
+    offer: Offer
+    maintenanceMode: boolean
+    onAccepted: () => void
 }) {
     const { reachable } = useControllerSheet()
-    const { installRelease } = useController()
+    const { accept } = useInstallAccepted()
     const [starting, setStarting] = useState(false)
     const [error, setError] = useState<string | null>(null)
-    const available = release.availableRelease
-    const notes = available?.releaseNotes?.trim()
-    const busy = starting || release.maintenanceMode
+    const busy = starting || maintenanceMode
 
     async function install() {
         if (!reachable || busy) return
         setStarting(true)
         setError(null)
         try {
-            const { started } = await installRelease(available?.platformVersion)
+            const { started } = await offer.install()
             if (!started) throw new Error(NOT_STARTED)
-            onStarted()
+            accept()
+            onAccepted()
         } catch (cause) {
-            setError(errorMessage(cause, NOT_STARTED))
+            setError(
+                offer.refusalCopy(cause) ?? errorMessage(cause, NOT_STARTED)
+            )
             setStarting(false)
         }
     }
 
     return (
         <View className="gap-6">
-            <View className="gap-2">
-                <View className="flex-row justify-between gap-4">
-                    <Text className="text-muted-foreground text-sm">
-                        New Release
+            {offer.whatsNew ? (
+                <View className="gap-2">
+                    <Text
+                        accessibilityRole="header"
+                        className="font-medium text-foreground"
+                    >
+                        {offer.whatsNew.title}
                     </Text>
-                    <Text className="font-mono text-foreground text-sm">
-                        {available?.platformVersion ?? 'Latest'}
-                    </Text>
-                </View>
-                <View className="flex-row justify-between gap-4">
-                    <Text className="text-muted-foreground text-sm">
-                        Installed Release
-                    </Text>
-                    <Text className="font-mono text-foreground text-sm">
-                        {release.platformVersion}
+                    <Text className="text-muted-foreground text-sm leading-relaxed">
+                        {offer.whatsNew.notes}
                     </Text>
                 </View>
-            </View>
-            <View className="gap-2">
-                <Text
-                    accessibilityRole="header"
-                    className="font-medium text-foreground"
-                >
-                    Release notes
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {notes ||
-                        'This Release was published without release notes.'}
-                </Text>
-            </View>
-            <Text className="text-muted-foreground text-sm leading-relaxed">
-                The Controller restarts during the update, so Devices can’t be
-                controlled from Nemu for a few minutes. If the new Release
-                doesn’t stay healthy, the Controller goes back to the installed
-                one.
-            </Text>
+            ) : null}
             <Button
                 disabled={!reachable || busy}
                 onPress={install}

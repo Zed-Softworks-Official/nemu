@@ -1,18 +1,23 @@
 import {
     ApiError,
     type InstallOsReleaseErrorCode,
-    installOsReleaseErrorCode,
+    type LocalReleaseStatus,
     type OsFallBackReason,
+    type OsStatus,
     type OsUpdateResult,
     type OsUpdateStep,
     type RollbackReason,
     type StepProgress,
     type UpdateResult,
+    type UpdateStatusResponse,
     type UpdateStep,
+    type UpdateWindow,
+    type UpdateWindowErrorCode,
 } from '@nemu/protocol'
 
-import type { FollowedUpdate } from './followed-update.ts'
+import { type FollowedUpdate, homeWorksDuring } from './followed-update.ts'
 import { serviceLabel } from './system.ts'
+import { currentTimezoneName } from './timezones.ts'
 
 export type ShownUpdate = Extract<
     FollowedUpdate,
@@ -119,41 +124,147 @@ export function lastUpdateCopy(result: UpdateResult): string {
     }
 }
 
-export const osUpdateStepLabel: Record<OsUpdateStep, string> = {
-    downloading: 'Downloading',
-    writing: 'Writing',
-    readyToRestart: 'Waiting to restart',
-    stoppingServices: 'Stopping services',
-    restarting: 'Restarting',
-    checkingHealth: 'Checking health',
-    fallingBack: 'Going back to the previous version',
-    unknown: 'Updating',
+export type ShownOsUpdate = Extract<
+    FollowedUpdate,
+    { phase: 'osUpdating' | 'osRestarting' | 'osUnreachable' }
+>
+
+export function isShownOsUpdate(
+    update: FollowedUpdate
+): update is ShownOsUpdate {
+    switch (update.phase) {
+        case 'osUpdating':
+        case 'osRestarting':
+        case 'osUnreachable':
+            return !update.inBackground
+        default:
+            return false
+    }
 }
 
-export function osUpdateStepProgressCopy(
-    step: OsUpdateStep,
-    progress: StepProgress
-): string | null {
-    if (!stepMeasured(progress)) return null
+export type OsUpdateView = {
+    title: string
+    step: string
+    percent: number | null
+    progress: string | null
+    detail: string
+    waiting: boolean
+    leavable: 'homeWorks' | 'notAnswering' | 'unreachable' | null
+}
+
+const OS_STAGES = [
+    'Downloading',
+    'Installing',
+    'Restarting',
+    'Checking that everything works',
+] as const
+
+const UPDATING_TITLE = 'Updating your Controller'
+const GOING_BACK_TITLE = 'Going back to the previous version'
+const RESTARTING_DETAIL =
+    'Your Home is unavailable until the Controller is back. The connection drops while it restarts and comes back by itself. This can take several minutes.'
+
+function osStage(step: OsUpdateStep): string {
+    const numbered = (index: number) =>
+        `Step ${index + 1} of ${OS_STAGES.length}: ${OS_STAGES[index]}`
+    switch (step) {
+        case 'downloading':
+            return numbered(0)
+        case 'writing':
+        case 'readyToRestart':
+            return numbered(1)
+        case 'stoppingServices':
+        case 'restarting':
+            return numbered(2)
+        case 'checkingHealth':
+            return numbered(3)
+        case 'fallingBack':
+            return 'Restarting'
+        case 'unknown':
+            return 'Updating'
+        default: {
+            const _exhaustive: never = step
+            return _exhaustive
+        }
+    }
+}
+
+export function osUpdateView(update: ShownOsUpdate): OsUpdateView {
+    switch (update.phase) {
+        case 'osUpdating': {
+            const { step, stepProgress } = update
+            const homeWorks = homeWorksDuring(step)
+            const measured = stepMeasured(stepProgress)
+            return {
+                title:
+                    step === 'fallingBack' ? GOING_BACK_TITLE : UPDATING_TITLE,
+                step: osStage(step),
+                percent: measured ? stepPercent(stepProgress) : null,
+                progress: measured
+                    ? osStepProgressCopy(step, stepProgress)
+                    : null,
+                detail: homeWorks
+                    ? 'Your Home keeps working until the Controller restarts.'
+                    : step === 'checkingHealth'
+                      ? 'Your Home is unavailable until this is done. If something doesn’t work, the Controller goes back to the version it had.'
+                      : RESTARTING_DETAIL,
+                waiting: true,
+                leavable: homeWorks ? 'homeWorks' : null,
+            }
+        }
+        case 'osRestarting': {
+            const beforeRestart = homeWorksDuring(update.lastStep)
+            return {
+                title:
+                    update.lastStep === 'fallingBack'
+                        ? GOING_BACK_TITLE
+                        : UPDATING_TITLE,
+                step: beforeRestart
+                    ? 'Waiting for the Controller'
+                    : update.lastStep === 'fallingBack'
+                      ? osStage('fallingBack')
+                      : osStage('restarting'),
+                percent: null,
+                progress: null,
+                detail: beforeRestart
+                    ? 'The Controller isn’t answering. Nemu keeps trying, and the update goes on without this connection.'
+                    : RESTARTING_DETAIL,
+                waiting: true,
+                leavable: beforeRestart ? 'notAnswering' : null,
+            }
+        }
+        case 'osUnreachable':
+            return {
+                title: 'Your Controller didn’t come back',
+                step: 'The Controller hasn’t answered since the update.',
+                percent: null,
+                progress: null,
+                detail: 'Check that it has power and a network connection. Nemu keeps trying to reach it.',
+                waiting: false,
+                leavable: 'unreachable',
+            }
+        default: {
+            const _exhaustive: never = update
+            return _exhaustive
+        }
+    }
+}
+
+function osStepProgressCopy(step: OsUpdateStep, progress: StepProgress) {
     return step === 'checkingHealth'
         ? `${progress.done} of ${progress.total} seconds healthy`
         : `${stepPercent(progress)}%`
 }
 
-export function osRestartingCopy(lastStep: OsUpdateStep | null): string {
-    switch (lastStep) {
-        case 'downloading':
-        case 'writing':
-            return 'The Controller isn’t answering. Waiting for it.'
-        case 'fallingBack':
-            return 'The Controller is restarting into the previous version. This can take several minutes.'
-        default:
-            return 'The Controller is restarting. This can take several minutes.'
-    }
+export function backgroundUpdateCopy(update: FollowedUpdate): string | null {
+    return update.phase === 'osUpdating' && homeWorksDuring(update.step)
+        ? `Downloading an update${
+              stepMeasured(update.stepProgress)
+                  ? ` (${stepPercent(update.stepProgress)}%)`
+                  : ''
+          }. Your Home keeps working.`
+        : null
 }
-
-export const OS_UNREACHABLE_COPY =
-    'The Controller didn’t come back after the OS update. Check that it has power and a network connection.'
 
 export function osFallBackReasonCopy(reason: OsFallBackReason): string {
     switch (reason.kind) {
@@ -164,7 +275,7 @@ export function osFallBackReasonCopy(reason: OsFallBackReason): string {
         case 'unhealthy':
             return `${serviceLabel(reason.service)} didn’t work on the new version.`
         case 'notConfirmed':
-            return `The Controller couldn’t keep the new version: ${reason.error}`
+            return 'The Controller couldn’t switch to the new version for good.'
         default: {
             const _exhaustive: never = reason
             return _exhaustive
@@ -172,21 +283,180 @@ export function osFallBackReasonCopy(reason: OsFallBackReason): string {
     }
 }
 
-export function osUpdateFinishedNotice(result: OsUpdateResult): string {
+export function osUpdateResultCopy(result: OsUpdateResult): string {
     switch (result.outcome) {
         case 'installed':
-            return result.osVersion
-                ? `Nemu OS updated to ${result.osVersion}`
-                : 'Nemu OS updated'
+            return 'Your Controller is up to date.'
         case 'fellBack':
-            return 'The OS update didn’t work. The previous version is running again.'
+            return 'The update didn’t work, so your Controller went back to the version it had. Nothing was lost. Nemu will try again with a later version.'
         case 'failed':
-            return 'The OS update failed. Nothing changed.'
+            return 'The last update didn’t go through. Nothing changed, and Nemu tries again by itself.'
         default: {
             const _exhaustive: never = result
             return _exhaustive
         }
     }
+}
+
+export function osUpdateNotice(
+    update: FollowedUpdate,
+    owner: boolean
+): string | null {
+    if (update.phase !== 'osFinished' || update.inBackground) return null
+    return owner && update.result.outcome === 'fellBack'
+        ? null
+        : osUpdateResultCopy(update.result)
+}
+
+export const INSTALL_CONFIRMATION = {
+    title: 'Install the update now?',
+    detail: 'Your Home will be unavailable for a few minutes while the Controller restarts. If the update doesn’t work, the Controller goes back to the version it has now.',
+} as const
+
+export const INSTALL_ACCEPTED =
+    'The update starts as soon as the Controller is free.'
+
+export type WaitingUpdates = {
+    title: string
+    detail: string | null
+    install: 'release' | 'osRelease' | null
+}
+
+export function waitingUpdates(
+    installed: LocalReleaseStatus,
+    checked: UpdateStatusResponse | null,
+    now = Date.now(),
+    device = deviceTimezone()
+): WaitingUpdates {
+    const os = (checked ?? installed).os
+    const release = checked?.newerReleaseAvailable === true
+    const osRelease =
+        os?.update?.step === 'readyToRestart' ||
+        os?.osRelease.result === 'available'
+    if (release) {
+        const install = 'release'
+        return os && osRelease
+            ? {
+                  title: 'Updates are waiting.',
+                  detail: `Nemu installs the first within the hour. ${restartCopy(os, now, device)}`,
+                  install,
+              }
+            : {
+                  title: 'An update is waiting.',
+                  detail: 'Nemu installs it within the hour.',
+                  install,
+              }
+    }
+    if (os && osRelease) {
+        return {
+            title: 'An update is waiting.',
+            detail: restartCopy(os, now, device),
+            install: checked ? 'osRelease' : null,
+        }
+    }
+    if (!checked) {
+        return { title: 'Checking for updates…', detail: null, install: null }
+    }
+    return os?.osRelease.result === 'failed'
+        ? {
+              title: 'Nemu couldn’t check for every update.',
+              detail: 'It tries again within the hour.',
+              install: null,
+          }
+        : {
+              title: 'Your Controller is up to date.',
+              detail: null,
+              install: null,
+          }
+}
+
+function restartCopy(
+    { restartExpectedAt, updateWindow }: OsStatus,
+    now: number,
+    device: string
+): string {
+    const { timezone } = updateWindow
+    const inHomeTime = sameTimezone(timezone, device) ? '' : ' (Home time)'
+    if (restartExpectedAt === undefined) {
+        return `The Controller restarts to update in the Update window, ${updateWindowCopy(updateWindow)}${inHomeTime}.`
+    }
+    const at = Date.parse(restartExpectedAt)
+    return at <= now + 60_000
+        ? 'The Controller restarts to update any minute now.'
+        : `The Controller restarts to update on ${homeTimeCopy(restartExpectedAt, timezone)}${inHomeTime}.`
+}
+
+function homeTimeCopy(instant: string, timeZone: string): string {
+    return new Intl.DateTimeFormat(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone,
+    }).format(new Date(instant))
+}
+
+function deviceTimezone(): string {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+function sameTimezone(one: string, other: string): boolean {
+    return currentTimezoneName(one) === currentTimezoneName(other)
+}
+
+export function homeTimezoneCopy(
+    timezone: string,
+    device = deviceTimezone()
+): string {
+    return sameTimezone(timezone, device)
+        ? `Times are in the Home timezone, ${timezone}.`
+        : `Times are in the Home timezone, ${timezone}. This device is set to ${currentTimezoneName(device)}.`
+}
+
+const WHOLE_HOURS: readonly string[] = Array.from(
+    { length: 24 },
+    (_, hour) => `${String(hour).padStart(2, '0')}:00`
+)
+
+export function updateWindowOptions(
+    selected: string
+): { value: string; label: string }[] {
+    return [...new Set([...WHOLE_HOURS, selected])]
+        .sort()
+        .map((value) => ({ value, label: clockTimeCopy(value) }))
+}
+
+export function clockTimeCopy(time: string): string {
+    return new Intl.DateTimeFormat(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone: 'UTC',
+    }).format(new Date(`1970-01-01T${time}:00Z`))
+}
+
+export function updateWindowCopy({ start, end }: UpdateWindow): string {
+    return `${clockTimeCopy(start)} to ${clockTimeCopy(end)}`
+}
+
+export const UPDATE_WINDOW_DETAIL =
+    'The Controller may restart for an update between these times.'
+
+const UPDATE_WINDOW_REFUSALS: Record<UpdateWindowErrorCode, string> = {
+    owner_required: 'Only an Owner can change the Update window.',
+    invalid_update_window_time: 'Pick a start and an end time.',
+    update_window_too_short: 'The Update window must last at least 1 hour.',
+}
+
+export function updateWindowProblem({
+    start,
+    end,
+}: UpdateWindow): string | null {
+    return start === end ? UPDATE_WINDOW_REFUSALS.update_window_too_short : null
+}
+
+export function updateWindowRefusalCopy(error: unknown): string | null {
+    return refusalCopy(error, UPDATE_WINDOW_REFUSALS)
 }
 
 const INSTALL_OS_RELEASE_REFUSALS: Record<InstallOsReleaseErrorCode, string> = {
@@ -208,9 +478,16 @@ const INSTALL_OS_RELEASE_REFUSALS: Record<InstallOsReleaseErrorCode, string> = {
 }
 
 export function installOsReleaseRefusalCopy(error: unknown): string | null {
-    if (!(error instanceof ApiError)) return null
-    const code = Object.values(installOsReleaseErrorCode).find(
-        (known) => known === error.code
-    )
-    return code ? INSTALL_OS_RELEASE_REFUSALS[code] : null
+    return refusalCopy(error, INSTALL_OS_RELEASE_REFUSALS)
+}
+
+function refusalCopy(
+    error: unknown,
+    refusals: Record<string, string>
+): string | null {
+    return error instanceof ApiError &&
+        error.code !== undefined &&
+        Object.hasOwn(refusals, error.code)
+        ? (refusals[error.code] ?? null)
+        : null
 }

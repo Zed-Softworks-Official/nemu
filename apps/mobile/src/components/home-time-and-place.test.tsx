@@ -13,6 +13,7 @@ import { Pressable, Text } from 'react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
+import { UpdatesHost } from '~/test/updates-host'
 import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
 jest.mock('expo-router', () => ({
@@ -48,7 +49,9 @@ async function renderSettings(controller: FakeController) {
         <HomeSessionProvider homes={[LAKE]} services={services}>
             <FeaturesRead />
             <Reconnect />
-            <SettingsScreen />
+            <UpdatesHost>
+                <SettingsScreen />
+            </UpdatesHost>
         </HomeSessionProvider>
     )
 }

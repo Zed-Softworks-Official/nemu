@@ -1,18 +1,16 @@
-import { ControllerProvider, useController } from '@nemu/controller'
-import {
-    FakeController,
-    fakeAccessClientKeyStore,
-    fakeControllerConnectors,
-} from '@nemu/controller/testing'
+import { useController } from '@nemu/controller'
+import { FakeController } from '@nemu/controller/testing'
 import type { SessionRole, UpdateStatusResponse } from '@nemu/protocol'
-import { Slot } from 'expo-router'
 import {
     act,
     fireEvent,
     renderRouter,
     screen,
 } from 'expo-router/testing-library'
+import * as SecureStore from 'expo-secure-store'
 import { useEffect } from 'react'
+
+import { pass, updatesRoutes } from '~/test/updates-app'
 
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
@@ -47,7 +45,6 @@ const NEWER: UpdateStatusResponse = {
     rollbackStuck: false,
 }
 
-const TABS = '../app/(app)/(tabs)/(home,devices,energy)'
 let reprobe: () => Promise<void>
 
 function CaptureReprobe() {
@@ -58,36 +55,8 @@ function CaptureReprobe() {
     return null
 }
 
-function routes(controller: FakeController) {
-    const accessClientKeyStore = fakeAccessClientKeyStore({
-        [controller.controllerId]: 'phone-access-client',
-    })
-    const connectors = fakeControllerConnectors(controller)
-    return {
-        _layout: () => (
-            <ControllerProvider
-                accessClientKeyStore={accessClientKeyStore}
-                connectors={connectors}
-                controllerId={controller.controllerId}
-            >
-                <CaptureReprobe />
-                <Slot />
-            </ControllerProvider>
-        ),
-        '(app)/_layout': require('../app/(app)/_layout'),
-        '(app)/(tabs)/_layout': require('../app/(app)/(tabs)/_layout'),
-        '(app)/(tabs)/(home,devices,energy)/_layout': require(
-            `${TABS}/_layout`
-        ),
-        '(app)/(tabs)/(home)/index': () => null,
-        '(app)/(tabs)/(devices)/devices': () => null,
-        '(app)/(tabs)/(energy)/energy': () => null,
-        '(app)/(tabs)/(home,devices,energy)/settings': require(
-            `${TABS}/settings`
-        ),
-        '(app)/(tabs)/(home,devices,energy)/update': require(`${TABS}/update`),
-    }
-}
+const routes = (controller: FakeController) =>
+    updatesRoutes(controller, <CaptureReprobe />)
 
 const button = (name: string) => screen.getByRole('button', { name })
 const isDisabled = (name: string) =>
@@ -95,10 +64,6 @@ const isDisabled = (name: string) =>
 const press = (name: string) =>
     act(async () => {
         fireEvent.press(button(name))
-    })
-const pass = (ms = 5_000) =>
-    act(async () => {
-        await jest.advanceTimersByTimeAsync(ms)
     })
 
 async function passUntil(text: string) {
@@ -109,7 +74,10 @@ async function passUntil(text: string) {
     expect(screen.getByText(text)).toBeTruthy()
 }
 
-beforeEach(() => jest.useFakeTimers())
+beforeEach(() => {
+    ;(SecureStore as unknown as { __reset: () => void }).__reset()
+    jest.useFakeTimers()
+})
 afterEach(() => jest.useRealTimers())
 
 describe.each([
@@ -136,17 +104,14 @@ describe.each([
             initialUrl: '/settings',
         })
         await screen.findByText('0.4.9')
-        await screen.findByText(
-            controller.role === 'owner'
-                ? 'Install update'
-                : 'An Owner of Lake House can install it.'
-        )
+        await screen.findByText('An update is waiting.')
+        if (controller.role === 'owner') await screen.findByText('Install now')
         return rendered
     }
 
     async function openSheet(controller: FakeController) {
         const rendered = await openSettings(controller)
-        await press('Install update')
+        await press('Install now')
         await screen.findByText('- Faster pairing')
         return rendered
     }
@@ -156,25 +121,13 @@ describe.each([
         const rendered = await openSheet(controller)
 
         expect(rendered.getSegments().at(-1)).toBe('update')
-        expect(screen.getByText('0.4.10')).toBeTruthy()
+        expect(screen.getByText('Install the update now?')).toBeTruthy()
+        expect(screen.getByText('What’s new in Release 0.4.10')).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([])
 
         await press('Done')
         expect(rendered.getSegments().at(-1)).toBe('settings')
         expect(controller.releaseUpdates).toEqual([])
-    })
-
-    it('says when the Release has no notes', async () => {
-        const controller = lake('owner', {
-            availableRelease: { platformVersion: '0.4.10', releaseNotes: null },
-        })
-        await openSettings(controller)
-        await press('Install update')
-        expect(
-            await screen.findByText(
-                'This Release was published without release notes.'
-            )
-        ).toBeTruthy()
     })
 
     it('sends the install, and the Updating page follows it to its result', async () => {
@@ -195,7 +148,7 @@ describe.each([
         expect(
             await screen.findByText('Last update: Installed Release 0.4.10.')
         ).toBeTruthy()
-        expect(screen.getByText('This is the latest Release.')).toBeTruthy()
+        expect(screen.getByText('Your Controller is up to date.')).toBeTruthy()
         expect(controller.releaseUpdates).toHaveLength(1)
     })
 
@@ -234,7 +187,7 @@ describe.each([
         expect(screen.getByText('0.4.8')).toBeTruthy()
     })
 
-    it('lets the Owner retry a stuck rollback on a Controller that predates Updates', async () => {
+    it('lets the Owner retry a stuck rollback', async () => {
         const controller = lake('owner', {
             maintenanceMode: true,
             rollbackStuck: true,
@@ -245,7 +198,7 @@ describe.each([
                 'A rollback could not finish. The Controller keeps retrying, or you can retry it now.'
             )
         ).toBeTruthy()
-        expect(isDisabled('Install update')).toBe(true)
+        expect(isDisabled('Install now')).toBe(true)
         expect(isDisabled('Roll back')).toBe(false)
 
         await press('Roll back')
@@ -270,7 +223,7 @@ describe.each([
         controller.goOffline()
         await act(() => reprobe())
 
-        for (const name of ['Install update', 'Roll back']) {
+        for (const name of ['Install now', 'Roll back']) {
             expect(isDisabled(name)).toBe(true)
             await press(name)
         }
@@ -280,7 +233,7 @@ describe.each([
         controller.relayReachable = true
         await act(() => reprobe())
         await pass(0)
-        expect(isDisabled('Install update')).toBe(false)
+        expect(isDisabled('Install now')).toBe(false)
         expect(controller.releaseUpdates).toEqual([])
     })
 
@@ -307,12 +260,12 @@ describe.each([
     it('never shows a Member either action', async () => {
         const controller = lake('member')
         await openSettings(controller)
-        expect(screen.queryByText('Install update')).toBeNull()
+        expect(screen.queryByText('Install now')).toBeNull()
         expect(screen.queryByText('Roll back')).toBeNull()
 
         controller.goOffline()
         await act(() => reprobe())
-        expect(screen.queryByText('Install update')).toBeNull()
+        expect(screen.queryByText('Install now')).toBeNull()
         expect(screen.queryByText('Roll back')).toBeNull()
     })
 

@@ -37,6 +37,7 @@ export function createMemoryUpdateMemoryStore(): UpdateMemoryStore {
 export const UPDATE_POLL_MS = 5_000
 const UPDATE_START_GRACE_MS = 10 * 60_000
 const RESTART_MAY_FOLLOW_MS = 60_000
+const ASLEEP_AFTER_MS = 3 * 60_000
 
 const SILENT_PHASES: ReadonlySet<FollowedUpdate['phase']> = new Set([
     'restarting',
@@ -63,6 +64,8 @@ export class UpdateFollower {
     private timer: ReturnType<typeof setTimeout> | null = null
     private stopped = false
     private epoch = 0
+    private listeningSince = 0
+    private lastSilenceAt = 0
     private applying: Promise<void> = Promise.resolve()
     private readonly listeners = new Set<(update: FollowedUpdate) => void>()
 
@@ -92,7 +95,7 @@ export class UpdateFollower {
         if (epoch !== this.epoch || !seen || this.seen) return
         this.seen = seen
         if (seen.expectedUntil === undefined) {
-            this.set(silentState(seen, seen.heardAt))
+            this.set(silentState(seen, seen.heardAt, seen.heardAt))
         }
         this.schedule()
     }
@@ -109,7 +112,12 @@ export class UpdateFollower {
     expectUpdate(kind: LastSeenUpdate['kind']): void {
         const epoch = this.epoch
         void this.inTurn(epoch, async () => {
-            if (this.seen && this.seen.expectedUntil === undefined) return
+            if (this.seen && this.seen.expectedUntil === undefined) {
+                if (kind === 'osUpdate' && this.seen.kind === 'osUpdate') {
+                    await this.hear({ ...this.seen, asked: true })
+                }
+                return
+            }
             const now = Date.now()
             this.seen = expectedUpdate(
                 kind,
@@ -224,7 +232,11 @@ export class UpdateFollower {
     ): Promise<void> {
         if (await this.applyLan(lan, epoch)) return
         if (epoch !== this.epoch || !this.seen) return
-        const seen = afterSilence(this.seen, Date.now())
+        const now = Date.now()
+        if (now - this.lastSilenceAt > ASLEEP_AFTER_MS)
+            this.listeningSince = now
+        this.lastSilenceAt = now
+        const seen = afterSilence(this.seen, now)
         if (!seen) {
             this.forget()
             void this.save(null)
@@ -232,7 +244,7 @@ export class UpdateFollower {
         }
         if (seen !== this.seen) await this.hear(seen)
         if (epoch !== this.epoch) return
-        this.set(silentState(seen, Date.now()))
+        this.set(silentState(seen, now, this.listeningSince))
         this.schedule()
     }
 

@@ -148,62 +148,64 @@ export function ServiceLogSheet({
     }
 
     return (
-        <View className="flex-1 gap-4 p-6 pb-10">
-            <View className="flex-row items-start justify-between gap-3">
-                <View className="min-w-0 flex-1 gap-1">
-                    <Text
-                        accessibilityRole="header"
-                        className="font-semibold text-foreground text-xl"
-                    >
-                        {`${label} log`}
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
-                        Redacted output from this service, read from your
-                        Controller.
-                    </Text>
+        <>
+            <View className="gap-4 p-6 pb-4" collapsable={false}>
+                <View className="flex-row items-start justify-between gap-3">
+                    <View className="min-w-0 flex-1 gap-1">
+                        <Text
+                            accessibilityRole="header"
+                            className="font-semibold text-foreground text-xl"
+                        >
+                            {`${label} log`}
+                        </Text>
+                        <Text className="text-muted-foreground text-sm">
+                            Redacted output from this service, read from your
+                            Controller.
+                        </Text>
+                    </View>
+                    <Button onPress={onClose} title="Done" variant="ghost" />
                 </View>
-                <Button onPress={onClose} title="Done" variant="ghost" />
+                {read.kind === 'failed' ? (
+                    <FailureNotice
+                        failure={read.failure}
+                        label={label}
+                        onRetry={again}
+                    />
+                ) : read.kind === 'shown' ? (
+                    <>
+                        <FeedNotice feed={read.feed} onRestart={again} />
+                        {read.truncated ? <TruncatedNotice /> : null}
+                        {read.lines.length === 0 ? (
+                            <Text className="text-muted-foreground text-sm">
+                                {read.feed === 'tailing'
+                                    ? 'No lines yet. New lines appear here as the service writes them.'
+                                    : 'This service has written no lines.'}
+                            </Text>
+                        ) : null}
+                    </>
+                ) : connected || start !== null ? (
+                    <ActivityIndicator color={colors.primary} />
+                ) : (
+                    <Text className="text-muted-foreground text-sm">
+                        The log appears when this phone reaches the Controller.
+                    </Text>
+                )}
             </View>
-            {read.kind === 'failed' ? (
-                <FailureNotice
-                    failure={read.failure}
-                    label={label}
-                    onRetry={again}
-                />
-            ) : read.kind === 'shown' ? (
-                <>
-                    <FeedNotice feed={read.feed} onRestart={again} />
-                    {read.truncated ? <TruncatedNotice /> : null}
-                    <Lines lines={read.lines} live={read.feed === 'tailing'} />
-                </>
-            ) : connected || start !== null ? (
-                <ActivityIndicator color={colors.primary} />
-            ) : (
-                <Text className="text-muted-foreground text-sm">
-                    The log appears when this phone reaches the Controller.
-                </Text>
-            )}
-        </View>
+            {read.kind === 'shown' && read.lines.length > 0 ? (
+                <Lines lines={read.lines} />
+            ) : null}
+        </>
     )
 }
 
-function Lines({ lines, live }: { lines: string[]; live: boolean }) {
+function Lines({ lines }: { lines: string[] }) {
     const scroll = useRef<ScrollViewInstance>(null)
     const following = useRef(true)
-    if (lines.length === 0) {
-        return (
-            <Text className="text-muted-foreground text-sm">
-                {live
-                    ? 'No lines yet. New lines appear here as the service writes them.'
-                    : 'This service has written no lines.'}
-            </Text>
-        )
-    }
     return (
         <ScrollView
             accessibilityLabel="Log lines"
-            className="min-h-0 flex-1 rounded-sm bg-muted/40"
-            contentContainerClassName="gap-1 p-3"
+            className="bg-muted/40"
+            contentContainerClassName="gap-1 px-6 pt-3 pb-10"
             onContentSizeChange={() => {
                 if (following.current) {
                     scroll.current?.scrollToEnd({ animated: false })

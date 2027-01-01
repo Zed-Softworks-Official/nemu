@@ -8,6 +8,7 @@ import { PairingGate } from '~/components/pairing-gate'
 import { AppSidebar } from '~/components/sidebar/app-sidebar'
 import { SignedOutRedirect } from '~/components/signed-out-redirect'
 import { UpdateGate } from '~/components/update-gate'
+import { FallbackBanner } from '~/components/updates/fallback-notice'
 
 export default async function AppLayout({
     children,
@@ -34,6 +35,7 @@ export default async function AppLayout({
                                 <Header />
                                 <div className="flex flex-1 flex-col p-4 lg:p-6">
                                     <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6">
+                                        <FallbackBanner />
                                         <CloudBackupBanner />
                                         <AutomationBanners />
                                         {children}

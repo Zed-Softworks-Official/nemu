@@ -12,30 +12,11 @@ import {
     useController,
     webBackupKeySeenStore,
 } from '@nemu/controller'
-import {
-    lastUpdateCopy,
-    rollbackReasonCopy,
-} from '@nemu/controller/update-copy'
 import type {
     AccessClient,
     AccessClientApproval,
     HouseholdMember,
-    LocalReleaseStatus,
-    ReleaseChannel,
-    UpdateResult,
 } from '@nemu/protocol'
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogMedia,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@nemu/ui/components/alert-dialog'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -54,29 +35,16 @@ import {
     LaptopIcon,
     RadioTowerIcon,
     RotateCwIcon,
-    TriangleAlertIcon,
     UsersIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import { Page, PageColumns } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
+import { UpdatesCard } from '~/components/updates/updates-card'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
-import { currentPath, handOffToOtherDashboard } from '~/lib/channel-handoff'
-import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
-
-type ReleaseReadState =
-    | { kind: 'idle' }
-    | { kind: 'reading' }
-    | { kind: 'checking' }
-    | { kind: 'current' }
-    | { kind: 'newer'; platformVersion?: string }
-    | { kind: 'error'; message: string }
-
-const UPDATE_NOT_STARTED = 'The Controller did not start the update'
-const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
 
 export default function SettingsPage() {
     const router = useRouter()
@@ -91,10 +59,6 @@ export default function SettingsPage() {
         listAccessClients,
         revokeAccessClient,
         revokeCurrentAccessClient,
-        getReleaseStatus,
-        installRelease,
-        rollbackRelease,
-        switchReleaseChannel,
     } = useController()
     const { isAuthenticated } = useConvexAuth()
     const controllers = useQuery(
@@ -121,23 +85,6 @@ export default function SettingsPage() {
     const [busyInvite, setBusyInvite] = useState(false)
     const [busyRemoving, setBusyRemoving] = useState(false)
     const [copied, setCopied] = useState(false)
-    const [platformVersion, setPlatformVersion] = useState<string | null>(null)
-    const [releaseChannel, setReleaseChannel] = useState<string | null>(null)
-    const [lastUpdateResult, setLastUpdateResult] =
-        useState<UpdateResult | null>(null)
-    const [updateState, setUpdateState] = useState<ReleaseReadState>({
-        kind: 'idle',
-    })
-    const [busyInstall, setBusyInstall] = useState(false)
-    const [installError, setInstallError] = useState<string | null>(null)
-    const [rollbackSnapshotAvailable, setRollbackSnapshotAvailable] =
-        useState(false)
-    const [rollbackStuck, setRollbackStuck] = useState(false)
-    const [busyRollback, setBusyRollback] = useState(false)
-    const [rollbackError, setRollbackError] = useState<string | null>(null)
-    const [busyChannel, setBusyChannel] = useState(false)
-    const [channelError, setChannelError] = useState<string | null>(null)
-    const latestReleaseRead = useRef(0)
 
     const myEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase()
     const me = members.find(
@@ -188,118 +135,6 @@ export default function SettingsPage() {
     useEffect(() => {
         void loadHousehold()
     }, [loadHousehold])
-
-    const readRelease = useCallback(async () => {
-        if (!connected) return
-        const read = ++latestReleaseRead.current
-        const latest = () => read === latestReleaseRead.current
-        const showLocal = (local: LocalReleaseStatus) => {
-            setPlatformVersion(local.platformVersion)
-            setReleaseChannel(local.channel)
-            setLastUpdateResult(local.lastUpdateResult ?? null)
-            setRollbackSnapshotAvailable(local.rollbackSnapshotAvailable)
-            setRollbackStuck(local.rollbackStuck)
-        }
-        setUpdateState({ kind: 'reading' })
-        try {
-            const report = await getReleaseStatus({
-                onLocalStatus: (local) => {
-                    if (!latest()) return
-                    showLocal(local)
-                    setUpdateState({ kind: 'checking' })
-                },
-            })
-            if (!latest()) return
-            showLocal(report)
-            setUpdateState(
-                report.newerReleaseAvailable
-                    ? {
-                          kind: 'newer',
-                          platformVersion:
-                              report.availableRelease?.platformVersion,
-                      }
-                    : { kind: 'current' }
-            )
-        } catch (err) {
-            if (!latest()) return
-            setPlatformVersion(null)
-            setReleaseChannel(null)
-            setLastUpdateResult(null)
-            setRollbackSnapshotAvailable(false)
-            setRollbackStuck(false)
-            setUpdateState({
-                kind: 'error',
-                message:
-                    err instanceof Error
-                        ? err.message
-                        : 'Failed to read the installed Release',
-            })
-        }
-    }, [connected, getReleaseStatus])
-
-    useEffect(() => {
-        void readRelease()
-    }, [readRelease])
-
-    async function handleInstall() {
-        setBusyInstall(true)
-        setInstallError(null)
-        try {
-            const { started } = await installRelease(
-                updateState.kind === 'newer'
-                    ? updateState.platformVersion
-                    : undefined
-            )
-            if (!started) setInstallError(UPDATE_NOT_STARTED)
-        } catch (err) {
-            setInstallError(
-                err instanceof Error
-                    ? err.message
-                    : 'Could not install the Release'
-            )
-        } finally {
-            setBusyInstall(false)
-        }
-    }
-
-    async function handleRollback() {
-        setBusyRollback(true)
-        setRollbackError(null)
-        try {
-            const { started } = await rollbackRelease()
-            if (!started) setRollbackError(ROLLBACK_NOT_STARTED)
-        } catch (err) {
-            setRollbackError(
-                err instanceof Error
-                    ? err.message
-                    : 'Could not roll back the Release'
-            )
-        } finally {
-            setBusyRollback(false)
-        }
-    }
-
-    async function handleSwitchChannel(channel: ReleaseChannel) {
-        setBusyChannel(true)
-        setChannelError(null)
-        try {
-            await switchReleaseChannel(channel)
-            if (channel !== DASHBOARD_CHANNEL && controllerId) {
-                handOffToOtherDashboard(controllerId, currentPath())
-                void readRelease()
-                return
-            }
-            await readRelease()
-        } catch (err) {
-            setChannelError(
-                err instanceof Error
-                    ? err.message
-                    : 'Could not switch the Release channel'
-            )
-        } finally {
-            setBusyChannel(false)
-        }
-    }
 
     const inviteSteps = useMemo(() => {
         if (!inviteEmail.trim()) return ''
@@ -462,96 +297,18 @@ export default function SettingsPage() {
                                 </p>
                             </div>
                             <Separator />
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="sm:col-span-2">
-                                    <p className="text-muted-foreground text-xs">
-                                        Controller ID
-                                    </p>
-                                    <p className="mt-1 break-all font-mono text-sm">
-                                        {controllerId ?? '—'}
-                                    </p>
-                                </div>
-                                <div>
-                                    <p className="text-muted-foreground text-xs">
-                                        Platform version
-                                    </p>
-                                    <p className="mt-1 font-mono text-sm">
-                                        {platformVersion ?? '—'}
-                                    </p>
-                                </div>
-                                <div>
-                                    <p className="text-muted-foreground text-xs">
-                                        Release channel
-                                    </p>
-                                    <p className="mt-1 text-sm">
-                                        {releaseChannelLabel(releaseChannel)}
-                                    </p>
-                                </div>
-                                <div className="sm:col-span-2">
-                                    <p className="text-muted-foreground text-xs">
-                                        Last update
-                                    </p>
-                                    <p className="mt-1 text-sm">
-                                        {lastUpdateResult
-                                            ? lastUpdateCopy(lastUpdateResult)
-                                            : '—'}
-                                    </p>
-                                    {isOwner &&
-                                    lastUpdateResult?.outcome ===
-                                        'rolledBack' &&
-                                    lastUpdateResult.reason ? (
-                                        <p className="text-muted-foreground text-xs">
-                                            {
-                                                rollbackReasonCopy[
-                                                    lastUpdateResult.reason
-                                                ]
-                                            }
-                                        </p>
-                                    ) : null}
-                                </div>
+                            <div>
+                                <p className="text-muted-foreground text-xs">
+                                    Controller ID
+                                </p>
+                                <p className="mt-1 break-all font-mono text-sm">
+                                    {controllerId ?? '—'}
+                                </p>
                             </div>
-                            {isOwner && connected ? (
-                                <>
-                                    <Separator />
-                                    <CoreUpdatesBlock
-                                        busyChannel={busyChannel}
-                                        busyInstall={busyInstall}
-                                        busyRollback={busyRollback}
-                                        canInstall={
-                                            (updateState.kind === 'newer' ||
-                                                busyInstall) &&
-                                            !rollbackStuck
-                                        }
-                                        canRefresh={
-                                            updateState.kind !== 'reading' &&
-                                            updateState.kind !== 'checking' &&
-                                            !busyInstall &&
-                                            !busyRollback &&
-                                            !busyChannel
-                                        }
-                                        canRollback={
-                                            (rollbackSnapshotAvailable ||
-                                                rollbackStuck) &&
-                                            !busyInstall &&
-                                            !busyChannel
-                                        }
-                                        channel={releaseChannel}
-                                        channelError={channelError}
-                                        installError={installError}
-                                        onInstall={() => void handleInstall()}
-                                        onRefresh={() => void readRelease()}
-                                        onRollback={() => void handleRollback()}
-                                        onSwitchChannel={(channel) =>
-                                            void handleSwitchChannel(channel)
-                                        }
-                                        rollbackError={rollbackError}
-                                        rollbackStuck={rollbackStuck}
-                                        state={updateState}
-                                    />
-                                </>
-                            ) : null}
                         </CardContent>
                     </Card>
+
+                    <UpdatesCard controllerId={controllerId} />
 
                     {isOwner ? (
                         <Card>
@@ -803,183 +560,6 @@ export default function SettingsPage() {
                 </div>
             </PageColumns>
         </Page>
-    )
-}
-
-function releaseChannelLabel(channel: string | null): string {
-    if (channel === 'stable') return 'Stable'
-    if (channel === 'canary') return 'Canary'
-    if (!channel) return '—'
-    return channel
-}
-
-function updateStatusCopy(state: ReleaseReadState): string {
-    switch (state.kind) {
-        case 'idle':
-        case 'reading':
-            return 'Reading the installed Release…'
-        case 'checking':
-            return 'Checking for a newer Release…'
-        case 'current':
-            return 'No newer Release is available.'
-        case 'newer':
-            return 'A newer Release is available.'
-        case 'error':
-            return state.message
-    }
-}
-
-function CoreUpdatesBlock({
-    state,
-    canRefresh,
-    onRefresh,
-    canInstall,
-    busyInstall,
-    installError,
-    onInstall,
-    canRollback,
-    busyRollback,
-    rollbackError,
-    rollbackStuck,
-    onRollback,
-    channel,
-    busyChannel,
-    channelError,
-    onSwitchChannel,
-}: {
-    state: ReleaseReadState
-    canRefresh: boolean
-    onRefresh: () => void
-    canInstall: boolean
-    busyInstall: boolean
-    installError: string | null
-    onInstall: () => void
-    canRollback: boolean
-    busyRollback: boolean
-    rollbackError: string | null
-    rollbackStuck: boolean
-    onRollback: () => void
-    channel: string | null
-    busyChannel: boolean
-    channelError: string | null
-    onSwitchChannel: (channel: ReleaseChannel) => void
-}) {
-    const busy = busyInstall || busyRollback || busyChannel
-    const destructive =
-        state.kind === 'error' ||
-        installError !== null ||
-        rollbackError !== null ||
-        channelError !== null ||
-        rollbackStuck
-    const statusCopy = rollbackStuck
-        ? 'Rollback is stuck. The previous Release stays in Maintenance mode until it is healthy.'
-        : (channelError ??
-          rollbackError ??
-          installError ??
-          updateStatusCopy(state))
-    return (
-        <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-                <div>
-                    <p className="font-medium text-sm">Release</p>
-                    <p
-                        className={
-                            destructive
-                                ? 'text-destructive text-xs'
-                                : 'text-muted-foreground text-xs'
-                        }
-                    >
-                        {statusCopy}
-                    </p>
-                    {rollbackStuck && rollbackError ? (
-                        <p className="text-destructive text-xs">
-                            {rollbackError}
-                        </p>
-                    ) : null}
-                </div>
-                <div className="flex shrink-0 flex-wrap justify-end gap-2">
-                    <Button
-                        aria-pressed={channel === 'stable'}
-                        disabled={busy || channel !== 'canary'}
-                        onClick={() => onSwitchChannel('stable')}
-                        size="sm"
-                        variant={channel === 'stable' ? 'secondary' : 'outline'}
-                    >
-                        Stable
-                    </Button>
-                    <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                            <Button
-                                aria-pressed={channel === 'canary'}
-                                disabled={busy || channel !== 'stable'}
-                                size="sm"
-                                variant={
-                                    channel === 'canary'
-                                        ? 'secondary'
-                                        : 'outline'
-                                }
-                            >
-                                Canary
-                            </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                            <AlertDialogHeader>
-                                <AlertDialogMedia>
-                                    <TriangleAlertIcon />
-                                </AlertDialogMedia>
-                                <AlertDialogTitle>
-                                    Switch to the Canary channel?
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                    Canary is the development channel, and its
-                                    Releases may break things in this Home.
-                                    Switching may install the latest Canary
-                                    Release right away, and switching back to
-                                    Stable does not undo it. Stay on Stable for
-                                    a Home people rely on.
-                                </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                <AlertDialogAction
-                                    onClick={() => onSwitchChannel('canary')}
-                                    variant="destructive"
-                                >
-                                    Switch to Canary
-                                </AlertDialogAction>
-                            </AlertDialogFooter>
-                        </AlertDialogContent>
-                    </AlertDialog>
-                    {canRollback ? (
-                        <Button
-                            disabled={busyRollback || busyChannel}
-                            onClick={onRollback}
-                            size="sm"
-                            variant="outline"
-                        >
-                            {busyRollback
-                                ? rollbackStuck
-                                    ? 'Retrying…'
-                                    : 'Rolling back…'
-                                : rollbackStuck
-                                  ? 'Retry rollback'
-                                  : 'Roll back'}
-                        </Button>
-                    ) : null}
-                    {canInstall ? (
-                        <Button disabled={busy} onClick={onInstall} size="sm">
-                            {busyInstall ? 'Installing…' : 'Install'}
-                        </Button>
-                    ) : null}
-                    {canRefresh ? (
-                        <Button onClick={onRefresh} size="sm" variant="outline">
-                            <RotateCwIcon data-icon="inline-start" />
-                            Check
-                        </Button>
-                    ) : null}
-                </div>
-            </div>
-        </div>
     )
 }
 

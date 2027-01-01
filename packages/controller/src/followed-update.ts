@@ -43,10 +43,15 @@ export type FollowedUpdate =
           step: RunningOsUpdateStep
           stepProgress: StepProgress
           ownerDetails?: OsUpdateOwnerDetails
+          inBackground?: true
       }
-    | { phase: 'osRestarting'; lastStep: OsUpdate['step'] | null }
-    | { phase: 'osFinished'; result: OsUpdateResult }
-    | { phase: 'osUnreachable' }
+    | {
+          phase: 'osRestarting'
+          lastStep: OsUpdate['step'] | null
+          inBackground?: true
+      }
+    | { phase: 'osFinished'; result: OsUpdateResult; inBackground?: true }
+    | { phase: 'osUnreachable'; inBackground?: true }
 
 const seenReleaseUpdateSchema = z.object({
     kind: updateKindSchema,
@@ -62,6 +67,7 @@ const seenOsUpdateSchema = z.object({
     startedAt: z.string().optional(),
     lastStep: osUpdateStepSchema.optional(),
     earlierResultAt: z.string().nullable().optional(),
+    asked: z.literal(true).optional(),
 })
 
 export const lastSeenUpdateSchema = z.discriminatedUnion('kind', [
@@ -83,6 +89,7 @@ export function knownFrom(status: UpdateStatusResponse): KnownBefore {
 }
 
 const MINUTE_MS = 60_000
+const LISTEN_BEFORE_UNREACHABLE_MS = MINUTE_MS
 const UPDATE_SILENCE_LIMIT_MINUTES = 45
 const OS_TRIAL_GUARD_MINUTES = 10
 const OS_HEALTH_GATE_LIMIT_MINUTES = 8
@@ -115,16 +122,46 @@ export function expectedUpdate(
     expectedUntil: number
 ): LastSeenUpdate {
     return kind === 'osUpdate'
-        ? { kind, heardAt, expectedUntil, earlierResultAt: osResultAt }
+        ? {
+              kind,
+              heardAt,
+              expectedUntil,
+              earlierResultAt: osResultAt,
+              asked: true,
+          }
         : { kind, heardAt, expectedUntil, platformVersion }
 }
 
-export function silentState(seen: LastSeenUpdate, now: number): FollowedUpdate {
-    const silentFor = now - seen.heardAt
+export function homeWorksDuring(step: OsUpdate['step'] | null): boolean {
+    return step === 'downloading' || step === 'writing'
+}
+
+function backgroundFlag({
+    asked,
+    lastStep,
+}: Pick<SeenOsUpdate, 'asked' | 'lastStep'>): { inBackground?: true } {
+    return !asked && homeWorksDuring(lastStep ?? null)
+        ? { inBackground: true }
+        : {}
+}
+
+export function silentState(
+    seen: LastSeenUpdate,
+    now: number,
+    listeningSince: number
+): FollowedUpdate {
+    const silentFor =
+        now - listeningSince >= LISTEN_BEFORE_UNREACHABLE_MS
+            ? now - seen.heardAt
+            : 0
     if (seen.kind === 'osUpdate') {
         return silentFor >= OS_UPDATE_SILENCE_LIMIT_MS
-            ? { phase: 'osUnreachable' }
-            : { phase: 'osRestarting', lastStep: seen.lastStep ?? null }
+            ? { phase: 'osUnreachable', ...backgroundFlag(seen) }
+            : {
+                  phase: 'osRestarting',
+                  lastStep: seen.lastStep ?? null,
+                  ...backgroundFlag(seen),
+              }
     }
     return silentFor >= UPDATE_SILENCE_LIMIT_MS
         ? { phase: 'unreachable' }
@@ -202,6 +239,7 @@ function runningOnLan(
             earlierResultAt: earlier
                 ? earlier.earlierResultAt
                 : known.osResultAt,
+            ...(earlier?.asked && { asked: true }),
         },
         state: {
             phase: 'osUpdating',
@@ -211,6 +249,7 @@ function runningOnLan(
                 fromCore.ownerDetails && {
                     ownerDetails: fromCore.ownerDetails,
                 }),
+            ...backgroundFlag({ asked: earlier?.asked, lastStep: step }),
         },
     }
 }
@@ -320,6 +359,9 @@ function readOsUpdate(
     const update = os?.update
     const result = os?.lastUpdateResult
     if (update && update.step !== 'readyToRestart') {
+        const asked =
+            seen?.asked === true &&
+            (seen.startedAt ?? update.startedAt) === update.startedAt
         const ownerDetails = osOwnerDetailsOf(update)
         return {
             now: 'running',
@@ -329,18 +371,30 @@ function readOsUpdate(
                 startedAt: update.startedAt,
                 lastStep: update.step,
                 earlierResultAt: result?.finishedAt ?? null,
+                ...(asked && { asked }),
             },
             state: {
                 phase: 'osUpdating',
                 step: update.step,
                 stepProgress: update.stepProgress,
                 ...(ownerDetails && { ownerDetails }),
+                ...backgroundFlag({
+                    ...(asked && { asked }),
+                    lastStep: update.step,
+                }),
             },
         }
     }
     if (!seen) return { now: 'notFollowed' }
     if (result && isResultOf(seen, result, update !== undefined)) {
-        return { now: 'ended', state: { phase: 'osFinished', result } }
+        return {
+            now: 'ended',
+            state: {
+                phase: 'osFinished',
+                result,
+                ...(result.outcome === 'failed' && backgroundFlag(seen)),
+            },
+        }
     }
     if (seen.expectedUntil !== undefined) return { now: 'awaitingStart' }
     if (!update) return { now: 'ended', state: { phase: 'idle' } }
@@ -391,7 +445,7 @@ export function withoutOwnerDetails(state: FollowedUpdate): FollowedUpdate {
         case 'osFinished': {
             const { outcome, startedAt, finishedAt } = state.result
             return {
-                phase: 'osFinished',
+                ...state,
                 result: { outcome, startedAt, finishedAt },
             }
         }
