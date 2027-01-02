@@ -21,6 +21,7 @@
         "@clerk/nextjs": "catalog:",
         "@clerk/ui": "catalog:",
         "@nemu/assets": "workspace:*",
+        "@nemu/protocol": "workspace:*",
         "@nemu/ui": "workspace:*",
         "@t3-oss/env-nextjs": "^0.13.11",
         "lucide-react": "^1.23.0",
