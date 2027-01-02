@@ -1,6 +1,10 @@
 'use client'
 
-import { useController, useControllerFeature } from '@nemu/controller'
+import {
+    newRoomCopy,
+    useController,
+    useControllerFeature,
+} from '@nemu/controller'
 import { rereadsAutomation } from '@nemu/controller/automation-pushes'
 import { automationCopy } from '@nemu/controller/automation-text'
 import { serviceLabel } from '@nemu/controller/system'
@@ -55,7 +59,6 @@ function crumbsFor(pathname: string, automationName: string): Crumb[] {
     if (!section) return []
     const first = { label: titleCase(section), href: `/${section}` }
     if (!second) return [first]
-    const href = `/${section}/${second}`
     switch (section) {
         case 'automations':
             if (second === 'new') {
@@ -63,9 +66,11 @@ function crumbsFor(pathname: string, automationName: string): Crumb[] {
             }
             return [
                 first,
-                { label: automationName, href },
+                { label: automationName, href: `/${section}/${second}` },
                 ...(third ? [{ label: titleCase(third) }] : []),
             ]
+        case 'rooms':
+            return [first, { label: newRoomCopy.title }]
         case 'devices':
             return [
                 first,

@@ -82,6 +82,17 @@ describe('Breadcrumbs', () => {
         ).toEqual(['/', '/system'])
     })
 
+    it('names the New Room page', async () => {
+        pathname = '/rooms/new'
+        renderWithController(<DashboardBreadcrumbs />, automationHome())
+
+        expect(await screen.findByText('New Room')).toBeTruthy()
+        expect(screen.getByRole('link', { name: 'Rooms' })).toHaveAttribute(
+            'href',
+            '/rooms'
+        )
+    })
+
     it('never shows a Device’s id', async () => {
         pathname = '/devices/00000000-0000-4000-8000-000000000001'
         renderWithController(<DashboardBreadcrumbs />, automationHome())
