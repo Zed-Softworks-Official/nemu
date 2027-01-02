@@ -8,6 +8,8 @@ After=docker.service
 ExecStart=/usr/lib/nemu-os/first-start
 Restart=on-failure
 RestartSec=30
+# The drive is too small. The next start of the Controller looks again.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target

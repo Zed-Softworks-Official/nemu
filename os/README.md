@@ -71,7 +71,13 @@ makes the Home's secrets, starts the Home, installs the units of the host daemon
 announces the Home on the local network. It asks for nothing. It doesn't open the Claim
 window: Core does, once it has registered with Nemu. First start needs Ethernet.
 
-After a failure it runs again from the top, 30 seconds later. After a power cut it runs
+It also needs a drive sold as 32 GB or larger. Before it makes, downloads or erases anything,
+it compares the drive that the system runs from with `MIN_DRIVE_BYTES`, 28 GiB. On a smaller
+one it says so on the screen and stops. systemd doesn't run it again until the next start of
+the Controller. A Home that is already there is left alone, and a size that can't be read
+stops nothing. 64 GB or more is better, for longer History.
+
+After any other failure it runs again from the top, 30 seconds later. After a power cut it runs
 again at the next start. A new run:
 
 - downloads the images again if the power went before they were all on the drive.
