@@ -1,6 +1,6 @@
 # Subdomain cutover
 
-Production hostnames for Nemu cloud surfaces and the controller installer.
+Production hostnames for Nemu’s hosted surfaces and the controller installer.
 
 | Hostname | App / asset | Platform |
 | -------- | ----------- | -------- |

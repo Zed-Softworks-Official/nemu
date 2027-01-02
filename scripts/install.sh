@@ -10,7 +10,7 @@
 # Environment variables must be passed to `sh`, not `curl`. `sudo` resets the
 # environment, so prefix vars on the `sudo … sh` side (or pass flags after `--`).
 #
-# Usage (zero-config against Nemu cloud — no env vars required):
+# Usage (zero-config against Nemu's servers — no env vars required):
 #   curl -fsSL https://get.nemu.sh | sudo sh
 #   curl -fsSL https://get.nemu.sh | sudo NEMU_FORCE=1 sh
 #   curl -fsSL https://get.nemu.sh | sudo sh -s -- --force
