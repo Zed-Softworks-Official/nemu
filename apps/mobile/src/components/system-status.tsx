@@ -279,6 +279,12 @@ function Readings({
                     value={identity.platformVersion ?? levelLabel.unavailable}
                 />
                 <Row
+                    label="nemuOS version"
+                    mono={Boolean(identity.osVersion)}
+                    stale={stale}
+                    value={identity.osVersion ?? levelLabel.unavailable}
+                />
+                <Row
                     label="Release channel"
                     stale={stale}
                     value={

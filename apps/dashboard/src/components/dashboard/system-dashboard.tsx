@@ -267,6 +267,11 @@ function SystemReadings({
                                 value={identity.platformVersion}
                             />
                             <Fact
+                                label="nemuOS version"
+                                mono
+                                value={identity.osVersion}
+                            />
+                            <Fact
                                 label="Release channel"
                                 value={
                                     identity.releaseChannel

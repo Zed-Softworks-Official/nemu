@@ -151,6 +151,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
         owner["identity"],
         json!({
             "platformVersion": null,
+            "osVersion": null,
             "releaseChannel": null,
             "coreUptime": reading(json!(600), "seconds", "ok"),
             "hostUptime": reading(json!(3_600), "seconds", "ok"),

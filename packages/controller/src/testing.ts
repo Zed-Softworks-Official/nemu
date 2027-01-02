@@ -2522,6 +2522,7 @@ export function healthySystemStatus(): SystemStatus {
     return {
         identity: {
             platformVersion: '0.3.0',
+            osVersion: '0.2.0',
             releaseChannel: 'stable',
             coreUptime: ok(600, 'seconds'),
             hostUptime: ok(3600, 'seconds'),

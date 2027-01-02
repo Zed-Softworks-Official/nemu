@@ -12,6 +12,7 @@ const GIB = 1024 ** 3
 const status = {
     identity: {
         platformVersion: '0.3.0',
+        osVersion: '0.2.0',
         releaseChannel: 'stable',
         coreUptime: { value: 600, unit: 'seconds', level: 'ok' },
         hostUptime: { value: 3600, unit: 'seconds', level: 'ok' },
@@ -90,6 +91,16 @@ describe('System status', () => {
         const { zigbeeCoordinator: _, ...older } = status
 
         assert.equal(systemStatusSchema.parse(older).zigbeeCoordinator, null)
+    })
+
+    it('knows no nemuOS version from a Core that sends none', () => {
+        const { osVersion: _, ...identity } = status.identity
+
+        assert.equal(
+            systemStatusSchema.parse({ ...status, identity }).identity
+                .osVersion,
+            null
+        )
     })
 
     it('refuses a reading that is unavailable yet carries a value', () => {
