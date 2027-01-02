@@ -54,6 +54,11 @@ import {
     readUpdaterStatusNear,
     type TypedAddressStore,
 } from '~/lib/local-link-reach'
+import {
+    createLocalLinkSearchLog,
+    type LocalLinkSearch,
+    type LocalLinkSearchLog,
+} from '~/lib/local-link-search'
 import type { LanBrowser, LanBrowserOptions } from '~/lib/mdns-browser'
 import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 
@@ -129,6 +134,7 @@ type HomeSessionValue = {
     typedAddress: string | null
     setTypedAddress: (address: string | null) => void
     linkAttempts: LinkAttempt[]
+    localLinkSearch: LocalLinkSearch
     switchHome: () => void
     createPairing: (home: MobileHome) => AccessClientPairing
     completePairing: () => void
@@ -436,7 +442,7 @@ export function HomeSessionProvider({
 
     const createPairing = useCallback(
         (home: MobileHome) => {
-            const tried: LinkAttempt[] = []
+            let tried: LinkAttempt[] = []
             const publish = () =>
                 setAttempts({
                     controllerId: home.controllerId,
@@ -447,11 +453,12 @@ export function HomeSessionProvider({
                 keyStore: accessClientKeyStore,
                 linkTimeoutMs: 15_000,
                 openLocalLink: (signal) => {
-                    tried.length = 0
+                    const run: LinkAttempt[] = []
+                    tried = run
                     publish()
                     return reachHome(home, signal, (attempt) => {
-                        tried.push(attempt)
-                        publish()
+                        run.push(attempt)
+                        if (run === tried) publish()
                     })
                 },
                 pairOnLocalLink: async (link, staging, progress) => {
@@ -542,16 +549,29 @@ export function HomeSessionProvider({
     )
     const homeName = activeHome?.name
     const homeAddress = activeHome?.address
+    const searchLog = useMemo(() => {
+        void activeId
+        void homeAddress
+        return createLocalLinkSearchLog()
+    }, [activeId, homeAddress])
+    const localLinkSearch = useSyncExternalStore(
+        searchLog.subscribe,
+        searchLog.get,
+        searchLog.get
+    )
     const controllerConnectors = useMemo<Partial<ControllerConnectors>>(
         () => ({
             openLocalLink: ({ controllerId, signal }) =>
-                reachHome(
-                    {
-                        controllerId,
-                        name: homeName ?? '',
-                        address: homeAddress,
-                    },
-                    signal
+                searchLog.record((onAttempt) =>
+                    reachHome(
+                        {
+                            controllerId,
+                            name: homeName ?? '',
+                            address: homeAddress,
+                        },
+                        signal,
+                        onAttempt
+                    )
                 ),
             readUpdaterStatus: ({ controllerId }) =>
                 readUpdaterStatusNear({
@@ -571,6 +591,7 @@ export function HomeSessionProvider({
             homeAddress,
             lastHostStore,
             browseLan,
+            searchLog,
         ]
     )
 
@@ -587,6 +608,7 @@ export function HomeSessionProvider({
             typedAddress: activeHome?.address ?? null,
             setTypedAddress,
             linkAttempts,
+            localLinkSearch,
             switchHome,
             createPairing,
             completePairing,
@@ -605,6 +627,7 @@ export function HomeSessionProvider({
             findControllers,
             setTypedAddress,
             linkAttempts,
+            localLinkSearch,
             switchHome,
             createPairing,
             completePairing,
@@ -637,6 +660,7 @@ export function HomeSessionProvider({
                     />
                 ) : null}
                 <HomeNetworkWatcher homeNetwork={homeNetwork} />
+                <LocalLinkWatcher searchLog={searchLog} />
                 {children}
             </ControllerProvider>
         </HomeSessionContext.Provider>
@@ -684,6 +708,16 @@ function HomeNetworkWatcher(props: { homeNetwork: HomeNetwork }) {
         remember()
         return homeNetwork.onChange(remember)
     }, [homeNetwork, status.mode])
+    return null
+}
+
+function LocalLinkWatcher(props: { searchLog: LocalLinkSearchLog }) {
+    const { connection } = useController()
+    const { searchLog } = props
+    useEffect(
+        () => connection.subscribeStatus(({ mode }) => searchLog.follow(mode)),
+        [connection, searchLog]
+    )
     return null
 }
 

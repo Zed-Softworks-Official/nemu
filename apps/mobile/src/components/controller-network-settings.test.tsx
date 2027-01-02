@@ -30,6 +30,9 @@ jest.mock('~/components/home-session', () => ({
         activeHome: { controllerId: 'lake', name: 'Lake House' },
         clearPairing: () => {},
         switchHome: () => {},
+        localLinkSearch: { kind: 'none' },
+        typedAddress: null,
+        setTypedAddress: () => {},
     }),
 }))
 
