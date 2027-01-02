@@ -247,7 +247,7 @@ async function settleBy(sent: Promise<unknown>, deadline: number) {
 
 const convexErrorSchema = z.object({ data: z.object({ code: z.string() }) })
 
-function convexErrorCode(error: unknown): string | null {
+export function convexErrorCode(error: unknown): string | null {
     const parsed = convexErrorSchema.safeParse(error)
     return parsed.success ? parsed.data.data.code : null
 }

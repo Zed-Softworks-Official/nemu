@@ -2771,6 +2771,7 @@ export { FakeAutomations } from './fake-automations.ts'
 export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
+export { fakeHomePlan, fakePlanOverview } from './fake-plans.ts'
 
 export function fakeLocalLinkTo(
     pairing: FakePairingController

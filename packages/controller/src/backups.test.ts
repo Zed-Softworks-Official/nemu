@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
-import { ApiError } from '@nemu/protocol'
+import { ApiError, PLAN_CATALOG } from '@nemu/protocol'
 import {
     backupActionsOver,
     backupKeyChangedSinceSeen,
@@ -238,7 +238,7 @@ describe('Cloud backup settings', () => {
         assert.equal(state.kind, 'needsPlan')
         assert.equal(
             state.message,
-            'Cloud backup needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus.'
+            `Cloud backup needs a ${PLAN_CATALOG.supporter.name} Plan.`
         )
     })
 
@@ -256,7 +256,7 @@ describe('Cloud backup settings', () => {
         assert.equal(state.kind === 'lapsed' && state.daysLeft, 28)
         assert.match(
             state.message,
-            /^No Owner of this Home is on Nemu Cloud or Nemu Cloud Plus any more\. .* 28 days/
+            /^No Plan covers this Home any more\. .* 28 days/
         )
     })
 
@@ -267,7 +267,10 @@ describe('Cloud backup settings', () => {
             deleteAt: null,
         })
         assert.equal(state.kind, 'entitled')
-        assert.match(state.message, /on Nemu Cloud Plus\.$/)
+        assert.equal(
+            state.message,
+            `Included with the ${PLAN_CATALOG.whale.name} Plan.`
+        )
     })
 
     it('summarises the Last backup', () => {

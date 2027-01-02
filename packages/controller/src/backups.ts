@@ -130,9 +130,7 @@ export function retentionLabel(kept: number, retention: number): string {
     return `${kept} of ${retention} kept`
 }
 
-const ON_A_PAID_PLAN = `on ${PLAN_CATALOG.supporter.name} or ${PLAN_CATALOG.whale.name}`
-
-export const CLOUD_BACKUP_NEEDS_PLAN = `Cloud backup needs an Owner of this Home ${ON_A_PAID_PLAN}.`
+export const CLOUD_BACKUP_NEEDS_PLAN = `Cloud backup needs a ${PLAN_CATALOG.supporter.name} Plan.`
 
 const DAY_MS = 86_400_000
 
@@ -151,7 +149,7 @@ export function cloudBackupPlanState(
             kind: 'lapsed',
             daysLeft,
             deleteAt: cloud.deleteAt,
-            message: `No Owner of this Home is ${ON_A_PAID_PLAN} any more. Its Cloud backups are deleted in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}: download one or renew before then.`,
+            message: `No Plan covers this Home any more. Its Cloud backups are deleted in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}. Download one to keep it.`,
         }
     }
     if (cloud.plan === 'community') {
@@ -159,7 +157,7 @@ export function cloudBackupPlanState(
     }
     return {
         kind: 'entitled',
-        message: `Included because an Owner of this Home is on ${PLAN_CATALOG[cloud.plan].name}.`,
+        message: `Included with the ${PLAN_CATALOG[cloud.plan].name} Plan.`,
     }
 }
 

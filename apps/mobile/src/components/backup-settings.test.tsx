@@ -1,4 +1,8 @@
-import { BACKUP_KEY_CHANGED, useController } from '@nemu/controller'
+import {
+    BACKUP_KEY_CHANGED,
+    CLOUD_BACKUP_NEEDS_PLAN,
+    useController,
+} from '@nemu/controller'
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
 import type { Plan, SessionRole } from '@nemu/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
@@ -91,11 +95,7 @@ describe('Backups in Settings', () => {
         controller.cloudBackup.enabled = false
         await renderSettings(controller)
 
-        expect(
-            await screen.findByText(
-                'Cloud backup needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus.'
-            )
-        ).toBeTruthy()
+        expect(await screen.findByText(CLOUD_BACKUP_NEEDS_PLAN)).toBeTruthy()
     })
 
     it('shows the failed Last backup and its reason', async () => {
