@@ -246,8 +246,25 @@ export const failureTitle = {
     signUp: 'Couldn’t sign up',
     startUpdate: 'Couldn’t start the update',
     takeCloudBackup: 'Couldn’t take a Cloud backup',
+    turnOffHealthAlerts: 'Couldn’t turn off health alerts',
+    turnOnHealthAlerts: 'Couldn’t turn on health alerts',
     findThisAccessClient: (accessClient: AccessClientWord) =>
         `Couldn’t use this ${accessClient}’s location`,
+} as const
+
+export const healthAlertsCopy = {
+    title: 'Controller health alerts',
+    description:
+        'Get a notification when your Controller needs attention, and another when it has recovered. Notifications never say what’s wrong or name your Home.',
+    toggle: 'Notify this phone',
+    needsInternet: 'Turning alerts on or off needs the Internet.',
+    checkInternet: 'Check that this phone is online.',
+    missingFromBuild: 'This version of Nemu can’t receive notifications.',
+    blocked: {
+        title: 'Notifications are off for Nemu',
+        description:
+            'Allow notifications in the phone’s settings to get health alerts.',
+    },
 } as const
 
 export const ROOMS_MISSING_DETAIL = 'Devices are shown without their Rooms.'

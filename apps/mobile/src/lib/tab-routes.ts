@@ -83,6 +83,10 @@ export function joinWifiHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/settings/join-wifi` as const
 }
 
+export function systemHref(segments: readonly string[]) {
+    return `/(app)/(tabs)/${activeTab(segments)}/system` as const
+}
+
 const TAB_ROOTS = {
     '(home)': '/(app)/(tabs)/(home)',
     '(devices)': '/(app)/(tabs)/(devices)/devices',

@@ -64,6 +64,13 @@
                 }
             ],
             [
+                "expo-notifications",
+                {
+                    "color": "#398cfa",
+                    "defaultChannel": "controller-health"
+                }
+            ],
+            [
                 "expo-camera",
                 {
                     "cameraPermission": "Nemu uses the camera to scan a Device's Matter QR code so your Controller can add it to your Home.",
