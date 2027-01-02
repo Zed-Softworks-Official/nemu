@@ -513,8 +513,8 @@ describe('The usage report', () => {
         expect(perPayingHomeUsd).toEqual({
             usage: 0,
             fixed: 22.5,
-            paymentFees: 0.633,
-            total: 23.133,
+            paymentFees: 0.9625,
+            total: 23.4625,
         })
     })
 

@@ -34,7 +34,7 @@ export const RATE_TABLES: readonly [RateTable, ...RateTable[]] = [
         sources: [
             'https://www.convex.dev/pricing',
             'https://vercel.com/pricing',
-            'https://clerk.com/pricing',
+            'https://polar.sh/docs/merchant-of-record/fees',
         ],
         usdPer: {
             functionCall: 2 / 1_000_000,
@@ -63,6 +63,6 @@ export const RATE_TABLES: readonly [RateTable, ...RateTable[]] = [
             { name: 'Convex Professional, 1 developer', usd: 25 },
             { name: 'Vercel Pro, 1 seat', usd: 20 },
         ],
-        payment: { share: 0.029 + 0.007, usdEach: 0.3 },
+        payment: { share: 0.05, usdEach: 0.5 },
     },
 ]
