@@ -54,7 +54,7 @@ import {
     readUpdaterStatusNear,
     type TypedAddressStore,
 } from '~/lib/local-link-reach'
-import type { LanBrowser } from '~/lib/mdns-browser'
+import type { LanBrowser, LanBrowserOptions } from '~/lib/mdns-browser'
 import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 
 export type MobileHome = {
@@ -191,10 +191,10 @@ export async function findLanControllers(
 
 async function browse(
     browseLan: LanBrowser | undefined,
-    signal?: AbortSignal
+    options: LanBrowserOptions
 ): Promise<LocalAddress[]> {
     if (!browseLan) return []
-    return browseLan({ signal }).catch(() => [])
+    return browseLan(options).catch(() => [])
 }
 
 type HomeSessionProviderProps = {
@@ -376,7 +376,7 @@ export function HomeSessionProvider({
         async (signal?: AbortSignal, typed?: string | null) => {
             const addresses: LocalAddress[] = [
                 ...(typed ? [{ host: typed, typed: true }] : []),
-                ...(await browse(browseLan, signal)).filter(
+                ...(await browse(browseLan, { signal })).filter(
                     (address) => address.host !== typed
                 ),
             ]
@@ -426,9 +426,9 @@ export function HomeSessionProvider({
                 }
             }
             const tried = new Set(known.map((address) => address.host))
-            const found = (await browse(browseLan, signal)).filter(
-                (address) => !tried.has(address.host)
-            )
+            const found = (
+                await browse(browseLan, { signal, controllerId })
+            ).filter((address) => !tried.has(address.host))
             return reach(found)
         },
         [browseLan, identify, openLink, lastHostStore]
@@ -557,7 +557,7 @@ export function HomeSessionProvider({
                 readUpdaterStatusNear({
                     controllerId,
                     hosts: [lastHostStore.get(controllerId), homeAddress],
-                    browseLan: () => browse(browseLan),
+                    browseLan: () => browse(browseLan, { controllerId }),
                     read: readUpdaterStatusAt,
                 }),
             ...connectors,
