@@ -20,6 +20,7 @@ export function ControllerSheet({
 }) {
     return (
         <ScrollView
+            automaticallyAdjustKeyboardInsets
             contentContainerClassName="gap-6 p-6 pb-10"
             keyboardShouldPersistTaps="handled"
         >
