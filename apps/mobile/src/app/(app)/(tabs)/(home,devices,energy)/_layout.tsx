@@ -17,11 +17,6 @@ const sheetOptions: ComponentProps<typeof Stack.Screen>['options'] = {
     contentStyle: { backgroundColor: colors.background },
 }
 
-const fullSheetOptions: ComponentProps<typeof Stack.Screen>['options'] = {
-    ...sheetOptions,
-    sheetAllowedDetents: [1],
-}
-
 export default function TabStackLayout() {
     return (
         <Stack
@@ -30,17 +25,26 @@ export default function TabStackLayout() {
                 contentStyle: { backgroundColor: 'transparent' },
             }}
         >
-            <Stack.Screen name="add-device" options={sheetOptions} />
             <Stack.Screen name="device/[deviceId]" options={sheetOptions} />
+            <Stack.Screen
+                name="device/[deviceId]/rename"
+                options={sheetOptions}
+            />
             <Stack.Screen name="update" options={sheetOptions} />
             <Stack.Screen name="room/[roomId]" options={sheetOptions} />
-            <Stack.Screen name="room/new" options={sheetOptions} />
+            <Stack.Screen name="room/[roomId]/rename" options={sheetOptions} />
+            <Stack.Screen name="home-timezone" options={sheetOptions} />
+            <Stack.Screen name="home-location" options={sheetOptions} />
+            <Stack.Screen
+                name="settings/controller-address"
+                options={sheetOptions}
+            />
+            <Stack.Screen name="settings/join-wifi" options={sheetOptions} />
             <Stack.Screen name="service-log/[service]" options={sheetOptions} />
             <Stack.Screen
                 name="automation/[automationId]"
                 options={sheetOptions}
             />
-            <Stack.Screen name="automation/new" options={fullSheetOptions} />
         </Stack>
     )
 }

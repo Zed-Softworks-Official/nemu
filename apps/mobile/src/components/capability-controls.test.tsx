@@ -98,7 +98,7 @@ async function setup(options?: {
         </ControllerProvider>
     )
     if (options?.sheet) {
-        await screen.findByLabelText('Device name')
+        await screen.findByRole('button', { name: 'Rename' })
         return controller
     }
     await screen.findByLabelText(

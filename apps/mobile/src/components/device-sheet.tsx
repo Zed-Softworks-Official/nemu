@@ -11,7 +11,8 @@ import {
     useController,
 } from '@nemu/controller'
 import type { Device } from '@nemu/protocol'
-import { Lamp, Trash2 } from 'lucide-react-native'
+import { useRouter, useSegments } from 'expo-router'
+import { Lamp, Pencil, Trash2 } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
@@ -24,15 +25,10 @@ import {
     useDeviceStatus,
     useLastKnown,
 } from '~/components/control-surface'
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import {
     RoomChoice,
     SetupStatus,
-    SetupTextInput,
     StatusLine,
     useSetupAction,
 } from '~/components/device-setup'
@@ -42,6 +38,7 @@ import { Empty } from '~/components/ui/empty'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
+import { renameDeviceHref } from '~/lib/tab-routes'
 
 export function DeviceSheet({
     deviceId,
@@ -50,48 +47,19 @@ export function DeviceSheet({
     deviceId: string
     onClose: () => void
 }) {
-    const {
-        devices,
-        live,
-        loadFailed,
-        capabilities,
-        capabilitiesCurrent,
-        setSetupState,
-    } = useHomeControl()
+    const { devices, capabilities, capabilitiesCurrent, setSetupState } =
+        useHomeControl()
     const lastKnown = useLastKnown()
     const statusOf = useDeviceStatus()
     const device = devices?.find((candidate) => candidate.id === deviceId)
 
     useEffect(() => {
-        for (const subject of ['rename', 'device-room', 'remove']) {
+        for (const subject of ['device-room', 'remove']) {
             setSetupState(`${subject}:${deviceId}`, { phase: 'idle' })
         }
     }, [deviceId, setSetupState])
 
-    if (!device) {
-        return (
-            <ControllerSheet
-                missing={
-                    devices === undefined
-                        ? 'The Device’s controls and readings'
-                        : undefined
-                }
-                onClose={onClose}
-                title="Device"
-            >
-                <LoadErrorBanner />
-                {devices ? (
-                    <Empty
-                        description={deviceNotFoundCopy.description}
-                        icon={Lamp}
-                        title={deviceNotFoundCopy.title}
-                    />
-                ) : live && !loadFailed ? (
-                    <ActivityIndicator color={colors.primary} />
-                ) : null}
-            </ControllerSheet>
-        )
-    }
+    if (!device) return <MissingDeviceSheet onClose={onClose} />
 
     const controls = controlsForDevice(device)
     const measurements = capabilitiesForDevice(device, capabilities)
@@ -148,7 +116,7 @@ export function DeviceSheet({
                 ))}
             </SheetSection>
             <SheetSection title="Edit">
-                <DeviceRename device={device} />
+                <RenameDevice device={device} />
                 <DeviceRoom device={device} />
                 <DeviceRemoval device={device} onRemoved={onClose} />
             </SheetSection>
@@ -156,55 +124,54 @@ export function DeviceSheet({
     )
 }
 
-function DeviceRename({ device }: { device: Device }) {
-    const { renameDevice } = useController()
-    const { reachable } = useControllerSheet()
-    const { state, run, dismiss, busy } = useSetupAction(`rename:${device.id}`)
-    const [name, setName] = useState(device.name)
-    const trimmed = name.trim()
-    const enabled = reachable && !busy
-
+export function MissingDeviceSheet({ onClose }: { onClose: () => void }) {
+    const { devices, live, loadFailed } = useHomeControl()
     return (
-        <View className="gap-2">
-            <SetupTextInput
-                editable={enabled}
-                label="Device name"
-                onChangeText={setName}
-                value={name}
-            />
-            <View className="flex-row">
-                <Button
-                    busy={busy}
-                    disabled={
-                        !enabled || trimmed === '' || trimmed === device.name
-                    }
-                    onPress={() =>
-                        run(
-                            () =>
-                                renameDevice({
-                                    deviceId: device.id,
-                                    name: trimmed,
-                                }),
-                            `Renamed to ${trimmed}`
-                        )
-                    }
-                    title={busy ? 'Saving…' : 'Save name'}
-                    variant="outline"
+        <ControllerSheet
+            missing={
+                devices === undefined
+                    ? 'The Device’s controls and readings'
+                    : undefined
+            }
+            onClose={onClose}
+            title="Device"
+        >
+            <LoadErrorBanner />
+            {devices ? (
+                <Empty
+                    description={deviceNotFoundCopy.description}
+                    icon={Lamp}
+                    title={deviceNotFoundCopy.title}
                 />
-            </View>
-            <SetupStatus
-                failure={failureTitle.renameDevice}
-                onDismiss={dismiss}
-                state={state}
+            ) : live && !loadFailed ? (
+                <ActivityIndicator color={colors.primary} />
+            ) : null}
+        </ControllerSheet>
+    )
+}
+
+function RenameDevice({ device }: { device: Device }) {
+    const router = useRouter()
+    const segments = useSegments()
+    const { live } = useHomeControl()
+    return (
+        <View className="flex-row">
+            <Button
+                disabled={!live}
+                icon={Pencil}
+                onPress={() =>
+                    router.push(renameDeviceHref(segments, device.id))
+                }
+                title="Rename"
+                variant="outline"
             />
         </View>
     )
 }
 
 function DeviceRoom({ device }: { device: Device }) {
-    const { rooms } = useHomeControl()
+    const { live: reachable, rooms } = useHomeControl()
     const { assignRoom } = useController()
-    const { reachable } = useControllerSheet()
     const { state, run, dismiss, busy } = useSetupAction(
         `device-room:${device.id}`
     )
@@ -245,8 +212,7 @@ function DeviceRemoval({
     onRemoved: () => void
 }) {
     const { removeDevice } = useController()
-    const { showNotice } = useHomeControl()
-    const { reachable } = useControllerSheet()
+    const { live: reachable, showNotice } = useHomeControl()
     const { state, run, dismiss, busy } = useSetupAction(`remove:${device.id}`)
     const [confirming, setConfirming] = useState(false)
 

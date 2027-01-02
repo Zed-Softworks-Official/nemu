@@ -96,6 +96,7 @@ function routes(controller: FakeController) {
         ),
         '(app)/(tabs)/(energy)/energy': () => null,
         '(app)/(tabs)/(home,devices,energy)/room/[roomId]': require('../app/(app)/(tabs)/(home,devices,energy)/room/[roomId]'),
+        '(app)/(tabs)/(home,devices,energy)/room/[roomId]/rename': require('../app/(app)/(tabs)/(home,devices,energy)/room/[roomId]/rename'),
         '(app)/(tabs)/(home,devices,energy)/room/new': require('../app/(app)/(tabs)/(home,devices,energy)/room/new'),
     }
 }
@@ -109,6 +110,10 @@ const press = (name: string | RegExp) =>
     })
 const isDisabled = (name: string | RegExp) =>
     Boolean(button(name).props.accessibilityState?.disabled)
+const sheetsOpen = () =>
+    screen.container.queryAll(
+        (node) => node.props.stackPresentation === 'formSheet'
+    ).length
 const type = (label: string, value: string) =>
     act(async () => {
         fireEvent.changeText(screen.getByLabelText(label), value)
@@ -144,7 +149,7 @@ describe.each([
     async function openRoom(controller: FakeController, name: string) {
         const rendered = await start(controller)
         await press(name)
-        await screen.findByLabelText('Room name')
+        await screen.findByRole('button', { name: 'Rename' })
         return rendered
     }
 
@@ -182,14 +187,27 @@ describe.each([
         ).toBeTruthy()
     })
 
-    it('renames a Room without asking first, and refreshes the list', async () => {
+    it('renames a Room from a sheet above its own, then returns to it', async () => {
         const controller = home()
-        await openRoom(controller, 'Living Room')
+        const rendered = await openRoom(controller, 'Living Room')
 
+        await press('Rename')
+        expect(rendered.getSegments().slice(2)).toEqual([
+            '(home)',
+            'room',
+            '[roomId]',
+            'rename',
+        ])
+        expect(screen.getByRole('header', { name: 'Rename Room' })).toBeTruthy()
+        expect(screen.getByLabelText('Room name').props.value).toBe(
+            'Living Room'
+        )
+        expect(isDisabled('Save name')).toBe(true)
         await type('Room name', 'Lounge')
         await press('Save name')
 
-        await screen.findByText('Renamed to Lounge')
+        await screen.findByRole('header', { name: 'Lounge' })
+        expect(rendered.getSegments().at(-1)).toBe('[roomId]')
         expect(controller.rooms.find((r) => r.id === 'living')?.name).toBe(
             'Lounge'
         )
@@ -199,7 +217,22 @@ describe.each([
         ).toBeTruthy()
     })
 
-    it('creates a Room from its own sheet, then closes it', async () => {
+    it('keeps the rename sheet and its draft when the Controller refuses', async () => {
+        const controller = home()
+        const rendered = await openRoom(controller, 'Living Room')
+        await press('Rename')
+        controller.membershipActive = false
+        await type('Room name', 'Lounge')
+        await press('Save name')
+
+        await screen.findByText('This Membership is not active')
+        expect(screen.getByText('Couldn’t rename the Room')).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('rename')
+        expect(screen.getByLabelText('Room name').props.value).toBe('Lounge')
+        expect(isDisabled('Save name')).toBe(false)
+    })
+
+    it('creates a Room on its own screen, then goes back', async () => {
         const controller = home()
         const rendered = await start(controller)
 
@@ -209,6 +242,7 @@ describe.each([
             'room',
             'new',
         ])
+        expect(sheetsOpen()).toBe(0)
         expect(isDisabled('Create Room')).toBe(true)
         await type('Room name', '  Kitchen ')
         await press('Create Room')
@@ -220,7 +254,7 @@ describe.each([
         expect(controller.setupRequests).toEqual([{ type: 'createRoom', via }])
     })
 
-    it('keeps the create sheet and its name when the Controller refuses', async () => {
+    it('keeps the New Room screen and its name when the Controller refuses', async () => {
         const controller = home()
         const rendered = await start(controller)
         await press('New Room')
@@ -333,17 +367,12 @@ describe.each([
         const controller = home()
         await openDelete(controller, 'Living Room')
         await press('Bedroom')
-        await type('Room name', 'Lounge')
 
         controller.goOffline()
         await act(() => reprobe())
 
         await screen.findByText('Can’t reach the Controller')
-        expect(screen.getByLabelText('Room name').props).toMatchObject({
-            value: 'Lounge',
-            editable: false,
-        })
-        for (const name of ['Save name', 'No Room', 'Attic', 'Delete']) {
+        for (const name of ['Rename', 'No Room', 'Attic', 'Delete']) {
             expect(isDisabled(name)).toBe(true)
             await press(name)
         }
@@ -417,17 +446,20 @@ describe('the Room list', () => {
         controller.roomsAvailable = true
         await press('Try again')
 
-        expect((await screen.findByLabelText('Room name')).props.value).toBe(
-            'Living Room'
-        )
+        expect(
+            await screen.findByRole('header', { name: 'Living Room' })
+        ).toBeTruthy()
     })
 
-    it('says when a Room sheet’s Room has left the Home', async () => {
+    it.each([
+        ['its sheet', '/room/gone'],
+        ['its rename sheet', '/room/gone/rename'],
+    ])('says in %s when a Room has left the Home', async (_sheet, initialUrl) => {
         const controller = new FakeController({
             controllerId: 'lake',
             acceptedAccessClients: ['phone-access-client'],
         })
-        await renderRouter(routes(controller), { initialUrl: '/room/gone' })
+        await renderRouter(routes(controller), { initialUrl })
 
         expect(
             await screen.findByText('This Room is no longer in this Home.')

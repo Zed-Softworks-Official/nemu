@@ -1,5 +1,5 @@
 import { auth } from '@clerk/nextjs/server'
-import { AutomationEditor } from '~/components/automations/automation-editor'
+import { NewAutomation } from '~/components/automations/automation-editor'
 import { AutomationsGate } from '~/components/automations/automations-gate'
 import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
@@ -15,7 +15,7 @@ export default async function NewAutomationPage() {
                 title="New Automation"
             />
             <AutomationsGate>
-                <AutomationEditor />
+                <NewAutomation />
             </AutomationsGate>
         </Page>
     )

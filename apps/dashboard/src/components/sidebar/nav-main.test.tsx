@@ -127,7 +127,7 @@ describe('Main navigation', () => {
     })
 
     it('highlights Automations on an Automation page', async () => {
-        pathname = '/automations/abc/edit'
+        pathname = '/automations/abc'
         renderNav()
 
         await screen.findByRole('link', { name: 'Automations' })

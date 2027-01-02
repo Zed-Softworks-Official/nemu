@@ -115,6 +115,13 @@ export const ROLL_BACK_CONFIRMATION: Confirmation = {
     busy: 'Starting…',
 }
 
+export const DISCARD_AUTOMATION_CHANGES_CONFIRMATION: Confirmation = {
+    title: 'Discard your changes to this Automation?',
+    body: 'They haven’t been saved, and you can’t get them back.',
+    action: 'Discard',
+    busy: 'Discarding…',
+}
+
 export const CLEAR_LOCATION_CONFIRMATION: Confirmation = {
     title: 'Clear the Home location?',
     body: 'The saved coordinates are deleted. Automations that use sunrise or sunset skip their runs until you set a location again and edit them.',
@@ -250,6 +257,18 @@ export const roomChoiceMissing = {
     later: 'You can save the Device now and choose its Room later.',
 } as const
 
+export const renameCopy = {
+    room: { title: 'Rename Room', label: 'Room name' },
+    device: { title: 'Rename Device', label: 'Device name' },
+    outlet: { title: 'Rename outlet', label: 'Outlet name' },
+} as const
+
+export const newRoomCopy = {
+    title: 'New Room',
+    description: 'Group Devices by where they are in your Home.',
+    placeholder: 'Living room',
+} as const
+
 export const EMPTY_ROOM = 'No Devices in this Room.'
 
 export const NO_CLOUD_BACKUPS = 'None of your Homes has a Cloud backup'
@@ -294,6 +313,8 @@ export const homeTimeAndPlaceCopy = {
     firstTimezone: 'Not set yet. The first timezone applies at once.',
     pickTimezone: 'Pick a timezone from the list.',
     bothCoordinates: 'Enter both a latitude and a longitude.',
+    changeTimezone: 'Change timezone',
+    changeLocation: 'Change location',
 } as const
 
 export const recoveryKeyCopy = {

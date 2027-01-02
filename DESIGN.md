@@ -156,6 +156,8 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 - **Notice.** Use `Notice` with a tone, a title, one sentence and an `outline` action. It owns the edge, fill, icon and announcement. A screen shows one notice per cause, so a section adds none when the screen already has it.
 - **Command.** A control shows the reported state and then the outcome of the Command: sending, accepted, then one of confirmed, rejected, failed or unconfirmed. Accepted is not confirmed ([ADR 0015](docs/adr/0015-distinguish-command-acceptance-from-confirmation.md)). Unconfirmed is `warning`, because the Device may have acted. An unreachable Controller disables controls, and nothing is queued ([ADR 0029](docs/adr/0029-use-mobile-first-control-and-dashboard-management-surfaces.md)). `useCommandTracker` and `commandStatus` in `@nemu/controller` own this on both surfaces. A control sends one Command at a time, and a slider sends on release. A connection lost before the answer is unconfirmed.
 - **Confirmation.** Any action that the person cannot undo asks first: delete, revoke, leave, roll back, or dismiss for good. The title is a question that names the object, the body says what is lost, and the button repeats the title's verb. Web uses `AlertDialog` as it is built. Mobile expands in place, with the action on the left and a `ghost` Cancel after it. Both take the same words from the `…Confirmation` copy in `@nemu/controller`.
+- **Edit.** A saved value that is typed, such as a name, a time or a location, shows as text beside a button that names the change: "Rename", "Change timezone". The button opens a `Dialog` on web and a `ControllerSheet` of its own on mobile. It closes once the change is saved and stays open with a notice when it fails. The web Automation editor asks before it closes on unsaved changes. Switches, sliders, pickers and search fields act in place.
+- **Create.** A new Room, Device, Automation or Invitation gets its own page on both surfaces, reached from a button that names it. Its fields are on the page, not in a dialog or sheet.
 - **Retry.** "Try again" calls `reload` from the hook that read the data. Do not remount a screen to read again.
 
 ## Voice
@@ -197,7 +199,9 @@ Rules:
 | Notice | `Notice` | `Notice` from `~/components/ui/notice` |
 | Empty | `Empty` | `Empty` from `~/components/ui/empty` |
 | Device icon | `DeviceIcon` in a tile | `DeviceIconTile` |
-| Detail or edit | `Dialog`, or a page | `ControllerSheet` with `SheetSection` |
+| Detail | `Dialog`, or a page | `ControllerSheet` with `SheetSection` |
+| Edit a saved value | `Dialog` | `ControllerSheet`, as its own sheet route |
+| Create something new | A page with `PageHeader` | A screen with `ScreenHeader` |
 | Header | `PageHeader` | `ScreenHeader` |
 | Chart | `ChartContainer` | None. Mobile shows today's figures ([ADR 0031](docs/adr/0031-shape-surface-overviews-around-their-roles.md)) |
 

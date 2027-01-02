@@ -598,45 +598,58 @@ describe('Cloud backup settings', () => {
         expect(await screen.findByText('1 of 2 kept')).toBeVisible()
     })
 
-    it('sets the backup time', async () => {
+    async function openBackupTime(): Promise<HTMLElement> {
+        const change = await screen.findByRole('button', {
+            name: 'Change time',
+        })
+        await waitFor(() => expect(change).toBeEnabled())
+        fireEvent.click(change)
+        return screen.getByRole('dialog', { name: 'Change backup time' })
+    }
+
+    it('shows the backup time, and changes it in a dialog', async () => {
         const { controller, cloud } = home()
         controller.cloudBackup.enabled = true
         show(controller, cloud)
+        expect(await screen.findByText('03:30')).toBeVisible()
+        expect(screen.queryByLabelText('Backup time')).toBeNull()
 
-        const time = await screen.findByLabelText('Backup time')
-        await waitFor(() => expect(time).toHaveValue('03:30'))
+        const dialog = within(await openBackupTime())
+        const time = dialog.getByLabelText('Backup time')
+        expect(time).toHaveValue('03:30')
         fireEvent.change(time, { target: { value: '02:15' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Save time' }))
+        fireEvent.click(dialog.getByRole('button', { name: 'Save time' }))
 
-        await waitFor(() =>
-            expect(controller.cloudBackup.backupTime).toBe('02:15')
-        )
+        expect(await screen.findByText('02:15')).toBeVisible()
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(controller.cloudBackup.backupTime).toBe('02:15')
     })
 
-    it('keeps a backup time that isn’t saved yet when the backups reload', async () => {
+    it('says why the backup time wasn’t saved, in the dialog, and drops it on Cancel', async () => {
         const { controller, cloud } = home()
         controller.cloudBackup.enabled = true
         show(controller, cloud)
+        vi.spyOn(
+            FakeTransport.prototype,
+            'setCloudBackupTime'
+        ).mockRejectedValueOnce(new Error('The Controller is busy.'))
 
-        const time = await screen.findByLabelText('Backup time')
-        await waitFor(() => expect(time).toHaveValue('03:30'))
-        fireEvent.change(time, { target: { value: '02:15' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Back up now' }))
-        expect(await screen.findByText('1 of 2 kept')).toBeVisible()
-        expect(time).toHaveValue('02:15')
+        const dialog = within(await openBackupTime())
+        fireEvent.change(dialog.getByLabelText('Backup time'), {
+            target: { value: '02:15' },
+        })
+        fireEvent.click(dialog.getByRole('button', { name: 'Save time' }))
+        expect(await dialog.findByRole('alert')).toHaveTextContent(
+            'Couldn’t save the backup timeThe Controller is busy.'
+        )
+        expect(dialog.getByLabelText('Backup time')).toHaveValue('02:15')
 
-        fireEvent.click(screen.getByRole('button', { name: 'Save time' }))
-        await waitFor(() =>
-            expect(controller.cloudBackup.backupTime).toBe('02:15')
-        )
-        controller.cloudBackup.backupTime = '05:00'
-        await waitFor(() =>
-            expect(
-                screen.getByRole('button', { name: 'Back up now' })
-            ).toBeEnabled()
-        )
-        fireEvent.click(screen.getByRole('button', { name: 'Back up now' }))
-        await waitFor(() => expect(time).toHaveValue('05:00'))
+        fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(screen.getByText('03:30')).toBeVisible()
+        expect(
+            within(await openBackupTime()).getByLabelText('Backup time')
+        ).toHaveValue('03:30')
     })
 
     it('explains that Cloud backup needs Supporter on the Community Plan', async () => {

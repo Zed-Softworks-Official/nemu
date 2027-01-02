@@ -23,6 +23,16 @@ import { useUpdates } from '@nemu/controller/updates'
 import type { NetworkConnection } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@nemu/ui/components/dialog'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
@@ -34,6 +44,8 @@ import {
     SelectField,
 } from '~/components/automations/form-controls'
 import { ConfirmButton } from '~/components/confirm-button'
+import { DisconnectedNotice } from '~/components/dashboard/device-states'
+import { useCloseWithPaneKey } from '~/components/dashboard/settings-pane'
 import { SettingsSection } from '~/components/dashboard/settings-section'
 import { EmptyState, LoadFailed, TryAgain } from '~/components/states'
 import { useLastKnown, useLastKnownSession } from '~/lib/use-last-known'
@@ -47,9 +59,7 @@ export function ControllerNetworkSettings() {
     const view = useControllerNetwork()
     const { network, error, reload, change } = view
     const spoken = useSpokenChange(change)
-    const [choosing, setChoosing] = useState(false)
     const panel = useRef<HTMLElement>(null)
-    if (change && choosing) setChoosing(false)
     if (network?.available === false) return null
 
     const stale = !connected || error !== null || change?.silent === true
@@ -108,29 +118,12 @@ export function ControllerNetworkSettings() {
                                     {controllerNetworkCopy.needsHomeNetwork}
                                 </Quiet>
                             ) : isOwner && !change ? (
-                                choosing ? (
-                                    <JoinForm
-                                        disabled={disabled}
-                                        join={view.join}
-                                        onCancel={() => {
-                                            setChoosing(false)
-                                            focusPanel()
-                                        }}
-                                        onSend={focusPanel}
-                                        title={joinTitle(network)}
-                                    />
-                                ) : (
-                                    <WifiActions
-                                        disabled={disabled}
-                                        forget={view.forget}
-                                        network={network}
-                                        onChoose={() => {
-                                            setChoosing(true)
-                                            focusPanel()
-                                        }}
-                                        onForgotten={focusPanel}
-                                    />
-                                )
+                                <WifiActions
+                                    disabled={disabled}
+                                    focusPanel={focusPanel}
+                                    network={network}
+                                    view={view}
+                                />
                             ) : null}
                         </section>
                     </>
@@ -340,16 +333,15 @@ function joinTitle({ savedWifi }: AvailableControllerNetwork): string {
 function WifiActions({
     network,
     disabled,
-    forget,
-    onChoose,
-    onForgotten,
+    view,
+    focusPanel,
 }: {
     network: AvailableControllerNetwork
     disabled: boolean
-    forget: ControllerNetworkView['forget']
-    onChoose: () => void
-    onForgotten: () => void
+    view: ControllerNetworkView
+    focusPanel: () => void
 }) {
+    const closeWithPane = useCloseWithPaneKey()
     const { savedWifi, connections } = network
     const hasWifi = connections.some(({ kind }) => kind === 'wifi')
     const [busy, setBusy] = useState(false)
@@ -359,8 +351,8 @@ function WifiActions({
         setBusy(true)
         setError(null)
         try {
-            await forget()
-            onForgotten()
+            await view.forget()
+            focusPanel()
         } catch (cause) {
             setError(cause)
         } finally {
@@ -372,14 +364,13 @@ function WifiActions({
         <>
             <div className="flex flex-wrap gap-2">
                 {hasWifi ? (
-                    <Button
+                    <JoinDialog
                         disabled={disabled || busy}
-                        onClick={onChoose}
-                        size="sm"
-                        variant="outline"
-                    >
-                        {joinTitle(network)}
-                    </Button>
+                        focusPanel={focusPanel}
+                        join={view.join}
+                        key={closeWithPane}
+                        title={joinTitle(network)}
+                    />
                 ) : null}
                 {savedWifi?.canForget ? (
                     <ConfirmButton
@@ -407,18 +398,72 @@ function WifiActions({
     )
 }
 
-function JoinForm({
+function JoinDialog({
     title,
     disabled,
     join,
-    onSend,
-    onCancel,
+    focusPanel,
 }: {
     title: string
     disabled: boolean
     join: ControllerNetworkView['join']
-    onSend: () => void
-    onCancel: () => void
+    focusPanel: () => void
+}) {
+    const [open, setOpen] = useState(false)
+    const [joining, setJoining] = useState(false)
+    const trigger = useRef<HTMLButtonElement>(null)
+    return (
+        <Dialog
+            onOpenChange={(next) => {
+                if (!joining) setOpen(next)
+            }}
+            open={open}
+        >
+            <DialogTrigger asChild>
+                <Button
+                    disabled={disabled}
+                    ref={trigger}
+                    size="sm"
+                    variant="outline"
+                >
+                    {title}
+                </Button>
+            </DialogTrigger>
+            <DialogContent
+                className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+                onCloseAutoFocus={(event) => {
+                    if (trigger.current) return
+                    event.preventDefault()
+                    focusPanel()
+                }}
+            >
+                <DialogHeader className="pr-8">
+                    <DialogTitle>{title}</DialogTitle>
+                    <DialogDescription>
+                        {controllerNetworkCopy.joinDetail('browser')}
+                    </DialogDescription>
+                </DialogHeader>
+                <JoinForm
+                    busy={joining}
+                    disabled={disabled}
+                    join={join}
+                    onBusy={setJoining}
+                />
+            </DialogContent>
+        </Dialog>
+    )
+}
+
+function JoinForm({
+    busy,
+    disabled,
+    join,
+    onBusy,
+}: {
+    busy: boolean
+    disabled: boolean
+    join: ControllerNetworkView['join']
+    onBusy: (busy: boolean) => void
 }) {
     const {
         networks,
@@ -428,7 +473,6 @@ function JoinForm({
     } = useControllerWifiScan()
     const [ssid, setSsid] = useState('')
     const [password, setPassword] = useState('')
-    const [busy, setBusy] = useState(false)
     const [error, setError] = useState<unknown>(null)
     const chosen = networks?.find((network) => network.ssid === ssid)
     const ready =
@@ -437,20 +481,20 @@ function JoinForm({
         chosen !== undefined &&
         (!chosen.needsPassword || password !== '')
 
-    async function submit(event: FormEvent) {
+    async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
         if (!ready) return
-        setBusy(true)
+        event.currentTarget.focus({ preventScroll: true })
+        onBusy(true)
         setError(null)
         const sent = join(chosen.needsPassword ? { ssid, password } : { ssid })
         setPassword('')
-        onSend()
         try {
             await sent
         } catch (cause) {
             setError(cause)
         } finally {
-            setBusy(false)
+            onBusy(false)
         }
     }
 
@@ -471,11 +515,11 @@ function JoinForm({
     )
 
     return (
-        <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-            <div className="space-y-1">
-                <p className="font-medium text-sm">{title}</p>
-                <Quiet>{controllerNetworkCopy.joinDetail('browser')}</Quiet>
-            </div>
+        <form
+            className="space-y-4 outline-none"
+            onSubmit={(event) => void submit(event)}
+            tabIndex={-1}
+        >
             {scanError ? (
                 <Notice
                     action={<TryAgain onClick={scan} />}
@@ -527,21 +571,19 @@ function JoinForm({
                 </LabeledField>
             ) : null}
             {error ? <Notice {...joinWifiProblemCopy(error)} /> : null}
-            <div className="flex flex-wrap gap-2">
+            <DisconnectedNotice />
+            <DialogFooter>
+                <DialogClose asChild>
+                    <Button disabled={busy} type="button" variant="outline">
+                        Cancel
+                    </Button>
+                </DialogClose>
                 <Button busy={busy} disabled={!ready} type="submit">
                     {busy
                         ? controllerNetworkCopy.joinBusy
                         : controllerNetworkCopy.joinAction}
                 </Button>
-                <Button
-                    disabled={busy}
-                    onClick={onCancel}
-                    type="button"
-                    variant="ghost"
-                >
-                    Cancel
-                </Button>
-            </div>
+            </DialogFooter>
         </form>
     )
 }

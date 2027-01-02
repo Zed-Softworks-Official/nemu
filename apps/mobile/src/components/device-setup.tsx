@@ -8,7 +8,6 @@ import type { Device, Room } from '@nemu/protocol'
 import { useCallback, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
-import { useControllerSheet } from '~/components/controller-sheet'
 import { Field } from '~/components/field'
 import { type SetupState, useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
@@ -20,8 +19,8 @@ import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
 export function useSetupAction(key: string) {
-    const { refreshInventory, setupState, setSetupState } = useHomeControl()
-    const { reachable: live } = useControllerSheet()
+    const { live, refreshInventory, setupState, setSetupState } =
+        useHomeControl()
     const state = setupState(key)
     const setState = useCallback(
         (next: SetupState) => setSetupState(key, next),

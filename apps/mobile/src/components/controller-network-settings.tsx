@@ -12,37 +12,36 @@ import {
     forgetWifiConfirmation,
     joinedWifiCopy,
     joinWifiProblemCopy,
-    useControllerNetwork,
-    useControllerWifiScan,
     wifiChangeCopy,
     wifiRolledBackCopy,
 } from '@nemu/controller/controller-network'
 import { useUpdates } from '@nemu/controller/updates'
-import type { ControllerWifiNetwork, NetworkConnection } from '@nemu/protocol'
+import type { NetworkConnection } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useIsFocused } from 'expo-router'
-import { CircleCheck, RefreshCw, SearchX } from 'lucide-react-native'
+import { useRouter, useSegments } from 'expo-router'
+import { CircleCheck } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, ActivityIndicator, View } from 'react-native'
 
 import { Confirmation } from '~/components/confirmation'
-import { Field } from '~/components/field'
+import {
+    joinWifiTitle,
+    useControllerNetworkView,
+} from '~/components/controller-network'
 import { useLastKnownRole } from '~/components/membership-role'
-import { NativePicker } from '~/components/native-picker'
 import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
-import { Card } from '~/components/ui/card'
 import { Empty } from '~/components/ui/empty'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
+import { joinWifiHref } from '~/lib/tab-routes'
 
 export function ControllerNetworkSettings() {
     const { status } = useController()
     const { read } = useUpdates()
-    const view = useControllerNetwork({ onScreen: useIsFocused() })
-    const { network, error, reload } = view
+    const { network, error, reload } = useControllerNetworkView()
     const live = isConnected(status)
     if (network?.available === false) return null
     const supportAccess =
@@ -61,7 +60,7 @@ export function ControllerNetworkSettings() {
                 />
             ) : null}
             {network?.available ? (
-                <LoadedNetwork live={live} network={network} view={view} />
+                <LoadedNetwork live={live} network={network} />
             ) : !live ? (
                 <Text className="text-muted-foreground text-sm">
                     {unreachableDetail.nothingLoaded(
@@ -88,14 +87,13 @@ export function ControllerNetworkSettings() {
 
 function LoadedNetwork({
     network,
-    view,
     live,
 }: {
     network: AvailableControllerNetwork
-    view: ControllerNetworkView
     live: boolean
 }) {
-    const { error, reload, change, rolledBack, dismissRolledBack } = view
+    const { error, reload, change, rolledBack, dismissRolledBack } =
+        useControllerNetworkView()
     const role = useLastKnownRole()
     const { connections, savedWifi } = network
     const wifi = connections.find(
@@ -163,7 +161,6 @@ function LoadedNetwork({
                     hasWifi={connections.some(({ kind }) => kind === 'wifi')}
                     readFailed={refreshFailed}
                     savedWifi={savedWifi}
-                    view={view}
                 />
             ) : null}
         </>
@@ -262,41 +259,35 @@ function ChangeWifi({
     savedWifi,
     hasWifi,
     readFailed,
-    view,
 }: {
     savedWifi: AvailableControllerNetwork['savedWifi']
     hasWifi: boolean
     readFailed: boolean
-    view: ControllerNetworkView
 }) {
+    const router = useRouter()
+    const segments = useSegments()
     const { mode } = useController().status
-    const [open, setOpen] = useState<'join' | 'forget' | null>(null)
+    const { forget, joinFailure, dismissJoinFailure } =
+        useControllerNetworkView()
+    const [confirming, setConfirming] = useState(false)
     const [forgetting, setForgetting] = useState(false)
     const [refusal, setRefusal] = useState<string | null>(null)
     const viaRelay = mode === 'relay'
     const disabled = mode !== 'lan' || readFailed
     const forgettable = savedWifi?.canForget ? savedWifi.ssid : null
     const forgetAction = forgetWifiConfirmation(forgettable ?? '').action
-    const joinTitle = savedWifi
-        ? controllerNetworkCopy.change
-        : controllerNetworkCopy.join
 
-    async function forget() {
+    async function forgetSaved() {
         setForgetting(true)
         setRefusal(null)
         try {
-            await view.forget()
+            await forget()
         } catch (cause) {
             setRefusal(controllerNetworkRefusalCopy(cause))
         } finally {
             setForgetting(false)
-            setOpen(null)
+            setConfirming(false)
         }
-    }
-
-    function show(next: 'join' | 'forget') {
-        setRefusal(null)
-        setOpen(next)
     }
 
     return (
@@ -310,28 +301,24 @@ function ChangeWifi({
                     {controllerNetworkCopy.onlyConnection}
                 </Text>
             ) : null}
-            {open === 'join' ? (
-                <JoinForm
-                    disabled={disabled}
-                    join={view.join}
-                    onClose={() => setOpen(null)}
-                    title={joinTitle}
-                />
-            ) : open === 'forget' && forgettable !== null ? (
+            {confirming && forgettable !== null ? (
                 <Confirmation
                     busy={forgetting}
                     copy={forgetWifiConfirmation(forgettable)}
                     disabled={disabled}
-                    onCancel={() => setOpen(null)}
-                    onConfirm={() => void forget()}
+                    onCancel={() => setConfirming(false)}
+                    onConfirm={() => void forgetSaved()}
                 />
             ) : viaRelay ? null : (
                 <View className="flex-row flex-wrap gap-2">
                     {hasWifi ? (
                         <Button
                             disabled={disabled}
-                            onPress={() => show('join')}
-                            title={joinTitle}
+                            onPress={() => {
+                                setRefusal(null)
+                                router.push(joinWifiHref(segments))
+                            }}
+                            title={joinWifiTitle(savedWifi)}
                             variant="outline"
                         />
                     ) : null}
@@ -339,13 +326,25 @@ function ChangeWifi({
                         <Button
                             accessibilityLabel={`${forgetAction} ${forgettable}`}
                             disabled={disabled}
-                            onPress={() => show('forget')}
+                            onPress={() => {
+                                setRefusal(null)
+                                setConfirming(true)
+                            }}
                             title={forgetAction}
                             variant="ghost"
                         />
                     )}
                 </View>
             )}
+            {joinFailure ? (
+                <Notice {...joinWifiProblemCopy(joinFailure)}>
+                    <Button
+                        onPress={dismissJoinFailure}
+                        title="Dismiss"
+                        variant="outline"
+                    />
+                </Notice>
+            ) : null}
             {refusal ? (
                 <Notice
                     description={refusal}
@@ -355,159 +354,4 @@ function ChangeWifi({
             ) : null}
         </>
     )
-}
-
-function JoinForm({
-    title,
-    disabled,
-    join,
-    onClose,
-}: {
-    title: string
-    disabled: boolean
-    join: ControllerNetworkView['join']
-    onClose: () => void
-}) {
-    const { networks, scanning, error, scan } = useControllerWifiScan()
-    const [picked, setPicked] = useState<string | null>(null)
-    const [typed, setTyped] = useState({ ssid: '', password: '' })
-    const [joining, setJoining] = useState(false)
-    const [failure, setFailure] = useState<unknown>(null)
-    const found = networks !== null && networks.length > 0
-    const chosen = networks?.find(({ ssid }) => ssid === picked) ?? null
-    const password = typed.ssid === chosen?.ssid ? typed.password : ''
-    const ready =
-        !disabled &&
-        !joining &&
-        chosen !== null &&
-        (!chosen.needsPassword || password !== '')
-
-    async function submit() {
-        if (!ready) return
-        const { ssid, needsPassword } = chosen
-        const sent = join(needsPassword ? { ssid, password } : { ssid })
-        setPicked(ssid)
-        setTyped({ ssid: '', password: '' })
-        setJoining(true)
-        setFailure(null)
-        try {
-            await sent
-            onClose()
-        } catch (cause) {
-            setFailure(cause ?? new Error('Join failed'))
-        } finally {
-            setJoining(false)
-        }
-    }
-
-    return (
-        <Card className="gap-3">
-            <View className="gap-1">
-                <Text
-                    accessibilityRole="header"
-                    className="font-medium text-base"
-                >
-                    {title}
-                </Text>
-                <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {controllerNetworkCopy.joinDetail('phone')}
-                </Text>
-            </View>
-            {error ? (
-                <Notice
-                    description={controllerNetworkRefusalCopy(error)}
-                    title={controllerNetworkCopy.scanFailed}
-                    tone="destructive"
-                >
-                    <RetryButton disabled={disabled} onRetry={scan} />
-                </Notice>
-            ) : null}
-            {found ? (
-                <>
-                    <NativePicker
-                        disabled={disabled || joining}
-                        label={controllerNetworkCopy.network}
-                        onChange={setPicked}
-                        options={[
-                            ...(chosen ? [] : [NOT_CHOSEN]),
-                            ...networks.map(networkOption),
-                        ]}
-                        selected={chosen?.ssid ?? NOT_CHOSEN.value}
-                    />
-                    {chosen?.needsPassword ? (
-                        <Field
-                            autoCapitalize="none"
-                            autoComplete="off"
-                            autoCorrect={false}
-                            editable={!joining}
-                            importantForAutofill="no"
-                            label={controllerNetworkCopy.password}
-                            onChangeText={(text) =>
-                                setTyped({ ssid: chosen.ssid, password: text })
-                            }
-                            onSubmitEditing={() => void submit()}
-                            returnKeyType="go"
-                            secureTextEntry
-                            spellCheck={false}
-                            textContentType="oneTimeCode"
-                            value={password}
-                        />
-                    ) : null}
-                </>
-            ) : scanning ? (
-                <View className="flex-row items-center gap-3">
-                    <ActivityIndicator color={colors.primary} />
-                    <Text className="text-muted-foreground text-sm">
-                        {controllerNetworkCopy.scanning}
-                    </Text>
-                </View>
-            ) : error ? null : (
-                <Empty
-                    description={controllerNetworkCopy.noneFoundDetail}
-                    icon={SearchX}
-                    title={controllerNetworkCopy.noneFound}
-                />
-            )}
-            {failure ? <Notice {...joinWifiProblemCopy(failure)} /> : null}
-            <View className="flex-row flex-wrap gap-2">
-                {found ? (
-                    <Button
-                        busy={joining}
-                        disabled={!ready}
-                        onPress={() => void submit()}
-                        title={
-                            joining
-                                ? controllerNetworkCopy.joinBusy
-                                : controllerNetworkCopy.joinAction
-                        }
-                    />
-                ) : null}
-                {networks && !error ? (
-                    <Button
-                        busy={scanning}
-                        disabled={disabled || scanning || joining}
-                        icon={RefreshCw}
-                        onPress={scan}
-                        title={controllerNetworkCopy.scanAgain}
-                        variant="outline"
-                    />
-                ) : null}
-                <Button
-                    disabled={joining}
-                    onPress={onClose}
-                    title="Cancel"
-                    variant="ghost"
-                />
-            </View>
-        </Card>
-    )
-}
-
-const NOT_CHOSEN = { value: '', label: controllerNetworkCopy.chooseNetwork }
-
-function networkOption({ ssid, signal }: ControllerWifiNetwork) {
-    return {
-        value: ssid,
-        label: `${ssid} · ${controllerNetworkCopy.signal(signal)}`,
-    }
 }

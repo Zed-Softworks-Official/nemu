@@ -1,5 +1,5 @@
 import { FakeController } from '@nemu/controller/testing'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
@@ -36,7 +36,7 @@ it('keeps the last known Rooms and turns changes off when the Controller is lost
         await screen.findByText('Can’t reach the Controller')
     ).toBeInTheDocument()
     expect(screen.getByText('Den')).toHaveClass('text-muted-foreground')
-    for (const name of ['Rename', 'Delete', 'Create Room']) {
+    for (const name of ['Rename', 'Delete']) {
         expect(screen.getByRole('button', { name })).toBeDisabled()
     }
 })
@@ -51,13 +51,17 @@ it('says the Rooms can’t be shown when none were ever loaded', async () => {
 it('says when a change went through but the Rooms could not be refreshed', async () => {
     const controller = rooms()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Room name'), 'Attic')
+    await user.click(await screen.findByRole('button', { name: 'Rename' }))
+    const name = screen.getByLabelText('Room name')
+    await user.clear(name)
+    await user.type(name, 'Attic')
     controller.roomsAvailable = false
-    await user.click(screen.getByRole('button', { name: 'Create Room' }))
+    await user.click(screen.getByRole('button', { name: 'Save name' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
         'Couldn’t refresh the Rooms'
     )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Rename' })).toBeDisabled()
 
     act(() => {
@@ -68,4 +72,19 @@ it('says when a change went through but the Rooms could not be refreshed', async
     await waitFor(() =>
         expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     )
+})
+
+it('says why a Room wasn’t renamed, and keeps the typed name', async () => {
+    const controller = rooms()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Rename' }))
+    controller.rooms = []
+    await user.type(screen.getByLabelText('Room name'), ' 2')
+    await user.click(screen.getByRole('button', { name: 'Save name' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Rename Room' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'Couldn’t rename the Room'
+    )
+    expect(within(dialog).getByLabelText('Room name')).toHaveValue('Den 2')
 })

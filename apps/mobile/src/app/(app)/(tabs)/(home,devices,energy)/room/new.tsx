@@ -1,7 +1,7 @@
-import { CreateRoomSheet } from '~/components/room-sheet'
-import { useCloseSheet } from '~/components/use-close-sheet'
+import { NewRoomScreen } from '~/components/new-room-screen'
+import { useCloseRoute } from '~/components/use-close-route'
 
-export default function CreateRoomSheetRoute() {
-    const close = useCloseSheet()
-    return <CreateRoomSheet onClose={close} />
+export default function NewRoomRoute() {
+    const close = useCloseRoute()
+    return <NewRoomScreen onClose={close} />
 }

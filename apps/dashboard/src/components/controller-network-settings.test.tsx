@@ -267,6 +267,86 @@ describe('Joining a Wi-Fi network', () => {
         expect(button('Change Wi-Fi network')).toBeInTheDocument()
     })
 
+    it('closes its dialog once the change starts, and keeps following it to the end', async () => {
+        const controller = home()
+        renderNetwork(controller)
+        await pick('Hearth')
+        expect(screen.getByRole('dialog', { name: JOIN })).toBeInTheDocument()
+        fireEvent.change(screen.getByLabelText('Password'), {
+            target: { value: PASSWORD },
+        })
+        await act(async () => fireEvent.click(button('Join')))
+
+        await waitFor(() =>
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        )
+        await waitFor(() =>
+            expect(screen.getByRole('region', { name: 'Wi-Fi' })).toHaveFocus()
+        )
+        controller.finishWifiJoin()
+        await pass(1_500)
+        expect(controller.wifiConfirmations).toEqual(['wifi-change-1'])
+    })
+
+    it('still confirms a change whose answer was lost, after its dialog is closed', async () => {
+        const controller = home()
+        const send = FakeTransport.prototype.joinControllerWifi
+        vi.spyOn(
+            FakeTransport.prototype,
+            'joinControllerWifi'
+        ).mockImplementation(async function (this: FakeTransport, request) {
+            await send.call(this, request)
+            throw new Error('raw socket text')
+        })
+        const read = vi
+            .spyOn(FakeTransport.prototype, 'getControllerNetwork')
+            .mockImplementation(readNetwork)
+        renderNetwork(controller)
+        await pick('Hearth')
+        fireEvent.change(screen.getByLabelText('Password'), {
+            target: { value: PASSWORD },
+        })
+        read.mockImplementation(() => new Promise<ControllerNetwork>(() => {}))
+        await act(async () => fireEvent.click(button('Join')))
+
+        const dialog = screen.getByRole('dialog', { name: JOIN })
+        expect(
+            await within(dialog).findByText('The Controller didn’t answer')
+        ).toBeInTheDocument()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+        controller.finishWifiJoin()
+        read.mockImplementation(readNetwork)
+        await pass(12_000)
+        expect(await screen.findByText(JOINED)).toBeInTheDocument()
+        expect(controller.wifiConfirmations).toEqual(['wifi-change-1'])
+    })
+
+    it('stays open while it sends, and returns to its button on Cancel', async () => {
+        let refuse = (_cause: Error) => {}
+        vi.spyOn(
+            FakeTransport.prototype,
+            'joinControllerWifi'
+        ).mockImplementation(
+            () =>
+                new Promise((_resolve, reject) => {
+                    refuse = reject
+                })
+        )
+        renderNetwork(home())
+        await joinHearth()
+        expect(button('Cancel')).toBeDisabled()
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+        fireEvent.click(button('Close'))
+        expect(screen.getByRole('dialog', { name: JOIN })).toBeInTheDocument()
+
+        await act(async () => refuse(new Error('raw socket text')))
+        fireEvent.click(await enabled('Cancel'))
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        await waitFor(() => expect(button(JOIN)).toHaveFocus())
+    })
+
     it('does not confirm before a fresh answer, and keeps counting meanwhile', async () => {
         const controller = home()
         renderNetwork(controller)
@@ -431,9 +511,13 @@ describe('Joining a Wi-Fi network', () => {
         renderNetwork(controller)
         await joinHearth()
 
-        expect(await screen.findByRole('alert')).toHaveTextContent(
+        const dialog = screen.getByRole('dialog', { name: JOIN })
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
             'A Device is being added. Try again after it.'
         )
+        expect(
+            within(dialog).getByRole('combobox', { name: 'Network' })
+        ).toHaveTextContent('Hearth')
     })
 
     it('looks again when no network is in reach', async () => {

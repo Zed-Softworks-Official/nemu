@@ -43,7 +43,6 @@ import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 
 import { AutomationBanners } from '~/components/automation-banners'
 import { ConnectionNotice } from '~/components/connection-notice'
-import { useControllerSheet } from '~/components/controller-sheet'
 import { DeviceIconTile } from '~/components/device-icon'
 import { StatusLine } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
@@ -59,8 +58,8 @@ import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
 import {
     addDeviceHref,
-    createRoomSheetHref,
     deviceSheetHref,
+    newRoomHref,
     roomSheetHref,
 } from '~/lib/tab-routes'
 
@@ -196,7 +195,7 @@ export function RoomsView() {
                 <Button
                     disabled={!live}
                     icon={Plus}
-                    onPress={() => router.push(createRoomSheetHref(segments))}
+                    onPress={() => router.push(newRoomHref(segments))}
                     title="New Room"
                     variant="outline"
                 />
@@ -485,8 +484,12 @@ export function ControlRow({
 }
 
 function useControl(device: Device, control: DeviceControl) {
-    const { commandFor, sendChange, dismissCommand } = useHomeControl()
-    const { reachable } = useControllerSheet()
+    const {
+        commandFor,
+        sendChange,
+        dismissCommand,
+        live: reachable,
+    } = useHomeControl()
     const lastKnown = useLastKnown()
     const command = commandFor(device, control)
     const canSend = reachable && device.online && !lastKnown

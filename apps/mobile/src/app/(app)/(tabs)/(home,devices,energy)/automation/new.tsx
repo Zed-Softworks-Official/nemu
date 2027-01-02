@@ -1,6 +1,6 @@
-import { NewAutomationSheet } from '~/components/automation-sheet'
-import { useCloseSheet } from '~/components/use-close-sheet'
+import { NewAutomationScreen } from '~/components/new-automation-screen'
+import { useCloseRoute } from '~/components/use-close-route'
 
 export default function NewAutomationRoute() {
-    return <NewAutomationSheet onClose={useCloseSheet()} />
+    return <NewAutomationScreen onClose={useCloseRoute()} />
 }

@@ -10,11 +10,7 @@ import { CircleCheck, Lock } from 'lucide-react-native'
 import { useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import { useHomeControl } from '~/components/home-control'
 import { useInstallAccepted } from '~/components/install-accepted'
 import { useLastKnownRole } from '~/components/membership-role'
@@ -150,7 +146,7 @@ function Confirmation({
     maintenanceMode: boolean
     onAccepted: () => void
 }) {
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const { accept } = useInstallAccepted()
     const [starting, setStarting] = useState(false)
     const [error, setError] = useState<string | null>(null)

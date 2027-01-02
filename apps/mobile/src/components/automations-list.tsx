@@ -37,7 +37,7 @@ import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
-import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
+import { automationSheetHref, newAutomationHref } from '~/lib/tab-routes'
 import { useAutomationsSupported } from '~/lib/use-automations-supported'
 import { useOnReconnect } from '~/lib/use-on-reconnect'
 
@@ -124,7 +124,7 @@ function AutomationList() {
         <Button
             disabled={!live}
             icon={Plus}
-            onPress={() => router.push(newAutomationSheetHref(segments))}
+            onPress={() => router.push(newAutomationHref(segments))}
             title={automationCopy.newAutomation}
         />
     )
@@ -138,8 +138,7 @@ function AutomationList() {
             {owner && loaded?.timezone.timezone === null ? (
                 <View accessibilityLabel="Set up schedules" className="gap-3">
                     <Text className="text-muted-foreground text-sm leading-relaxed">
-                        {automationCopy.needsTimezone} This phone’s timezone is
-                        filled in: check it, then save.
+                        {automationCopy.needsTimezone}
                     </Text>
                     <MembershipRoleProvider>
                         <HomeTimeAndPlace />

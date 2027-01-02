@@ -21,6 +21,10 @@ export function SettingsPane({
     )
 }
 
+export function usePaneShown(): boolean {
+    return useContext(PaneShown)
+}
+
 export function useCloseWithPaneKey(): string {
-    return useContext(PaneShown) ? 'shown' : 'hidden'
+    return usePaneShown() ? 'shown' : 'hidden'
 }

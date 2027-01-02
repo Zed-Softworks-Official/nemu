@@ -42,26 +42,50 @@ export function ConfirmButton({
                     {busy ? confirmation.busy : children}
                 </Button>
             </AlertDialogTrigger>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle className="break-words">
-                        {confirmation.title}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {confirmation.body}
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                        disabled={busy || disabled}
-                        onClick={onConfirm}
-                        variant={actionVariant}
-                    >
-                        {confirmation.action}
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
+            <ConfirmContent
+                actionVariant={actionVariant}
+                confirmation={confirmation}
+                disabled={busy || disabled}
+                onConfirm={onConfirm}
+            />
         </AlertDialog>
+    )
+}
+
+export function ConfirmContent({
+    confirmation,
+    cancel = 'Cancel',
+    disabled = false,
+    actionVariant = 'destructive',
+    onConfirm,
+    ...props
+}: Omit<ComponentProps<typeof AlertDialogContent>, 'children'> & {
+    confirmation: Confirmation
+    cancel?: string
+    disabled?: boolean
+    actionVariant?: ComponentProps<typeof Button>['variant']
+    onConfirm: () => void
+}) {
+    return (
+        <AlertDialogContent {...props}>
+            <AlertDialogHeader>
+                <AlertDialogTitle className="break-words">
+                    {confirmation.title}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                    {confirmation.body}
+                </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+                <AlertDialogCancel>{cancel}</AlertDialogCancel>
+                <AlertDialogAction
+                    disabled={disabled}
+                    onClick={onConfirm}
+                    variant={actionVariant}
+                >
+                    {confirmation.action}
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
     )
 }

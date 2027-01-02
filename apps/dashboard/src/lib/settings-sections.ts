@@ -2,6 +2,9 @@ import { usePathname, useSearchParams } from 'next/navigation'
 
 const SETTINGS_PATH = '/settings'
 
+export const INVITE_PATH = '/settings/invite'
+export const INVITE_LABEL = 'Invite someone'
+
 export const SETTINGS_SECTIONS = [
     { id: 'general', label: 'General' },
     { id: 'updates', label: 'Updates' },

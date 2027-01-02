@@ -114,6 +114,7 @@ function routes(controller: FakeController) {
         '(app)/(tabs)/(devices)/devices': tabRoot('Devices tab'),
         '(app)/(tabs)/(energy)/energy': tabRoot('Energy tab'),
         '(app)/(tabs)/(home,devices,energy)/automations': require('../app/(app)/(tabs)/(home,devices,energy)/automations'),
+        '(app)/(tabs)/(home,devices,energy)/home-timezone': require('../app/(app)/(tabs)/(home,devices,energy)/home-timezone'),
         '(app)/(tabs)/(home,devices,energy)/automation/[automationId]': require('../app/(app)/(tabs)/(home,devices,energy)/automation/[automationId]'),
         '(app)/(tabs)/(home,devices,energy)/automation/new': require('../app/(app)/(tabs)/(home,devices,energy)/automation/new'),
     }
@@ -253,13 +254,13 @@ describe.each([
         await openList(controller)
 
         const setup = within(await screen.findByLabelText('Set up schedules'))
-        expect(setup.getByLabelText('Home timezone').props.value).toBe(phone)
+        expect(setup.getByText('Timezone not set')).toBeTruthy()
+        await press('Change timezone')
+        expect(
+            (await screen.findByLabelText('Home timezone')).props.value
+        ).toBe(phone)
         expect(controller.automations.timezone).toBeNull()
-        await act(async () => {
-            fireEvent.press(
-                setup.getByRole('button', { name: 'Save timezone' })
-            )
-        })
+        await press('Save timezone')
         await waitFor(() => expect(controller.automations.timezone).toBe(phone))
         await waitFor(() =>
             expect(screen.queryByLabelText('Set up schedules')).toBeNull()
@@ -852,6 +853,11 @@ describe.each([
             'automation',
             'new',
         ])
+        expect(
+            screen.container.queryAll(
+                (node) => node.props.stackPresentation === 'formSheet'
+            )
+        ).toHaveLength(0)
         expect(screen.getByText('Times are in Europe/London.')).toBeTruthy()
 
         await type('Name', 'Wake up')

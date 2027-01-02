@@ -26,8 +26,10 @@ import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
 import { LocateFixedIcon } from 'lucide-react'
-import { useCallback, useEffect, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { TextInput } from '~/components/automations/form-controls'
 import { ConfirmButton } from '~/components/confirm-button'
+import { EditDialog } from '~/components/dashboard/edit-dialog'
 import { SettingsSection } from '~/components/dashboard/settings-section'
 import { LoadFailed, TryAgain } from '~/components/states'
 import { useLastKnownSession } from '~/lib/use-last-known'
@@ -76,9 +78,8 @@ function TimeAndPlace({ owner }: { owner: boolean }) {
                             />
                         ) : null}
                         {owner ? (
-                            <OwnerForm
-                                connected={connected}
-                                current={loaded}
+                            <OwnerView
+                                loaded={loaded}
                                 onLocation={(location) =>
                                     setLoaded((was) =>
                                         was ? { ...was, location } : was
@@ -89,12 +90,18 @@ function TimeAndPlace({ owner }: { owner: boolean }) {
                                         was ? { ...was, timezone } : was
                                     )
                                 }
-                            />
-                        ) : (
-                            <MemberView
-                                loaded={loaded}
                                 stale={!connected || error !== null}
                             />
+                        ) : (
+                            <>
+                                <Values
+                                    loaded={loaded}
+                                    stale={!connected || error !== null}
+                                />
+                                <p className="text-muted-foreground text-xs">
+                                    {homeTimeAndPlaceCopy.ownersOnly}
+                                </p>
+                            </>
                         )}
                     </>
                 )}
@@ -113,47 +120,321 @@ function PendingChange({ timezone }: { timezone: HomeTimezone }) {
     )
 }
 
-function MemberView({ loaded, stale }: { loaded: Loaded; stale: boolean }) {
+function Values({
+    loaded,
+    stale,
+    timezoneActions,
+    locationActions,
+}: {
+    loaded: Loaded
+    stale: boolean
+    timezoneActions?: ReactNode
+    locationActions?: ReactNode
+}) {
     const { timezone, location } = loaded
-    const valueClass = cn(
-        'font-medium text-sm',
-        stale && 'text-muted-foreground'
-    )
     return (
         <>
-            <div className="space-y-1">
-                <p className="text-muted-foreground text-xs">Home timezone</p>
-                <p className={valueClass}>
-                    {timezone.timezone ?? homeTimeAndPlaceCopy.noTimezone}
-                </p>
+            <Value
+                actions={timezoneActions}
+                label="Home timezone"
+                stale={stale}
+                value={timezone.timezone ?? homeTimeAndPlaceCopy.noTimezone}
+            >
                 <PendingChange timezone={timezone} />
-            </div>
-            <div className="space-y-1">
-                <p className="text-muted-foreground text-xs">Home location</p>
-                <p className={valueClass}>
-                    {location
+            </Value>
+            <Value
+                actions={locationActions}
+                label="Home location"
+                stale={stale}
+                value={
+                    location
                         ? `${location.latitude}, ${location.longitude}`
-                        : homeTimeAndPlaceCopy.noLocation}
-                </p>
-            </div>
-            <p className="text-muted-foreground text-xs">
-                {homeTimeAndPlaceCopy.ownersOnly}
-            </p>
+                        : homeTimeAndPlaceCopy.noLocation
+                }
+            />
         </>
     )
 }
 
-type Action = 'timezone' | 'location' | 'clear' | 'browser'
+function Value({
+    label,
+    value,
+    stale,
+    actions,
+    children,
+}: {
+    label: string
+    value: string
+    stale: boolean
+    actions: ReactNode
+    children?: ReactNode
+}) {
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+                <p className="text-muted-foreground text-xs">{label}</p>
+                <p
+                    className={cn(
+                        'break-words font-medium text-sm tabular-nums',
+                        stale && 'text-muted-foreground'
+                    )}
+                >
+                    {value}
+                </p>
+                {children}
+            </div>
+            {actions ? (
+                <div className="flex flex-wrap gap-2">{actions}</div>
+            ) : null}
+        </div>
+    )
+}
 
-const FAILED: Record<Action, string> = {
-    timezone: failureTitle.saveTimezone,
-    location: failureTitle.saveLocation,
-    clear: failureTitle.clearLocation,
-    browser: failureTitle.findThisAccessClient('browser'),
+function OwnerView({
+    loaded,
+    stale,
+    onTimezone,
+    onLocation,
+}: {
+    loaded: Loaded
+    stale: boolean
+    onTimezone: (timezone: HomeTimezone) => void
+    onLocation: (location: HomeLocation | null) => void
+}) {
+    const { clearHomeLocation } = useController()
+    const [clearing, setClearing] = useState(false)
+    const [clearError, setClearError] = useState<string | null>(null)
+
+    async function clearLocation() {
+        setClearing(true)
+        setClearError(null)
+        try {
+            await clearHomeLocation()
+            onLocation(null)
+        } catch (cause) {
+            setClearError(failure(cause))
+        } finally {
+            setClearing(false)
+        }
+    }
+
+    return (
+        <>
+            <Values
+                loaded={loaded}
+                locationActions={
+                    <>
+                        <LocationDialog
+                            disabled={stale || clearing}
+                            location={loaded.location}
+                            onLocation={onLocation}
+                        />
+                        <ConfirmButton
+                            busy={clearing}
+                            confirmation={CLEAR_LOCATION_CONFIRMATION}
+                            disabled={stale || loaded.location === null}
+                            onConfirm={() => void clearLocation()}
+                            variant="ghost"
+                        >
+                            Clear location
+                        </ConfirmButton>
+                    </>
+                }
+                stale={stale}
+                timezoneActions={
+                    <TimezoneDialog
+                        disabled={stale}
+                        onTimezone={onTimezone}
+                        timezone={loaded.timezone}
+                    />
+                }
+            />
+            {clearError ? (
+                <Notice
+                    description={clearError}
+                    title={failureTitle.clearLocation}
+                    tone="destructive"
+                />
+            ) : null}
+        </>
+    )
+}
+
+function TimezoneDialog({
+    timezone,
+    disabled,
+    onTimezone,
+}: {
+    timezone: HomeTimezone
+    disabled: boolean
+    onTimezone: (timezone: HomeTimezone) => void
+}) {
+    const { setHomeTimezone } = useController()
+    const saved = formTimezone(timezone)
+    const choosable = (draft: string) =>
+        isListedTimezone(draft) || draft === saved
+    return (
+        <EditDialog
+            action="Save timezone"
+            canSave={choosable}
+            description="Schedules run in the Home timezone."
+            failed={failureTitle.saveTimezone}
+            onSave={async (draft) =>
+                onTimezone(await setHomeTimezone(draft.trim()))
+            }
+            saved={saved}
+            title={homeTimeAndPlaceCopy.changeTimezone}
+            trigger={
+                <Button disabled={disabled} size="sm" variant="outline">
+                    {homeTimeAndPlaceCopy.changeTimezone}
+                </Button>
+            }
+        >
+            {(draft, setDraft, saving) => (
+                <div className="space-y-2">
+                    <TimezoneSearch
+                        disabled={saving}
+                        onChange={setDraft}
+                        value={draft}
+                    />
+                    {choosable(draft) ? null : (
+                        <p className="text-muted-foreground text-xs">
+                            {homeTimeAndPlaceCopy.pickTimezone}
+                        </p>
+                    )}
+                    {timezone.timezone === null ? (
+                        <p className="text-muted-foreground text-xs">
+                            {homeTimeAndPlaceCopy.firstTimezone}
+                        </p>
+                    ) : (
+                        <PendingChange timezone={timezone} />
+                    )}
+                </div>
+            )}
+        </EditDialog>
+    )
+}
+
+function TimezoneSearch({
+    value,
+    disabled,
+    onChange,
+}: {
+    value: string
+    disabled: boolean
+    onChange: (timezone: string) => void
+}) {
+    const id = useId()
+    const input = useRef<HTMLInputElement>(null)
+    const [searching, setSearching] = useState(false)
+    const matches = searching ? searchTimezones(value) : []
+    return (
+        <>
+            <label className="block font-medium text-sm" htmlFor={id}>
+                Home timezone
+            </label>
+            <Input
+                autoComplete="off"
+                disabled={disabled}
+                id={id}
+                onChange={(event) => {
+                    onChange(event.target.value)
+                    setSearching(true)
+                }}
+                placeholder="Search, e.g. London"
+                ref={input}
+                value={value}
+            />
+            {matches.length > 0 ? (
+                <ul
+                    aria-label="Matching timezones"
+                    className="max-h-64 overflow-y-auto rounded-sm border"
+                >
+                    {matches.map((match) => (
+                        <li key={match}>
+                            <button
+                                className="w-full px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+                                onClick={() => {
+                                    onChange(match)
+                                    setSearching(false)
+                                    input.current?.focus()
+                                }}
+                                type="button"
+                            >
+                                {match}
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
+        </>
+    )
+}
+
+type Coordinates = { latitude: string; longitude: string }
+
+function coordinates(location: HomeLocation | null): Coordinates {
+    return {
+        latitude: coordinateText(location?.latitude),
+        longitude: coordinateText(location?.longitude),
+    }
+}
+
+function LocationDialog({
+    location,
+    disabled,
+    onLocation,
+}: {
+    location: HomeLocation | null
+    disabled: boolean
+    onLocation: (location: HomeLocation) => void
+}) {
+    const { setHomeLocation } = useController()
+    const [finding, setFinding] = useState(false)
+    return (
+        <EditDialog
+            action="Save location"
+            canSave={() => !finding}
+            description="Sunrise and sunset use the Home location, rounded to about 1 km."
+            failed={failureTitle.saveLocation}
+            onSave={async ({ latitude, longitude }) => {
+                if (latitude.trim() === '' || longitude.trim() === '') {
+                    throw new Error(homeTimeAndPlaceCopy.bothCoordinates)
+                }
+                onLocation(
+                    await setHomeLocation({
+                        latitude: roundCoordinate(Number(latitude)),
+                        longitude: roundCoordinate(Number(longitude)),
+                    })
+                )
+            }}
+            saved={coordinates(location)}
+            title={homeTimeAndPlaceCopy.changeLocation}
+            trigger={
+                <Button disabled={disabled} size="sm" variant="outline">
+                    {homeTimeAndPlaceCopy.changeLocation}
+                </Button>
+            }
+        >
+            {(draft, setDraft, saving) => (
+                <LocationFields
+                    disabled={saving}
+                    finding={finding}
+                    onChange={setDraft}
+                    onFinding={setFinding}
+                    value={draft}
+                />
+            )}
+        </EditDialog>
+    )
 }
 
 function browserLocation(): Promise<HomeLocation> {
-    return new Promise((resolve, reject) =>
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+            reject(new Error('This browser can’t share its location.'))
+            return
+        }
         navigator.geolocation.getCurrentPosition(
             ({ coords }) =>
                 resolve({
@@ -166,247 +447,85 @@ function browserLocation(): Promise<HomeLocation> {
                 ),
             { enableHighAccuracy: false, maximumAge: 600_000 }
         )
-    )
+    })
 }
 
-function OwnerForm({
-    current,
-    connected,
-    onTimezone,
-    onLocation,
+function LocationFields({
+    value,
+    disabled,
+    finding,
+    onChange,
+    onFinding,
 }: {
-    current: Loaded
-    connected: boolean
-    onTimezone: (timezone: HomeTimezone) => void
-    onLocation: (location: HomeLocation | null) => void
+    value: Coordinates
+    disabled: boolean
+    finding: boolean
+    onChange: (value: Coordinates) => void
+    onFinding: (finding: boolean) => void
 }) {
-    const { setHomeTimezone, setHomeLocation, clearHomeLocation } =
-        useController()
-    const ids = useId()
-    const pending = current.timezone
-    const savedTimezone = formTimezone(pending)
-    const savedLatitude = coordinateText(current.location?.latitude)
-    const savedLongitude = coordinateText(current.location?.longitude)
-    const [timezone, setTimezone] = useState(savedTimezone)
-    const [searching, setSearching] = useState(false)
-    const [latitude, setLatitude] = useState(savedLatitude)
-    const [longitude, setLongitude] = useState(savedLongitude)
-    const [busy, setBusy] = useState<Action | null>(null)
-    const [error, setError] = useState<{
-        action: Action
-        message: string
-    } | null>(null)
-
+    const [error, setError] = useState<string | null>(null)
+    const onScreen = useRef(false)
     useEffect(() => {
-        setTimezone(savedTimezone)
-        setSearching(false)
-    }, [savedTimezone])
-    const matches = searching ? searchTimezones(timezone) : []
-    const choosable = isListedTimezone(timezone) || timezone === savedTimezone
+        onScreen.current = true
+        return () => {
+            onScreen.current = false
+            onFinding(false)
+        }
+    }, [onFinding])
 
-    const run = useCallback(
-        async (action: Action, work: () => Promise<void>) => {
-            setBusy(action)
-            setError(null)
-            try {
-                await work()
-            } catch (cause) {
-                setError({ action, message: failure(cause) })
-            } finally {
-                setBusy(null)
-            }
-        },
-        []
-    )
-
-    const saveTimezone = () =>
-        run('timezone', async () => {
-            onTimezone(await setHomeTimezone(timezone.trim()))
-        })
-
-    const showLocation = (location: HomeLocation | null) => {
-        setLatitude(coordinateText(location?.latitude))
-        setLongitude(coordinateText(location?.longitude))
+    async function fillFromBrowser() {
+        onFinding(true)
+        setError(null)
+        try {
+            const found = await browserLocation()
+            if (onScreen.current) onChange(coordinates(found))
+        } catch (cause) {
+            setError(failure(cause))
+        } finally {
+            if (onScreen.current) onFinding(false)
+        }
     }
 
-    useEffect(() => {
-        setLatitude(savedLatitude)
-        setLongitude(savedLongitude)
-    }, [savedLatitude, savedLongitude])
-
-    const saveLocation = () =>
-        run('location', async () => {
-            const lat = Number(latitude)
-            const lon = Number(longitude)
-            if (latitude.trim() === '' || longitude.trim() === '') {
-                throw new Error(homeTimeAndPlaceCopy.bothCoordinates)
-            }
-            const saved = await setHomeLocation({
-                latitude: roundCoordinate(lat),
-                longitude: roundCoordinate(lon),
-            })
-            showLocation(saved)
-            onLocation(saved)
-        })
-
-    const clearLocation = () =>
-        run('clear', async () => {
-            await clearHomeLocation()
-            showLocation(null)
-            onLocation(null)
-        })
-
-    const fillFromBrowser = () =>
-        run('browser', async () => {
-            if (!navigator.geolocation) {
-                throw new Error('This browser can’t share its location.')
-            }
-            showLocation(await browserLocation())
-        })
-
-    const disabled = busy !== null || !connected
-
     return (
-        <>
-            <div className="space-y-2">
-                <label
-                    className="block font-medium text-sm"
-                    htmlFor={`${ids}-timezone`}
-                >
-                    Home timezone
-                </label>
-                <div className="flex gap-2">
-                    <Input
-                        autoComplete="off"
-                        id={`${ids}-timezone`}
-                        onChange={(event) => {
-                            setTimezone(event.target.value)
-                            setSearching(true)
-                        }}
-                        placeholder="Search, e.g. London"
-                        value={timezone}
-                    />
-                    <Button
-                        busy={busy === 'timezone'}
-                        disabled={disabled || !choosable}
-                        onClick={() => void saveTimezone()}
-                        variant="outline"
-                    >
-                        {busy === 'timezone' ? 'Saving…' : 'Save timezone'}
-                    </Button>
-                </div>
-                {matches.length > 0 ? (
-                    <ul
-                        aria-label="Matching timezones"
-                        className="max-h-64 overflow-y-auto rounded-sm border"
-                    >
-                        {matches.map((match) => (
-                            <li key={match}>
-                                <button
-                                    className="w-full px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-                                    onClick={() => {
-                                        setTimezone(match)
-                                        setSearching(false)
-                                    }}
-                                    type="button"
-                                >
-                                    {match}
-                                </button>
-                            </li>
-                        ))}
-                    </ul>
-                ) : null}
-                {choosable ? null : (
-                    <p className="text-muted-foreground text-xs">
-                        {homeTimeAndPlaceCopy.pickTimezone}
-                    </p>
-                )}
-                {pending.timezone === null ? (
-                    <p className="text-muted-foreground text-xs">
-                        {homeTimeAndPlaceCopy.firstTimezone}
-                    </p>
-                ) : (
-                    <PendingChange timezone={pending} />
-                )}
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+                <TextInput
+                    disabled={disabled}
+                    inputMode="decimal"
+                    label="Latitude"
+                    onChange={(latitude) => onChange({ ...value, latitude })}
+                    placeholder="51.51"
+                    value={value.latitude}
+                />
+                <TextInput
+                    disabled={disabled}
+                    inputMode="decimal"
+                    label="Longitude"
+                    onChange={(longitude) => onChange({ ...value, longitude })}
+                    placeholder="-0.13"
+                    value={value.longitude}
+                />
             </div>
-            <div className="space-y-2">
-                <p className="font-medium text-sm">Home location</p>
-                <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                        <label
-                            className="block text-muted-foreground text-xs"
-                            htmlFor={`${ids}-latitude`}
-                        >
-                            Latitude
-                        </label>
-                        <Input
-                            id={`${ids}-latitude`}
-                            inputMode="decimal"
-                            onChange={(event) =>
-                                setLatitude(event.target.value)
-                            }
-                            placeholder="51.51"
-                            value={latitude}
-                        />
-                    </div>
-                    <div className="space-y-1">
-                        <label
-                            className="block text-muted-foreground text-xs"
-                            htmlFor={`${ids}-longitude`}
-                        >
-                            Longitude
-                        </label>
-                        <Input
-                            id={`${ids}-longitude`}
-                            inputMode="decimal"
-                            onChange={(event) =>
-                                setLongitude(event.target.value)
-                            }
-                            placeholder="-0.13"
-                            value={longitude}
-                        />
-                    </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        busy={busy === 'browser'}
-                        disabled={busy !== null}
-                        onClick={() => void fillFromBrowser()}
-                        size="sm"
-                        variant="outline"
-                    >
-                        <LocateFixedIcon data-icon="inline-start" />
-                        {busy === 'browser'
-                            ? 'Finding this browser…'
-                            : 'Use this browser’s location'}
-                    </Button>
-                    <Button
-                        busy={busy === 'location'}
-                        disabled={disabled}
-                        onClick={() => void saveLocation()}
-                        size="sm"
-                        variant="outline"
-                    >
-                        {busy === 'location' ? 'Saving…' : 'Save location'}
-                    </Button>
-                    <ConfirmButton
-                        busy={busy === 'clear'}
-                        confirmation={CLEAR_LOCATION_CONFIRMATION}
-                        disabled={disabled || current.location === null}
-                        onConfirm={() => void clearLocation()}
-                        variant="ghost"
-                    >
-                        Clear location
-                    </ConfirmButton>
-                </div>
-            </div>
+            <Button
+                busy={finding}
+                disabled={disabled || finding}
+                onClick={() => void fillFromBrowser()}
+                size="sm"
+                type="button"
+                variant="outline"
+            >
+                <LocateFixedIcon data-icon="inline-start" />
+                {finding
+                    ? 'Finding this browser…'
+                    : 'Use this browser’s location'}
+            </Button>
             {error ? (
                 <Notice
-                    description={error.message}
-                    title={FAILED[error.action]}
+                    description={error}
+                    title={failureTitle.findThisAccessClient('browser')}
                     tone="destructive"
                 />
             ) : null}
-        </>
+        </div>
     )
 }

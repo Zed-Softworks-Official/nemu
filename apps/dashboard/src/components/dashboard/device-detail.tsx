@@ -19,6 +19,7 @@ import {
     noReadingsText,
     readingText,
     removeDeviceConfirmation,
+    renameCopy,
     roomChoiceMissing,
     STALE_VALUES,
     stateReadingsForDevice,
@@ -51,16 +52,6 @@ import {
     CardTitle,
 } from '@nemu/ui/components/card'
 import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from '@nemu/ui/components/dialog'
-import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuLabel,
@@ -69,23 +60,20 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@nemu/ui/components/dropdown-menu'
-import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
 import { cn } from '@nemu/ui/lib/utils'
 import {
     ArrowLeftIcon,
-    CheckIcon,
     ChevronDownIcon,
     CircleOffIcon,
     PencilIcon,
     Trash2Icon,
-    XIcon,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { TryAgain } from '~/components/states'
 import { ConnectionIcon } from '../header/connection'
 import { DeviceColorInput } from './device-color-input'
@@ -100,6 +88,7 @@ import {
     StateCard,
     UnreachableCard,
 } from './device-states'
+import { RenameDialog } from './edit-dialog'
 import { Page, PageColumns } from './page'
 import { BackLink, PageHeader } from './page-header'
 import {
@@ -121,20 +110,12 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     const [removeError, setRemoveError] = useState<Error | null>(null)
     const [roomPatching, setRoomPatching] = useState(false)
     const [roomError, setRoomError] = useState<Error | null>(null)
-    const [editingName, setEditingName] = useState(false)
-    const [nameDraft, setNameDraft] = useState('')
-    const [nameSaving, setNameSaving] = useState(false)
-    const [nameError, setNameError] = useState<Error | null>(null)
     const { rooms, error: roomsError, refresh: refreshRooms } = useRooms()
     const device = devices?.find((candidate) => candidate.id === deviceId)
     const connected = isConnected(status)
     const stale = error !== null || !connected
     const canSend = !stale && device?.online === true
     const commands = useCommandConfirmation(device, canSend)
-
-    useEffect(() => {
-        if (!editingName && device) setNameDraft(device.name)
-    }, [device, editingName])
 
     if (!devices && error && connected) {
         return (
@@ -206,28 +187,9 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
         setRoomPatching(false)
     }
 
-    async function handleNameSave() {
-        const name = nameDraft.trim()
-        if (!name || name === device?.name) {
-            setEditingName(false)
-            return
-        }
-        setNameSaving(true)
-        setNameError(null)
-        try {
-            await patchDevice(deviceId, { name })
-            await refresh()
-            setEditingName(false)
-        } catch (nextError) {
-            setNameError(asError(nextError))
-        } finally {
-            setNameSaving(false)
-        }
-    }
-
-    function startNameEdit() {
-        setEditingName(true)
-        setNameError(null)
+    async function renameDevice(name: string) {
+        await patchDevice(deviceId, { name })
+        await refresh()
     }
 
     async function removeCurrentDevice() {
@@ -353,16 +315,12 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                     <span className="flex h-9 flex-1 items-center font-medium text-sm">
                                         {device.name}
                                     </span>
-                                    <Dialog
-                                        onOpenChange={(open) => {
-                                            if (!nameSaving) {
-                                                setEditingName(open)
-                                                if (open) startNameEdit()
-                                            }
-                                        }}
-                                        open={editingName}
-                                    >
-                                        <DialogTrigger asChild>
+                                    <RenameDialog
+                                        copy={renameCopy.device}
+                                        failed={failureTitle.renameDevice}
+                                        name={device.name}
+                                        onRename={renameDevice}
+                                        trigger={
                                             <Button
                                                 disabled={stale}
                                                 size="sm"
@@ -371,78 +329,8 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                                 <PencilIcon data-icon="inline-start" />
                                                 Rename
                                             </Button>
-                                        </DialogTrigger>
-                                        <DialogContent>
-                                            <form
-                                                onSubmit={(event) => {
-                                                    event.preventDefault()
-                                                    void handleNameSave()
-                                                }}
-                                            >
-                                                <DialogHeader>
-                                                    <DialogTitle>
-                                                        Rename Device
-                                                    </DialogTitle>
-                                                    <DialogDescription>
-                                                        Choose a name that is
-                                                        easy to recognize.
-                                                    </DialogDescription>
-                                                </DialogHeader>
-                                                <Input
-                                                    aria-label="Device name"
-                                                    autoFocus
-                                                    className="mt-5"
-                                                    disabled={nameSaving}
-                                                    onChange={(event) =>
-                                                        setNameDraft(
-                                                            event.target.value
-                                                        )
-                                                    }
-                                                    value={nameDraft}
-                                                />
-                                                <DisconnectedNotice className="mt-3" />
-                                                {nameError ? (
-                                                    <Notice
-                                                        className="mt-3"
-                                                        description={
-                                                            nameError.message
-                                                        }
-                                                        title={
-                                                            failureTitle.renameDevice
-                                                        }
-                                                        tone="destructive"
-                                                    />
-                                                ) : null}
-                                                <DialogFooter className="mt-6">
-                                                    <DialogClose asChild>
-                                                        <Button
-                                                            disabled={
-                                                                nameSaving
-                                                            }
-                                                            type="button"
-                                                            variant="outline"
-                                                        >
-                                                            Cancel
-                                                        </Button>
-                                                    </DialogClose>
-                                                    <Button
-                                                        busy={nameSaving}
-                                                        disabled={
-                                                            !connected ||
-                                                            !nameDraft.trim() ||
-                                                            nameSaving
-                                                        }
-                                                        type="submit"
-                                                    >
-                                                        <CheckIcon data-icon="inline-start" />
-                                                        {nameSaving
-                                                            ? 'Saving…'
-                                                            : 'Save name'}
-                                                    </Button>
-                                                </DialogFooter>
-                                            </form>
-                                        </DialogContent>
-                                    </Dialog>
+                                        }
+                                    />
                                 </div>
                             </div>
                             {deviceDetails(device).map(({ label, value }) => (
@@ -831,90 +719,30 @@ function OutletName({
     stale: boolean
 }) {
     const { patchOutlet } = useController()
-    const [draft, setDraft] = useState<string | null>(null)
-    const [saving, setSaving] = useState(false)
-    const [error, setError] = useState<Error | null>(null)
-
-    async function save() {
-        const next = draft?.trim()
-        if (!next || next === name) {
-            setDraft(null)
-            return
-        }
-        setSaving(true)
-        setError(null)
-        try {
-            await patchOutlet(deviceId, outletId, { name: next })
-            await onRenamed()
-            setDraft(null)
-        } catch (cause) {
-            setError(asError(cause))
-        } finally {
-            setSaving(false)
-        }
-    }
-
-    if (draft === null) {
-        return (
-            <div className="flex min-w-0 items-center gap-1">
-                <span className="font-medium text-sm">{name}</span>
-                <Button
-                    aria-label={`Rename ${name}`}
-                    disabled={stale}
-                    onClick={() => {
-                        setDraft(name)
-                        setError(null)
-                    }}
-                    size="icon-sm"
-                    variant="ghost"
-                >
-                    <PencilIcon />
-                </Button>
-            </div>
-        )
-    }
     return (
-        <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex items-center gap-1">
-                <Input
-                    aria-label="Outlet name"
-                    autoFocus
-                    className="h-8"
-                    disabled={saving}
-                    onChange={(event) => setDraft(event.target.value)}
-                    onKeyDown={(event) => {
-                        if (event.key === 'Enter') void save()
-                        if (event.key === 'Escape') setDraft(null)
-                    }}
-                    value={draft}
-                />
-                <Button
-                    aria-label={`Save ${name} name`}
-                    busy={saving}
-                    disabled={saving || stale}
-                    onClick={() => void save()}
-                    size="icon-sm"
-                    variant="ghost"
-                >
-                    <CheckIcon />
-                </Button>
-                <Button
-                    aria-label="Cancel"
-                    disabled={saving}
-                    onClick={() => setDraft(null)}
-                    size="icon-sm"
-                    variant="ghost"
-                >
-                    <XIcon />
-                </Button>
-            </div>
-            {error ? (
-                <Notice
-                    description={error.message}
-                    title={failureTitle.renameOutlet}
-                    tone="destructive"
-                />
-            ) : null}
+        <div className="flex min-w-0 items-center gap-1">
+            <span className="min-w-0 break-words font-medium text-sm">
+                {name}
+            </span>
+            <RenameDialog
+                copy={renameCopy.outlet}
+                failed={failureTitle.renameOutlet}
+                name={name}
+                onRename={async (next) => {
+                    await patchOutlet(deviceId, outletId, { name: next })
+                    await onRenamed()
+                }}
+                trigger={
+                    <Button
+                        aria-label={`Rename ${name}`}
+                        disabled={stale}
+                        size="icon-sm"
+                        variant="ghost"
+                    >
+                        <PencilIcon />
+                    </Button>
+                }
+            />
         </div>
     )
 }
