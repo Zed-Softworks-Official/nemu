@@ -14,7 +14,7 @@ pub use nemu_backup_format::{BackupPrivateKey, BackupPublicKey};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupDestination {
     Stream,
-    Upload { url: String },
+    Upload { url: String, max_bytes: Option<u64> },
 }
 
 pub type RestoreArchive = Box<dyn Read + Send>;

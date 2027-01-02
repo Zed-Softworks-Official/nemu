@@ -595,7 +595,45 @@ describe('Cloud backup settings', () => {
         fireEvent.click(now)
 
         expect(await screen.findByText(/^Succeeded/)).toBeVisible()
-        expect(await screen.findByText('1 of 2 kept')).toBeVisible()
+        expect(await screen.findByText('1 of 7 kept')).toBeVisible()
+    })
+
+    it('shows the storage used, and warns from 80%', async () => {
+        const { controller, cloud } = home()
+        cloud.usedBytes = 790_000_000
+        const { unmount } = show(controller, cloud)
+        expect(await screen.findByText('790 MB of 1 GB used')).toBeVisible()
+        expect(screen.queryByText(/storage is almost full/)).toBeNull()
+        unmount()
+
+        cloud.usedBytes = 800_000_000
+        show(controller, cloud)
+        expect(
+            await screen.findByText('Cloud backup storage is almost full')
+        ).toBeVisible()
+    })
+
+    it('says to save a local backup after one didn’t fit, in one notice', async () => {
+        const { controller, cloud } = home()
+        controller.cloudBackup.enabled = true
+        controller.cloudBackup.lastBackup = {
+            state: 'failed',
+            code: 'storage_limit',
+            reason: 'It is over the storage.',
+            at: '2026-12-04T03:30:00Z',
+        }
+        controller.cloudBackupNightsWithoutSuccess = 3
+        cloud.usedBytes = 990_000_000
+        show(controller, cloud)
+
+        const notice = await screen.findByRole('alert', {
+            name: 'Cloud backup',
+        })
+        expect(notice).toHaveTextContent(
+            'No Cloud backup has succeeded for 3 nights in a row'
+        )
+        expect(notice).toHaveTextContent(/Save a local backup/)
+        expect(screen.queryByText(/storage is almost full/)).toBeNull()
     })
 
     async function openBackupTime(): Promise<HTMLElement> {

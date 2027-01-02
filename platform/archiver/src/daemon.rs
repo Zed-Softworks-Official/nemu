@@ -53,7 +53,12 @@ enum Request {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Output {
     Stream,
-    Upload { url: String },
+    #[serde(rename_all = "camelCase")]
+    Upload {
+        url: String,
+        #[serde(default)]
+        max_bytes: Option<u64>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -145,8 +150,9 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                     backup(host, &request, &mut core, &mut sink, SIZE_CAP)
                         .map(|summary| (summary, Value::Null, Value::Null))
                 }
-                Output::Upload { url } => upload(&url, |sink| {
-                    backup(host, &request, &mut core, sink, SIZE_CAP)
+                Output::Upload { url, max_bytes } => upload(&url, |sink| {
+                    let cap = max_bytes.map_or(SIZE_CAP, |max| max.min(SIZE_CAP));
+                    backup(host, &request, &mut core, sink, cap)
                 }),
             };
             let done = match result {

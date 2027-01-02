@@ -593,7 +593,7 @@ describe('plans.home', () => {
             role: 'owner',
             paidByYou: true,
             backup: {
-                retention: 7,
+                retention: 30,
                 usedBytes: 100,
                 allowedBytes: 3_000_000_000,
             },

@@ -2,7 +2,7 @@ import { PLAN_CATALOG } from '@nemu/protocol/plans'
 import { v } from 'convex/values'
 import {
     accountBackupBytes,
-    backupBytes,
+    homeStorage,
     reevaluateHomesOf,
 } from '../lib/cloudBackups'
 import {
@@ -142,10 +142,8 @@ export const home = authedQuery({
         const accountId = ctx.identity.subject
         const role = await homeRole(ctx, controllerId, accountId)
         if (!role) throw codedError('forbidden')
-        const { plan, retention, source, payer } = await homeEntitlement(
-            ctx,
-            controllerId
-        )
+        const entitlement = await homeEntitlement(ctx, controllerId)
+        const { plan, retention, source, payer } = entitlement
         return {
             role,
             plan,
@@ -157,8 +155,11 @@ export const home = authedQuery({
                 role === 'owner'
                     ? {
                           retention,
-                          usedBytes: await backupBytes(ctx, controllerId),
-                          allowedBytes: PLAN_CATALOG[plan].homeBytes,
+                          ...(await homeStorage(
+                              ctx,
+                              controllerId,
+                              entitlement
+                          )),
                       }
                     : null,
         }

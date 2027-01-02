@@ -2,9 +2,10 @@ import {
     BACKUP_KEY_CHANGED,
     backupKeyChangedSinceSeen,
     CLOUD_BACKUP_NEEDS_PLAN,
+    cloudBackupNotices,
+    cloudBackupStorage,
     failureTitle,
     lastBackupSummary,
-    noCloudBackupTitle,
     STALE_VALUES,
     saveLocalBackup,
     unreachableDetail,
@@ -231,19 +232,22 @@ function CloudBackup({
     busy: boolean
     onBackUpNow: () => void
 }) {
+    const storage = cloudBackupStorage(status.cloud)
     return (
         <View className="gap-2">
-            {status.banner ? (
-                <Notice
-                    title={noCloudBackupTitle(status.nightsWithoutSuccess)}
-                    tone="destructive"
-                />
-            ) : null}
+            {cloudBackupNotices(status, storage).map((notice) => (
+                <Notice key={notice.title} {...notice} />
+            ))}
             <Text
                 className={cn('text-sm', !current && 'text-muted-foreground')}
             >
                 Last backup: {lastBackupSummary(status.lastBackup)}
             </Text>
+            {storage ? (
+                <Text className="text-muted-foreground text-sm tabular-nums">
+                    Cloud backup storage: {storage.label}
+                </Text>
+            ) : null}
             {status.running ? (
                 <Text className="text-muted-foreground text-sm">
                     A Cloud backup is running now.

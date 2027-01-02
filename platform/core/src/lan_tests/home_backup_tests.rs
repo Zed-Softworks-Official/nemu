@@ -12,7 +12,7 @@ use nemu_home::archiver_control::{
 };
 use nemu_home::backup_key::{BackupKeyHeader, wrap_context};
 use nemu_home::cloud_backups::{
-    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload,
+    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload, UploadGrant,
 };
 use nemu_home::pairing::claim;
 use nemu_home::relay_crypto::hpke;
@@ -146,7 +146,10 @@ impl ArchiverControl for FakeArchiver {
                 }
                 None
             }
-            BackupDestination::Upload { url } => {
+            BackupDestination::Upload { url, max_bytes } => {
+                if max_bytes.is_some_and(|max| archive.len() as u64 > max) {
+                    return Err(ArchiverError::TooLarge);
+                }
                 let mut uploads = self.uploads.lock().unwrap();
                 uploads.push((url.clone(), archive.clone()));
                 Some(StoredUpload {
@@ -1425,7 +1428,7 @@ impl CloudBackupLink for EpochsOnConvex {
     fn status(&self) -> Pending<'_, Result<CloudStatus, CloudError>> {
         Box::pin(async { Err(unreachable_cloud()) })
     }
-    fn upload_url(&self) -> Pending<'_, Result<String, CloudError>> {
+    fn upload_url(&self, _: u32) -> Pending<'_, Result<UploadGrant, CloudError>> {
         Box::pin(async { Err(unreachable_cloud()) })
     }
     fn record(&self, _: RecordedUpload) -> Pending<'_, Result<(), CloudError>> {

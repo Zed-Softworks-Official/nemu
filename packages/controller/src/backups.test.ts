@@ -4,7 +4,9 @@ import { ApiError } from '@nemu/protocol'
 import {
     backupActionsOver,
     backupKeyChangedSinceSeen,
+    cloudBackupNotices,
     cloudBackupPlanState,
+    cloudBackupStorage,
     createMemoryBackupKeySeenStore,
     deleteCloudBackup,
     downloadCloudBackup,
@@ -227,6 +229,80 @@ describe('Cloud backup settings', () => {
     it('counts the Cloud backups kept against retention', () => {
         assert.equal(retentionLabel(2, 2), '2 of 2 kept')
         assert.equal(retentionLabel(1, 7), '1 of 7 kept')
+    })
+
+    it('labels the storage a Home used in the units Plans are sold in', () => {
+        assert.deepEqual(
+            cloudBackupStorage({
+                usedBytes: 1_250_000_000,
+                allowedBytes: 3_000_000_000,
+            }),
+            { label: '1.3 GB of 3 GB used', share: 1.25 / 3 }
+        )
+        assert.equal(
+            cloudBackupStorage({ usedBytes: 0, allowedBytes: 1_000_000_000 })
+                ?.label,
+            '0 B of 1 GB used'
+        )
+    })
+
+    it('shows no storage without an allowance or from an older Controller', () => {
+        assert.equal(
+            cloudBackupStorage({ usedBytes: 5, allowedBytes: 0 }),
+            null
+        )
+        assert.equal(cloudBackupStorage({}), null)
+        assert.equal(cloudBackupStorage(null), null)
+    })
+
+    const healthy = { banner: false, lastBackup: null, nightsWithoutSuccess: 0 }
+    const used = (usedBytes: number) =>
+        cloudBackupStorage({ usedBytes, allowedBytes: 100 })
+    const titles = (...args: Parameters<typeof cloudBackupNotices>) =>
+        cloudBackupNotices(...args).map((notice) => notice.title)
+
+    it('warns from 80% of the storage', () => {
+        assert.deepEqual(titles(healthy, used(79)), [])
+        assert.deepEqual(titles(healthy, used(80)), [
+            'Cloud backup storage is almost full',
+        ])
+        assert.deepEqual(titles(healthy, used(100)), [
+            'Cloud backup storage is full',
+        ])
+    })
+
+    it('tells an Owner whose backup didn’t fit to save a local one, once', () => {
+        const refused = {
+            banner: false,
+            nightsWithoutSuccess: 1,
+            lastBackup: {
+                state: 'failed' as const,
+                code: 'storage_limit',
+                at: '2026-12-05T03:30:00Z',
+            },
+        }
+        const [notice, ...rest] = cloudBackupNotices(refused, used(99))
+        assert.deepEqual(rest, [])
+        assert.equal(notice?.tone, 'destructive')
+        assert.match(notice?.description ?? '', /local backup/)
+        assert.doesNotMatch(notice?.description ?? '', /History/)
+        assert.deepEqual(
+            titles(
+                { ...refused, banner: true, nightsWithoutSuccess: 3 },
+                used(99)
+            ),
+            ['No Cloud backup has succeeded for 3 nights in a row']
+        )
+    })
+
+    it('shows lost nights and nearly full storage as two causes', () => {
+        assert.equal(
+            titles(
+                { ...healthy, banner: true, nightsWithoutSuccess: 3 },
+                used(90)
+            ).length,
+            2
+        )
     })
 
     it('says which Plans include Cloud backup on Community', () => {

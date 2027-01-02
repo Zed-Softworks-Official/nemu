@@ -46,8 +46,9 @@ Canary before the dashboard relies on the listing.
 ## Cloud backups and Plans (ADR-0050, ADR-0055)
 
 A Home may keep Cloud backups while it is a Covered Home: Convex keeps the
-newest 2 on Cloud or 7 on Cloud+ (`PLAN_RETENTION`, until
-NEM-611 raises them to 7 and 30). A Home that stops being covered stops
+newest 7 on the Cloud Plan or during a Trial, and 30 on the Cloud+ Plan
+(`backupsPerHome`). A smaller Plan deletes the extra ones only when the next
+backup is recorded. A Home that stops being covered stops
 uploading at once and keeps its backups restorable for 30 days; the hourly
 `sweep Cloud backups` cron deletes them after that. Opting out or
 deregistering deletes them at once.
@@ -58,6 +59,45 @@ backups and get one-time, 10-minute download grants over the websocket
 (`cloudBackups:*`); `/backups/download?grant=` redirects to the stored file,
 so no archive streams through an HTTP action. Convex stores only a
 SHA-256 of a grant's token.
+
+### Storage caps
+
+While `PLANS_ENFORCE_STORAGE` is on, `cloudBackups:record` keeps each Home
+within `homeBytes` and each paying Account within `accountBytes`. A Trial has
+no payer, so only `homeBytes` applies. One transaction reads the usage and
+records the backup, so two Homes uploading at once can't pass the cap
+together. Sizes come from Convex storage metadata.
+
+1. Retention picks the backups past the count.
+2. If the new backup still doesn't fit, the same Home's oldest backups are
+   picked too. Its 2 latest stay (`MIN_BACKUPS_KEPT`), and the new one counts
+   as one of them. Another Home's backups are never touched.
+3. If it fits now, it is recorded and the picked backups are deleted.
+   Otherwise the answer is 413 `storage_limit`, the upload is deleted and
+   every recorded backup stays.
+
+Backups under an older Backup key than the new one have no such protection,
+because the rotation deletes them anyway (ADR-0050). So a rotation completes
+at the cap. It is refused only if the new backup doesn't fit without them.
+
+Nothing else deletes for space: a Home over its cap when the switch goes on
+keeps everything until its next backup.
+
+A Controller that sends `keyGeneration` to `/backups/upload-url` gets
+`remainingBytes` back, the largest archive that would fit. Its Archiver stops
+the upload past that size. `/backups/status`, `cloudBackups:listForHome` and
+`plans:home` report `usedBytes` and `allowedBytes`. `allowedBytes` is the
+Home's cap, or what the Account's other Homes leave if that is less. They
+report it with the switch off too, so Owners are warned before it goes on.
+
+`convex-test` runs one mutation at a time. To check simultaneous uploads, run
+this against the local backend below:
+
+```bash
+node packages/cloud/scripts/check-storage-cap.mjs
+```
+
+It replaces the rows of five tables there.
 
 Names, prices and limits are in `PLAN_CATALOG`, in `@nemu/protocol/plans`.
 Cloud is stored as `supporter` and Cloud+ as `whale`, because released
@@ -166,7 +206,7 @@ value is exactly `true`.
 | `PLANS_BILLING` | Clients may show purchase controls |
 | `PLANS_TRIALS` | Owners can start Trials from this deployment. Turning it off doesn't end a running Trial |
 | `PLANS_ENFORCE_HOMES` | A Plan covers only as many Homes as it allows. Off, it covers every Home its Account owns |
-| `PLANS_ENFORCE_STORAGE` | Nothing yet (NEM-611) |
+| `PLANS_ENFORCE_STORAGE` | A Cloud backup that doesn't fit the storage caps is refused. Off, only the number kept is limited |
 | `PLANS_ENFORCE_RELAY` | Nothing but what `plans:home` reports as `relayAllowed`, until NEM-612 |
 
 | Variable | Development | Canary | Production |
@@ -242,6 +282,8 @@ npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment pr
 3. **Enforcement**, once Owners have had time to choose their Homes:
    `npx convex env set PLANS_ENFORCE_HOMES true --deployment $TARGET`. Homes
    over the limit start their 30-day grace at the next hourly sweep.
+4. **Storage caps.** `npx convex env set PLANS_ENFORCE_STORAGE true --deployment $TARGET`.
+   Nothing is deleted until a Home's next backup.
 
 To undo a step, set its switch to `false`. Homes covered again leave the grace
 at the next sweep, with their Cloud backups, if it is within the 30 days.

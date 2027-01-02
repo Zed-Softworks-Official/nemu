@@ -25,12 +25,6 @@ export const subscriptionValidator = v.object({
 
 export type AccountSubscription = Infer<typeof subscriptionValidator>
 
-export const PLAN_RETENTION: Record<Plan, number> = {
-    community: 0,
-    supporter: 2,
-    whale: 7,
-}
-
 export const CLERK_PLAN_SLUGS: Readonly<Record<string, Plan>> = {
     community: 'community',
     free_user: 'community',
@@ -207,5 +201,5 @@ export async function homeEntitlement(
         source = 'trial'
         payer = null
     }
-    return { plan, retention: PLAN_RETENTION[plan], source, payer }
+    return { plan, retention: PLAN_CATALOG[plan].backupsPerHome, source, payer }
 }

@@ -17,12 +17,13 @@ use crate::caller::AuthenticatedClient;
 use crate::db::schema::cloud_backup_schedule as schedule;
 use crate::db_conn::query;
 use crate::error::{Error, ErrorKind, Result};
-use crate::home_backups::{self, RestoreConfirmation, RestoreKey, RestoreProgress};
+use crate::home_backups::{self, BACKUP_CAP, RestoreConfirmation, RestoreKey, RestoreProgress};
 use crate::members::require_owner;
 use crate::state::Home;
 
 pub const BANNER_NIGHTS: u32 = 3;
 pub const RETRY_AFTER: chrono::Duration = chrono::Duration::hours(1);
+pub const STORAGE_RETRY_AFTER: chrono::Duration = chrono::Duration::hours(24);
 pub const DEFAULT_BACKUP_MINUTE: u32 = 3 * 60 + 30;
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -36,6 +37,8 @@ pub enum CloudError {
     NotEntitled,
     #[error("Cloud backup is off for this Home in the cloud")]
     NotOptedIn,
+    #[error("the backup is over this Home's Cloud backup storage")]
+    StorageLimit,
     #[error("Convex refused: {0}")]
     Refused(String),
     #[error("{0}")]
@@ -51,6 +54,17 @@ pub struct CloudStatus {
     pub backups: u32,
     pub lapsed_at: Option<i64>,
     pub delete_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadGrant {
+    pub upload_url: String,
+    pub remaining_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,7 +81,10 @@ pub struct RecordedUpload {
 pub trait CloudBackupLink: Send + Sync {
     fn set_opt_in(&self, on: bool) -> Pending<'_, std::result::Result<(), CloudError>>;
     fn status(&self) -> Pending<'_, std::result::Result<CloudStatus, CloudError>>;
-    fn upload_url(&self) -> Pending<'_, std::result::Result<String, CloudError>>;
+    fn upload_url(
+        &self,
+        generation: u32,
+    ) -> Pending<'_, std::result::Result<UploadGrant, CloudError>>;
     fn record(&self, upload: RecordedUpload) -> Pending<'_, std::result::Result<(), CloudError>>;
     fn delete_older_generations(
         &self,
@@ -286,6 +303,10 @@ fn next_run(row: &ScheduleRow, tz: Tz, now: DateTime<Utc>) -> Option<DateTime<Ut
     at_local(tz, today.succ_opt()?, time)
 }
 
+const STORAGE_LIMIT: &str = "storage_limit";
+const STORAGE_LIMIT_REASON: &str =
+    "It's over this Home's Cloud backup storage. Save a local backup instead.";
+
 fn cloud_error(error: &CloudError) -> Error {
     match error {
         CloudError::NotEntitled => Error::forbidden(
@@ -296,6 +317,7 @@ fn cloud_error(error: &CloudError) -> Error {
             "cloud_backup_off",
             "Cloud backup is off for this Home. Switch it on first.",
         ),
+        CloudError::StorageLimit => Error::conflict(STORAGE_LIMIT, STORAGE_LIMIT_REASON),
         CloudError::Refused(code) => Error::new(
             ErrorKind::ServiceUnavailable,
             "cloud_backup_refused",
@@ -378,6 +400,12 @@ pub enum Attempt {
     Skipped { code: String, reason: String },
 }
 
+impl Attempt {
+    fn over_storage_limit(&self) -> bool {
+        matches!(self, Self::Failed { code, .. } if code == STORAGE_LIMIT)
+    }
+}
+
 fn failed(code: &str, reason: impl Into<String>) -> Attempt {
     Attempt::Failed {
         code: code.into(),
@@ -395,6 +423,7 @@ fn from_cloud(error: CloudError) -> Attempt {
             code: "cloud_backup_off".into(),
             reason: "Cloud backup is off for this Home in the cloud.".into(),
         },
+        CloudError::StorageLimit => failed(STORAGE_LIMIT, STORAGE_LIMIT_REASON),
         CloudError::Refused(code) => {
             failed("cloud_backup_refused", format!("Convex refused: {code}"))
         }
@@ -431,10 +460,6 @@ async fn take(home: &Home) -> Attempt {
         Ok(link) => Arc::clone(link),
         Err(error) => return from_cloud(error),
     };
-    let url = match link.upload_url().await {
-        Ok(url) => url,
-        Err(error) => return from_cloud(error),
-    };
     if let Err(error) = crate::backup_key::ensure(home).await {
         return failed("backup_failed", error);
     }
@@ -443,15 +468,25 @@ async fn take(home: &Home) -> Attempt {
         Ok(None) => return failed("home_unclaimed", "This Home has no Owner yet."),
         Err(error) => return failed("backup_failed", error),
     };
+    let UploadGrant {
+        upload_url: url,
+        remaining_bytes: max_bytes,
+    } = match link.upload_url(key.generation).await {
+        Ok(grant) => grant,
+        Err(error) => return from_cloud(error),
+    };
     let summary = match take_backup(
         home,
         key,
-        BackupDestination::Upload { url },
+        BackupDestination::Upload { url, max_bytes },
         Box::new(|_: &[u8]| Ok(())),
     )
     .await
     {
         Ok(summary) => summary,
+        Err(ArchiverError::TooLarge) if max_bytes.is_some_and(|max| max < BACKUP_CAP) => {
+            return from_cloud(CloudError::StorageLimit);
+        }
         Err(error) => return from_archiver(&error),
     };
     let Some(upload) = summary.upload else {
@@ -529,11 +564,13 @@ async fn record(
         Attempt::Skipped { code, reason } => ("skipped", Some(code.clone()), Some(reason.clone())),
     };
     let succeeded = matches!(outcome, Attempt::Succeeded);
-    let retry_at = (occasion == Occasion::Nightly && matches!(outcome, Attempt::Failed { .. }))
-        .then(|| now + RETRY_AFTER);
+    let retried = occasion == Occasion::Nightly
+        && matches!(outcome, Attempt::Failed { .. })
+        && !outcome.over_storage_limit();
+    let retry_at = retried.then(|| now + RETRY_AFTER);
     let night_lost = !succeeded
         && match occasion {
-            Occasion::Nightly => matches!(outcome, Attempt::Skipped { .. }),
+            Occasion::Nightly => !retried,
             Occasion::Retry => true,
             Occasion::OnDemand | Occasion::Rotation => false,
         };
@@ -639,7 +676,12 @@ async fn run_owed_rotation(
     }
     let outcome = attempt(home, Occasion::Rotation, now).await?;
     let still_owed = load(home).await?.owes_rotation_backup(current);
-    let retry_at = still_owed.then(|| now + RETRY_AFTER);
+    let wait = if outcome.over_storage_limit() {
+        STORAGE_RETRY_AFTER
+    } else {
+        RETRY_AFTER
+    };
+    let retry_at = still_owed.then(|| now + wait);
     query(home, move |conn| {
         diesel::update(schedule::table)
             .set(schedule::rotation_retry_at.eq(retry_at))

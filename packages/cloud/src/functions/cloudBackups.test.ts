@@ -1,4 +1,5 @@
 import rateLimiter from '@convex-dev/rate-limiter/test'
+import { PLAN_CATALOG } from '@nemu/protocol/plans'
 import {
     ed25519PublicKey,
     ed25519Signer,
@@ -6,9 +7,11 @@ import {
 } from '@nemu/protocol/relay-crypto'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { replacedBy } from '../lib/cloudBackups'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
 import type { Plan } from '../lib/plans'
 import { api, internal } from './_generated/api'
+import type { Doc } from './_generated/dataModel'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -181,6 +184,12 @@ async function backups(t: TestConvex, controllerId = HOME) {
     )
 }
 
+async function keptDays(t: TestConvex) {
+    return (await backups(t))
+        .map((backup) => backup.createdAt / DAY)
+        .sort((a, b) => a - b)
+}
+
 async function storedFiles(t: TestConvex) {
     return await t.run(async (ctx) => ctx.db.system.query('_storage').collect())
 }
@@ -228,10 +237,12 @@ describe('Entitlement', () => {
         expect(status.body).toMatchObject({
             optedIn: true,
             plan: 'whale',
-            retention: 7,
+            retention: 30,
             lapsedAt: null,
             deleteAt: null,
             backups: 0,
+            usedBytes: 0,
+            allowedBytes: 3_000_000_000,
         })
     })
 
@@ -269,7 +280,7 @@ describe('Entitlement', () => {
         expect((await optIn(t, HOME, 2)).body).toEqual({ ok: true })
         expect(
             (await post(t, '/backups/status', {}, HOME, 2)).body.retention
-        ).toBe(2)
+        ).toBe(7)
     })
 
     test('opt-in is refused for a Community-only Home', async () => {
@@ -288,6 +299,8 @@ describe('Entitlement', () => {
             lapsedAt: null,
             deleteAt: null,
             backups: 0,
+            usedBytes: 0,
+            allowedBytes: 0,
         })
     })
 
@@ -540,39 +553,27 @@ describe('Unrecorded uploads', () => {
 })
 
 describe('Retention', () => {
-    test('keeps the newest 2 for a Cloud Home', async () => {
+    test.each([
+        ['supporter', 7],
+        ['whale', 30],
+    ] as const)('keeps the newest backups on %s: %i', async (plan, kept) => {
         const t = setup()
         await seedHome(t)
-        await setPlan(t, OWNER, 'supporter')
+        await setPlan(t, OWNER, plan)
         await optIn(t)
 
-        await backUp(t, { createdAt: 1_000 })
-        await backUp(t, { createdAt: 2_000 })
-        const third = await backUp(t, { createdAt: 3_000 })
-
-        expect(third.body.deleted).toBe(1)
-        expect((await backups(t)).map((b) => b.createdAt).sort()).toEqual([
-            2_000, 3_000,
-        ])
-        expect(await storedFiles(t)).toHaveLength(2)
-    })
-
-    test('keeps the newest 7 for a Cloud+ Home', async () => {
-        const t = setup()
-        await seedHome(t)
-        await setPlan(t, OWNER, 'whale')
-        await optIn(t)
-
-        for (let day = 1; day <= 9; day++) {
-            await backUp(t, { createdAt: day * DAY })
+        for (let day = 1; day <= kept; day++) {
+            expect(
+                (await backUp(t, { createdAt: day * DAY })).body.deleted
+            ).toBe(0)
         }
+        const next = await backUp(t, { createdAt: (kept + 1) * DAY })
 
-        expect(
-            (await backups(t))
-                .map((b) => b.createdAt / DAY)
-                .sort((a, b) => a - b)
-        ).toEqual([3, 4, 5, 6, 7, 8, 9])
-        expect(await storedFiles(t)).toHaveLength(7)
+        expect(next.body.deleted).toBe(1)
+        expect(await keptDays(t)).toEqual(
+            Array.from({ length: kept }, (_, n) => n + 2)
+        )
+        expect(await storedFiles(t)).toHaveLength(kept)
     })
 
     test('never deletes the backup just recorded, even when it is the oldest', async () => {
@@ -580,40 +581,406 @@ describe('Retention', () => {
         await seedHome(t)
         await setPlan(t, OWNER, 'supporter')
         await optIn(t)
-        await backUp(t, { createdAt: 5_000 })
-        await backUp(t, { createdAt: 6_000 })
+        for (let day = 2; day <= 8; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
 
-        const late = await backUp(t, { createdAt: 1_000 })
+        const late = await backUp(t, { createdAt: DAY })
 
         expect(late.status).toBe(200)
-        expect((await backups(t)).map((b) => b.createdAt).sort()).toEqual([
-            1_000, 6_000,
-        ])
+        expect(await keptDays(t)).toEqual([1, 3, 4, 5, 6, 7, 8])
     })
 
-    test('a drop from Cloud+ to Cloud keeps extra backups until the next recorded backup', async () => {
+    test('a drop from the larger Plan keeps extra backups until the next recorded backup', async () => {
         const t = setup()
         await seedHome(t)
         await setPlan(t, OWNER, 'whale')
         await optIn(t)
-        for (let day = 1; day <= 5; day++) {
+        for (let day = 1; day <= 10; day++) {
             await backUp(t, { createdAt: day * DAY })
         }
 
         await setPlan(t, OWNER, 'supporter')
         await t.mutation(internal.cloudBackups.sweep, {})
-        expect(await backups(t)).toHaveLength(5)
         expect((await post(t, '/backups/status')).body).toMatchObject({
             plan: 'supporter',
-            retention: 2,
-            backups: 5,
+            retention: 7,
+            backups: 10,
         })
 
-        const next = await backUp(t, { createdAt: 6 * DAY })
+        const next = await backUp(t, { createdAt: 11 * DAY })
         expect(next.body.deleted).toBe(4)
-        expect((await backups(t)).map((b) => b.createdAt / DAY).sort()).toEqual(
-            [5, 6]
+        expect(await keptDays(t)).toEqual([5, 6, 7, 8, 9, 10, 11])
+    })
+
+    test('an upgrade keeps more from the next backup on', async () => {
+        const t = setup()
+        await seedHome(t)
+        await setPlan(t, OWNER, 'supporter')
+        await optIn(t)
+        for (let day = 1; day <= 7; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
+        await setPlan(t, OWNER, 'whale')
+
+        const next = await backUp(t, { createdAt: 8 * DAY })
+
+        expect(next.body.deleted).toBe(0)
+        expect(await keptDays(t)).toHaveLength(8)
+    })
+})
+
+describe('Storage caps', () => {
+    const MB = 1_000_000
+    const HOME_CAP = PLAN_CATALOG.supporter.homeBytes
+
+    beforeEach(() => {
+        vi.stubEnv('PLANS_ENFORCE_STORAGE', 'true')
+    })
+
+    async function keep(
+        t: TestConvex,
+        sizes: number[],
+        options: {
+            controllerId?: string
+            keyGeneration?: number
+            firstDay?: number
+        } = {}
+    ) {
+        const ids = []
+        for (const [index, bytes] of sizes.entries()) {
+            const storageId = await storeArchive(t)
+            ids.push(
+                await t.run(async (ctx) =>
+                    ctx.db.insert('cloudBackups', {
+                        controllerId: options.controllerId ?? HOME,
+                        createdAt: ((options.firstDay ?? 1) + index) * DAY,
+                        bytes,
+                        platformVersion: '2026.12.0',
+                        keyGeneration: options.keyGeneration ?? 1,
+                        storageId,
+                    })
+                )
+            )
+        }
+        return ids
+    }
+
+    async function cappedHome(plan: Plan = 'supporter') {
+        const t = setup()
+        await seedHome(t)
+        await setPlan(t, OWNER, plan)
+        await optIn(t)
+        return t
+    }
+
+    async function homeOnSameAccount(t: TestConvex, controllerId = OTHER_HOME) {
+        await seedHome(t, [{ accountId: OWNER, role: 'owner' }], controllerId)
+        await optIn(t, controllerId)
+    }
+
+    const usage = async (t: TestConvex, controllerId = HOME) => {
+        const { usedBytes, allowedBytes } = (
+            await post(t, '/backups/status', {}, controllerId)
+        ).body
+        return { usedBytes, allowedBytes }
+    }
+
+    test('a backup that exactly fills the cap is kept with every other one', async () => {
+        const t = await cappedHome()
+        await keep(t, [500 * MB, 500 * MB - 64])
+
+        const recorded = await backUp(t)
+
+        expect(recorded.body.deleted).toBe(0)
+        expect(await usage(t)).toEqual({
+            usedBytes: HOME_CAP,
+            allowedBytes: HOME_CAP,
+        })
+    })
+
+    test('over the cap, the oldest backups go until the new one fits', async () => {
+        const t = await cappedHome()
+        await keep(t, [200 * MB, 200 * MB, 200 * MB, 200 * MB, 200 * MB])
+
+        const recorded = await backUp(t, { createdAt: 6 * DAY })
+
+        expect(recorded.body.deleted).toBe(1)
+        expect(await keptDays(t)).toEqual([2, 3, 4, 5, 6])
+        expect(await storedFiles(t)).toHaveLength(5)
+    })
+
+    test('backups past retention go before the cap is checked', async () => {
+        const t = await cappedHome()
+        await keep(t, [900 * MB, ...Array(7).fill(100 * MB)])
+
+        const recorded = await backUp(t, { createdAt: 9 * DAY })
+
+        expect(recorded.body.deleted).toBe(2)
+        expect(await keptDays(t)).toEqual([3, 4, 5, 6, 7, 8, 9])
+    })
+
+    test('a Home already over the cap loses nothing until its next backup', async () => {
+        const t = await cappedHome()
+        await keep(t, [600 * MB, 600 * MB, 600 * MB])
+
+        await t.mutation(internal.cloudBackups.sweep, {})
+        await post(t, '/backups/status')
+        await post(t, '/backups/upload-url')
+        expect(await keptDays(t)).toEqual([1, 2, 3])
+
+        expect((await backUp(t, { createdAt: 4 * DAY })).body.deleted).toBe(2)
+        expect(await keptDays(t)).toEqual([3, 4])
+    })
+
+    test('a backup that doesn’t fit beside the latest one is refused, and nothing else changes', async () => {
+        const t = await cappedHome()
+        const before = [100 * MB, 100 * MB, HOME_CAP - 63]
+        await keep(t, before)
+        const files = (await storedFiles(t)).map((file) => file._id)
+
+        expect(await backUp(t, { createdAt: 4 * DAY })).toEqual({
+            status: 413,
+            body: { error: 'storage_limit' },
+        })
+
+        expect((await backups(t)).map((backup) => backup.bytes)).toEqual(before)
+        expect((await storedFiles(t)).map((file) => file._id)).toEqual(files)
+        const owner = asAccount(t, OWNER)
+        for (const { _id } of await backups(t)) {
+            const { url } = await owner.mutation(
+                api.cloudBackups.downloadGrant,
+                { backupId: _id }
+            )
+            expect((await download(t, url)).status).toBe(302)
+        }
+    })
+
+    test('a refusal keeps backups past retention too', async () => {
+        const t = await cappedHome()
+        await keep(t, [...Array(9).fill(MB), HOME_CAP])
+
+        expect((await backUp(t, { createdAt: 11 * DAY })).status).toBe(413)
+
+        expect(await backups(t)).toHaveLength(10)
+    })
+
+    test('the size comes from storage, not from the Controller', async () => {
+        const t = await cappedHome()
+        await keep(t, [HOME_CAP - 63])
+        const storageId = await storeArchive(t)
+
+        const understated = await post(t, '/backups/record', {
+            storageId,
+            sha256: await archiveSha256(),
+            createdAt: 2 * DAY,
+            bytes: 1,
+            platformVersion: '2026.12.0',
+            keyGeneration: 1,
+        })
+
+        expect(understated.status).toBe(400)
+        expect(await backups(t)).toHaveLength(1)
+        expect(await storedFiles(t)).toHaveLength(1)
+    })
+
+    test('caps wait for their switch', async () => {
+        vi.stubEnv('PLANS_ENFORCE_STORAGE', '')
+        const t = await cappedHome()
+        await keep(t, [HOME_CAP, HOME_CAP])
+
+        expect((await backUp(t, { createdAt: 3 * DAY })).body.deleted).toBe(0)
+        expect(
+            await post(t, '/backups/upload-url', { keyGeneration: 1 })
+        ).toEqual({ status: 200, body: { uploadUrl: expect.any(String) } })
+    })
+
+    test('a Trial Home gets one Home’s cap and uses nobody’s Account', async () => {
+        const t = setup()
+        await seedHome(t)
+        await t.run(async (ctx) => {
+            await ctx.db.insert('trials', {
+                controllerId: HOME,
+                startedAt: Date.now(),
+                endsAt: Date.now() + 30 * DAY,
+            })
+        })
+        await optIn(t)
+        await keep(t, [100 * MB, HOME_CAP - 64])
+
+        expect((await backUp(t, { createdAt: 3 * DAY })).body.deleted).toBe(1)
+        expect((await backUp(t, { createdAt: 4 * DAY })).body.deleted).toBe(1)
+        expect(await usage(t)).toEqual({
+            usedBytes: 128,
+            allowedBytes: HOME_CAP,
+        })
+        expect(
+            (await asAccount(t, OWNER).query(api.plans.overview, {})).usedBytes
+        ).toBe(0)
+    })
+
+    test('a Home on the larger Plan stops at its own cap', async () => {
+        const t = await cappedHome('whale')
+        await keep(t, [PLAN_CATALOG.whale.homeBytes - 63])
+
+        expect((await backUp(t, { createdAt: 2 * DAY })).status).toBe(413)
+    })
+
+    test('the Account cap thins the uploading Home and never another one', async () => {
+        const t = await cappedHome()
+        await homeOnSameAccount(t)
+        await keep(t, [200 * MB, 200 * MB, 100 * MB])
+        await keep(t, [100 * MB, 400 * MB], { controllerId: OTHER_HOME })
+        expect(await usage(t)).toEqual({
+            usedBytes: 500 * MB,
+            allowedBytes: 500 * MB,
+        })
+
+        expect((await backUp(t, { createdAt: 4 * DAY })).body.deleted).toBe(1)
+        expect(await keptDays(t)).toEqual([2, 3, 4])
+        expect(await backups(t, OTHER_HOME)).toHaveLength(2)
+    })
+
+    test('a Home is refused when the Account’s other Homes leave no room', async () => {
+        const t = await cappedHome()
+        await homeOnSameAccount(t)
+        await keep(t, [500 * MB, 500 * MB], { controllerId: OTHER_HOME })
+
+        expect((await backUp(t)).body).toEqual({ error: 'storage_limit' })
+        expect(await backups(t, OTHER_HOME)).toHaveLength(2)
+        expect(await storedFiles(t)).toHaveLength(2)
+    })
+
+    test('uploads recorded at once for two Homes stay within the Account cap', async () => {
+        const t = await cappedHome()
+        await homeOnSameAccount(t)
+        await keep(t, [HOME_CAP / 2 - 32])
+        await keep(t, [HOME_CAP / 2 - 64], { controllerId: OTHER_HOME })
+
+        const results = await Promise.all([
+            backUp(t, { createdAt: 2 * DAY }),
+            backUp(t, { createdAt: 2 * DAY, controllerId: OTHER_HOME }),
+        ])
+
+        expect(results.map((result) => result.status).sort()).toEqual([
+            200, 413,
+        ])
+        const { usedBytes } = await asAccount(t, OWNER).query(
+            api.plans.overview,
+            {}
         )
+        expect(usedBytes).toBeLessThanOrEqual(
+            PLAN_CATALOG.supporter.accountBytes
+        )
+    })
+
+    test('a key rotation completes at the cap', async () => {
+        const t = await cappedHome()
+        await keep(t, [500 * MB, 500 * MB])
+
+        const rotated = await backUp(t, {
+            createdAt: 3 * DAY,
+            keyGeneration: 2,
+        })
+        expect(rotated.status).toBe(200)
+
+        expect(
+            (
+                await post(t, '/backups/delete-older-generations', {
+                    keyGeneration: 2,
+                })
+            ).status
+        ).toBe(200)
+        expect(await backups(t)).toEqual([
+            expect.objectContaining({ keyGeneration: 2, bytes: 64 }),
+        ])
+        expect(await storedFiles(t)).toHaveLength(1)
+    })
+
+    test('a rotation completes beside one old backup that fills the cap', async () => {
+        const t = await cappedHome()
+        await keep(t, [HOME_CAP])
+
+        expect(
+            (await backUp(t, { createdAt: 2 * DAY, keyGeneration: 2 })).status
+        ).toBe(200)
+        expect(await keptDays(t)).toEqual([2])
+    })
+
+    test('a rotation that can’t fit even alone keeps the old backups', async () => {
+        const t = await cappedHome()
+        await homeOnSameAccount(t)
+        await keep(t, [HOME_CAP], { controllerId: OTHER_HOME })
+        await keep(t, [MB])
+
+        expect(
+            (await backUp(t, { createdAt: 2 * DAY, keyGeneration: 2 })).status
+        ).toBe(413)
+        expect(await keptDays(t)).toEqual([1])
+    })
+
+    test('the upload URL says how large the backup may be, to a Controller that names its key generation', async () => {
+        const t = await cappedHome()
+        await keep(t, [300 * MB, 400 * MB])
+        const remaining = async (body: object) =>
+            (await post(t, '/backups/upload-url', body)).body.remainingBytes
+
+        expect(await remaining({})).toBeUndefined()
+        expect(await remaining({ keyGeneration: 1 })).toBe(600 * MB)
+        expect(await remaining({ keyGeneration: 2 })).toBe(HOME_CAP)
+        expect(
+            await post(t, '/backups/upload-url', { keyGeneration: 'one' })
+        ).toEqual({ status: 400, body: { error: 'malformed' } })
+    })
+
+    test('an Owner sees the same usage the cap is checked against', async () => {
+        const t = await cappedHome()
+        await homeOnSameAccount(t)
+        await keep(t, [320 * MB])
+        await keep(t, [600 * MB], { controllerId: OTHER_HOME })
+        const owner = asAccount(t, OWNER)
+        const expected = { usedBytes: 320 * MB, allowedBytes: 400 * MB }
+
+        expect(await usage(t)).toEqual(expected)
+        expect(
+            await owner.query(api.cloudBackups.listForHome, {
+                controllerId: HOME,
+            })
+        ).toMatchObject(expected)
+        expect(
+            (await owner.query(api.plans.home, { controllerId: HOME })).backup
+        ).toMatchObject(expected)
+    })
+
+    describe('what a new backup replaces', () => {
+        const backup = (day: number, bytes: number, keyGeneration = 1) =>
+            ({ createdAt: day, bytes, keyGeneration }) as Doc<'cloudBackups'>
+        const days = (replaced: Array<Doc<'cloudBackups'>> | null) =>
+            replaced?.map((old) => old.createdAt) ?? null
+
+        test('one oversized backup replaces nothing', () => {
+            const existing = [backup(3, 10), backup(2, 10), backup(1, 10)]
+            expect(
+                days(replacedBy(backup(4, 101), existing, 7, 100))
+            ).toBeNull()
+            expect(days(replacedBy(backup(4, 91), existing, 7, 100))).toBeNull()
+            expect(days(replacedBy(backup(4, 90), existing, 7, 100))).toEqual([
+                1, 2,
+            ])
+        })
+
+        test('a backup dated before the others leaves the 2 latest', () => {
+            const existing = [backup(9, 40), backup(8, 40), backup(7, 10)]
+            expect(days(replacedBy(backup(1, 20), existing, 7, 100))).toEqual([
+                7,
+            ])
+            expect(days(replacedBy(backup(1, 21), existing, 7, 100))).toBeNull()
+        })
+
+        test('the first backup is refused when it is over the cap', () => {
+            expect(replacedBy(backup(1, 101), [], 7, 100)).toBeNull()
+            expect(replacedBy(backup(1, 100), [], 7, 100)).toEqual([])
+        })
     })
 })
 
@@ -951,9 +1318,11 @@ describe('Account functions', () => {
         expect(listed).toEqual({
             optedIn: true,
             plan: 'supporter',
-            retention: 2,
+            retention: 7,
             lapsedAt: null,
             deleteAt: null,
+            usedBytes: 128,
+            allowedBytes: 1_000_000_000,
             backups: [
                 {
                     backupId: expect.any(String),

@@ -185,6 +185,37 @@ describe('Backups in Settings', () => {
         ).toBe(false)
     })
 
+    it('shows the storage used, and warns from 80%', async () => {
+        const controller = lake('owner')
+        if (controller.cloud) controller.cloud.usedBytes = 800_000_000
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText('Cloud backup storage: 800 MB of 1 GB used')
+        ).toBeTruthy()
+        expect(
+            screen.getByText('Cloud backup storage is almost full')
+        ).toBeTruthy()
+    })
+
+    it('says to save a local backup after one didn’t fit', async () => {
+        const controller = lake('owner')
+        controller.cloudBackup.lastBackup = {
+            state: 'failed',
+            code: 'storage_limit',
+            reason: 'It is over the storage.',
+            at: '2026-12-04T03:30:00Z',
+        }
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText('The last Cloud backup didn’t fit')
+        ).toBeTruthy()
+        expect(
+            screen.getByText('Save a local backup', { exact: false })
+        ).toBeTruthy()
+    })
+
     it('warns an Owner after three nights without a Cloud backup', async () => {
         const controller = lake('owner')
         controller.cloudBackupNightsWithoutSuccess = 3
