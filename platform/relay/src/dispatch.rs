@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
+use serde::Deserialize;
 use serde::de::value::StrDeserializer;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
@@ -12,6 +12,7 @@ use nemu_home::automations;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::cloud_backups;
 use nemu_home::commands::execute_set;
+use nemu_home::commissioning::Via;
 use nemu_home::controller_network::{self, WifiPassword};
 use nemu_home::events::DeviceEvent;
 use nemu_home::home_backups;
@@ -461,12 +462,9 @@ pub(crate) enum ActionRejection {
     Unreadable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum LocalLinkOnly {
-    CommissionMatter,
-    GetMatterWifi,
-    SaveMatterWifi,
     TailServiceLog,
     OpenUpdaterLink,
     ReplaceRecoveryKey,
@@ -484,13 +482,6 @@ pub(crate) enum LocalLinkOnly {
 impl LocalLinkOnly {
     fn of(action: &str) -> Option<Self> {
         Self::deserialize(StrDeserializer::<serde::de::value::Error>::new(action)).ok()
-    }
-
-    fn action(self) -> String {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|name| name.as_str().map(str::to_owned))
-            .unwrap_or_default()
     }
 
     fn refusal(self) -> JsonValue {
@@ -523,13 +514,6 @@ impl LocalLinkOnly {
             | Self::ForgetControllerWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 "Changing the Controller's Wi-Fi needs this device on the Home network.",
-            ),
-            Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
-                relay_error::UNSUPPORTED_ACTION,
-                &format!(
-                    "{:?} is not available over Relay. It needs this phone on the Home network.",
-                    self.action()
-                ),
             ),
         }
     }
@@ -595,6 +579,11 @@ pub(crate) async fn dispatch(
 ) -> JsonValue {
     let (header, keys) = request;
     let request_id = header.request_id.as_str();
+    let via = if path.is_relay() {
+        Via::Relay
+    } else {
+        Via::Lan
+    };
     match action {
         ControllerRequest::GetDevices => {
             let devices = state.home.registry.list().await;
@@ -1033,13 +1022,7 @@ pub(crate) async fn dispatch(
             |()| json!({ "type": "cancelMatterCommission", "ok": true }),
         ),
         ControllerRequest::CommissionMatter { request } => typed_outcome(
-            nemu_home::commissioning::commission_matter(
-                &state.home,
-                auth,
-                nemu_home::commissioning::Via::Lan,
-                request,
-            )
-            .await,
+            nemu_home::commissioning::commission_matter(&state.home, auth, via, request).await,
             |()| json!({ "type": "commissionMatter", "ok": true }),
         ),
         ControllerRequest::GetMatterWifi => body_outcome(
@@ -1060,13 +1043,7 @@ pub(crate) async fn dispatch(
             .await,
         ),
         ControllerRequest::PermitJoin { seconds } => typed_outcome(
-            nemu_home::commissioning::permit_zigbee_join(
-                &state.home,
-                auth,
-                nemu_home::commissioning::Via::Relay,
-                seconds,
-            )
-            .await,
+            nemu_home::commissioning::permit_zigbee_join(&state.home, auth, via, seconds).await,
             |seconds| json!({ "type": "permitJoin", "ok": true, "seconds": seconds }),
         ),
         ControllerRequest::GetSession => {
@@ -1247,11 +1224,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_local_link_only_action_is_refused_over_the_relay_by_its_own_name() {
+    fn each_local_link_only_action_is_refused_over_the_relay() {
         for name in [
-            "commissionMatter",
-            "getMatterWifi",
-            "saveMatterWifi",
             "tailServiceLog",
             "openUpdaterLink",
             "replaceRecoveryKey",
@@ -1259,18 +1233,21 @@ mod tests {
             "readLocalBackup",
             "beginRestore",
             "uploadRestorePiece",
+            "restoreCloudBackup",
             "listControllerWifiNetworks",
             "joinControllerWifi",
             "confirmControllerWifi",
             "forgetControllerWifi",
         ] {
             let only = LocalLinkOnly::of(name).expect(name);
-            assert_eq!(only.action(), name);
             let plaintext = serde_json::to_vec(&json!({ "type": name })).unwrap();
             assert!(matches!(
                 parse_action(&plaintext, RequestPath::RELAY),
                 Err(ActionRejection::NeedsLocalLink(refused)) if refused == only
             ));
+        }
+        for name in ["commissionMatter", "getMatterWifi", "saveMatterWifi"] {
+            assert_eq!(LocalLinkOnly::of(name), None);
         }
         assert_eq!(LocalLinkOnly::of("getRooms"), None);
         assert_eq!(LocalLinkOnly::of("getBackupKey"), None);

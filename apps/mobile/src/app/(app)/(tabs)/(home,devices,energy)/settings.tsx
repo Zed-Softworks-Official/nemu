@@ -7,6 +7,7 @@ import { BackupSettings } from '~/components/backup-settings'
 import { ConnectionNotice } from '~/components/connection-notice'
 import { ControllerNetworkSettings } from '~/components/controller-network-settings'
 import { HomeAccessSettings } from '~/components/home-access-settings'
+import { HomeNetworkSettings } from '~/components/home-network-settings'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
 import { ScreenHeader } from '~/components/screen-header'
@@ -26,6 +27,7 @@ export default function SettingsScreen() {
                     >
                         <ScreenHeader title="Settings" />
                         <ConnectionNotice readOnly />
+                        <HomeNetworkSettings />
                         <UpdatesSettings />
                         <ControllerNetworkSettings />
                         <AccessClientApprovals />

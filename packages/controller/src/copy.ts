@@ -266,12 +266,6 @@ export function deviceOfflineCopy(hasControls: boolean): {
     }
 }
 
-export const matterNeedsHomeNetworkCopy = {
-    title: 'Connect to your Home network',
-    description:
-        'Matter Devices can only be added on your Home network, because the pairing code and Wi-Fi details aren’t sent over the Relay.',
-} as const
-
 export function lastOwnerDetail(home: string): string {
     return `You are the only Owner of ${home}. Make someone else an Owner first, then leave.`
 }

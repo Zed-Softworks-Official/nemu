@@ -317,10 +317,14 @@ describe('Returning to a paired Home', () => {
         const fake = fakeControllerConnectors(controller)
         const linkUrls: string[] = []
         services.typedAddressStore.set('lake', '192.168.1.50')
-        services.browseLan = async () => [
-            { host: '192.168.1.20' },
-            { host: '192.168.1.21', controllerId: 'studio' },
-        ]
+        const wanted: Array<string | undefined> = []
+        services.browseLan = async (options) => {
+            wanted.push(options?.controllerId)
+            return [
+                { host: '192.168.1.20' },
+                { host: '192.168.1.21', controllerId: 'studio' },
+            ]
+        }
         services.openLink = async (url) => {
             linkUrls.push(url)
             throw new Error('refused')
@@ -336,6 +340,7 @@ describe('Returning to a paired Home', () => {
             'ws://192.168.1.50:6368/link',
             'ws://192.168.1.20:6368/link',
         ])
+        expect(new Set(wanted)).toEqual(new Set(['lake']))
         expect(controller.connectedTransports()).toEqual([
             expect.objectContaining({ mode: 'relay' }),
         ])

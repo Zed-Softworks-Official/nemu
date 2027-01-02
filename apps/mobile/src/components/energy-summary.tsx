@@ -23,6 +23,7 @@ import { Empty } from '~/components/ui/empty'
 import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
+import { untilNextDay } from '~/lib/today'
 
 type Loaded<T> =
     | { status: 'loaded'; value: T; stale?: boolean }
@@ -31,12 +32,6 @@ type Loaded<T> =
 const REFRESH_EVERY_MS = 60_000
 
 const systemNow = () => new Date()
-
-function untilNextDay(now: Date): number {
-    const next = new Date(now)
-    next.setHours(24, 0, 0, 0)
-    return next.getTime() - now.getTime()
-}
 
 function keepLoaded<T>(previous: Loaded<T> | undefined): Loaded<T> {
     return previous?.status === 'loaded'

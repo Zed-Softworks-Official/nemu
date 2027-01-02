@@ -30,7 +30,7 @@ Amended on 2027-01-01 (NEM-619). This ADR first kept every Matter and Wi-Fi acti
 
 Everything else works the same on both paths. A new action that needs a Local link is added to this list, with its reason.
 
-The limit on Matter stays in Core and the clients until NEM-98 ships. Until then, Core refuses these actions over the Relay with `unsupported_action`.
+NEM-98 removed the limit on Matter from Core and the clients.
 
 We considered keeping the limit as defense in depth. Someone who records Relay envelopes and later gets the Controller's private key could open them and read a Wi-Fi password. We accept that: the same person could already open every other recorded request. Keeping the limit would leave a person whose phone fell back to the Relay unable to add a Device they are standing next to, which is the case ADR-0034 set out to fix.
 

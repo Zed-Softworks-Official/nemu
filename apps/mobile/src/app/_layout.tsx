@@ -2,6 +2,7 @@ import '~/global.css'
 import '~/lib/crypto-polyfill'
 
 import { ClerkProvider } from '@clerk/expo'
+import { resourceCache } from '@clerk/expo/resource-cache'
 import { tokenCache } from '@clerk/expo/token-cache'
 import {
     Manrope_400Regular,
@@ -56,6 +57,7 @@ export default function RootLayout() {
 
     return (
         <ClerkProvider
+            __experimental_resourceCache={resourceCache}
             publishableKey={env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY}
             tokenCache={tokenCache}
         >

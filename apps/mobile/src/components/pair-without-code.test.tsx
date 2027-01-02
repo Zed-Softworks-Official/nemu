@@ -11,6 +11,7 @@ import {
 } from '@nemu/controller/testing'
 import { verifyGrant } from '@nemu/protocol/relay-crypto'
 import {
+    act,
     fireEvent,
     render,
     screen,
@@ -482,6 +483,29 @@ describe('A Member pairing a new phone', () => {
             screen.getByText(/No Controller found on this network/)
         ).toBeTruthy()
         expect(screen.getByLabelText('Controller IP address')).toBeTruthy()
+    })
+
+    it('lists only what the latest try found', async () => {
+        const network = new FakeHomeNetwork()
+        const lake = network.controller('Lake House', [LAKE_AT])
+        const held = network.holdAnswers()
+        const browsed = [GARDEN]
+        const { tree } = setup(network, browsed)
+        await startPairing(tree, lake)
+        await waitFor(() => expect(held).toHaveLength(1))
+        await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+
+        browsed.length = 0
+        await fireEvent.press(
+            await screen.findByRole('button', { name: 'Try again' })
+        )
+        await screen.findByText('Couldn’t pair this phone')
+        await act(async () => held[0]?.())
+
+        expect(
+            screen.getByText(/No Controller found on this network/)
+        ).toBeTruthy()
+        expect(screen.queryByText(new RegExp(GARDEN))).toBeNull()
     })
 
     it('forgets a typed address', async () => {
