@@ -45,6 +45,8 @@ releases() {
 of_tag() { grep -lxF "$1" "$FAKE"/github/*/tag | xargs dirname; }
 case "$args" in
   "release download "*)
+    [ "${FAIL_AT:-}" != download ] && [ "${FAIL_AT:-}" != github ] || { echo "no answer from GitHub" >&2; exit 1; }
+    of_tag "$3" >/dev/null || { echo "release not found" >&2; exit 1; }
     mkdir -p "$7"
     cp "$(of_tag "$3")/assets/$5" "$7/"
     ;;
@@ -72,7 +74,10 @@ case "$args" in
     git --git-dir="$FAKE/origin.git" tag "$3" "$(cat "$dir/commit")"
     echo "release $3" >>"$FAKE/writes"
     ;;
-  "api --paginate "*) releases ;;
+  "api --paginate "*)
+    [ "${FAIL_AT:-}" != github ] || { echo "no answer from GitHub" >&2; exit 1; }
+    releases
+    ;;
   "api --method DELETE "*) rm -r "$FAKE/github/${4##*/}" ;;
   "api repos/"*) releases | jq ".[] | select(.id == \"${2##*/}\")" | jq -r "$4" ;;
   "pr list "*) grep -cxF "pr $8" "$FAKE/writes" || true ;;
@@ -407,6 +412,32 @@ expect "Stable goes back to what it served before" 0.1.1 "$(served stable)"
 expect "both channels list the withdrawn version" '["0.1.2"]["0.1.2"]' \
   "$(jq -c .manifest.withdrawn "$FAKE"/public/releases/os/{canary,stable}.json | tr -d '\n')"
 expect "the run says that Stable was serving it" "- stable was serving 0.1.2. It serves 0.1.1 instead." "$(grep '^- stable' "$tmp/summary.md")"
+
+git tag os-v0.1.3
+forget
+refused "a cut while a tag has no release" "release not found"$'\n'"os-v0.1.3 has no signed OS manifest" cut
+refused "a promotion while a tag has no release" "release not found"$'\n'"os-v0.1.3 has no signed OS manifest" promote 0.1.1
+passed_over="release not found"$'\n'"os-v0.1.3 has no signed OS manifest, so this withdrawal passes over it"
+refused "a withdrawal of the tag without a release" "$passed_over"$'\n'"OS version 0.1.3 was never cut" withdraw 0.1.3
+export FAIL_AT=github
+refused "a withdrawal while GitHub does not answer" \
+  "no answer from GitHub"$'\n'"no answer from GitHub"$'\n'"could not read the releases on GitHub, so os-v0.1.0 may have an OS manifest" withdraw 0.1.2
+FAIL_AT=download
+refused "a withdrawal whose manifest can't be downloaded" \
+  "no answer from GitHub"$'\n'"could not download the OS manifest of os-v0.1.0" withdraw 0.1.2
+unset FAIL_AT
+run withdraw 0.1.2
+expect "a withdrawal passes over a tag without a release" "channel os/canary,channel os/stable" "$(writes)"
+expect "and says so" 1 "$(grep -cxF "${passed_over#*$'\n'}" "$tmp/log")"
+forget
+release os-v0.1.3 HEAD notes.md <<<'by hand'
+run withdraw 0.1.2
+expect "a withdrawal passes over a release without a manifest" "channel os/canary,channel os/stable" "$(writes)"
+signed "$other_key" <"$tmp/planted.json" | release os-v0.1.3 HEAD os-manifest.json
+forget
+refused "a withdrawal beside a manifest that another key signed" \
+  "the OS manifest's signature does not verify"$'\n'"os-v0.1.3's manifest was refused" withdraw 0.1.2
+retract os-v0.1.3
 
 git switch -q canary
 commit three

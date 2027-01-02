@@ -4,10 +4,13 @@
 # Release channel serves. It decides nothing itself. PLANNER verifies each
 # manifest, for the tag or the channel it was read from, before it is used.
 #
+# A withdrawal must work while a tag without a manifest is there, so it passes
+# over such a tag. Every other action stops at one.
+#
 # Needs the tags fetched, gh, jq and curl. Reads PLANNER, ACTION, OS_VERSION,
-# MIN_PLATFORM_VERSION, DRY_RUN, BRANCH and COMMIT from the environment. With
-# STORED_CHANNELS, the channels' manifests come from that directory instead of
-# get.nemu.sh.
+# MIN_PLATFORM_VERSION, DRY_RUN, BRANCH, COMMIT and GITHUB_REPOSITORY from the
+# environment. With STORED_CHANNELS, the channels' manifests come from that
+# directory instead of get.nemu.sh.
 #
 # Usage: os-release-facts.sh WORK_DIRECTORY
 
@@ -47,13 +50,33 @@ channel_manifest() {
   esac
 }
 
+# has_manifest TAG: prints true or false, and fails when GitHub doesn't answer.
+# It reads the whole list, because GitHub also answers a request for one release
+# with 404 when the token may not read it.
+has_manifest() {
+  gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" >"$work/releases.json" || return 1
+  jq -s --arg tag "$1" \
+    'flatten | any(.tag_name == $tag and any(.assets[]; .name == "os-manifest.json"))' "$work/releases.json"
+}
+
 version_tag='^os-v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 tags=$(git tag -l 'os-v0.*')
 : >"$work/cuts.jsonl"
 while IFS= read -r tag; do
   [[ "$tag" =~ $version_tag ]] || continue
-  cut_commit=$(git rev-parse "refs/tags/${tag}^{commit}")
   if ! gh release download "$tag" --pattern os-manifest.json --dir "$work/$tag" --clobber; then
+    if ! published=$(has_manifest "$tag"); then
+      echo "could not read the releases on GitHub, so ${tag} may have an OS manifest" >&2
+      exit 1
+    fi
+    if [ "$published" = true ]; then
+      echo "could not download the OS manifest of ${tag}" >&2
+      exit 1
+    fi
+    if [ "$ACTION" = withdraw ]; then
+      echo "${tag} has no signed OS manifest, so this withdrawal passes over it" >&2
+      continue
+    fi
     echo "${tag} has no signed OS manifest" >&2
     exit 1
   fi
@@ -62,6 +85,7 @@ while IFS= read -r tag; do
     echo "${tag}'s manifest was refused" >&2
     exit 1
   fi
+  cut_commit=$(git rev-parse "refs/tags/${tag}^{commit}")
   contains=false
   if git merge-base --is-ancestor "$COMMIT" "$cut_commit"; then
     contains=true
