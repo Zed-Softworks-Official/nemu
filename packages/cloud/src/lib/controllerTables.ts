@@ -9,6 +9,7 @@ export const CONTROLLER_TABLES = [
     'cloudBackupHomes',
     'hostedHomes',
     'healthPushTokens',
+    'homeUsage',
     'controllers',
 ] as const
 

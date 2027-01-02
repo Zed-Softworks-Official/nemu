@@ -1,3 +1,4 @@
+import { RELAY_PLAN_REQUIRED_ERROR_CODE } from '@nemu/protocol'
 import { signedMembershipProjectionSchema } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
 import { requireControllerIdentity } from '../lib/auth'
@@ -10,6 +11,7 @@ import {
     routesAccessClient,
     signedMembershipProjectionValidator,
 } from '../lib/membershipRoutes'
+import { mayUseRelay } from '../lib/plans'
 import {
     CLEANUP_BATCH_SIZE,
     checkSealedRequest,
@@ -25,6 +27,8 @@ import {
     toSealedRequest,
     toSealedToClient,
 } from '../lib/relay'
+import { envelopeBytes, MAX_REPORTED_READS, sampleUsage } from '../lib/usage'
+import { isCount } from '../lib/values'
 import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
 import type { MutationCtx, QueryCtx } from './_generated/server'
@@ -88,7 +92,18 @@ async function writeToClient(ctx: MutationCtx, input: SealedToClient) {
     }
 
     const isPush = 'counter' in header
-    if (!isPush) {
+    const bytes = envelopeBytes(sealed)
+    if (isPush) {
+        await sampleUsage(ctx, header.controllerId, {
+            relayPushes: 1,
+            relayPushBytes: bytes,
+        })
+        if (!(await mayUseRelay(ctx, header.controllerId))) return null
+    } else {
+        await sampleUsage(ctx, header.controllerId, {
+            relayResponses: 1,
+            relayResponseBytes: bytes,
+        })
         const answered = await ctx.db
             .query('relayMessages')
             .withIndex('by_request', (q) =>
@@ -170,6 +185,9 @@ export const send = authedMutation({
         ) {
             throw relayError('no_membership')
         }
+        if (!(await mayUseRelay(ctx, header.controllerId))) {
+            throw relayError(RELAY_PLAN_REQUIRED_ERROR_CODE)
+        }
 
         const now = Date.now()
         const deleteAt = requestDeleteAt(header.expiresAt, now)
@@ -188,6 +206,10 @@ export const send = authedMutation({
         await relayRateLimiter.limit(ctx, 'relayPerController', {
             key: header.controllerId,
             throws: true,
+        })
+        await sampleUsage(ctx, header.controllerId, {
+            relayRequests: 1,
+            relayRequestBytes: envelopeBytes(sealed),
         })
 
         return await ctx.db.insert('relayMessages', {
@@ -245,10 +267,12 @@ export const responses = authedQuery({
 export const acknowledge = authedMutation({
     args: {
         messageIds: v.array(v.string()),
+        reads: v.optional(v.number()),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
         const routed = new Map<string, boolean>()
+        let acknowledged: string | null = null
         for (const rawId of args.messageIds) {
             const messageId = ctx.db.normalizeId('relayMessages', rawId)
             if (!messageId) continue
@@ -269,7 +293,16 @@ export const acknowledge = authedMutation({
             }
             if (allowed) {
                 await ctx.db.delete(messageId)
+                acknowledged ??= message.controllerId
             }
+        }
+        if (acknowledged !== null) {
+            await sampleUsage(ctx, acknowledged, {
+                relayAcknowledgements: 1,
+                ...(isCount(args.reads) && args.reads <= MAX_REPORTED_READS
+                    ? { relayReads: args.reads }
+                    : { relayAcknowledgementsWithoutReads: 1 }),
+            })
         }
         return null
     },
@@ -316,7 +349,7 @@ export const respondAsController = mutation({
     args: {
         sealed: sealedToClientValidator,
     },
-    returns: v.id('relayMessages'),
+    returns: v.union(v.id('relayMessages'), v.null()),
     handler: async (ctx, args) => {
         const { controllerId } = await requireControllerIdentity(ctx)
         if (args.sealed.header.controllerId !== controllerId) {
@@ -331,7 +364,7 @@ export const respondInternal = internalMutation({
         controllerId: v.string(),
         sealed: sealedToClientValidator,
     },
-    returns: v.id('relayMessages'),
+    returns: v.union(v.id('relayMessages'), v.null()),
     handler: async (ctx, args) => {
         if (args.sealed.header.controllerId !== args.controllerId) {
             throw relayError('wrong_controller')

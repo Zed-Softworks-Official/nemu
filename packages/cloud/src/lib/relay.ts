@@ -1,4 +1,5 @@
 import { MINUTE, RateLimiter } from '@convex-dev/rate-limiter'
+import type { RELAY_PLAN_REQUIRED_ERROR_CODE } from '@nemu/protocol'
 import {
     CLOCK_SKEW_MS,
     sealedPushSchema,
@@ -105,6 +106,7 @@ export type RelayErrorCode =
     | 'expired'
     | 'wrong_controller'
     | 'no_membership'
+    | typeof RELAY_PLAN_REQUIRED_ERROR_CODE
 
 export function relayError(code: RelayErrorCode) {
     return codedError(code)

@@ -29,12 +29,14 @@ export type HealthAlertRegistration = Phone & { registrationId: string }
 
 export type HealthAlertsCloud = {
     registrations: HealthAlertRegistration[] | undefined
+    covered: Record<string, boolean>
     register: (phone: Phone & { expoPushToken: string }) => Promise<unknown>
     unregister: (phone: Phone) => Promise<unknown>
 }
 
 export type HealthAlerts = {
     onThisPhone: HealthAlertRegistration[] | undefined
+    covered: Record<string, boolean>
     turnOn: (controllerId: string) => Promise<void>
     turnOff: (controllerId: string) => Promise<void>
 }
@@ -54,7 +56,7 @@ export function HealthAlertsProvider({
     accessClientKeyStore: AccessClientKeyStore
     children: ReactNode
 }) {
-    const { registrations, register, unregister } = cloud
+    const { registrations, covered, register, unregister } = cloud
     const [accessClientIds, setAccessClientIds] = useState<
         Record<string, string | null>
     >({})
@@ -133,8 +135,8 @@ export function HealthAlertsProvider({
     )
 
     const value = useMemo(
-        () => ({ onThisPhone, turnOn, turnOff }),
-        [onThisPhone, turnOn, turnOff]
+        () => ({ onThisPhone, covered, turnOn, turnOff }),
+        [onThisPhone, covered, turnOn, turnOff]
     )
 
     return (

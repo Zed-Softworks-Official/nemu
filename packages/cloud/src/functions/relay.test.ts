@@ -170,6 +170,17 @@ function responsesFor(requestIds: string[]) {
     }
 }
 
+async function answer(
+    controller: ReturnType<typeof setup>['controller'],
+    sealed: ReturnType<typeof sealedResponse> | ReturnType<typeof sealedPush>
+) {
+    const id = await controller.mutation(api.relay.respondAsController, {
+        sealed,
+    })
+    if (!id) throw new Error('the Relay stored nothing')
+    return id
+}
+
 const STORED_FIELDS = [
     '_creationTime',
     '_id',
@@ -407,9 +418,9 @@ describe('Relay routes only an Account’s own Access Clients', () => {
 
     test('acknowledge skips another Account’s replies', async () => {
         const { t, client, controller } = await twoMembers()
-        const theirs = await controller.mutation(
-            api.relay.respondAsController,
-            { sealed: sealedResponse({ accessClientId: THEIRS }) }
+        const theirs = await answer(
+            controller,
+            sealedResponse({ accessClientId: THEIRS })
         )
         await client.mutation(api.relay.acknowledge, { messageIds: [theirs] })
         const left = await t.run((ctx) =>
@@ -1060,10 +1071,7 @@ describe('Relay mailbox acknowledge', () => {
         const { t, client, controller } = setup()
         await seedPairing(t)
 
-        const responseId = await controller.mutation(
-            api.relay.respondAsController,
-            { sealed: sealedResponse() }
-        )
+        const responseId = await answer(controller, sealedResponse())
         await client.mutation(api.relay.acknowledge, {
             messageIds: [responseId],
         })
@@ -1075,9 +1083,7 @@ describe('Relay mailbox acknowledge', () => {
         const { t, client, controller } = setup()
         await seedPairing(t)
 
-        const first = await controller.mutation(api.relay.respondAsController, {
-            sealed: sealedPush(1),
-        })
+        const first = await answer(controller, sealedPush(1))
         await controller.mutation(api.relay.respondAsController, {
             sealed: sealedPush(2),
         })
@@ -1101,10 +1107,7 @@ describe('Relay mailbox acknowledge', () => {
         })
         await seedRoute(t, { userId: 'user-2', controllerId: 'controller-2' })
 
-        const responseId = await controller.mutation(
-            api.relay.respondAsController,
-            { sealed: sealedResponse() }
-        )
+        const responseId = await answer(controller, sealedResponse())
         await other.mutation(api.relay.acknowledge, {
             messageIds: [responseId],
         })
@@ -1130,10 +1133,7 @@ describe('Relay mailbox acknowledge', () => {
         const { t, client, controller } = setup()
         await seedPairing(t)
 
-        const responseId = await controller.mutation(
-            api.relay.respondAsController,
-            { sealed: sealedResponse() }
-        )
+        const responseId = await answer(controller, sealedResponse())
         const kept = await controller.mutation(api.relay.respondAsController, {
             sealed: sealedResponse({ requestId: 'other' }),
         })

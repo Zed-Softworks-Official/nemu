@@ -279,6 +279,7 @@ export const healthAlertsCopy = {
         'Get a notification when your Controller needs attention, and another when it has recovered. Notifications never say what’s wrong or name your Home.',
     toggle: 'Notify this phone',
     needsInternet: 'Turning alerts on or off needs the Internet.',
+    needsPlan: `Alerts on a phone need a ${PLAN_CATALOG.supporter.name} Plan. Controller health is always on the System page.`,
     checkInternet: 'Check that this phone is online.',
     missingFromBuild: 'This version of Nemu can’t receive notifications.',
     blocked: {

@@ -30,6 +30,7 @@ import {
     planValidator,
 } from '../lib/plans'
 import { rollout } from '../lib/rollout'
+import { countUsage } from '../lib/usage'
 import { isCount } from '../lib/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -233,6 +234,10 @@ export const record = internalMutation({
             platformVersion: args.platformVersion,
             storageId,
         })
+        await countUsage(ctx, args.controllerId, {
+            backupUploads: 1,
+            backupUploadBytes: stored.size,
+        })
         for (const backup of replaced) await deleteBackup(ctx, backup)
         return { backupId, deleted: replaced.length }
     },
@@ -279,6 +284,10 @@ export const redeemGrant = internalMutation({
         const url = backup && (await ctx.storage.getUrl(backup.storageId))
         if (!url) return refusal('grant_not_found')
         await ctx.db.patch(grant._id, { usedAt: Date.now() })
+        await countUsage(ctx, backup.controllerId, {
+            backupDownloads: 1,
+            backupDownloadBytes: backup.bytes,
+        })
         return { url }
     },
 })
@@ -641,6 +650,9 @@ export const downloadGrant = authedMutation({
             backupId,
             ...(forControllerId === undefined ? {} : { forControllerId }),
             expiresAt,
+        })
+        await countUsage(ctx, backup.controllerId, {
+            backupDownloadsOffered: 1,
         })
         const url = new URL('/backups/download', site)
         url.searchParams.set('grant', token)

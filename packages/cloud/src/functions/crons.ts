@@ -38,4 +38,11 @@ crons.interval(
     {}
 )
 
+crons.daily(
+    'measure usage',
+    { hourUTC: 0, minuteUTC: 10 },
+    internal.usage.measureDay,
+    {}
+)
+
 export default crons

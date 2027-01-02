@@ -2,6 +2,7 @@ import rateLimiter from '@convex-dev/rate-limiter/test'
 import { convexTest } from 'convex-test'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import { addUsage } from '../lib/usage'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -16,7 +17,8 @@ const TABLES = (Object.keys(schema.tables) as TableName[]).filter(
         table !== 'accountPlans' &&
         table !== 'deletedAccounts' &&
         table !== 'cloudBackupGrants' &&
-        table !== 'trials'
+        table !== 'trials' &&
+        table !== 'usageMonths'
 )
 const DELETED_TABLES = TABLES.filter(
     (table) => table !== 'spentControllerChallenges'
@@ -89,6 +91,12 @@ async function seed(t: TestConvex, controllerId: string) {
             expiresAt: later,
         })
         await ctx.db.insert('cloudBackupHomes', { controllerId, optedIn: true })
+        await ctx.db.insert('homeUsage', {
+            controllerId,
+            month: '2027-01',
+            coverage: 'paid',
+            ...addUsage(null, { homeDays: 1 }),
+        })
         await ctx.db.insert('hostedHomes', {
             accountId: 'user_2abc',
             controllerId,

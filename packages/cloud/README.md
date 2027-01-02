@@ -128,6 +128,31 @@ stores nothing.
 
 The apps read `plans:overview` (the Account) and `plans:home` (one Home).
 
+### Remote access through the Relay
+
+With `PLANS_ENFORCE_RELAY` on, `relay:send` refuses a request for a Home that
+isn't covered with the code `relay_plan_required`. It checks the Membership
+first, so nobody outside the Home learns about its Plan. The Relay never looks
+inside an envelope, and encryption is the same on every Plan.
+
+- A request the Relay accepted before is still delivered, answered, read and
+  acknowledged.
+- A push to a Home that isn't covered is dropped and answered with success, so
+  released Controllers don't try again.
+- Registration, claiming, Memberships, Invitations, Local link setup and
+  listing, downloading and restoring Cloud backups never check a Plan. Neither
+  does a Channel handoff over a Local link. Over the Relay, a handoff is a
+  request like any other.
+
+`homeEntitlement` runs on each request and push, so keep what it reads rarely
+written: a write to any of it makes a request running at the same time start
+over. That is why registering a Controller again under the same name writes
+nothing, and why `coveredHomes` reads `controllers` only when an Account owns
+more Homes than its Plan covers. Measured on a local backend on 2027-01-01, a
+send reads 14 documents (4.3 KB) instead of 8 (2.2 KB) for one Owner with one
+Home, and 51 (18.6 KB) for three Owners with ten Homes each. The median time
+was 63 ms and 69 ms, against 64 ms and 61 ms with the rule off.
+
 ### Plans from Clerk
 
 Clerk Billing holds each subscription, and its webhook at `/clerk/webhook` sets
@@ -207,7 +232,7 @@ value is exactly `true`.
 | `PLANS_TRIALS` | Owners can start Trials from this deployment. Turning it off doesn't end a running Trial |
 | `PLANS_ENFORCE_HOMES` | A Plan covers only as many Homes as it allows. Off, it covers every Home its Account owns |
 | `PLANS_ENFORCE_STORAGE` | A Cloud backup that doesn't fit the storage caps is refused. Off, only the number kept is limited |
-| `PLANS_ENFORCE_RELAY` | Nothing but what `plans:home` reports as `relayAllowed`, until NEM-612 |
+| `PLANS_ENFORCE_RELAY` | The Relay takes new requests only for a Covered Home |
 
 | Variable | Development | Canary | Production |
 | --- | --- | --- | --- |
@@ -279,11 +304,23 @@ npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment pr
 2. **Trials.** `npx convex env set PLANS_TRIALS true --deployment $TARGET`.
    Start one on a test Home. On Canary, check that `npx convex data trials`
    shows the same dates on both deployments.
-3. **Enforcement**, once Owners have had time to choose their Homes:
+3. **Home limit**, once Owners have had time to choose their Homes:
    `npx convex env set PLANS_ENFORCE_HOMES true --deployment $TARGET`. Homes
    over the limit start their 30-day grace at the next hourly sweep.
 4. **Storage caps.** `npx convex env set PLANS_ENFORCE_STORAGE true --deployment $TARGET`.
    Nothing is deleted until a Home's next backup.
+5. **Relay.** Keep this order on Canary and again on production:
+   1. Release the dashboard and the mobile app that know
+      `relay_plan_required`, and give people time to update. Older ones don't
+      back off. Measured, they sent 3 to 67 refused requests a minute, against
+      1 for the new ones. The mobile app talks only to production, so Canary
+      needs only the dashboard.
+   2. Check that `PLANS_TRIALS` is on, so that every new Home can still try
+      the Relay.
+   3. `npx convex env set PLANS_ENFORCE_RELAY true --deployment $TARGET`.
+   4. Open a Home without a Plan or a Trial away from its home network. It
+      should say that remote access needs a Plan, and still work on the home
+      network. Then open a Covered Home away from home.
 
 To undo a step, set its switch to `false`. Homes covered again leave the grace
 at the next sweep, with their Cloud backups, if it is within the 30 days.
@@ -345,6 +382,15 @@ metric it is about. Its only data is the ID of the row it was sent for.
 `healthAlertRecipients` in `src/lib/healthPush.ts` is the one place that
 picks who gets an alert. A rule about who may have them belongs there.
 
+Alerts go out only while the Home is a Covered Home. No switch turns that
+off. A Controller that reports an alert for any other Home still gets a 200,
+so it doesn't try again. The opt-ins stay, so alerts start again on the same
+phones once the Home is covered. Anyone can opt in or out at any time.
+
+This rule is for health alerts only. An alert about an Account's security, or
+a future safety alert such as a leak or smoke, must stay free, so give it its
+own recipients function and rate limit instead of adding a type here.
+
 A row is deleted when its Owner opts out, loses the Access Client, the
 Owner role or the Membership, when the Home deregisters, when Clerk deletes
 the Account, and when Expo reports `DeviceNotRegistered`. Convex checks
@@ -353,6 +399,90 @@ Expo's receipts for that 15 minutes after each send.
 If enhanced push security is on in the Expo project, run
 `npx convex env set EXPO_ACCESS_TOKEN …`. Without it, sends carry no
 access token.
+
+## Usage and what each Home costs
+
+`homeUsage` has one row per Home, month and coverage (`free`, `trial` or
+`paid`), kept for 13 months or until the Home is deleted. `usage:report`
+prices them. It is an internal function, so only someone with access to the
+deployment can run it:
+
+```bash
+npx convex run usage:report '{"month":"2027-01"}' --deployment $TARGET
+npx convex run usage:report '{"month":"2027-01","payments":{"count":12,"grossUsd":84.5}}' --deployment $TARGET
+```
+
+Take `payments`, the number of payments in the month and their total before
+fees, from Stripe. The report gives the average, median and 90th percentile
+cost per Home for each coverage, each Home's own cost, and the cost per paying
+Home with fixed costs and payment fees. A Home that changed coverage during
+the month counts once in each.
+
+### How it is counted
+
+| What | How |
+| --- | --- |
+| Requests, responses, pushes and acknowledgements | 1 in 20 is sampled, and adds 20 |
+| Response reads | The app adds how often it has read to its next acknowledgement, which is sampled with it |
+| Backup uploads, offered downloads and downloads | Each one |
+| Stored backup bytes and days | Once a day, at 00:10 UTC |
+
+A Relay poll is a query, which can't write, so it never causes a write. A
+sampled step reads the Home's coverage and writes one row: about 3.6 KB of
+database I/O on a local backend, or about 180 bytes for each Relay message on
+average. The 1 in 20 also keeps messages that arrive together from waiting on
+the same row. A Home with few messages is
+therefore only roughly right: with 1,000 requests, expect to be within about
+14% two times out of three. Totals over many Homes are much closer. Set the
+rate with `RELAY_SAMPLE_ONE_IN` (`src/lib/usage.ts`).
+
+Deploy Convex before an app that reports its reads. An older deployment
+refuses the `reads` argument, and with it the acknowledgement.
+
+Convex's own numbers can't replace this. Its log streams and usage page report
+calls and bytes for each function or day, but not for each Home. Use them to
+check the totals.
+
+### What the report doesn't know
+
+It never fills in a missing number. `gaps` lists:
+
+- `unfinished_month`: the month isn't over.
+- `days_not_measured`: days on which the daily measurement didn't run, such as
+  those before this was deployed. Nothing is scaled up to cover them.
+- `reads_not_reported`: an app too old to report its reads acknowledged
+  messages. Its Homes cost more than shown, and have `readsNotReported`.
+- `payments_not_given`: no `payments`, so there is no total per paying Home.
+
+It also leaves out:
+
+- refused requests, because a refusal undoes everything the function wrote
+- reads since an app's last acknowledgement, if it closes before the next
+- Homes deleted since, because their rows are deleted with them
+- everything else Convex runs, such as registration, Local link setup, the
+  Plan pages, scheduled jobs, database storage and the compute of HTTP actions
+- what Convex includes for free each month, so a small deployment pays less
+
+### Rates
+
+`RATE_TABLES` (`src/lib/usageRates.ts`) holds the prices, newest first, each
+named after the day they were read. To change a price, add a table in front
+and keep the old ones: `{"month":"…","rates":"2027-01-01"}` prices a month
+with an older one. `monthlyFixed` is the place for base fees, and `payment`
+for payment fees.
+
+The prices in `2027-01-01` are Convex Professional's beyond what it includes
+($2 per million function calls, $0.20 per GB of database I/O, $0.12 per GB of
+egress, $0.03 per GB of stored files a month), $25 for one Convex developer,
+$20 for Vercel Pro, and Clerk's 2.9% + $0.30 + 0.7% for each payment. Convex
+doesn't say whether its GB is decimal, so it is taken as decimal. It also
+doesn't say whether cached queries count as calls. They are counted here.
+
+`perOperation` and `databaseIoPerRelayByte` were measured on a local backend
+on 2027-01-01, for a Home with one Owner. A request and its response each
+count as two calls, because the Controller's subscription runs again for both.
+Against Convex's own log of a local run, the modeled database I/O was 17% too
+high. About half of that is reads that Convex answered from its cache.
 
 ## A local Convex backend
 

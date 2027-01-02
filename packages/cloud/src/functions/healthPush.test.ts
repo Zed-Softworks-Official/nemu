@@ -9,7 +9,8 @@ import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
 import { HEALTH_ALERT_LIMIT } from '../lib/healthPush'
-import { api } from './_generated/api'
+import type { Plan } from '../lib/plans'
+import { api, internal } from './_generated/api'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -23,6 +24,7 @@ const HOME_NAME = 'Lighthouse Cottage'
 const DEVICE_NAME = 'Bedroom lamp'
 const METRIC = '93.7'
 const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 
 const controllerSecret = new Uint8Array(32).fill(7)
 
@@ -98,8 +100,20 @@ const asController = (t: TestConvex, controllerId = HOME, identityEpoch = 1) =>
         identityEpoch,
     })
 
-async function addHome(t: TestConvex, controllerId = HOME) {
+async function addHome(
+    t: TestConvex,
+    controllerId = HOME,
+    { trial = true } = {}
+) {
+    const startedAt = Date.now()
     await t.run(async (ctx) => {
+        if (trial) {
+            await ctx.db.insert('trials', {
+                controllerId,
+                startedAt,
+                endsAt: startedAt + 30 * DAY,
+            })
+        }
         await ctx.db.insert('controllers', {
             controllerId,
             publicKey: btoa(
@@ -159,9 +173,18 @@ async function optIn(
     })
 }
 
-async function homeWithOptedInOwner() {
+async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
+    vi.advanceTimersByTime(1)
+    await t.mutation(internal.clerk.setAccountPlan, {
+        accountId,
+        plan,
+        eventAt: Date.now(),
+    })
+}
+
+async function homeWithOptedInOwner(options?: { trial: boolean }) {
     const t = setup()
-    await addHome(t)
+    await addHome(t, HOME, options)
     await publish(t, OWNER)
     await optIn(t, OWNER)
     return t
@@ -442,6 +465,83 @@ describe('Sending through Expo', () => {
         expect(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).toMatchObject({
             Authorization: 'Bearer expo-access',
         })
+    })
+})
+
+describe('A Plan or a Trial', () => {
+    async function alerted(t: TestConvex) {
+        sent = []
+        expect(await report(t)).toBe(200)
+        await pass(t, 1)
+        return sent.map((push) => push.to)
+    }
+
+    test.each([
+        'supporter',
+        'whale',
+    ] as const)('of an Owner on %s alerts every opted-in Owner', async (plan) => {
+        const t = await homeWithOptedInOwner({ trial: false })
+        await publish(t, SECOND_OWNER)
+        await optIn(t, SECOND_OWNER)
+        await setPlan(t, OWNER, plan)
+
+        expect((await alerted(t)).sort()).toEqual([
+            tokenOf(OWNER),
+            tokenOf(SECOND_OWNER),
+        ])
+    })
+
+    test('is needed, and a Member’s Plan does not count', async () => {
+        const t = await homeWithOptedInOwner({ trial: false })
+        await publish(t, MEMBER, { role: 'member' })
+        await setPlan(t, MEMBER, 'whale')
+
+        expect(await alerted(t)).toEqual([])
+    })
+
+    test('covers only as many Homes as the Plan allows', async () => {
+        vi.stubEnv('PLANS_ENFORCE_HOMES', 'true')
+        const t = await homeWithOptedInOwner({ trial: false })
+        vi.advanceTimersByTime(MINUTE)
+        await addHome(t, OTHER_HOME, { trial: false })
+        await publish(t, OWNER, { controllerId: OTHER_HOME })
+        await optIn(t, OWNER, { controllerId: OTHER_HOME })
+        await setPlan(t, OWNER, 'supporter')
+
+        expect(await report(t, undefined, OTHER_HOME)).toBe(200)
+        await pass(t, 1)
+        expect(sent).toEqual([])
+        expect(await alerted(t)).toEqual([tokenOf(OWNER)])
+    })
+
+    test('stops alerts when the Trial ends', async () => {
+        const t = await homeWithOptedInOwner()
+        expect(await alerted(t)).toEqual([tokenOf(OWNER)])
+        vi.advanceTimersByTime(30 * DAY)
+        expect(await alerted(t)).toEqual([])
+    })
+
+    test('brings alerts back to the same phones without asking again', async () => {
+        const t = await homeWithOptedInOwner({ trial: false })
+        await setPlan(t, OWNER, 'supporter')
+        expect(await alerted(t)).toEqual([tokenOf(OWNER)])
+
+        await setPlan(t, OWNER, 'community')
+        expect(await alerted(t)).toEqual([])
+        expect(await optedIn(t)).toEqual([OWNER])
+
+        await setPlan(t, OWNER, 'supporter')
+        expect(await alerted(t)).toEqual([tokenOf(OWNER)])
+    })
+
+    test('is not needed to opt in or out', async () => {
+        const t = await homeWithOptedInOwner({ trial: false })
+        expect(await optedIn(t)).toEqual([OWNER])
+        await as(t, OWNER).mutation(api.healthPush.unregister, {
+            controllerId: HOME,
+            accessClientId: phoneOf(OWNER),
+        })
+        expect(await optedIn(t)).toEqual([])
     })
 })
 

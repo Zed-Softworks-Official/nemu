@@ -105,6 +105,28 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'accessClientId',
         'expoPushToken',
     ],
+    homeUsage: [
+        'controllerId',
+        'month',
+        'coverage',
+        'relayRequests',
+        'relayRequestBytes',
+        'relayResponses',
+        'relayResponseBytes',
+        'relayPushes',
+        'relayPushBytes',
+        'relayReads',
+        'relayAcknowledgements',
+        'relayAcknowledgementsWithoutReads',
+        'backupUploads',
+        'backupUploadBytes',
+        'backupDownloadsOffered',
+        'backupDownloads',
+        'backupDownloadBytes',
+        'backupByteDays',
+        'homeDays',
+    ],
+    usageMonths: ['month', 'daysMeasured'],
 }
 
 const NOT_CREDENTIALS = new Set([
@@ -140,6 +162,10 @@ const SOURCES = import.meta.glob(['./**/*.ts', '../lib/**/*.ts'], {
     query: '?raw',
     import: 'default',
     eager: true,
+})
+
+afterEach(() => {
+    vi.restoreAllMocks()
 })
 
 describe('Convex tables', () => {
@@ -237,6 +263,7 @@ describe('A sealed Relay exchange', () => {
             })
         })
 
+        vi.spyOn(Math, 'random').mockReturnValue(0)
         const header = {
             controllerId: CONTROLLER_ID,
             identityEpoch: 1,
@@ -291,7 +318,21 @@ describe('A sealed Relay exchange', () => {
             )
         ).toBe(reply)
 
-        const stored = whileWaiting + (await everyRow(t))
+        const afterReply = whileWaiting + (await everyRow(t))
+        await client.mutation(api.relay.acknowledge, {
+            messageIds: [delivered._id],
+            reads: 1,
+        })
+        const usage = await t.run((ctx) => ctx.db.query('homeUsage').collect())
+        expect(usage).toHaveLength(1)
+        for (const [name, value] of Object.entries(usage[0] ?? {})) {
+            if (name.startsWith('_') || typeof value === 'number') continue
+            expect([CONTROLLER_ID, 'free', value.slice(0, 7)], name).toContain(
+                value
+            )
+        }
+
+        const stored = afterReply + (await everyRow(t))
         expect(stored).toContain(sealed.ciphertext)
         expect(stored).toContain(response.ciphertext)
 
@@ -427,6 +468,23 @@ describe('A deleted Home', () => {
             })
             await ctx.db.insert('trials', trial)
         })
+        vi.spyOn(Math, 'random').mockReturnValue(0)
+        await t.mutation(internal.relay.respondInternal, {
+            controllerId: CONTROLLER_ID,
+            sealed: {
+                header: {
+                    controllerId: CONTROLLER_ID,
+                    identityEpoch: 1,
+                    accessClientId: ACCESS_CLIENT_ID,
+                    requestId: 'last',
+                },
+                ciphertext: 'ciphertext',
+                signature: 'signature',
+            },
+        })
+        expect(
+            await t.run((ctx) => ctx.db.query('homeUsage').collect())
+        ).toHaveLength(1)
 
         const response = await t
             .withIdentity({
