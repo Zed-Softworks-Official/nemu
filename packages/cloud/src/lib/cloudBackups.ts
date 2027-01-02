@@ -1,7 +1,12 @@
 import { BACKUP_GRACE_DAYS } from '@nemu/protocol/plans'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
-import { type Entitlement, homeEntitlement } from './plans'
+import {
+    coveredHomes,
+    type Entitlement,
+    homeEntitlement,
+    homesOwnedBy,
+} from './plans'
 
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
@@ -60,6 +65,34 @@ export async function reevaluate(
         await ctx.db.patch(home._id, { lapsedAt: undefined })
     }
     return { ...entitlement, home: await ctx.db.get(home._id) }
+}
+
+export async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
+    for (const controllerId of await homesOwnedBy(ctx, accountId)) {
+        await reevaluate(ctx, controllerId)
+    }
+}
+
+export async function backupBytes(
+    ctx: QueryCtx,
+    controllerId: string
+): Promise<number> {
+    return (await backupsOf(ctx, controllerId)).reduce(
+        (total, backup) => total + backup.bytes,
+        0
+    )
+}
+
+export async function accountBackupBytes(
+    ctx: QueryCtx,
+    accountId: string
+): Promise<number> {
+    let total = 0
+    for (const controllerId of await coveredHomes(ctx, accountId)) {
+        const { payer } = await homeEntitlement(ctx, controllerId)
+        if (payer === accountId) total += await backupBytes(ctx, controllerId)
+    }
+    return total
 }
 
 export async function deleteFile(

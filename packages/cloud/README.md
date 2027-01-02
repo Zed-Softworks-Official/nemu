@@ -45,11 +45,9 @@ Canary before the dashboard relies on the listing.
 
 ## Cloud backups and Plans (ADR-0050, ADR-0055)
 
-A Home may keep Cloud backups while one of its Owners (an active `owner`
-route at the Home's current identity epoch) is on Nemu Cloud or Nemu
-Cloud Plus: Convex keeps the newest 2 or 7 (`PLAN_RETENTION`, until NEM-611
-raises them to 7 and 30). Members' Plans never count. A Home that loses its
-entitlement stops uploading at once and keeps its backups restorable for 30
+A Home may keep Cloud backups while it is a Covered Home: Convex keeps the
+newest 2 on Nemu Cloud or 7 on Nemu Cloud Plus (`PLAN_RETENTION`, until
+NEM-611 raises them to 7 and 30). A Home that stops being covered stops uploading at once and keeps its backups restorable for 30
 days; the hourly `sweep Cloud backups` cron deletes them after that. Opting
 out or deregistering deletes them at once.
 
@@ -63,6 +61,30 @@ SHA-256 of a grant's token.
 Names, prices and limits are in `PLAN_CATALOG`, in `@nemu/protocol/plans`. Nemu
 Cloud is stored as `supporter` and Nemu Cloud Plus as `whale`, because released
 Controllers read those values.
+
+### Covered Homes
+
+`homeEntitlement` (`src/lib/plans.ts`) is the one check for whether a Home is
+covered, by which Plan and who pays. It works the answer out on every read and
+stores nothing.
+
+- A Plan covers Homes its Account owns: an active `owner` route at the Home's
+  current identity epoch. Nemu Cloud covers 1 and Nemu Cloud Plus covers 3.
+  Members' Plans never count.
+- An Owner chooses the Homes with `plans:chooseHomes`, kept in `hostedHomes`.
+  Until they do, the Homes registered first are covered, then the lowest
+  Controller ID. An empty choice goes back to that.
+- After a downgrade the Homes chosen first stay covered. The rest keep their
+  place for an upgrade.
+- A Home the Account no longer owns, or that is deleted, frees its slot. A
+  restore keeps the Controller ID, so it keeps the choice.
+- When several Owners cover a Home, the best Plan counts, then the lowest
+  Account ID. The Home uses a slot of each of them, and its storage counts only
+  towards the one that pays.
+- A running Trial counts as Nemu Cloud when no paid Plan covers the Home. It
+  has no payer and uses nobody's slot or storage.
+
+The apps read `plans:overview` (the Account) and `plans:home` (one Home).
 
 ### Plans from Clerk
 

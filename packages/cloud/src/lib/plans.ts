@@ -1,9 +1,16 @@
-import { PLANS, type Plan, TRIAL_PLAN } from '@nemu/protocol/plans'
+import {
+    PLAN_CATALOG,
+    PLANS,
+    type Plan,
+    TRIAL_PLAN,
+} from '@nemu/protocol/plans'
 import { type Infer, v } from 'convex/values'
 import { literals } from 'convex-helpers/validators'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { QueryCtx } from '../functions/_generated/server'
 import { currentEpoch } from './membershipRoutes'
+import { controllerFor } from './projections'
+import { rollout } from './rollout'
 import { isTrialActive, trialOf } from './trials'
 
 export { PLANS, type Plan }
@@ -78,25 +85,32 @@ export async function homeOwners(
         .map((route) => route.accountId)
 }
 
-export async function isHomeOwner(
+export async function homeRole(
     ctx: QueryCtx,
     controllerId: string,
     accountId: string
-): Promise<boolean> {
+): Promise<'owner' | 'member' | null> {
     const epoch = await currentEpoch(ctx, controllerId)
-    if (epoch === null) return false
+    if (epoch === null) return null
     const routes = await ctx.db
         .query('membershipRoutes')
         .withIndex('by_controller_and_account', (q) =>
             q.eq('controllerId', controllerId).eq('accountId', accountId)
         )
         .collect()
-    return routes.some(
-        (route) =>
-            route.state === 'active' &&
-            route.role === 'owner' &&
-            route.identityEpoch === epoch
+    const current = routes.filter(
+        (route) => route.state === 'active' && route.identityEpoch === epoch
     )
+    if (current.length === 0) return null
+    return current.some((route) => route.role === 'owner') ? 'owner' : 'member'
+}
+
+export async function isHomeOwner(
+    ctx: QueryCtx,
+    controllerId: string,
+    accountId: string
+): Promise<boolean> {
+    return (await homeRole(ctx, controllerId, accountId)) === 'owner'
 }
 
 export async function homesOwnedBy(
@@ -120,29 +134,78 @@ export async function homesOwnedBy(
     return [...homes]
 }
 
+export async function chosenHomes(
+    ctx: QueryCtx,
+    accountId: string
+): Promise<Array<Doc<'hostedHomes'>>> {
+    const rows = await ctx.db
+        .query('hostedHomes')
+        .withIndex('by_account', (q) => q.eq('accountId', accountId))
+        .collect()
+    return rows.sort((a, b) => a.rank - b.rank)
+}
+
+async function byRegistration(
+    ctx: QueryCtx,
+    controllerIds: string[]
+): Promise<string[]> {
+    const homes = []
+    for (const controllerId of controllerIds) {
+        const controller = await controllerFor(ctx, controllerId)
+        if (controller) homes.push(controller)
+    }
+    return homes
+        .sort(
+            (a, b) =>
+                a.registeredAt - b.registeredAt ||
+                (a.controllerId < b.controllerId ? -1 : 1)
+        )
+        .map((home) => home.controllerId)
+}
+
+export async function coveredHomes(
+    ctx: QueryCtx,
+    accountId: string
+): Promise<string[]> {
+    const plan = await accountPlan(ctx, accountId)
+    if (plan === 'community') return []
+    const owned = await homesOwnedBy(ctx, accountId)
+    if (!rollout().enforceHomes) return owned
+    const chosen = (await chosenHomes(ctx, accountId))
+        .map((row) => row.controllerId)
+        .filter((controllerId) => owned.includes(controllerId))
+    const homes = chosen.length > 0 ? chosen : await byRegistration(ctx, owned)
+    return homes.slice(0, PLAN_CATALOG[plan].homes)
+}
+
 export type Entitlement = {
     plan: Plan
     retention: number
     source: 'plan' | 'trial' | null
+    payer: string | null
 }
 
 export async function homeEntitlement(
     ctx: QueryCtx,
     controllerId: string
 ): Promise<Entitlement> {
-    const owners = await homeOwners(ctx, controllerId)
     let plan: Plan = 'community'
-    for (const owner of owners) {
+    let payer: string | null = null
+    for (const owner of (await homeOwners(ctx, controllerId)).sort()) {
         const ownerPlan = await accountPlan(ctx, owner)
-        if (planRank(ownerPlan) > planRank(plan)) plan = ownerPlan
+        if (planRank(ownerPlan) <= planRank(plan)) continue
+        if (!(await coveredHomes(ctx, owner)).includes(controllerId)) continue
+        plan = ownerPlan
+        payer = owner
     }
-    let source: Entitlement['source'] = plan === 'community' ? null : 'plan'
+    let source: Entitlement['source'] = payer === null ? null : 'plan'
     if (
         planRank(TRIAL_PLAN) > planRank(plan) &&
         isTrialActive(await trialOf(ctx, controllerId))
     ) {
         plan = TRIAL_PLAN
         source = 'trial'
+        payer = null
     }
-    return { plan, retention: PLAN_RETENTION[plan], source }
+    return { plan, retention: PLAN_RETENTION[plan], source, payer }
 }

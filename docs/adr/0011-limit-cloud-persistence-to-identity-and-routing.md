@@ -11,3 +11,5 @@ Amended by ADR-0050: a Membership routing projection carries the Membership's ro
 Amended by ADR-0055 (NEM-609): Convex keeps one Trial record per Home, holding only the Controller ID, when the Trial started and when it ends. Unlike every other record about a Home, it stays after the Home is deleted, so that deleting, restoring or registering the Home again can't get it a second Trial. It names no Account and no person. Production Convex and the Canary Convex each keep a copy. Once a Home is deleted and its spent sign-in nonces have expired, this is all either one holds under its Controller ID.
 
 Amended by ADR-0055 (NEM-609): with an Account's Plan, Convex also keeps when a canceled Plan stops, and the subscription's billing interval, whether its payment is past due and when it was canceled. Prices, payments and cards stay with Clerk and Stripe.
+
+Amended by ADR-0055 (NEM-610): Convex keeps which Homes an Account chose to cover with its Plan, as the Account, the Controller ID and the order. Those rows are deleted with the Home and with the Account.

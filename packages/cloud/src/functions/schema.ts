@@ -116,6 +116,14 @@ export default defineSchema({
         .index('by_account', ['accountId'])
         .index('by_deleted_at', ['deletedAt']),
 
+    hostedHomes: defineTable({
+        accountId: v.string(),
+        controllerId: v.string(),
+        rank: v.number(),
+    })
+        .index('by_account', ['accountId'])
+        .index('by_controller', ['controllerId']),
+
     trials: defineTable(trialValidator).index('by_controller', [
         'controllerId',
     ]),

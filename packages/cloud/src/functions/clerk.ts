@@ -5,10 +5,10 @@ import {
     clerkStanding,
 } from '../lib/clerkApi'
 import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
-import { reevaluate } from '../lib/cloudBackups'
+import { reevaluateHomesOf } from '../lib/cloudBackups'
 import { json, jsonError } from '../lib/http'
 import {
-    homesOwnedBy,
+    chosenHomes,
     type Plan,
     planNow,
     planRow,
@@ -24,12 +24,6 @@ import {
     internalQuery,
     type MutationCtx,
 } from './_generated/server'
-
-async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
-    for (const controllerId of await homesOwnedBy(ctx, accountId)) {
-        await reevaluate(ctx, controllerId)
-    }
-}
 
 async function deletion(ctx: MutationCtx, accountId: string) {
     return await ctx.db
@@ -73,6 +67,9 @@ export const forgetAccountPlan = internalMutation({
     handler: async (ctx, { accountId, eventAt }) => {
         const row = await planRow(ctx, accountId)
         if (row) await ctx.db.delete(row._id)
+        for (const chosen of await chosenHomes(ctx, accountId)) {
+            await ctx.db.delete(chosen._id)
+        }
         const deleted = await deletion(ctx, accountId)
         if (!deleted) {
             await ctx.db.insert('deletedAccounts', {

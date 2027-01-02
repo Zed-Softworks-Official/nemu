@@ -89,6 +89,11 @@ async function seed(t: TestConvex, controllerId: string) {
             expiresAt: later,
         })
         await ctx.db.insert('cloudBackupHomes', { controllerId, optedIn: true })
+        await ctx.db.insert('hostedHomes', {
+            accountId: 'user_2abc',
+            controllerId,
+            rank: 0,
+        })
         const backupId = await ctx.db.insert('cloudBackups', {
             controllerId,
             createdAt: Date.now(),

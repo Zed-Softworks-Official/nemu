@@ -329,6 +329,27 @@ describe('The Clerk webhook', () => {
         expect(await planOf(t)).toBeNull()
     })
 
+    test('user.deleted forgets which Homes the Account chose, and no other Account’s', async () => {
+        const t = setup()
+        await t.run(async (ctx) => {
+            for (const accountId of [OWNER, 'user_other']) {
+                await ctx.db.insert('hostedHomes', {
+                    accountId,
+                    controllerId: HOME,
+                    rank: 0,
+                })
+            }
+        })
+
+        await deliver(t, userDeleted())
+        await deliver(t, userDeleted())
+
+        const left = await t.run(
+            async (ctx) => await ctx.db.query('hostedHomes').collect()
+        )
+        expect(left.map((row) => row.accountId)).toEqual(['user_other'])
+    })
+
     test('a Plan event older than the Account’s deletion does not bring its Plan back', async () => {
         const t = setup()
         const deletedAt = Date.now()

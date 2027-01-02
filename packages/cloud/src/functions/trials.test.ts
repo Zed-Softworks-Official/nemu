@@ -162,6 +162,7 @@ describe('A Home’s Trial', () => {
             plan: 'supporter',
             retention: 2,
             source: 'trial',
+            payer: null,
         })
 
         vi.setSystemTime(trial.endsAt - 1)
@@ -171,6 +172,7 @@ describe('A Home’s Trial', () => {
             plan: 'community',
             retention: 0,
             source: null,
+            payer: null,
         })
     })
 

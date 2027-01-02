@@ -81,6 +81,7 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'updatedAt',
     ],
     deletedAccounts: ['accountId', 'deletedAt'],
+    hostedHomes: ['accountId', 'controllerId', 'rank'],
     trials: ['controllerId', 'startedAt', 'endsAt'],
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
     cloudBackups: [
@@ -409,6 +410,11 @@ describe('A deleted Home', () => {
             await ctx.db.insert('cloudBackupHomes', {
                 controllerId: CONTROLLER_ID,
                 optedIn: true,
+            })
+            await ctx.db.insert('hostedHomes', {
+                accountId: USER_ID,
+                controllerId: CONTROLLER_ID,
+                rank: 0,
             })
             await ctx.db.insert('trials', trial)
         })
