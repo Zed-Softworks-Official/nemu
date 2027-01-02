@@ -404,7 +404,7 @@ forget
 FAIL_AT="pr" run urgent
 expect "a sync pull request that can't be opened is a warning" 1 "$(grep -c '^::warning title=Sync PR not opened::' "$tmp/log")"
 forget
-refused "a promotion below Stable" "OS version 0.1.1 is not newer than 0.1.2, which the channel serves" promote 0.1.1
+refused "a promotion below Stable" "OS version 0.1.1 is not newer than 0.1.2, which the channel already offered" promote 0.1.1
 
 run withdraw 0.1.2
 expect "a withdrawal signs both channels again" "channel os/canary,channel os/stable" "$(writes)"

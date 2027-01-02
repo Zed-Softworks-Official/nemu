@@ -152,10 +152,10 @@ pub enum OsPublishError {
     Withdrawn(OsVersion),
     #[error("the image recipe on master is not the one OS version {0} was built from")]
     RecipeDiffers(OsVersion),
-    #[error("OS version {version} is not newer than {served}, which the channel serves")]
+    #[error("OS version {version} is not newer than {offered}, which the channel already offered")]
     NotNewer {
         version: OsVersion,
-        served: OsVersion,
+        offered: OsVersion,
     },
     #[error(
         "{channel} serves no OS manifest, but OS version {version} was cut for it; if that cut was interrupted, re-run it first, and otherwise restore releases/os/{channel}.json", channel = channel.as_str()
@@ -295,6 +295,18 @@ impl OsFacts {
         }))
     }
 
+    fn newest_offered(&self, channel: ReleaseChannel) -> Option<OsVersion> {
+        self.offered(channel).pop()
+    }
+
+    fn offered_later(&self, channel: ReleaseChannel, version: OsVersion) -> Option<OsVersion> {
+        if self.serves(channel) == Some(version) {
+            return None;
+        }
+        self.newest_offered(channel)
+            .filter(|offered| *offered > version)
+    }
+
     fn withdrawn(&self) -> Vec<OsVersion> {
         let channels = [&self.channels.canary, &self.channels.stable];
         sorted(
@@ -365,7 +377,6 @@ fn decide_build(facts: &OsFacts, urgent: bool) -> Result<OsDecision, OsPublishEr
     } else {
         ReleaseChannel::Canary
     };
-    let serves = facts.serves(channel);
     let decision = |action, version, moves| OsDecision {
         action,
         os_version: version,
@@ -391,12 +402,12 @@ fn decide_build(facts: &OsFacts, urgent: bool) -> Result<OsDecision, OsPublishEr
                 asked,
             });
         }
-        let moves = serves.is_none_or(|served| served <= version);
+        let moves = facts.offered_later(channel, version).is_none();
         return Ok(decision(OsAction::Finish, version, moves));
     }
-    let on_channel = |cut: &OsCut| {
-        cut.manifest.urgent == urgent || (urgent && serves == Some(cut.manifest.os_version))
-    };
+    let offered = facts.offered(channel);
+    let on_channel =
+        |cut: &OsCut| cut.manifest.urgent == urgent || offered.contains(&cut.manifest.os_version);
     if facts
         .cuts
         .iter()
@@ -405,8 +416,11 @@ fn decide_build(facts: &OsFacts, urgent: bool) -> Result<OsDecision, OsPublishEr
         return Err(OsPublishError::StaleCommit);
     }
     let version = facts.next_version();
-    if let Some(served) = serves.filter(|served| *served >= version) {
-        return Err(OsPublishError::NotNewer { version, served });
+    if let Some(offered) = facts
+        .newest_offered(channel)
+        .filter(|offered| *offered >= version)
+    {
+        return Err(OsPublishError::NotNewer { version, offered });
     }
     Ok(decision(OsAction::Build, version, true))
 }
@@ -420,11 +434,11 @@ fn decide_promotion(facts: &OsFacts, version: OsVersion) -> Result<OsDecision, O
     if !facts.offered(ReleaseChannel::Canary).contains(&version) {
         return Err(OsPublishError::CutUnfinished(version));
     }
-    let serves = facts.serves(ReleaseChannel::Stable);
-    if let Some(served) = serves.filter(|served| *served > version) {
-        return Err(OsPublishError::NotNewer { version, served });
+    if let Some(offered) = facts.offered_later(ReleaseChannel::Stable, version) {
+        return Err(OsPublishError::NotNewer { version, offered });
     }
-    if serves != Some(version) && cut.recipe_tree != facts.recipe_tree {
+    if facts.serves(ReleaseChannel::Stable) != Some(version) && cut.recipe_tree != facts.recipe_tree
+    {
         return Err(OsPublishError::RecipeDiffers(version));
     }
     Ok(OsDecision {
@@ -836,6 +850,78 @@ mod tests {
         );
     }
 
+    fn after_withdrawing(text: &str, action: OsRequestKind, name: &str, cuts: &[OsCut]) -> OsFacts {
+        let mut before = facts(OsRequestKind::Withdraw, text, cuts);
+        let bad = cuts
+            .iter()
+            .find(|cut| cut.manifest.os_version == version(text));
+        before.channels.canary = serving(Canary, &cuts[1], &["0.1.0", "0.1.1"]);
+        before.channels.stable = serving(Stable, bad.unwrap(), &["0.1.0"]);
+        let withdrawal = try_plan(&before, Vec::new()).unwrap();
+        assert_eq!(
+            channel(&withdrawal, Stable).unwrap().offer.os_version,
+            version("0.1.0")
+        );
+        let mut facts = facts(action, name, cuts);
+        facts.channels = after(before, &withdrawal).channels;
+        facts
+    }
+
+    #[test]
+    fn an_old_cut_is_not_finished_below_a_withdrawn_version() {
+        let cuts = [
+            cut("0.1.0", "a", "recipe"),
+            cut("0.1.1", "b", "recipe"),
+            urgent_cut("0.1.2", "head", "recipe"),
+            urgent_cut("0.1.3", "d", "recipe"),
+        ];
+        let mut facts = after_withdrawing("0.1.3", OsRequestKind::Urgent, "", &cuts);
+
+        let decision = decide_os(&facts).unwrap();
+
+        assert_eq!(decision.action, OsAction::Finish);
+        assert_eq!(decision.channels, []);
+
+        facts.channels.stable = serving(Stable, &cuts[0], &["0.1.0"]);
+        let interrupted = decide_os(&facts).unwrap();
+        assert_eq!(interrupted.channels[0].to, version("0.1.2"));
+    }
+
+    #[test]
+    fn a_commit_that_a_withdrawn_version_contains_is_not_built_again() {
+        let mut cuts = [
+            cut("0.1.0", "a", "recipe"),
+            cut("0.1.1", "b", "recipe"),
+            cut("0.1.2", "c", "recipe"),
+        ];
+        cuts[2].contains_commit = true;
+        let facts = after_withdrawing("0.1.2", OsRequestKind::Urgent, "", &cuts);
+
+        assert_eq!(decide_os(&facts), Err(OsPublishError::StaleCommit));
+    }
+
+    #[test]
+    fn a_promotion_below_a_withdrawn_version_is_refused() {
+        let cuts = [
+            cut("0.1.0", "a", "recipe"),
+            cut("0.1.1", "b", "recipe"),
+            urgent_cut("0.1.2", "c", "recipe"),
+        ];
+        let promote = |name| {
+            let facts = after_withdrawing("0.1.2", OsRequestKind::Promote, name, &cuts);
+            decide_os(&facts).map(|decision| decision.channels[0].to)
+        };
+
+        assert_eq!(
+            promote("0.1.1"),
+            Err(OsPublishError::NotNewer {
+                version: version("0.1.1"),
+                offered: version("0.1.2"),
+            })
+        );
+        assert_eq!(promote("0.1.0"), Ok(version("0.1.0")));
+    }
+
     #[test]
     fn a_rerun_behind_a_later_cut_is_refused_before_it_allocates() {
         let mut later = cut("0.1.0", "later", "recipe");
@@ -926,7 +1012,7 @@ mod tests {
             }),
             Err(OsPublishError::NotNewer {
                 version: version("0.1.1"),
-                served: version("0.1.2"),
+                offered: version("0.1.2"),
             })
         );
         assert_eq!(
