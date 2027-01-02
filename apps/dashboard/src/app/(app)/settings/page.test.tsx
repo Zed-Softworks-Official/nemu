@@ -64,6 +64,9 @@ const address = vi.hoisted(() => {
         push(...entry)
         for (const read of readers) read()
     }
+    window.addEventListener('popstate', () => {
+        for (const read of readers) read()
+    })
     return {
         query: () => window.location.search,
         subscribe: (read: () => void) => {
@@ -1013,6 +1016,66 @@ describe('Settings categories', () => {
             )
         }
     })
+
+    for (const { overlay, category: from, title, role, trigger } of [
+        {
+            overlay: 'the Revoke confirmation',
+            category: 'Access Clients',
+            title: 'Access Clients',
+            role: 'alertdialog',
+            trigger: 'Revoke',
+        },
+        {
+            overlay: 'the Install now confirmation',
+            category: 'Updates',
+            title: 'Updates',
+            role: 'alertdialog',
+            trigger: 'Install now',
+        },
+        {
+            overlay: 'an open list of times',
+            category: 'Updates',
+            title: 'Updates',
+            role: 'listbox',
+            trigger: 'Start',
+        },
+    ] as const) {
+        it(`closes ${overlay} when Back shows another category`, async () => {
+            const user = userEvent.setup()
+            const controller = home()
+            if (controller.releaseStatus) {
+                controller.releaseStatus.os = {
+                    osVersion: '0.3.0',
+                    board: 'pi5',
+                    osRelease: { result: 'noneToInstall' },
+                    updateWindow: {
+                        start: '03:00',
+                        end: '05:00',
+                        timezone: 'UTC',
+                    },
+                }
+            }
+            renderSettings(controller)
+            openPeople()
+            fireEvent.click(category(from))
+            const control = await within(section(title)).findByRole(
+                role === 'listbox' ? 'combobox' : 'button',
+                { name: trigger }
+            )
+            await user.click(control)
+            expect(await screen.findByRole(role)).toBeVisible()
+
+            act(() => window.history.back())
+
+            await waitFor(() => expect(screen.queryByRole(role)).toBeNull())
+            expect(section('People')).toBeVisible()
+            expect(controller.revokedAccessClients).toEqual([])
+
+            fireEvent.click(category(from))
+            expect(section(title)).toBeVisible()
+            expect(screen.queryByRole(role)).toBeNull()
+        })
+    }
 
     it('keeps a half-typed invitation while another category shows, and checks it on Enter', async () => {
         window.history.replaceState(null, '', '/settings?section=people')

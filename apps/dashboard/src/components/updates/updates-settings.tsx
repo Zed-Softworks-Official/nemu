@@ -54,6 +54,7 @@ import { RefreshCwIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { SelectField } from '~/components/automations/form-controls'
 import { ConfirmButton } from '~/components/confirm-button'
+import { useCloseWithPaneKey } from '~/components/dashboard/settings-pane'
 import { SettingsSection } from '~/components/dashboard/settings-section'
 import { TryAgain } from '~/components/states'
 import { FallbackNotice } from '~/components/updates/fallback-notice'
@@ -288,8 +289,9 @@ function InstallNow({
     releaseNotes: string | null | undefined
     onInstall: () => void
 }) {
+    const closeWithPane = useCloseWithPaneKey()
     return (
-        <AlertDialog>
+        <AlertDialog key={closeWithPane}>
             <AlertDialogTrigger asChild>
                 <Button busy={busy} disabled={busy || disabled} size="sm">
                     {busy ? 'Starting…' : 'Install now'}

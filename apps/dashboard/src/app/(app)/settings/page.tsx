@@ -51,6 +51,7 @@ import { ControllerNetworkSettings } from '~/components/controller-network-setti
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
+import { SettingsPane } from '~/components/dashboard/settings-pane'
 import { SettingsSection } from '~/components/dashboard/settings-section'
 import { ConnectionIcon } from '~/components/header/connection'
 import { TryAgain, UnreachableNotice } from '~/components/states'
@@ -375,7 +376,7 @@ export default function SettingsPage() {
                         />
                     ) : null}
 
-                    <Pane shown={section === 'general'}>
+                    <SettingsPane shown={section === 'general'}>
                         <SettingsSection
                             description="The Nemu Controller this dashboard connects to."
                             title="Controller"
@@ -401,13 +402,13 @@ export default function SettingsPage() {
                             </dl>
                         </SettingsSection>
                         <HomeTimeAndPlace />
-                    </Pane>
+                    </SettingsPane>
 
-                    <Pane shown={section === 'updates'}>
+                    <SettingsPane shown={section === 'updates'}>
                         <UpdatesSettings controllerId={controllerId} />
-                    </Pane>
+                    </SettingsPane>
 
-                    <Pane shown={section === 'network'}>
+                    <SettingsPane shown={section === 'network'}>
                         <SettingsSection
                             action={
                                 offline ? null : (
@@ -435,9 +436,9 @@ export default function SettingsPage() {
                             </div>
                         </SettingsSection>
                         <ControllerNetworkSettings />
-                    </Pane>
+                    </SettingsPane>
 
-                    <Pane shown={section === 'people'}>
+                    <SettingsPane shown={section === 'people'}>
                         <SettingsSection
                             description="Accounts that can sign in to this Home."
                             title="People"
@@ -587,9 +588,9 @@ export default function SettingsPage() {
                                 ) : null}
                             </SettingsSection>
                         ) : null}
-                    </Pane>
+                    </SettingsPane>
 
-                    <Pane shown={section === 'access-clients'}>
+                    <SettingsPane shown={section === 'access-clients'}>
                         <ApprovalRequests
                             connected={connected}
                             members={members}
@@ -688,7 +689,7 @@ export default function SettingsPage() {
                             ) : null}
                             <FailureNotice failed={browserError} />
                         </SettingsSection>
-                    </Pane>
+                    </SettingsPane>
                 </div>
             </div>
         </Page>
@@ -734,17 +735,6 @@ function SettingsNav({
                 </Link>
             ))}
         </nav>
-    )
-}
-
-function Pane({ shown, children }: { shown: boolean; children: ReactNode }) {
-    return (
-        <div
-            className="divide-y *:py-8 *:first:pt-0 *:last:pb-0"
-            hidden={!shown}
-        >
-            {children}
-        </div>
     )
 }
 

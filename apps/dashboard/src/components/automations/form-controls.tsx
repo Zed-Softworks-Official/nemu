@@ -14,6 +14,7 @@ import {
 } from '@nemu/ui/components/select'
 import { cn } from '@nemu/ui/lib/utils'
 import { type ComponentProps, type ReactNode, useId } from 'react'
+import { useCloseWithPaneKey } from '~/components/dashboard/settings-pane'
 
 export function LabeledField({
     label,
@@ -53,11 +54,13 @@ export function SelectField({
     placeholder?: string
     disabled?: boolean
 }) {
+    const closeWithPane = useCloseWithPaneKey()
     return (
         <LabeledField label={label}>
             {(id) => (
                 <Select
                     disabled={disabled}
+                    key={closeWithPane}
                     onValueChange={(next) => {
                         if (next !== '') onChange(next)
                     }}
