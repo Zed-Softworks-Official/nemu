@@ -104,7 +104,8 @@ function ManagePlan({
                             ? 'Keeping…'
                             : `Keep ${planInSentence(plan)}`}
                     </Button>
-                ) : (
+                ) : null}
+                {subscription.ending ? null : (
                     <ConfirmButton
                         busy={busy === 'cancel'}
                         cancel="Keep Plan"

@@ -140,6 +140,39 @@ describe('The Clerk webhook', () => {
         expect(polar.customers).toEqual([])
     })
 
+    test('a deletion Polar never confirmed is remembered, and the daily check finishes it', async () => {
+        const t = setup()
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        polar.customer(OWNER)
+        polar.down = true
+        await deliver(t, userDeleted())
+        vi.advanceTimersByTime(DELETION_KEPT_MS + 1_000)
+        await t.mutation(internal.clerk.pruneDeletedAccounts, {})
+
+        polar.down = false
+        await t.action(internal.polar.reconcileDaily, {})
+
+        expect(polar.customers).toEqual([])
+        expect(await planOf(t)).toBeNull()
+        await t.mutation(internal.clerk.pruneDeletedAccounts, {})
+        expect(
+            await t.run((ctx) => ctx.db.query('deletedAccounts').collect())
+        ).toEqual([])
+    })
+
+    test('user.deleted keeps a customer that another app made, and ends only the Plan', async () => {
+        const t = setup()
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        polar.customer(OWNER, 'owner@example.com', {})
+        const paid = polar.subscribe(OWNER, {
+            plan: 'whale',
+            interval: 'month',
+        })
+        expect(await deliver(t, userDeleted())).toMatchObject({ status: 200 })
+        expect(paid.status).toBe('canceled')
+        expect(polar.customers).toHaveLength(1)
+    })
+
     test('user.deleted asks Polar for nothing where no Plans are sold', async () => {
         const t = setup()
         vi.stubEnv('POLAR_ACCESS_TOKEN', '')

@@ -1,10 +1,11 @@
+import { MINUTE, RateLimiter } from '@convex-dev/rate-limiter'
 import {
     type BillingInterval,
     PLAN_CATALOG,
     PLAN_CURRENCY,
     type PlanChoice,
 } from '@nemu/protocol/plans'
-import { internal } from '../functions/_generated/api'
+import { components, internal } from '../functions/_generated/api'
 import type { ActionCtx } from '../functions/_generated/server'
 import { verifiedPrimaryEmail } from './clerkApi'
 import { codedError } from './errors'
@@ -15,17 +16,27 @@ import {
     customerWithEmail,
     deleteCustomerOf,
     getProduct,
+    isCreatedByNemu,
     isLive,
+    isNemuProduct,
     linkCustomer,
     liveSubscriptionsOf,
+    nemuProducts,
     PolarError,
     type PolarProduct,
     type PolarSubscription,
-    recurringProducts,
+    planNamedBy,
     revokeSubscription,
 } from './polar'
 
-export const PLAN_METADATA_KEY = 'nemu_plan'
+export const billingRateLimiter = new RateLimiter(components.rateLimiter, {
+    billingPerAccount: {
+        kind: 'token bucket',
+        rate: 20,
+        period: MINUTE,
+        capacity: 20,
+    },
+})
 
 const INTERVALS: Readonly<Record<string, BillingInterval>> = {
     month: 'month',
@@ -39,14 +50,8 @@ export type NemuSubscription = {
     choice: PlanChoice
 }
 
-export const isNemuProduct = ({
-    metadata,
-}: Pick<PolarProduct, 'metadata'>): boolean =>
-    Object.hasOwn(metadata, PLAN_METADATA_KEY)
-
-function planChoiceOf(product: PolarProduct): PlanChoice | null {
-    if (!isNemuProduct(product)) return null
-    const plan = product.metadata[PLAN_METADATA_KEY]
+function planChoiceOf(product: PolarProduct): PlanChoice {
+    const plan = planNamedBy(product)
     const interval =
         product.recurring_interval_count === 1
             ? INTERVALS[product.recurring_interval ?? '']
@@ -65,8 +70,7 @@ export const sameChoice = (a: PlanChoice, b: PlanChoice): boolean =>
 function isSoldAs(product: PolarProduct, choice: PlanChoice): boolean {
     if (product.is_archived || product.visibility === 'draft') return false
     try {
-        const sold = planChoiceOf(product)
-        return sold !== null && sameChoice(sold, choice)
+        return sameChoice(planChoiceOf(product), choice)
     } catch (error) {
         logBillingFailure(error)
         return false
@@ -91,7 +95,7 @@ function hasCatalogPrice(
 }
 
 export async function productFor(choice: PlanChoice): Promise<PolarProduct> {
-    const [product, ...others] = (await recurringProducts()).filter((one) =>
+    const [product, ...others] = (await nemuProducts()).filter((one) =>
         isSoldAs(one, choice)
     )
     const name = `${choice.plan} by ${choice.interval}`
@@ -129,8 +133,11 @@ async function scheduledChange({
 }: NemuSubscription): Promise<Pick<PlanStanding, 'endsAt' | 'next'>> {
     const pending = subscription.pending_update
     if (!pending?.product_id) return {}
-    const next = planChoiceOf(await getProduct(pending.product_id))
-    return { endsAt: pending.applies_at, ...(next ? { next } : {}) }
+    const product = await getProduct(pending.product_id)
+    return {
+        endsAt: pending.applies_at,
+        ...(isNemuProduct(product) ? { next: planChoiceOf(product) } : {}),
+    }
 }
 
 async function planStanding(
@@ -163,25 +170,25 @@ function withLatest(
     listed: PolarSubscription[],
     changed: PolarSubscription[]
 ): PolarSubscription[] {
-    const replaced = new Set(changed.map(({ id }) => id))
-    return [...listed.filter(({ id }) => !replaced.has(id)), ...changed].filter(
-        isLive
-    )
+    const latest = new Map([...listed, ...changed].map((one) => [one.id, one]))
+    return [...latest.values()].filter(isLive)
 }
 
-export async function syncAccount(
+export const bestFirst = (live: PolarSubscription[]): NemuSubscription[] =>
+    live
+        .map((subscription) => ({
+            subscription,
+            choice: planChoiceOf(subscription.product),
+        }))
+        .sort(betterFirst)
+
+async function storeStanding(
     ctx: ActionCtx,
     accountId: string,
-    justChanged: PolarSubscription[] = []
+    eventAt: number,
+    live: PolarSubscription[]
 ): Promise<NemuSubscription[]> {
-    const eventAt = Date.now()
-    const live = withLatest(await liveSubscriptionsOf(accountId), justChanged)
-    const ours = live
-        .flatMap((subscription) => {
-            const choice = planChoiceOf(subscription.product)
-            return choice ? [{ subscription, choice }] : []
-        })
-        .sort(betterFirst)
+    const ours = bestFirst(live)
     if (ours.length > 1) {
         logBillingFailure(
             new Error(
@@ -195,6 +202,54 @@ export async function syncAccount(
         ...(await planStanding(ours[0] ?? null)),
     })
     return ours
+}
+
+export const isDeletedAccount = (
+    ctx: ActionCtx,
+    accountId: string
+): Promise<boolean> => ctx.runQuery(internal.clerk.isDeleted, { accountId })
+
+export async function syncAccount(
+    ctx: ActionCtx,
+    accountId: string
+): Promise<NemuSubscription[]> {
+    if (await isDeletedAccount(ctx, accountId)) {
+        await forgetCustomer(ctx, accountId)
+        return []
+    }
+    const eventAt = Date.now()
+    const { ours } = await liveSubscriptionsOf(accountId)
+    return await storeStanding(ctx, accountId, eventAt, ours)
+}
+
+export async function changeSubscriptions(
+    ctx: ActionCtx,
+    accountId: string,
+    work: (
+        live: PolarSubscription[],
+        made: (one: PolarSubscription) => void
+    ) => Promise<void>
+): Promise<void> {
+    let eventAt = Date.now()
+    const { ours: live } = await liveSubscriptionsOf(accountId)
+    const changed: PolarSubscription[] = []
+    try {
+        await work(live, (one) => {
+            eventAt = Date.now()
+            changed.push(one)
+        })
+    } finally {
+        try {
+            await storeStanding(
+                ctx,
+                accountId,
+                eventAt,
+                withLatest(live, changed)
+            )
+        } catch (error) {
+            logBillingFailure(error)
+        }
+    }
 }
 
 async function claimCustomer(
@@ -229,20 +284,28 @@ export async function ensureCustomer(accountId: string): Promise<string> {
     }
 }
 
-export async function forgetCustomer(accountId: string): Promise<void> {
-    const live = await liveSubscriptionsOf(accountId)
-    if (live.every(({ product }) => isNemuProduct(product))) {
+async function eraseFromPolar(accountId: string): Promise<void> {
+    const customer = await customerOf(accountId)
+    if (!customer) return
+    const { ours, paysOthers } = await liveSubscriptionsOf(accountId)
+    if (isCreatedByNemu(customer) && !paysOthers) {
         await deleteCustomerOf(accountId)
         return
     }
-    for (const { id, product } of live) {
-        if (isNemuProduct(product)) await revokeSubscription(id)
-    }
+    for (const { id } of ours) await revokeSubscription(id)
     logBillingFailure(
         new Error(
-            'Kept the Polar customer of a deleted Account: it pays for another product'
+            `Kept the Polar customer ${customer.id} of a deleted Account: another product may need it`
         )
     )
+}
+
+export async function forgetCustomer(
+    ctx: ActionCtx,
+    accountId: string
+): Promise<void> {
+    await eraseFromPolar(accountId)
+    await ctx.runMutation(internal.clerk.customerForgotten, { accountId })
 }
 
 export function logBillingFailure(error: unknown): void {

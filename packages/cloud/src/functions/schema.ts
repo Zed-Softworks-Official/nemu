@@ -111,6 +111,7 @@ export default defineSchema({
     deletedAccounts: defineTable({
         accountId: v.string(),
         deletedAt: v.number(),
+        polarPending: v.optional(v.literal(true)),
     })
         .index('by_account', ['accountId'])
         .index('by_deleted_at', ['deletedAt']),

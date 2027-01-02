@@ -21,6 +21,7 @@ export type FakeCustomer = {
     id: string
     email: string
     external_id: string | null
+    metadata: Json
 }
 
 export type FakeSubscription = {
@@ -97,6 +98,8 @@ export function fakePolar() {
         down: false,
         cardDeclined: false,
         staleLists: false,
+        ignoresFilters: false,
+        beforeClerk: async () => {},
         beforeList: async () => {},
         calls: (method: string) =>
             polar.requests
@@ -105,11 +108,16 @@ export function fakePolar() {
                     path: call.slice(method.length + 1),
                     body,
                 })),
-        customer(accountId: string | null, email = `${accountId}@example.com`) {
+        customer(
+            accountId: string | null,
+            email = `${accountId}@example.com`,
+            metadata: Json = accountId ? { nemu_created: 'true' } : {}
+        ) {
             const made = {
                 id: `customer-${polar.customers.length + 1}`,
                 email,
                 external_id: accountId,
+                metadata,
             }
             polar.customers.push(made)
             return made
@@ -183,9 +191,14 @@ export function fakePolar() {
                 'A customer with this external ID already exists.'
             )
         }
-        return Response.json(polar.customer(String(body.external_id), email), {
-            status: 201,
-        })
+        return Response.json(
+            polar.customer(
+                String(body.external_id),
+                email,
+                isRecord(body.metadata) ? body.metadata : {}
+            ),
+            { status: 201 }
+        )
     }
 
     function changeProduct(one: FakeSubscription, body: Json) {
@@ -269,7 +282,8 @@ export function fakePolar() {
             const found = all.filter(
                 (one) =>
                     query.getAll('status').includes(one.status) &&
-                    (!query.has('external_customer_id') ||
+                    (polar.ignoresFilters ||
+                        !query.has('external_customer_id') ||
                         query.get('external_customer_id') ===
                             one.customer.external_id) &&
                     (!query.has('product_id') ||
@@ -333,7 +347,9 @@ export function fakePolar() {
         const body: unknown = init.body ? JSON.parse(String(init.body)) : null
         if (url.origin === 'https://api.clerk.com') {
             expect(headers.get('Authorization')).toBe(`Bearer ${CLERK_KEY}`)
-            return clerk(path.replace('/v1/users/', ''))
+            const answer = clerk(path.replace('/v1/users/', ''))
+            await polar.beforeClerk()
+            return answer
         }
         expect(url.origin).toBe('https://sandbox-api.polar.sh')
         expect(headers.get('Authorization')).toBe(`Bearer ${POLAR_TOKEN}`)

@@ -8,7 +8,11 @@ import { hasPolar } from '../lib/polar'
 import { isCount, isRecord } from '../lib/values'
 import { verifyWebhook } from '../lib/webhook'
 import { internal } from './_generated/api'
-import { httpAction, internalMutation } from './_generated/server'
+import {
+    httpAction,
+    internalMutation,
+    internalQuery,
+} from './_generated/server'
 
 export const forgetAccountPlan = internalMutation({
     args: {
@@ -28,6 +32,7 @@ export const forgetAccountPlan = internalMutation({
             await ctx.db.insert('deletedAccounts', {
                 accountId,
                 deletedAt: eventAt,
+                ...(hasPolar() ? { polarPending: true } : {}),
             })
         } else if (eventAt > deleted.deletedAt) {
             await ctx.db.patch(deleted._id, { deletedAt: eventAt })
@@ -35,6 +40,34 @@ export const forgetAccountPlan = internalMutation({
         await reevaluateHomesOf(ctx, accountId)
         return null
     },
+})
+
+export const customerForgotten = internalMutation({
+    args: { accountId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, { accountId }) => {
+        const deleted = await accountDeletion(ctx, accountId)
+        if (deleted?.polarPending) {
+            await ctx.db.patch(deleted._id, { polarPending: undefined })
+        }
+        return null
+    },
+})
+
+export const isDeleted = internalQuery({
+    args: { accountId: v.string() },
+    returns: v.boolean(),
+    handler: async (ctx, { accountId }) =>
+        (await accountDeletion(ctx, accountId)) !== null,
+})
+
+export const accountsToForget = internalQuery({
+    args: {},
+    returns: v.array(v.string()),
+    handler: async (ctx) =>
+        (await ctx.db.query('deletedAccounts').collect())
+            .filter((row) => row.polarPending)
+            .map((row) => row.accountId),
 })
 
 export const DELETION_KEPT_MS = 3 * 24 * 60 * 60 * 1000
@@ -49,6 +82,7 @@ export const pruneDeletedAccounts = internalMutation({
             .withIndex('by_deleted_at', (q) =>
                 q.lt('deletedAt', Date.now() - DELETION_KEPT_MS)
             )
+            .filter((q) => q.eq(q.field('polarPending'), undefined))
             .take(PRUNE_BATCH)
         for (const row of expired) await ctx.db.delete(row._id)
         if (expired.length === PRUNE_BATCH) {
@@ -104,7 +138,7 @@ export const clerkWebhookHttp = httpAction(async (ctx, req) => {
             accountId,
             eventAt: deletedAt,
         })
-        if (hasPolar()) await forgetCustomer(accountId)
+        if (hasPolar()) await forgetCustomer(ctx, accountId)
         return json(200, { ok: true })
     } catch (error) {
         logBillingFailure(error)

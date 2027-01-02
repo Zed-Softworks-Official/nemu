@@ -70,9 +70,12 @@ function chargeToday({ from, to, periodEnd }: PlanChange): string {
             periodEnd === null ? 'this period ends' : formatPlanDate(periodEnd)
         return `Nothing is charged today. You keep your current Plan until ${end}.`
     }
-    return from.interval === to.interval
-        ? 'The difference for the rest of this period is charged to your card today.'
-        : 'Your card is charged the new price today, less what’s left of your current Plan.'
+    if (from.interval === to.interval) {
+        return 'The difference for the rest of this period is charged to your card today.'
+    }
+    return to.interval === 'annual'
+        ? 'Your card is charged the new price today, less what’s left of your current Plan.'
+        : 'What’s left of your current Plan goes toward the new one. Your card is charged today only if that isn’t enough, and anything over goes toward later payments.'
 }
 
 function changeFacts({ from, to, periodEnd }: PlanChange): PlanFact[] {
@@ -125,7 +128,11 @@ export function ChangePlanDialog({
 
     async function changePlan() {
         const changed = await run('change', () =>
-            convex.action(api.billing.changePlan, { plan, interval })
+            convex.action(api.billing.changePlan, {
+                plan,
+                interval,
+                now: changesNow(change.from, change.to),
+            })
         )
         if (changed) setOpen(false)
     }

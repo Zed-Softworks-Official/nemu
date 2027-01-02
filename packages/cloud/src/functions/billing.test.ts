@@ -1,5 +1,5 @@
 import rateLimiter from '@convex-dev/rate-limiter/test'
-import type { PlanChoice } from '@nemu/protocol/plans'
+import { changesNow, type PlanChoice } from '@nemu/protocol/plans'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { errorCode } from '../lib/errors'
@@ -87,8 +87,21 @@ const act = {
         ),
     portal: (t: TestConvex) =>
         codeOf(as(t).action(api.billing.portal, { returnTo: PAGE })),
-    change: (t: TestConvex, choice: PlanChoice) =>
-        codeOf(as(t).action(api.billing.changePlan, offer(choice))),
+    change: async (t: TestConvex, choice: PlanChoice, now?: boolean) => {
+        const product = polar.subscriptions.at(-1)?.product
+        const from: PlanChoice = {
+            plan:
+                product?.metadata.nemu_plan === 'whale' ? 'whale' : 'supporter',
+            interval:
+                product?.recurring_interval === 'year' ? 'annual' : 'month',
+        }
+        return await codeOf(
+            as(t).action(api.billing.changePlan, {
+                ...offer(choice),
+                now: now ?? changesNow(from, choice),
+            })
+        )
+    },
     cancel: (t: TestConvex) => codeOf(as(t).action(api.billing.cancel, {})),
     keep: (t: TestConvex) => codeOf(as(t).action(api.billing.keep, {})),
     refresh: (t: TestConvex) => codeOf(as(t).action(api.billing.refresh, {})),
@@ -125,7 +138,11 @@ describe('Buying a Plan', () => {
         expect(polar.calls('POST')).toEqual([
             {
                 path: '/v1/customers/',
-                body: { email: 'buyer@example.com', external_id: BUYER },
+                body: {
+                    email: 'buyer@example.com',
+                    external_id: BUYER,
+                    metadata: { nemu_created: 'true' },
+                },
             },
             {
                 path: '/v1/checkouts/',
@@ -194,6 +211,31 @@ describe('Buying a Plan', () => {
         expect(await act.checkout(t)).toBe('billing_off')
         expect(await act.change(t, PLUS)).toBe('billing_off')
         expect(polar.requests).toEqual([])
+    })
+
+    test('an Account deleted while its checkout opens can’t pay and leaves no customer', async () => {
+        const t = setup()
+        polar.beforeClerk = async () => {
+            await t.mutation(internal.clerk.forgetAccountPlan, {
+                accountId: BUYER,
+                eventAt: Date.now(),
+            })
+        }
+        expect(await act.checkout(t)).toBe('billing_unavailable')
+        expect(polar.customers).toEqual([])
+        expect(
+            polar.calls('POST').filter(({ path }) => path === '/v1/checkouts/')
+        ).toEqual([])
+    })
+
+    test('one Account can’t use up what Polar allows everyone', async () => {
+        const t = setup()
+        for (let call = 0; call < 20; call += 1) await act.refresh(t)
+        const asked = polar.requests.length
+        expect(await act.refresh(t)).toBe('billing_busy')
+        expect(polar.requests).toHaveLength(asked)
+        vi.advanceTimersByTime(60_000)
+        expect(await act.refresh(t)).toBeNull()
     })
 
     test('needs a signed-in Account', async () => {
@@ -496,6 +538,28 @@ describe('Changing a Plan', () => {
         expect(polar.calls('PATCH')).toEqual([])
     })
 
+    test('is refused when it would charge now though the page said it wouldn’t', async () => {
+        const t = setup()
+        polar.subscribe(BUYER, CLOUD)
+        expect(await act.change(t, CLOUD_YEARLY, false)).toBe('plan_changed')
+        expect(await act.change(t, PLUS, false)).toBe('plan_changed')
+        expect(polar.calls('PATCH')).toEqual([])
+        expect((await view(t)).plan).toBe('supporter')
+    })
+
+    test('is not reported as failed when Polar goes down right after it', async () => {
+        const t = setup()
+        polar.subscribe(BUYER, CLOUD)
+        polar.beforeList = async () => {
+            polar.beforeList = async () => {
+                polar.down = true
+            }
+        }
+        expect(await act.change(t, PLUS)).toBeNull()
+        expect((await view(t)).plan).toBe('whale')
+        expect(polar.calls('PATCH')).toHaveLength(1)
+    })
+
     test('shows at once even when Polar’s list lags behind', async () => {
         const t = setup()
         polar.subscribe(BUYER, CLOUD)
@@ -580,6 +644,42 @@ describe('Ending and keeping a Plan', () => {
             `/v1/subscriptions/${unpaid.id}`,
         ])
         expect(await view(t)).toEqual({ plan: 'community', subscription: null })
+    })
+
+    test('a mistake in a Polar product never stops someone from canceling', async () => {
+        const t = setup()
+        const paid = polar.subscribe(BUYER, PLUS)
+        await act.change(t, CLOUD)
+        const broken = { metadata: { nemu_plan: 'mega' } }
+        polar.products = polar.products.map((one) => ({ ...one, ...broken }))
+        expect(await act.keep(t)).toBeNull()
+        expect(paid.pending_update).toBeNull()
+
+        paid.product = nemuProduct(PLUS, broken)
+        expect(await act.cancel(t)).toBeNull()
+
+        expect(paid.cancel_at_period_end).toBe(true)
+        expect(log).toHaveBeenCalled()
+    })
+
+    test('an unpaid Plan that was canceled gives nothing, and the better paid one counts', async () => {
+        const t = setup()
+        const unpaid = polar.subscribe(BUYER, PLUS, {
+            status: 'past_due',
+            cancel_at_period_end: true,
+        })
+        await act.refresh(t)
+        expect((await view(t)).subscription).toMatchObject({
+            status: 'past_due',
+            ending: true,
+            periodEnd: unpaid.current_period_end,
+        })
+        polar.subscribe(BUYER, CLOUD)
+        await act.refresh(t)
+        expect((await view(t)).plan).toBe('supporter')
+        polar.subscribe(BUYER, PLUS)
+        await act.refresh(t)
+        expect((await view(t)).plan).toBe('whale')
     })
 
     test('canceling ends every Nemu subscription, never another app’s', async () => {
@@ -699,6 +799,26 @@ describe('The Polar webhook', () => {
         expect((await view(t)).plan).toBe('community')
     })
 
+    test('a subscription Polar lists for someone else never counts', async () => {
+        const t = setup()
+        polar.ignoresFilters = true
+        polar.subscribe('someone-else', PLUS)
+        await act.refresh(t)
+        expect(await act.cancel(t)).toBe('no_subscription')
+        expect(await stored(t)).toEqual([])
+    })
+
+    test('another app’s product Nemu can’t read stops nothing', async () => {
+        const t = setup()
+        const odd = { ...otherAppProduct, prices: null as never }
+        polar.products.push(odd)
+        expect(await act.checkout(t)).toHaveProperty('url')
+        polar.subscribe(BUYER, odd)
+        polar.subscribe(BUYER, PLUS)
+        expect(await deliver(t)).toBe(200)
+        expect((await view(t)).plan).toBe('whale')
+    })
+
     test('a Plan that isn’t ours to sell changes nothing', async () => {
         const t = setup()
         polar.subscribe(BUYER, otherAppProduct)
@@ -749,14 +869,16 @@ describe('The Polar webhook', () => {
         expect((await view(t)).plan).toBe('whale')
     })
 
-    test('never gives a deleted Account a Plan', async () => {
+    test('a deleted Account that pays anyway gets no Plan and stops paying', async () => {
         const t = setup()
         await t.mutation(internal.clerk.forgetAccountPlan, {
             accountId: BUYER,
             eventAt: Date.now(),
         })
-        polar.subscribe(BUYER, PLUS)
+        const paid = polar.subscribe(BUYER, PLUS)
         expect(await deliver(t)).toBe(200)
+        expect(paid.status).toBe('canceled')
+        expect(polar.customers).toEqual([])
         expect(await stored(t)).toEqual([])
     })
 
@@ -852,6 +974,19 @@ describe('Reconciling with Polar', () => {
         paid.status = 'canceled'
         await t.action(internal.polar.reconcileDaily, {})
         expect(await plan()).toBe('community')
+    })
+
+    test('the cron says which Accounts it couldn’t check', async () => {
+        const t = setup()
+        polar.products.push(nemuProduct(CLOUD, { id: 'broken' }))
+        polar.subscribe('user_broken', {
+            ...nemuProduct(CLOUD, { id: 'broken' }),
+            metadata: { nemu_plan: 'mega' },
+        })
+        await t.action(internal.polar.reconcileDaily, {})
+        expect(log.mock.calls.flat().join()).toContain(
+            'Couldn’t check 1 Accounts with Polar'
+        )
     })
 
     test('reads every page', async () => {

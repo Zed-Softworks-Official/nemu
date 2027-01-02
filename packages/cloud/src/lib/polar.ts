@@ -2,6 +2,8 @@ import { z } from 'zod'
 
 const API_VERSION = '2026-10'
 const PAGE = 100
+const PLAN_METADATA_KEY = 'nemu_plan'
+const CREATED_METADATA_KEY = 'nemu_created'
 const DEFAULT_RETRY_MS = 60_000
 
 export class PolarError extends Error {
@@ -20,9 +22,12 @@ const instant = z
     .transform((text) => Date.parse(text))
     .refine((ms) => !Number.isNaN(ms))
 
-const product = z.object({
+const metadata = z.record(z.string(), z.unknown())
+
+const anyProduct = z.object({ metadata })
+
+const product = anyProduct.extend({
     id: z.string(),
-    metadata: z.record(z.string(), z.unknown()),
     visibility: z.string(),
     is_archived: z.boolean(),
     recurring_interval: z.string().nullable(),
@@ -54,6 +59,12 @@ const customer = z.object({
     id: z.string(),
     email: z.string().nullish(),
     external_id: z.string().nullish(),
+    metadata: metadata.optional(),
+})
+
+const anySubscription = z.object({
+    customer: z.object({ external_id: z.string().nullish() }),
+    product: anyProduct,
 })
 
 const page = z.object({
@@ -77,6 +88,18 @@ const LIVE_STATUSES = ['active', 'trialing', 'past_due']
 
 export const isLive = ({ status }: PolarSubscription): boolean =>
     LIVE_STATUSES.includes(status)
+
+export const planNamedBy = ({
+    metadata,
+}: z.infer<typeof anyProduct>): unknown => metadata[PLAN_METADATA_KEY]
+
+export const isNemuProduct = ({
+    metadata,
+}: z.infer<typeof anyProduct>): boolean =>
+    Object.hasOwn(metadata, PLAN_METADATA_KEY)
+
+export const isCreatedByNemu = ({ metadata }: PolarCustomer): boolean =>
+    metadata !== undefined && Object.hasOwn(metadata, CREATED_METADATA_KEY)
 
 export const hasPolar = (): boolean => Boolean(process.env.POLAR_ACCESS_TOKEN)
 
@@ -151,12 +174,11 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
     )
 }
 
-async function listed<T>(
-    schema: z.ZodType<T>,
+async function listed(
     path: string,
     filters: Array<[string, string]>
-): Promise<T[]> {
-    const items: T[] = []
+): Promise<unknown[]> {
+    const items: unknown[] = []
     for (let number = 1; ; number += 1) {
         const query = new URLSearchParams([
             ...filters,
@@ -168,9 +190,7 @@ async function listed<T>(
             await call('GET', `${path}?${query}`),
             'page'
         )
-        for (const item of found.items) {
-            items.push(parsed(schema, item, 'list item'))
-        }
+        items.push(...found.items)
         if (number >= found.pagination.max_page) return items
     }
 }
@@ -186,8 +206,11 @@ async function orNull<T>(work: Promise<T>): Promise<T | null> {
 
 const live = LIVE_STATUSES.map((status): [string, string] => ['status', status])
 
-export async function recurringProducts(): Promise<PolarProduct[]> {
-    return await listed(product, '/products/', [['is_recurring', 'true']])
+export async function nemuProducts(): Promise<PolarProduct[]> {
+    const found = await listed('/products/', [['is_recurring', 'true']])
+    return found
+        .filter((one) => isNemuProduct(parsed(anyProduct, one, 'product')))
+        .map((one) => parsed(product, one, 'product'))
 }
 
 export async function getProduct(id: string): Promise<PolarProduct> {
@@ -200,22 +223,42 @@ export async function getProduct(id: string): Promise<PolarProduct> {
 
 export async function liveSubscriptionsOf(
     accountId: string
-): Promise<PolarSubscription[]> {
-    const found = await listed(subscription, '/subscriptions/', [
+): Promise<{ ours: PolarSubscription[]; paysOthers: boolean }> {
+    const found = await listed('/subscriptions/', [
         ['external_customer_id', accountId],
         ...live,
     ])
-    return found.filter(({ customer }) => customer.external_id === accountId)
+    const ours: PolarSubscription[] = []
+    let paysOthers = false
+    for (const one of found) {
+        const { customer, product } = parsed(
+            anySubscription,
+            one,
+            'subscription'
+        )
+        if (customer.external_id !== accountId) continue
+        if (isNemuProduct(product)) {
+            ours.push(parsed(subscription, one, 'subscription'))
+        } else {
+            paysOthers = true
+        }
+    }
+    return { ours, paysOthers }
 }
 
-export async function liveSubscriptionsTo(
+export async function accountsSubscribedTo(
     products: PolarProduct[]
-): Promise<PolarSubscription[]> {
+): Promise<string[]> {
     if (products.length === 0) return []
-    return await listed(subscription, '/subscriptions/', [
+    const found = await listed('/subscriptions/', [
         ...products.map(({ id }): [string, string] => ['product_id', id]),
         ...live,
     ])
+    return found.flatMap(
+        (one) =>
+            parsed(anySubscription, one, 'subscription').customer.external_id ??
+            []
+    )
 }
 
 export async function updateSubscription(
@@ -251,8 +294,12 @@ export async function customerOf(
 export async function customerWithEmail(
     email: string
 ): Promise<PolarCustomer | null> {
-    const found = await listed(customer, '/customers/', [['email', email]])
-    return found.find((one) => one.email?.toLowerCase() === email) ?? null
+    const found = await listed('/customers/', [['email', email]])
+    return (
+        found
+            .map((one) => parsed(customer, one, 'customer'))
+            .find((one) => one.email?.toLowerCase() === email) ?? null
+    )
 }
 
 export async function createCustomer(
@@ -261,7 +308,11 @@ export async function createCustomer(
 ): Promise<PolarCustomer> {
     return parsed(
         customer,
-        await call('POST', '/customers/', { email, external_id: accountId }),
+        await call('POST', '/customers/', {
+            email,
+            external_id: accountId,
+            metadata: { [CREATED_METADATA_KEY]: 'true' },
+        }),
         'customer'
     )
 }

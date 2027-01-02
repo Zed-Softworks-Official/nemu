@@ -3,6 +3,7 @@
 import { api, useConvex, useConvexAuth, useQuery } from '@nemu/cloud'
 import { getRememberedControllerId, useController } from '@nemu/controller'
 import {
+    cancelUnpaidPlan,
     canStartTrial,
     type HomePlan,
     homeName,
@@ -13,6 +14,7 @@ import {
 import { Button } from '@nemu/ui/components/button'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
+import { ConfirmButton } from '~/components/confirm-button'
 import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
 import { LoadFailed, TryAgain } from '~/components/states'
@@ -109,27 +111,43 @@ function LoadedPlan({
 
 function PastDueNotice() {
     const convex = useConvex()
-    const { run, busy, refused } = useBillingAction<'payment'>()
+    const { run, busy, refused } = useBillingAction<'payment' | 'cancel'>()
     return (
         <>
             <Notice
                 action={
-                    <Button
-                        busy={busy !== null}
-                        disabled={busy !== null}
-                        onClick={() =>
-                            void run('payment', () =>
-                                convex.action(api.billing.portal, {
-                                    returnTo: planPageUrl(),
-                                })
-                            )
-                        }
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                    >
-                        {busy ? 'Opening…' : 'Update payment'}
-                    </Button>
+                    <>
+                        <Button
+                            busy={busy === 'payment'}
+                            disabled={busy !== null}
+                            onClick={() =>
+                                void run('payment', () =>
+                                    convex.action(api.billing.portal, {
+                                        returnTo: planPageUrl(),
+                                    })
+                                )
+                            }
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                        >
+                            {busy === 'payment' ? 'Opening…' : 'Update payment'}
+                        </Button>
+                        <ConfirmButton
+                            busy={busy === 'cancel'}
+                            cancel="Keep Plan"
+                            confirmation={cancelUnpaidPlan}
+                            disabled={busy !== null}
+                            onConfirm={() =>
+                                void run('cancel', () =>
+                                    convex.action(api.billing.cancel, {})
+                                )
+                            }
+                            variant="ghost"
+                        >
+                            Cancel Plan
+                        </ConfirmButton>
+                    </>
                 }
                 description="Your Plan is off until it’s paid."
                 title="Your payment is past due"
@@ -138,7 +156,11 @@ function PastDueNotice() {
             {refused ? (
                 <Notice
                     description={refused.reason}
-                    title="Couldn’t open payments"
+                    title={
+                        refused.name === 'payment'
+                            ? 'Couldn’t open payments'
+                            : 'Couldn’t cancel the Plan'
+                    }
                     tone="destructive"
                 />
             ) : null}

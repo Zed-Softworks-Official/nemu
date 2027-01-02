@@ -1,7 +1,6 @@
 import { v } from 'convex/values'
 import { z } from 'zod'
 import {
-    isNemuProduct,
     logBillingFailure,
     MisconfiguredProduct,
     syncAccount,
@@ -9,10 +8,11 @@ import {
 import { json, jsonError } from '../lib/http'
 import { type Plan, planValidator } from '../lib/plans'
 import {
+    accountsSubscribedTo,
     hasPolar,
-    liveSubscriptionsTo,
+    isNemuProduct,
+    nemuProducts,
     PolarError,
-    recurringProducts,
 } from '../lib/polar'
 import { verifyWebhook } from '../lib/webhook'
 import { internal } from './_generated/api'
@@ -85,10 +85,7 @@ async function waitingForRateLimit<T>(work: () => Promise<T>): Promise<T> {
 }
 
 async function subscribedAccounts(): Promise<string[]> {
-    const products = (await recurringProducts()).filter(isNemuProduct)
-    return (await liveSubscriptionsTo(products)).flatMap(
-        ({ customer }) => customer.external_id ?? []
-    )
+    return await accountsSubscribedTo(await nemuProducts())
 }
 
 type Reconciled = {
@@ -105,8 +102,13 @@ async function reconcileAll(ctx: ActionCtx): Promise<Reconciled> {
         paid: boolean
         subscribed: boolean
     }> = await ctx.runQuery(internal.plans.accountsWithPlans, {})
+    const unforgotten: string[] = await ctx.runQuery(
+        internal.clerk.accountsToForget,
+        {}
+    )
     const accounts = new Set([
         ...subscribed,
+        ...unforgotten,
         ...stored.filter((row) => row.subscribed).map((row) => row.accountId),
     ])
     const result: Reconciled = {

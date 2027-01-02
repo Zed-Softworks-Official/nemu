@@ -163,8 +163,10 @@ changes, cancels and keeps a Plan through `billing:*`.
 
 A webhook at `/polar/webhook` only says that something changed. `syncAccount`
 (`src/lib/billing.ts`) then reads the customer's subscriptions from Polar and
-stores the result in `accountPlans`. The billing actions and the daily
-`reconcile Plans with Polar` cron use it too. `eventAt` is the time just before
+stores the result in `accountPlans`. Buying, refreshing and the daily
+`reconcile Plans with Polar` cron use it too. Changing, canceling and keeping
+store what Polar answered to the change (`changeSubscriptions`), so a change that
+worked is never reported as failed. `eventAt` is the time just before
 the read, and a read older than the stored one is ignored, so the order in which
 webhooks arrive doesn't matter.
 
@@ -188,7 +190,7 @@ No product ID is configured. A product without that key belongs to another app
 and is ignored. A product with the key but another value or billing cycle, two
 products for the same Plan and interval, or a price that isn't the one in
 `PLAN_CATALOG` is a mistake in Polar. It is logged as `Billing problem`, nothing
-is sold with it, and nobody loses a Plan because of it. Never remove the key from
+is sold with it, and nobody loses a Plan because of it. Canceling still works. Never remove the key from
 a product that people subscribe to: it would look like another app's, and they
 would lose their Plan.
 
@@ -200,15 +202,19 @@ belongs to another Account is refused.
 
 **Changes.** A higher Plan, or the same Plan by the year, starts and is charged
 now. Anything else starts when the paid period ends (`changesNow` in
-`@nemu/protocol/plans`). Canceling an unpaid Plan ends it at once, so Polar stops
-trying the card.
+`@nemu/protocol/plans`). `billing:changePlan` takes whether the dialog said the
+change starts now, and refuses if that is no longer true. Canceling an unpaid Plan
+ends it at once, so Polar stops trying the card. Each Account can make 20 billing
+calls a minute, because Polar limits the whole organization.
 
 **Deleted Accounts.** Clerk's webhook at `/clerk/webhook` only handles
 `user.deleted`. It forgets the Plan, then deletes the Polar customer and its
-personal data, which ends the subscription. If the customer also pays for another
-app in the same organization, only the Nemu subscription ends and the log says
-that the customer was kept. `deletedAccounts` keeps when the Account was deleted
-and nothing else about it, so a late read can't bring the Plan back.
+personal data, which ends the subscription and any open checkout. Only a customer
+that Nemu created (`nemu_created` in its metadata) and that pays for nothing else
+is deleted. Otherwise only the Nemu subscription ends, and the log names the
+customer that was kept. `deletedAccounts` keeps the Account's ID for three days, so
+a late read can't bring the Plan back. While Polar hasn't confirmed, the row stays
+(`polarPending`) and the daily cron tries again.
 
 ### Trials
 
@@ -274,8 +280,10 @@ once for both. Changing anything in production needs Kevin's approval.
   would show Nemu.
 - One subscription per customer counts every product in the organization, so
   someone who subscribes to another app in it can't buy a Plan.
-- Deleting a Nemu Account deletes the Polar customer, with its purchases from the
-  other app.
+- Deleting a Nemu Account deletes the Polar customer Nemu created for it, with any
+  one-time purchases from the other app. A customer that is kept stays tied to the
+  deleted Account, because Polar can't change an external ID, so the same email
+  can't buy a Plan from a new Account.
 
 1. In **Settings**, set:
 

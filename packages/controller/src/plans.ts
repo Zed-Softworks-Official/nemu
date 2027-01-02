@@ -248,6 +248,13 @@ export function cancelPlanConfirmation(options: {
     }
 }
 
+export const cancelUnpaidPlan: Confirmation = {
+    title: 'Cancel your Plan?',
+    body: `It ends now, and your card isn’t charged again. Cloud backups that only it covered are deleted ${BACKUP_GRACE_DAYS} days after the payment failed.`,
+    action: 'Cancel Plan',
+    busy: 'Canceling…',
+}
+
 export function trialEndingNotice(
     home: HomePlan,
     now: number
@@ -266,6 +273,7 @@ export function trialEndingNotice(
 
 const PLAN_REFUSALS: Readonly<Record<string, string>> = {
     already_subscribed: 'You already have a paid Plan.',
+    billing_busy: 'Too many tries. Wait a minute, then try again.',
     billing_email_taken:
         'Another Account already uses your email for payments. Use a different email.',
     billing_email_unusable:
@@ -279,6 +287,8 @@ const PLAN_REFUSALS: Readonly<Record<string, string>> = {
     payment_due: 'Your payment is past due. Pay it first.',
     payment_failed:
         'The payment didn’t go through, so your Plan hasn’t changed. Check your card, then try again.',
+    plan_changed:
+        'Your Plan changed in the meantime. Close this, then try again.',
     plan_ending: 'Your Plan is set to end or change. Keep it first.',
     too_many_homes: 'Your Plan doesn’t cover that many Homes.',
     trial_used: 'This Home has already had its Trial.',

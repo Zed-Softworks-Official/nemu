@@ -82,7 +82,7 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'eventAt',
         'updatedAt',
     ],
-    deletedAccounts: ['accountId', 'deletedAt'],
+    deletedAccounts: ['accountId', 'deletedAt', 'polarPending'],
     hostedHomes: ['accountId', 'controllerId', 'rank'],
     trials: ['controllerId', 'startedAt', 'endsAt'],
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
