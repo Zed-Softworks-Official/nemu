@@ -268,6 +268,8 @@ const PLAN_REFUSALS: Readonly<Record<string, string>> = {
     already_subscribed: 'You already have a paid Plan.',
     billing_email_taken:
         'Another Account already uses your email for payments. Use a different email.',
+    billing_email_unusable:
+        'Your email address can’t receive mail. Use a different email.',
     billing_email_unverified: 'Verify your email in your Account first.',
     billing_off: 'Paid Plans aren’t available right now.',
     billing_unavailable:

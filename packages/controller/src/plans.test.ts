@@ -256,6 +256,7 @@ describe('The Trial', () => {
             'billing_unavailable',
             'billing_email_unverified',
             'billing_email_taken',
+            'billing_email_unusable',
             'already_subscribed',
             'no_subscription',
             'plan_ending',
