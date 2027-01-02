@@ -51,6 +51,12 @@ impl RestarterControl for FakeRestarter {
     }
 }
 
+impl FakeRestarter {
+    pub(super) fn remember(&self, service: Service, restarts: ServiceRestarts) {
+        self.restarts.lock().unwrap().insert(service, restarts);
+    }
+}
+
 fn by_an_owner(started_at: DateTime<Utc>, outcome: RestartOutcome) -> ServiceRestarts {
     ServiceRestarts {
         latest: LatestRestart {
@@ -98,11 +104,7 @@ impl Restarts {
     }
 
     fn remember(&self, service: Service, restarts: ServiceRestarts) {
-        self.restarter
-            .restarts
-            .lock()
-            .unwrap()
-            .insert(service, restarts);
+        self.restarter.remember(service, restarts);
     }
 
     async fn records(&self) -> Vec<Value> {

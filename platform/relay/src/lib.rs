@@ -5,6 +5,7 @@ pub mod cloud_backup_link;
 mod dispatch;
 pub mod handler;
 mod handshake;
+mod health_alerts;
 pub mod link;
 pub mod live;
 mod open_links;

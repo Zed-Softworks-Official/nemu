@@ -3,6 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use chrono::{DateTime, Duration, Utc};
 use nemu_system::{CpuTimes, FilesystemUsage, Host, HostModel};
@@ -14,6 +15,7 @@ use crate::caller::AuthenticatedClient;
 use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
+use crate::health_alerts::{HealthAlerts, Vitals, read_signals};
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::host_time::HostTime;
 use crate::pairing::members::active_membership;
@@ -21,13 +23,13 @@ use crate::restarter_control::{self, LatestRestart, RestartOutcome, ServiceResta
 use crate::state::Home;
 use crate::updater_control::{self, ReleaseStatus, ZigbeeCoordinator};
 
-const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
+pub(crate) const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
-const MEMORY_WARNING_PERCENT: u64 = 85;
+pub(crate) const MEMORY_WARNING_PERCENT: u64 = 85;
 const MEMORY_CRITICAL_PERCENT: u64 = 95;
-const DISK_WARNING_PERCENT: u64 = 85;
+pub(crate) const DISK_WARNING_PERCENT: u64 = 85;
 const DISK_CRITICAL_PERCENT: u64 = 95;
-const CPU_BUSY_PERCENT: f64 = 90.0;
+pub(crate) const CPU_BUSY_PERCENT: f64 = 90.0;
 const CPU_BUSY_SUSTAINED: Duration = Duration::minutes(5);
 const CONVEX_DEGRADED_AFTER: Duration = Duration::minutes(5);
 const CONVEX_DOWN_AFTER: Duration = Duration::minutes(15);
@@ -193,6 +195,10 @@ impl Service {
             | Self::ConvexLink => false,
         }
     }
+
+    pub(crate) fn restarts_by_itself(self) -> bool {
+        self.restarts_by_hand() || matches!(self, Self::Core | Self::Postgresql)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,6 +351,8 @@ impl CpuTracker {
 
 pub struct SystemMonitor {
     host: Arc<dyn Host>,
+    started: Instant,
+    pub alerts: HealthAlerts,
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, KnownService>>,
@@ -427,6 +435,8 @@ impl SystemMonitor {
     pub fn new(host: Arc<dyn Host>, trend_journal: PathBuf) -> Self {
         Self {
             host,
+            started: Instant::now(),
+            alerts: HealthAlerts::kept_at(trend_journal.with_extension("alerts")),
             offset: Mutex::new(Duration::zero()),
             cpu: Mutex::default(),
             services: Mutex::default(),
@@ -487,6 +497,10 @@ impl SystemMonitor {
 
     pub fn now(&self) -> DateTime<Utc> {
         Utc::now() + *locked(&self.offset)
+    }
+
+    fn running_for(&self) -> std::time::Duration {
+        self.started.elapsed() + locked(&self.offset).to_std().unwrap_or_default()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -642,16 +656,21 @@ pub async fn tick(home: &Home) {
         cpu.reading(now)
     };
     let services = monitor.observe_services(statuses, gathering);
+    let disk = home.capabilities.postgres_data_dir().usage().ok();
+    let vitals = Vitals {
+        cpu: cpu.measured,
+        temperature: readings.temperature.ok().map(|celsius| celsius.0),
+        memory: readings.memory.ok(),
+        disk,
+        disk_floor: disk.map_or(0, |disk| free_space_floor(disk.total_bytes, 0)),
+    };
+    let signals = read_signals(home, vitals, &services, now).await;
+    monitor.alerts.observe(signals, monitor.running_for());
     let host = HostSample {
         cpu_percent: cpu.value(),
-        cpu_temperature_celsius: readings.temperature.ok().map(|celsius| celsius.0),
-        memory_used_bytes: readings.memory.ok().map(|memory| memory.used_bytes),
-        disk_used_bytes: home
-            .capabilities
-            .postgres_data_dir()
-            .usage()
-            .ok()
-            .map(|disk| disk.used_bytes),
+        cpu_temperature_celsius: vitals.temperature,
+        memory_used_bytes: vitals.memory.map(|memory| memory.used_bytes),
+        disk_used_bytes: disk.map(|disk| disk.used_bytes),
     };
     if let Err(error) = trend.record(&home.db, now, host, &services).await {
         tracing::warn!(error = %error.message, "could not keep the Health trend");
@@ -790,7 +809,7 @@ fn seconds(value: Option<std::time::Duration>) -> Reading<u64> {
     Reading::from_option(value.map(|d| d.as_secs()), Unit::Seconds, |_| Severity::Ok)
 }
 
-fn temperature_level(celsius: f64) -> Severity {
+pub(crate) fn temperature_level(celsius: f64) -> Severity {
     if celsius >= TEMPERATURE_CRITICAL_CELSIUS {
         Severity::Critical
     } else if celsius >= TEMPERATURE_WARNING_CELSIUS {
@@ -800,7 +819,7 @@ fn temperature_level(celsius: f64) -> Severity {
     }
 }
 
-fn share_level(part: u64, whole: u64, warning: u64, critical: u64) -> Severity {
+pub(crate) fn share_level(part: u64, whole: u64, warning: u64, critical: u64) -> Severity {
     let at_least = |percent: u64| u128::from(part) * 100 >= u128::from(whole) * u128::from(percent);
     if whole == 0 {
         Severity::Ok
@@ -813,11 +832,11 @@ fn share_level(part: u64, whole: u64, warning: u64, critical: u64) -> Severity {
     }
 }
 
-fn memory_level(used: u64, total: u64) -> Severity {
+pub(crate) fn memory_level(used: u64, total: u64) -> Severity {
     share_level(used, total, MEMORY_WARNING_PERCENT, MEMORY_CRITICAL_PERCENT)
 }
 
-fn disk_level(disk: FilesystemUsage, floor: u64) -> Severity {
+pub(crate) fn disk_level(disk: FilesystemUsage, floor: u64) -> Severity {
     if history_budget::admission_blocked(disk.free_bytes, floor) {
         return Severity::Critical;
     }
