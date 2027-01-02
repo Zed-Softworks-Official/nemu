@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the NemuOS image and update bundle for one board from lock.json.
+# Builds the nemuOS image and update bundle for one board from lock.json.
 set -euo pipefail
 cd "$(dirname "$0")"
 

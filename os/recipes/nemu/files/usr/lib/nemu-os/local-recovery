@@ -102,7 +102,7 @@ read_setup() {
     { echo "it names something twice"; return 1; }
   refusal=$(asked '
     def text(pattern): type == "string" and test("\\A" + pattern + "\\z");
-    if .version != 1 then "its version is unknown to this NemuOS"
+    if .version != 1 then "its version is unknown to this nemuOS"
     elif has("factoryReset") and (.factoryReset | type == "object" and (.id | text("[A-Za-z0-9._-]{1,64}")) | not)
       then "a reset needs an ID of letters, digits, dots and dashes"
     elif has("supportAccess") and (.supportAccess | type == "object" and (.publicKey | text(

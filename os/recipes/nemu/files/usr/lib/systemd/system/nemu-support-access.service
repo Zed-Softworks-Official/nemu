@@ -1,5 +1,5 @@
 [Unit]
-Description=NemuOS support access
+Description=nemuOS support access
 # Only local recovery starts this. Without an [Install] section, nothing can
 # enable it.
 ConditionPathExists=/run/nemu-os/support-access

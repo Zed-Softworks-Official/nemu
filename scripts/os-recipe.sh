@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034
-# The NemuOS image recipe: where it is, how to build it and what it writes.
+# The nemuOS image recipe: where it is, how to build it and what it writes.
 # Sourced by the scripts that cut an OS release and by the private test source,
 # so a change to the recipe's interface is a change to this file only.
 

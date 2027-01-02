@@ -6,7 +6,7 @@
 # A run with from_snapshot, and a pull request that changes the refresh, only
 # write the description, to the run's summary and its artifact.
 
-name: NemuOS refresh
+name: nemuOS refresh
 
 on:
   # GitHub runs this from master. The jobs work on canary.

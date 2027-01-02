@@ -8,8 +8,8 @@ Nothing on this page has run on a Raspberry Pi 5 yet.
 
 ## Before you start
 
-- The test Controller must run NemuOS, and you need a root shell on it.
-- Its drive must be sold as 32 GB or larger. NemuOS doesn't set up a Home on a smaller one. 64 GB or more is recommended, for longer History.
+- The test Controller must run nemuOS, and you need a root shell on it.
+- Its drive must be sold as 32 GB or larger. nemuOS doesn't set up a Home on a smaller one. 64 GB or more is recommended, for longer History.
 - Your computer and the Controller must be on the same network. Your computer must accept connections on port 8574.
 - Your computer needs Rust, `jq` and Python 3. To build a bundle, it also needs what [the image recipe](../../os/README.md) needs.
 

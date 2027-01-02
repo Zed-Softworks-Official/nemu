@@ -1,6 +1,6 @@
 # Reset a Controller or open support access with a USB stick
 
-A small file on a USB stick tells a Controller on NemuOS to do one of these at its next start:
+A small file on a USB stick tells a Controller on nemuOS to do one of these at its next start:
 
 - [reset itself](#factory-reset) to a new, unclaimed Controller
 - [let a supporter in](#support-access) over SSH

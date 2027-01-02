@@ -1,5 +1,5 @@
 [Unit]
-Description=NemuOS first start
+Description=nemuOS first start
 ConditionPathExists=!/opt/nemu/.nemu-os-first-start-done
 Wants=network-online.target time-sync.target
 After=network-online.target time-sync.target docker.service

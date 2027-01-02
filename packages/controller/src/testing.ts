@@ -853,7 +853,7 @@ export class FakeController {
 
     private requireOs(): OsStatus {
         const { os } = this.requireReleaseStatus()
-        if (!os) throw new ApiError('no_os_release', 'Not NemuOS', 409)
+        if (!os) throw new ApiError('no_os_release', 'Not nemuOS', 409)
         return os
     }
 
@@ -1117,7 +1117,7 @@ export class FakeController {
         if (!this.controllerNetwork.available) {
             throw new SignedRefusal(
                 controllerNetworkErrorCode.unavailable,
-                'Nemu only manages the network of a Controller on NemuOS.'
+                'Nemu only manages the network of a Controller on nemuOS.'
             )
         }
         return this.controllerNetwork

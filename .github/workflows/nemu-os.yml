@@ -1,7 +1,7 @@
-# Builds the NemuOS image from os/lock.json. A pull request builds pi5 only.
+# Builds the nemuOS image from os/lock.json. A pull request builds pi5 only.
 # A run started by hand, or by the weekly refresh, also builds vm and starts it,
 # which takes hours. Nothing here is signed or published.
-name: NemuOS
+name: nemuOS
 
 on:
   pull_request:

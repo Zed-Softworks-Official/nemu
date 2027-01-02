@@ -8,7 +8,7 @@ set -euo pipefail
 mkdir /convex
 cd /convex
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 2 \
-  -subj '/CN=NemuOS test' -keyout ca.key -out ca.pem 2>/dev/null
+  -subj '/CN=nemuOS test' -keyout ca.key -out ca.pem 2>/dev/null
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 2 \
   -CA ca.pem -CAkey ca.key -subj '/CN=*.convex.site' -addext 'subjectAltName=DNS:*.convex.site' \
   -addext 'basicConstraints=critical,CA:FALSE' -keyout site.key -out site.pem 2>/dev/null

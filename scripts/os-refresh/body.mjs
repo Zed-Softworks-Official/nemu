@@ -126,7 +126,7 @@ export function describe({ before, after, held, fixed, runUrl }) {
         security ? '**Contains security fixes.**' : '**No security fixes.**',
         urgent > 0 &&
             `**URGENT.** Fixed advisories: ${advisories.length}. Flagged as exploited: ${exploited}. Flagged as reachable over a network without signing in: ${urgent - exploited} more. The target for these is Stable within 7 days of the upstream fix.`,
-        `Moves \`os/lock.json\` from the Debian snapshot \`${from}\` to \`${to}\`, and the other pins to their newest versions. What to do with it: [Security fixes for NemuOS](https://github.com/Zed-Softworks-Official/nemu/blob/canary/docs/deployment/os-security-fixes.md). Nothing here has run on a Raspberry Pi 5.`,
+        `Moves \`os/lock.json\` from the Debian snapshot \`${from}\` to \`${to}\`, and the other pins to their newest versions. What to do with it: [Security fixes for nemuOS](https://github.com/Zed-Softworks-Official/nemu/blob/canary/docs/deployment/os-security-fixes.md). Nothing here has run on a Raspberry Pi 5.`,
         held.length > 0 &&
             `**Held back.** A new major version waits for a person: ${held.map((h) => `${quote(h.name)} ${quote(h.latest)}, now ${quote(h.version)}`).join('; ')}.`,
         `## Packages\n\nIn the \`pi5\` image, which is what a Controller runs.\n\n${packageTable(changes)}`,
@@ -142,7 +142,7 @@ export function describe({ before, after, held, fixed, runUrl }) {
                 `<details><summary>Raspberry Pi's changelog of ${quote(name).replaceAll('`', '').replace(/[<>&]/g, '')}</summary>\n\n${fence(text, CHANGELOG_LIMIT)}\n\n</details>`
         ),
         `## Sources\n\n${SOURCES}`,
-        'No ticket: weekly refresh of the pinned inputs of NemuOS',
+        'No ticket: weekly refresh of the pinned inputs of nemuOS',
     ].filter(Boolean)
 
     const section = ({ title, about, lines }, room) => {

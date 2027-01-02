@@ -163,7 +163,7 @@ describe('Reading the connections', () => {
         ).toBeInTheDocument()
     })
 
-    it('shows nothing on a Controller without NemuOS', async () => {
+    it('shows nothing on a Controller without nemuOS', async () => {
         const controller = home()
         controller.controllerNetwork = { available: false }
         renderNetwork(controller)

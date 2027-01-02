@@ -1,5 +1,5 @@
 [Unit]
-Description=NemuOS boot log
+Description=nemuOS boot log
 DefaultDependencies=no
 After=systemd-journald.socket
 
