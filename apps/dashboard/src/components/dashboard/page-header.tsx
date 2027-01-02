@@ -10,7 +10,7 @@ type BackLinkProps = {
 
 type PageHeaderProps = {
     title: string
-    description: ReactNode
+    description?: ReactNode
     back?: BackLinkProps
     actions?: ReactNode
 }
@@ -42,9 +42,11 @@ export function PageHeader({
                     <h1 className="break-words font-heading font-medium text-[1.75rem] leading-9 tracking-tight">
                         {title}
                     </h1>
-                    <div className="text-muted-foreground text-sm leading-relaxed">
-                        {description}
-                    </div>
+                    {description ? (
+                        <div className="text-muted-foreground text-sm leading-relaxed">
+                            {description}
+                        </div>
+                    ) : null}
                 </div>
                 {actions ? (
                     <div className="flex flex-wrap items-center gap-2 sm:justify-end">

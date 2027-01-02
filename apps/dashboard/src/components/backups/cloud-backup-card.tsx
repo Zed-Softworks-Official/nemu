@@ -16,6 +16,7 @@ import { Input } from '@nemu/ui/components/input'
 import { Switch } from '@nemu/ui/components/switch'
 import { cn } from '@nemu/ui/lib/utils'
 import { CloudIcon } from 'lucide-react'
+import Link from 'next/link'
 import { EditDialog } from '~/components/dashboard/edit-dialog'
 
 export function CloudBackupCard({
@@ -76,16 +77,17 @@ export function CloudBackupCard({
                         }
                     />
                 </div>
-                {planState ? (
-                    <p
-                        className={
-                            planState.kind === 'entitled'
-                                ? 'text-muted-foreground text-xs'
-                                : 'text-xs'
-                        }
-                    >
+                {planState?.kind === 'entitled' ? (
+                    <p className="text-muted-foreground text-xs">
                         {planState.message}
                     </p>
+                ) : planState ? (
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                        <p>{planState.message}</p>
+                        <Button asChild size="sm" variant="outline">
+                            <Link href="/plan">See Plans</Link>
+                        </Button>
+                    </div>
                 ) : cloudError ? (
                     <p className="text-muted-foreground text-xs">
                         Nemu’s servers couldn’t be reached, so Cloud backups
