@@ -23,6 +23,7 @@ use nemu_home::relay_crypto::envelope::{
 };
 use nemu_home::relay_crypto::local_link_answer::{AnswerPeer, sign_answer};
 use nemu_home::relay_crypto::replay::ReplayWindow;
+use nemu_home::test_support::host_time;
 use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
@@ -327,8 +328,7 @@ async fn an_unclaimed_controller_answers_anyone_only_while_its_claim_window_is_o
     nemu_home::pairing::claim::open_on_boot(
         &home.state.db,
         CONTROLLER_ID,
-        None,
-        chrono::Utc::now(),
+        host_time(chrono::Utc::now(), None),
     )
     .await
     .unwrap()

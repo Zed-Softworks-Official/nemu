@@ -13,6 +13,7 @@ use nemu_home::pairing::claim;
 use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::recovery_key::RecoveryKey;
 use nemu_home::relay_crypto::wire::b64url_decode_32;
+use nemu_home::test_support::host_time;
 use nemu_relay::handler::RequestPath;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,7 +334,7 @@ async fn an_owner_of_a_home_without_a_recovery_key_makes_its_first_one() {
 async fn an_owner_whose_claim_reply_was_lost_replaces_the_recovery_key() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = routed_home().await;
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, host_time(Utc::now(), None))
         .await
         .unwrap()
         .expect("first boot opens the window");

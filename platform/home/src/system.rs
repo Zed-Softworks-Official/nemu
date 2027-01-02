@@ -15,6 +15,7 @@ use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
+use crate::host_time::HostTime;
 use crate::pairing::members::active_membership;
 use crate::restarter_control::{self, LatestRestart, RestartOutcome, ServiceRestarts};
 use crate::state::Home;
@@ -440,11 +441,8 @@ impl SystemMonitor {
         last.clone()
     }
 
-    pub fn boot_id(&self) -> Option<uuid::Uuid> {
-        self.host
-            .boot_id()
-            .inspect_err(|error| tracing::warn!(%error, "the host's boot ID could not be read"))
-            .ok()
+    pub fn host_time(&self) -> HostTime {
+        HostTime::read(self.host.as_ref(), self.now())
     }
 
     pub fn record_convex_success(&self) {

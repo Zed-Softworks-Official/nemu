@@ -8,6 +8,7 @@ use serde_json::json;
 use super::fake_convex::{FakeConvex, eventually, hanging, loopback};
 use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, open, pair};
 use nemu_db::schema::settings;
+use nemu_home::test_support::host_time;
 use nemu_relay::link::{LinkOffer, LinkOffers};
 use nemu_relay::{
     CANARY_CONVEX_SITE_URL_SETTING, CanaryRegistration, RelayState, spawn_relay_loop,
@@ -394,8 +395,7 @@ async fn open_claim_window(home: &Home) -> serde_json::Value {
     let closes_at = nemu_home::pairing::claim::open_on_boot(
         &home.state.db,
         CONTROLLER_ID,
-        None,
-        chrono::Utc::now(),
+        host_time(chrono::Utc::now(), None),
     )
     .await
     .unwrap()

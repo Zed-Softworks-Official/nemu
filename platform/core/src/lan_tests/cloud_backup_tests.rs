@@ -752,7 +752,10 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
     let home = Home::new().await;
     let convex = FakeConvex::start(&home).await;
     let link = convex.link(&home);
-    link.sessions.register(&home.state.db).await.unwrap();
+    link.sessions
+        .register(&home.state.db, &home.state.system)
+        .await
+        .unwrap();
     let cloud = ConvexCloudBackups::new(&link.site_url, Arc::clone(&link.sessions));
 
     assert_eq!(cloud.upload_url().await, Err(CloudError::NotEntitled));

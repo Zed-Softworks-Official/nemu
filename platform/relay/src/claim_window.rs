@@ -9,8 +9,9 @@ use tokio::task::JoinHandle;
 use tracing::warn;
 
 use crate::registration::ControllerSessions;
-use nemu_home::DbPool;
+use nemu_home::host_time::HostTime;
 use nemu_home::pairing::claim::{self, ClaimStatus};
+use nemu_home::{DbPool, Home};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -74,7 +75,7 @@ impl ClaimWindowReporter {
         &mut self,
         db: &DbPool,
         sink: &dyn ClaimWindowSink,
-        now: DateTime<Utc>,
+        now: HostTime,
     ) -> Result<(), String> {
         let report = ClaimWindowReport::of(&claim::status(db, now).await?);
         if self.reported == Some(report) {
@@ -87,7 +88,7 @@ impl ClaimWindowReporter {
 }
 
 pub(crate) fn spawn_claim_window_reports(
-    db: DbPool,
+    home: Home,
     site_url: &str,
     sessions: Arc<ControllerSessions>,
 ) -> JoinHandle<()> {
@@ -102,7 +103,9 @@ pub(crate) fn spawn_claim_window_reports(
         let mut reporter = ClaimWindowReporter::default();
         let mut failing = false;
         loop {
-            match reporter.check(&db, &sink, Utc::now()).await {
+            match reporter
+                .check(&home.db, &sink, home.system.host_time())
+                .await {
                 Ok(()) => failing = false,
                 Err(error) if !failing => {
                     failing = true;
@@ -120,7 +123,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool};
+    use nemu_home::test_support::{HOME_TABLES, clear_memberships, host_time, test_pool};
 
     #[derive(Default)]
     struct FakeConvex {
@@ -161,15 +164,22 @@ mod tests {
         let pool = test_pool();
         clear_memberships(&pool).await;
         let now = now();
-        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), None, now)
-            .await
-            .unwrap()
-            .expect("the first registration opens the window");
+        let closes_at =
+            claim::record_registration(&pool, &fresh_controller_id(), host_time(now, None))
+                .await
+                .unwrap()
+                .expect("the first registration opens the window");
         let convex = FakeConvex::default();
         let mut reporter = ClaimWindowReporter::default();
 
-        reporter.check(&pool, &convex, now).await.unwrap();
-        reporter.check(&pool, &convex, now).await.unwrap();
+        reporter
+            .check(&pool, &convex, host_time(now, None))
+            .await
+            .unwrap();
+        reporter
+            .check(&pool, &convex, host_time(now, None))
+            .await
+            .unwrap();
 
         assert_eq!(convex.reports(), [ClaimWindowReport::Open { closes_at }]);
     }
@@ -182,25 +192,34 @@ mod tests {
         clear_memberships(&pool).await;
         let controller_id = fresh_controller_id();
         let opened = now();
-        let closes_at = claim::record_registration(&pool, &controller_id, None, opened)
+        let closes_at = claim::record_registration(&pool, &controller_id, host_time(opened, None))
             .await
             .unwrap()
             .unwrap();
         let convex = FakeConvex::default();
         let mut reporter = ClaimWindowReporter::default();
-        reporter.check(&pool, &convex, opened).await.unwrap();
+        reporter
+            .check(&pool, &convex, host_time(opened, None))
+            .await
+            .unwrap();
 
         let later = closes_at + chrono::Duration::minutes(1);
-        reporter.check(&pool, &convex, later).await.unwrap();
+        reporter
+            .check(&pool, &convex, host_time(later, None))
+            .await
+            .unwrap();
         let claim::OpenOutcome::Opened {
             expires_at: reopened_until,
-        } = claim::open_from_host(&pool, &controller_id, None, later)
+        } = claim::open_from_host(&pool, &controller_id, host_time(later, None))
             .await
             .unwrap()
         else {
             panic!("the host reopens the window of a registered, unclaimed Home");
         };
-        reporter.check(&pool, &convex, later).await.unwrap();
+        reporter
+            .check(&pool, &convex, host_time(later, None))
+            .await
+            .unwrap();
 
         assert_eq!(
             convex.reports(),
@@ -221,17 +240,26 @@ mod tests {
         let pool = test_pool();
         clear_memberships(&pool).await;
         let now = now();
-        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), None, now)
-            .await
-            .unwrap()
-            .unwrap();
+        let closes_at =
+            claim::record_registration(&pool, &fresh_controller_id(), host_time(now, None))
+                .await
+                .unwrap()
+                .unwrap();
         let convex = FakeConvex::default();
         let mut reporter = ClaimWindowReporter::default();
 
         *convex.refuse.lock().unwrap() = true;
-        assert!(reporter.check(&pool, &convex, now).await.is_err());
+        assert!(
+            reporter
+                .check(&pool, &convex, host_time(now, None))
+                .await
+                .is_err()
+        );
         *convex.refuse.lock().unwrap() = false;
-        reporter.check(&pool, &convex, now).await.unwrap();
+        reporter
+            .check(&pool, &convex, host_time(now, None))
+            .await
+            .unwrap();
 
         assert_eq!(convex.reports(), [ClaimWindowReport::Open { closes_at }]);
     }
