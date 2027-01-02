@@ -14,6 +14,7 @@ import {
     failureTitle,
     isInFlight,
     isLit,
+    isUnreachable,
     type LevelControl,
     NO_ROOM,
     noDevicesCopy,
@@ -295,9 +296,7 @@ function SurfaceBody({
                 </Notice>
             ) : null}
             <LoadErrorBanner withRooms={withRooms} />
-            {devices === undefined &&
-            !loadFailed &&
-            status.mode !== 'offline' ? (
+            {devices === undefined && !loadFailed && !isUnreachable(status) ? (
                 <ActivityIndicator color={colors.primary} />
             ) : null}
             {live && devices?.length === 0 ? (

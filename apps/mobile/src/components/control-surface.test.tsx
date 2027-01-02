@@ -88,7 +88,11 @@ async function renderSurface(
     )
 }
 
-function home(options?: { lanReachable?: boolean; relayReachable?: boolean }) {
+function home(options?: {
+    lanReachable?: boolean
+    relayReachable?: boolean
+    relayCovered?: boolean
+}) {
     return new FakeController({
         controllerId: 'lake',
         acceptedAccessClients: ['phone-access-client'],
@@ -374,6 +378,20 @@ describe('connection status', () => {
             screen.getByText('Your Devices appear here once it can be reached.')
         ).toBeTruthy()
         expect(screen.queryByText(/out of date/)).toBeNull()
+    })
+
+    it('says remote access needs a Plan without selling one', async () => {
+        await renderSurface(home({ lanReachable: false, relayCovered: false }))
+        await screen.findByText('Remote access needs Nemu Cloud')
+        expect(
+            screen.getByText(
+                'This Home still works on the Home network. Your Devices appear here once it can be reached.'
+            )
+        ).toBeTruthy()
+        expect(screen.getByText('Try again')).toBeTruthy()
+        expect(screen.queryByRole('link')).toBeNull()
+        expect(screen.queryByText(/Plan|\$|nemu\./)).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
     })
 })
 

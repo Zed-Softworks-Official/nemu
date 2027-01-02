@@ -674,7 +674,7 @@ describe('Cloud backup settings', () => {
         expect(await screen.findByText(/deleted in 28 days/)).toBeVisible()
     })
 
-    it('offers no Back up now once the Plan lapsed, since Nemu cloud refuses uploads', async () => {
+    it('offers no Back up now once the Plan lapsed, since Nemu’s servers refuse uploads', async () => {
         const { controller, cloud } = home()
         controller.cloudBackup.enabled = true
         cloud.lapsedAt = Date.now() - 2 * 86_400_000

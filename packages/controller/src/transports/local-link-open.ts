@@ -59,7 +59,7 @@ function unregistered(error: unknown): unknown {
     return unknownController
         ? new ApiError(
               CONTROLLER_UNREGISTERED_ERROR_CODE,
-              'This Controller has not registered with Nemu cloud yet'
+              'This Controller has not registered with Nemu’s servers yet'
           )
         : error
 }

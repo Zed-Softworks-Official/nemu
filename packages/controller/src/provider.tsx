@@ -280,7 +280,10 @@ export function ControllerProvider({
         void connection.authReady()
     }, [connection, autoStart, relayAllowed])
 
-    const reprobe = useCallback(() => connection.reprobe(), [connection])
+    const reprobe = useCallback(
+        () => connection.reprobe({ recheckPlan: true }),
+        [connection]
+    )
     const getDevices = useCallback(() => connection.getDevices(), [connection])
     const queryHistory = useCallback(
         (query: HistoryQuery) => connection.queryHistory(query),

@@ -59,4 +59,22 @@ describe('Connection badge', () => {
             )
         })
     }
+
+    it('says remote access needs a Plan, and links to the Plans', async () => {
+        renderWithController(
+            <ConnectionBadge />,
+            new FakeController({
+                controllerId: 'lake',
+                name: 'Lake House',
+                acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
+                lanReachable: false,
+                relayCovered: false,
+            })
+        )
+        const badge = await screen.findByRole('link', {
+            name: 'Remote access needs Nemu Cloud',
+        })
+        expect(badge).toHaveAttribute('href', '/plan')
+        expect(badge).toHaveAttribute('data-variant', 'warning-soft')
+    })
 })

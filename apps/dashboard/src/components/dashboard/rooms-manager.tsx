@@ -3,6 +3,7 @@
 import {
     deleteRoomConfirmation,
     failureTitle,
+    isUnreachable,
     NO_ROOM,
     renameCopy,
     useController,
@@ -47,14 +48,13 @@ import {
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { DoorOpenIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
-import { TryAgain } from '~/components/states'
+import { TryAgain, UnreachableEmpty } from '~/components/states'
 import {
     asError,
     DisconnectedNotice,
     isConnected,
     LastKnownNotice,
     StateCard,
-    UnreachableCard,
 } from './device-states'
 import { RenameDialog } from './edit-dialog'
 import { NewRoomButton } from './new-room'
@@ -108,7 +108,7 @@ export function RoomsManager() {
     }
 
     if (!rooms || !devices) {
-        if (status.mode === 'offline') return <UnreachableCard what="Rooms" />
+        if (isUnreachable(status)) return <UnreachableEmpty what="Rooms" />
         if (error && connected) {
             return (
                 <StateCard

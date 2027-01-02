@@ -217,7 +217,7 @@ describe('Claiming a new Controller', () => {
         await openClaim()
 
         expect(
-            await screen.findByText('Still connecting to Nemu cloud…')
+            await screen.findByText('Still connecting to Nemu’s servers…')
         ).toBeTruthy()
         expect(screen.queryByRole('button', { name: 'Garden Room' })).toBeNull()
 
@@ -229,7 +229,9 @@ describe('Claiming a new Controller', () => {
                 { timeout: 8_000 }
             )
         ).toBeTruthy()
-        expect(screen.queryByText('Still connecting to Nemu cloud…')).toBeNull()
+        expect(
+            screen.queryByText('Still connecting to Nemu’s servers…')
+        ).toBeNull()
     }, 10_000)
 
     it('lists a Controller once when it answers at more than one address', async () => {

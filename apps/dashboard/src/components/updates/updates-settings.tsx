@@ -4,6 +4,7 @@ import {
     type Confirmation,
     type FollowedUpdate,
     failureTitle,
+    isUnreachable,
     ROLL_BACK_CONFIRMATION,
     unreachableDetail,
     useController,
@@ -111,7 +112,7 @@ export function UpdatesSettings({
             title="Updates"
         >
             <div className="space-y-6">
-                {!installed && status.mode === 'offline' ? (
+                {!installed && isUnreachable(status) ? (
                     <p className="text-muted-foreground text-sm">
                         {unreachableDetail.nothingLoaded('Updates')}
                     </p>

@@ -460,7 +460,7 @@ describe('SetupPage', () => {
             expect(network.pair).not.toHaveBeenCalled()
         })
 
-        it('says to finish install first when Nemu cloud does not know the Controller yet', async () => {
+        it('says to finish install first when Nemu’s servers do not know the Controller yet', async () => {
             openClaimLink(HOME)
             linksRefused('controller_unregistered')
 
@@ -626,7 +626,7 @@ describe('A browser already paired with the Home it remembers', () => {
         localStorage.setItem('nemu.controller.id', HOME)
     })
 
-    it('finishes pairing when Nemu cloud doesn’t list the Home yet', async () => {
+    it('finishes pairing when Nemu’s servers don’t list the Home yet', async () => {
         cloud.homes = []
 
         render(<SetupPage />)
@@ -636,7 +636,7 @@ describe('A browser already paired with the Home it remembers', () => {
         ).toBeInTheDocument()
     })
 
-    it('pairs another Home when Nemu cloud already lists this one', async () => {
+    it('pairs another Home when Nemu’s servers already list this one', async () => {
         render(<SetupPage />)
 
         await waitFor(() => expect(cloud.onYourNetwork).toHaveBeenCalled())
@@ -657,7 +657,7 @@ describe('A browser already paired with the Home it remembers', () => {
         ).toHaveAttribute('href', '/')
     })
 
-    it('links back to the Home it has open before Nemu cloud lists it, while the Account has others', async () => {
+    it('links back to the Home it has open before Nemu’s servers list it, while the Account has others', async () => {
         cloud.homes = [
             { controllerId: `nemu_${'c'.repeat(32)}`, name: 'Cabin' },
         ]
@@ -669,7 +669,7 @@ describe('A browser already paired with the Home it remembers', () => {
         ).toHaveAttribute('href', '/')
     })
 
-    it('offers no way back while Nemu cloud lists none of the Account’s Homes, which would only send it here again', async () => {
+    it('offers no way back while Nemu’s servers list none of the Account’s Homes, which would only send it here again', async () => {
         cloud.homes = []
 
         render(<SetupPage />)

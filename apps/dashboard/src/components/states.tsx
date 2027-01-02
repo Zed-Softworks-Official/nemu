@@ -1,7 +1,7 @@
 'use client'
 
 import {
-    CONTROLLER_UNREACHABLE,
+    unreachableCopy,
     unreachableDetail,
     useController,
 } from '@nemu/controller'
@@ -16,12 +16,14 @@ import {
 } from '@nemu/ui/components/empty'
 import { Notice } from '@nemu/ui/components/notice'
 import {
+    CloudOffIcon,
     LockIcon,
     type LucideIcon,
     RefreshCwIcon,
     ServerOffIcon,
     TriangleAlertIcon,
 } from 'lucide-react'
+import Link from 'next/link'
 import { type ReactNode, useState } from 'react'
 
 export function TryAgain({ onClick }: { onClick: () => unknown }) {
@@ -112,35 +114,43 @@ export function OwnersOnly({
     )
 }
 
+function useUnreachable(detail: string) {
+    const { reprobe, status } = useController()
+    const needsPlan = status.mode === 'planRequired'
+    return {
+        ...unreachableCopy(status.mode, detail),
+        icon: needsPlan ? CloudOffIcon : ServerOffIcon,
+        action: (
+            <div className="flex flex-wrap gap-2">
+                <TryAgain onClick={reprobe} />
+                {needsPlan ? (
+                    <Button asChild size="sm" variant="outline">
+                        <Link href="/plan">See Plans</Link>
+                    </Button>
+                ) : null}
+            </div>
+        ),
+    }
+}
+
 export function UnreachableNotice({
     description,
     children,
 }: {
-    description: ReactNode
+    description: string
     children?: ReactNode
 }) {
-    const { reprobe } = useController()
     return (
-        <Notice
-            action={<TryAgain onClick={reprobe} />}
-            description={description}
-            icon={ServerOffIcon}
-            title={CONTROLLER_UNREACHABLE}
-            tone="warning"
-        >
+        <Notice {...useUnreachable(description)} tone="warning">
             {children}
         </Notice>
     )
 }
 
 export function UnreachableEmpty({ what }: { what: string }) {
-    const { reprobe } = useController()
     return (
         <EmptyState
-            action={<TryAgain onClick={reprobe} />}
-            description={unreachableDetail.nothingLoaded(what)}
-            icon={ServerOffIcon}
-            title={CONTROLLER_UNREACHABLE}
+            {...useUnreachable(unreachableDetail.nothingLoaded(what))}
         />
     )
 }

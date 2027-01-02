@@ -143,7 +143,7 @@ export type {
     HomeNetworkReach,
     PairingLoss,
 } from './connection.ts'
-export { ControllerConnection } from './connection.ts'
+export { ControllerConnection, isUnreachable } from './connection.ts'
 export * from './copy.ts'
 export {
     hexFromHue,
