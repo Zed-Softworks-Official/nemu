@@ -137,6 +137,9 @@ impl ContainerRuntime for FakeRuntime {
 
     fn unpause(&self, service: &str) -> Result<(), String> {
         self.call(format!("unpause {service}"))?;
+        if !self.paused().iter().any(|paused| paused == service) {
+            return Err(format!("{service} is not paused"));
+        }
         self.paused
             .lock()
             .expect("paused")
@@ -165,6 +168,13 @@ impl ContainerRuntime for FakeRuntime {
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.call(format!("start {}", services.join(" ")))?;
+        if let Some(paused) = self
+            .paused()
+            .iter()
+            .find(|paused| services.contains(&paused.as_str()))
+        {
+            return Err(format!("cannot start {paused}, which is paused"));
+        }
         self.stopped
             .lock()
             .expect("stopped")
