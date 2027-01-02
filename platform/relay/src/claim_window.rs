@@ -14,6 +14,9 @@ use nemu_home::pairing::claim::{self, ClaimStatus};
 use nemu_home::{DbPool, Home};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(2);
+/// The closing time is worked out from two clocks read one after the other, so
+/// it differs by milliseconds from one check to the next.
+const CLOSING_TIME_JITTER: chrono::Duration = chrono::Duration::seconds(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaimWindowReport {
@@ -28,6 +31,15 @@ impl ClaimWindowReport {
                 closes_at: *expires_at,
             },
             ClaimStatus::Claimed { .. } | ClaimStatus::Closed => Self::Closed,
+        }
+    }
+
+    fn repeats(self, earlier: Self) -> bool {
+        match (self, earlier) {
+            (Self::Open { closes_at }, Self::Open { closes_at: earlier }) => {
+                (closes_at - earlier).abs() < CLOSING_TIME_JITTER
+            }
+            _ => self == earlier,
         }
     }
 
@@ -78,7 +90,10 @@ impl ClaimWindowReporter {
         now: HostTime,
     ) -> Result<(), String> {
         let report = ClaimWindowReport::of(&claim::status(db, now).await?);
-        if self.reported == Some(report) {
+        if self
+            .reported
+            .is_some_and(|reported| report.repeats(reported))
+        {
             return Ok(());
         }
         sink.report(report).await?;

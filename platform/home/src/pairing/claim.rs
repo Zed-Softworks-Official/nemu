@@ -2,6 +2,7 @@ use std::fmt;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use diesel::prelude::*;
+use nemu_system::BootTime;
 use uuid::Uuid;
 
 use crate::account_proof::AccountIdentity;
@@ -26,12 +27,26 @@ struct WindowRow {
     claimed_at: Option<DateTime<Utc>>,
     claimed_email: Option<String>,
     boot_id: Option<Uuid>,
+    closes_at_uptime_ms: Option<i64>,
 }
 
 impl WindowRow {
-    fn is_open(&self, now: HostTime) -> bool {
-        self.claimed_at.is_none() && now.wall < self.expires_at
+    fn open_until(&self, now: HostTime) -> Option<DateTime<Utc>> {
+        if self.claimed_at.is_some() {
+            return None;
+        }
+        let left = match (now.boot, self.closes_at_uptime_ms) {
+            (Some(boot), Some(closes_at)) if self.boot_id == Some(boot.boot_id) => {
+                Duration::milliseconds(closes_at - uptime_ms(boot))
+            }
+            _ => self.expires_at - now.wall,
+        };
+        (left > Duration::zero()).then(|| now.wall + left)
     }
+}
+
+fn uptime_ms(boot: BootTime) -> i64 {
+    boot.uptime.as_millis() as i64
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,23 +125,25 @@ fn status_on(conn: &mut Conn, now: HostTime) -> QueryResult<ClaimStatus> {
         };
         return Ok(ClaimStatus::Claimed { email });
     }
-    Ok(match row {
-        Some(row) if row.is_open(now) => ClaimStatus::Open {
-            expires_at: row.expires_at,
-        },
-        _ => ClaimStatus::Closed,
+    Ok(match row.and_then(|row| row.open_until(now)) {
+        Some(expires_at) => ClaimStatus::Open { expires_at },
+        None => ClaimStatus::Closed,
     })
 }
 
 fn open_on(conn: &mut Conn, now: HostTime) -> QueryResult<DateTime<Utc>> {
     let expires_at = now.wall + CLAIM_WINDOW;
     let boot_id = now.boot.map(|boot| boot.boot_id);
+    let closes_at_uptime_ms = now
+        .boot
+        .map(|boot| uptime_ms(boot) + CLAIM_WINDOW.num_milliseconds());
     diesel::insert_into(claim_window::table)
         .values((
             claim_window::id.eq(true),
             claim_window::opened_at.eq(now.wall),
             claim_window::expires_at.eq(expires_at),
             claim_window::boot_id.eq(boot_id),
+            claim_window::closes_at_uptime_ms.eq(closes_at_uptime_ms),
         ))
         .on_conflict(claim_window::id)
         .do_update()
@@ -136,6 +153,7 @@ fn open_on(conn: &mut Conn, now: HostTime) -> QueryResult<DateTime<Utc>> {
             claim_window::claimed_at.eq(None::<DateTime<Utc>>),
             claim_window::claimed_email.eq(None::<String>),
             claim_window::boot_id.eq(boot_id),
+            claim_window::closes_at_uptime_ms.eq(closes_at_uptime_ms),
         ))
         .execute(conn)?;
     Ok(expires_at)
@@ -320,7 +338,7 @@ pub(crate) fn claim_first_owner_on(
     if member_count(conn)? > 0 {
         return Ok(ClaimOutcome::AlreadyClaimed);
     }
-    if !row.is_some_and(|row| row.is_open(now)) {
+    if row.and_then(|row| row.open_until(now)).is_none() {
         return Ok(ClaimOutcome::WindowClosed);
     }
     let member = diesel::insert_into(members::table)
