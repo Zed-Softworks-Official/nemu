@@ -26,9 +26,11 @@ The weekly run alone can't meet it. It runs once a week, and takes Debian as it 
 
 **"Held back".** The refresh never takes a new major version of Docker's packages or Rugix, or a new minor version of Rugix Bakery while it is at 0.x. Move those by hand ([Move the lock](../../os/README.md#move-the-lock)). A new major version of Docker Engine gets an OS release of its own, because the previous System slot must still be able to read Docker's data. An old major version may stop getting security fixes, so don't leave one held for long.
 
-**The run fails.** The error names the package that an upstream archive no longer has, or the source that didn't answer. The refresh also installs the packages of the old lock, to compare. If an old one is gone, move that pin by hand once.
+**The run fails.** The error names the package that an upstream archive no longer has or has only in an older version, or the source that didn't answer. Move such a pin by hand if upstream withdrew the version on purpose. The refresh also installs the packages of the old lock, to compare. If an old one is gone, move that pin by hand once.
 
-**Try it.** Run the workflow with `from_snapshot` set to an older time, for example `20261101T000000Z`. It writes the description to the run's summary and to the artifact `nemu-os-refresh`, and opens nothing. On your computer, with what [the image recipe](../../os/README.md#build) needs, Node 22 and `xz`:
+**"InRelease is refused".** The hashes of the packages from Raspberry Pi and Docker count only if the archive's `InRelease` is signed by the key pinned in [`signed-archive.mjs`](../../scripts/os-refresh/signed-archive.mjs). Neither archive sets `Valid-Until`, so an old signed `InRelease` can hold a fix back unnoticed, but it can't move a pin to an older version. If an archive announces a new key, get it from [Raspberry Pi](https://archive.raspberrypi.com/debian/raspberrypi.gpg.key) or [Docker](https://download.docker.com/linux/debian/gpg), compare its fingerprint with a second source that they publish, write it to `scripts/os-refresh/` with `gpg --dearmor`, and change the fingerprint. Never do this only because a run failed.
+
+**Try it.** Run the workflow with `from_snapshot` set to an older time, for example `20261101T000000Z`. It writes the description to the run's summary and to the artifact `nemu-os-refresh`, and opens nothing. On your computer, with what [the image recipe](../../os/README.md#build) needs, Node 22, `xz` and `gpgv`:
 
 ```bash
 scripts/os-refresh/refresh.mjs /tmp/refresh --from-snapshot 20261101T000000Z

@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, it } from 'node:test'
-import { gzipSync } from 'node:zlib'
+import { after, describe, it } from 'node:test'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import {
     fixedAdvisories,
     fixes,
@@ -15,6 +22,8 @@ import {
     verdict,
 } from './advisories.mjs'
 import { describe as describeRefresh, quote } from './body.mjs'
+import { get as download } from './get.mjs'
+import { ARCHIVE_KEYS } from './signed-archive.mjs'
 import { newestLock, newestSnapshot } from './upstream.mjs'
 import { compareDebian, compareSemver, parseControl } from './versions.mjs'
 
@@ -171,11 +180,59 @@ const trixie = (fixed_version, more = {}) => ({
     },
 })
 
+const gnupg = mkdtempSync('/tmp/os-refresh-gpg-')
+after(() => {
+    spawnSync('gpgconf', ['--homedir', gnupg, '--kill', 'all'])
+    rmSync(gnupg, { recursive: true, force: true })
+})
+const gpg = (args, input) =>
+    run('gpg', ['--homedir', gnupg, '--batch', '--passphrase', '', ...args], {
+        input,
+    })
+const IN_2020 = ['--faked-system-time', '20200101T000000!']
+function throwawayKey(name, expires = 'never', clock = []) {
+    gpg([...clock, '--quick-generate-key', name, 'ed25519', 'sign', expires])
+    const keyring = join(gnupg, `${name}.gpg`)
+    writeFileSync(keyring, gpg(['--export', name]))
+    const fingerprint = String(
+        gpg(['--with-colons', '--list-keys', name])
+    ).match(/^fpr:+([0-9A-F]{40}):/m)[1]
+    return { name, keyring, fingerprint }
+}
+const archiveKey = throwawayKey('archive')
+const otherKey = throwawayKey('other')
+const expiredKey = throwawayKey('expired', '20200601T000000', IN_2020)
+const KEYS = { raspberryPi: archiveKey, docker: archiveKey }
+
+const RPI_DIST = 'https://archive.raspberrypi.com/debian/dists/trixie'
+const DOCKER_DIST = 'https://download.docker.com/linux/debian/dists/trixie'
+const RPI_INDEX = 'main/binary-arm64/Packages.gz'
+
+const release = (index, packages, fields = 'Codename: trixie') => `${fields}
+MD5Sum:
+ ${'0'.repeat(32)} 1 ${index}
+SHA256:
+ ${'0'.repeat(64)} 1 other/${index}
+ ${createHash('sha256').update(packages).digest('hex')} ${packages.length} ${index}
+`
+const clearsign = (text, { name } = archiveKey, clock = []) =>
+    gpg([...clock, '--local-user', name, '--clearsign'], text)
+const dist = (url, index, stanzas, fields) => {
+    const packages = gzipSync(stanzas.join('\n\n'))
+    return {
+        [`${url}/InRelease`]: clearsign(release(index, packages, fields)),
+        [`${url}/${index}`]: packages,
+    }
+}
+
 const upstream = {
-    'https://archive.raspberrypi.com/debian/dists/trixie/main/binary-arm64/Packages.gz':
-        RPI.join('\n\n'),
-    'https://download.docker.com/linux/debian/dists/trixie/stable/binary-arm64/Packages.gz':
-        DOCKER.join('\n\n'),
+    ...dist(RPI_DIST, RPI_INDEX, RPI, 'Suite: stable\nCodename: trixie'),
+    ...dist(
+        DOCKER_DIST,
+        'stable/binary-arm64/Packages.gz',
+        DOCKER,
+        'Suite: trixie'
+    ),
     'https://api.github.com/repos/rugix/rugix/releases?per_page=100': [
         rugixRelease('1.6.0-dev.1', true),
         rugixRelease('1.5.1'),
@@ -276,12 +333,16 @@ raspi-firmware (1:1.20260907-1) trixie; urgency=medium
 
 const NO_ADVISORIES = /repos\/[\w.-]+\/[\w.-]+\/security-advisories/
 function getFrom(answers) {
-    return async (url) => {
+    return async (url, as) => {
         const key = url.replace(
             'https://archive.raspberrypi.com/debian/pool',
             'pool'
         )
-        if (key in answers) return answers[key]
+        if (key in answers) {
+            return as === 'gunzip'
+                ? gunzipSync(answers[key]).toString()
+                : answers[key]
+        }
         if (NO_ADVISORIES.test(url)) return []
         throw new Error(`not in the fixtures: ${url}`)
     }
@@ -323,7 +384,7 @@ describe('versions', () => {
 
 describe('the new lock', () => {
     it('takes the newest of everything, a day behind Debian', async () => {
-        const { lock: moved, held } = await newestLock(get, lock, NOW)
+        const { lock: moved, held } = await newestLock(get, lock, NOW, KEYS)
         assert.equal(moved.debianSnapshot, '20261229T000000Z')
         assert.equal(
             moved.bakery,
@@ -361,19 +422,176 @@ describe('the new lock', () => {
     it('names a package that upstream no longer has', async () => {
         const without = getFrom({
             ...upstream,
-            'https://archive.raspberrypi.com/debian/dists/trixie/main/binary-arm64/Packages.gz':
-                RPI.slice(2).join('\n\n'),
+            ...dist(RPI_DIST, RPI_INDEX, RPI.slice(2)),
         })
         await assert.rejects(
-            newestLock(without, lock, NOW),
+            newestLock(without, lock, NOW, KEYS),
             /^Error: raspi-firmware, pinned in os\/lock\.json, is not in https:\/\/archive\.raspberrypi\.com/
         )
+    })
+
+    it('does not go back to an older package', async () => {
+        const older = getFrom({
+            ...upstream,
+            ...dist(RPI_DIST, RPI_INDEX, [
+                stanza('raspi-firmware', '1:1.20260801-1'),
+                ...RPI.slice(2),
+            ]),
+        })
+        await assert.rejects(
+            newestLock(older, lock, NOW, KEYS),
+            /^Error: raspi-firmware is pinned to 1:1\.20260907-1 in os\/lock\.json, and upstream only has the older 1:1\.20260801-1$/
+        )
+    })
+})
+
+describe('the signature of an archive', () => {
+    const IN_RELEASE = `${RPI_DIST}/InRelease`
+    const signed = String(upstream[IN_RELEASE])
+    const packages = upstream[`${RPI_DIST}/${RPI_INDEX}`]
+    const evil = gzipSync(stanza('raspi-firmware', '1:6.66'))
+    const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
+    const refused = (answers, reason, keys = KEYS) =>
+        assert.rejects(
+            newestLock(getFrom({ ...upstream, ...answers }), lock, NOW, keys),
+            ({ message }) => {
+                assert.match(message, reason)
+                assert.match(message, /^https:\S+\/InRelease is refused: /)
+                return true
+            }
+        )
+
+    it('refuses an InRelease that was changed', async () => {
+        const changed = signed.replace(hash(packages), hash(evil))
+        assert.notEqual(changed, signed)
+        await refused({ [IN_RELEASE]: changed }, /BAD signature/)
+        await refused(
+            { [IN_RELEASE]: release(RPI_INDEX, packages) },
+            /has no good signature/
+        )
+        await refused({ [IN_RELEASE]: '' }, /has no good signature/)
+    })
+
+    it('reads nothing that stands outside the signed text', async () => {
+        const from = getFrom({
+            ...upstream,
+            [IN_RELEASE]: `${release(RPI_INDEX, evil)}\n${signed}`,
+        })
+        const asked = []
+        const recording = (...request) => {
+            asked.push(request)
+            return from(...request)
+        }
+        await newestLock(recording, lock, NOW, KEYS)
+        const [, , , sha256] = asked.find(([url]) => url.endsWith(RPI_INDEX))
+        assert.equal(sha256, hash(packages))
+    })
+
+    it('refuses another key, also one in the keyring', async () => {
+        const text = release(RPI_INDEX, packages)
+        await refused(
+            { [IN_RELEASE]: clearsign(text, otherKey) },
+            /No public key/
+        )
+        await refused(
+            {},
+            new RegExp(`no good signature by ${'A'.repeat(40)}`),
+            {
+                ...KEYS,
+                raspberryPi: { ...archiveKey, fingerprint: 'A'.repeat(40) },
+            }
+        )
+    })
+
+    it('refuses a key that has expired', async () => {
+        const text = release(RPI_INDEX, packages)
+        await refused(
+            { [IN_RELEASE]: clearsign(text, expiredKey, IN_2020) },
+            /has no good signature/,
+            { ...KEYS, raspberryPi: expiredKey }
+        )
+    })
+
+    it('pins one key for each archive', async () => {
+        const fingerprints = {
+            raspberryPi: 'CF8A1AF502A2AA2D763BAE7E82B129927FA3303E',
+            docker: '9DC858229FC7DD38854AE2D88D81803C0EBFCD88',
+        }
+        for (const [archive, fingerprint] of Object.entries(fingerprints)) {
+            const { keyring } = ARCHIVE_KEYS[archive]
+            const keys = String(gpg(['--with-colons', '--show-keys', keyring]))
+            assert.deepEqual(keys.match(/^pub:/gm), ['pub:'])
+            assert.equal(keys.match(/^fpr:+(\w+):/m)[1], fingerprint)
+            await refused(
+                {},
+                new RegExp(`no good signature by ${fingerprint}`),
+                {
+                    ...KEYS,
+                    [archive]: ARCHIVE_KEYS[archive],
+                }
+            )
+        }
+    })
+
+    it('refuses the InRelease of another suite and an expired one', async () => {
+        const resigned = (fields) => ({
+            [IN_RELEASE]: clearsign(release(RPI_INDEX, packages, fields)),
+        })
+        await refused(resigned('Codename: bookworm'), /it is for bookworm/)
+        const until = (date) => `Codename: trixie\nValid-Until: ${date}`
+        await refused(
+            resigned(until('Tue, 29 Dec 2026 10:00:00 UTC')),
+            /it was valid until Tue, 29 Dec/
+        )
+        await refused(resigned(until('soon')), /it was valid until soon/)
+        const valid = resigned(until('Thu, 31 Dec 2026 10:00:00 UTC'))
+        await newestLock(getFrom({ ...upstream, ...valid }), lock, NOW, KEYS)
+    })
+
+    it('refuses an InRelease without the hash of the index', async () => {
+        await refused(
+            { [IN_RELEASE]: clearsign(release('other', packages)) },
+            /it has no SHA-256 of main\/binary-arm64\/Packages\.gz/
+        )
+    })
+
+    it('refuses an index that differs from the signed hash', async (t) => {
+        t.mock.method(globalThis, 'setTimeout', (done) => done())
+        const served = { ...upstream, [`${RPI_DIST}/${RPI_INDEX}`]: evil }
+        t.mock.method(
+            globalThis,
+            'fetch',
+            async (url) => new Response(served[url])
+        )
+        const from = getFrom(upstream)
+        const mixed = (url, ...rest) =>
+            url.startsWith(RPI_DIST)
+                ? download(url, ...rest)
+                : from(url, ...rest)
+        await assert.rejects(
+            newestLock(mixed, lock, NOW, KEYS),
+            new RegExp(
+                `Packages\\.gz: SHA-256 is ${hash(evil)}, not ${hash(packages)}$`
+            )
+        )
+        served[`${RPI_DIST}/${RPI_INDEX}`] = packages
+        await newestLock(mixed, lock, NOW, KEYS)
+    })
+
+    it('refuses everything when gpgv is missing', async (t) => {
+        const { PATH } = process.env
+        t.after(() => {
+            process.env.PATH = PATH
+        })
+        process.env.PATH = gnupg
+        await refused({}, /gpgv can't run: .*ENOENT/)
     })
 })
 
 describe('advisories', () => {
     it('finds what a move fixes, and who says how bad it is', async () => {
-        const { lock: moved } = await newestLock(get, lock, NOW)
+        const { lock: moved } = await newestLock(get, lock, NOW, KEYS)
         const { advisories, changelogs, kernel } = await fixedAdvisories(
             get,
             { lock, packages: packages('3.5.7-1~deb13u2') },

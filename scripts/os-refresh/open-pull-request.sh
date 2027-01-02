@@ -16,6 +16,19 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 title=$(jq -r .title "$dir/refresh.json")
 base=$(jq -r .base "$dir/refresh.json")
 
+# The job that wrote it runs upstream's install scripts, so it could name any
+# commit that the pull request would then carry.
+refuse_base() {
+  echo "::error title=Refresh not opened::The refresh was made from '${base//[[:cntrl:]]/ }', $1. Nothing was written. Run the refresh again."
+  exit 1
+}
+[[ "$base" =~ ^[0-9a-f]{40}$ ]] || refuse_base "which is not a full commit SHA"
+relation=$(gh api "$repo/compare/canary...$base" --jq .status) || refuse_base "which GitHub could not compare with canary"
+case "$relation" in
+  identical | behind) ;;
+  *) refuse_base "which is not a commit of canary" ;;
+esac
+
 # A pull request from a fork can use the same branch name.
 number=$(gh api "$repo/pulls?state=open&base=canary&head=${GITHUB_REPOSITORY%%/*}:$branch" --jq '.[0].number // empty')
 

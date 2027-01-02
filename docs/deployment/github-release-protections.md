@@ -50,7 +50,7 @@ Immutable releases are enabled on this repository. Once a `v0.*` release is publ
 
 ### CODEOWNERS
 
-[`.github/CODEOWNERS`](../../.github/CODEOWNERS) marks release and install paths, the image recipe and the OS release workflow for `@kzolt` (enforce via branch ruleset “require code owner review”).
+[`.github/CODEOWNERS`](../../.github/CODEOWNERS) marks release and install paths, the image recipe, the OS release workflow and its planner in `platform/updater/` for `@kzolt` (enforce via branch ruleset “require code owner review”).
 
 ### Historical image tags
 

@@ -8,6 +8,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export FAKE="$tmp/github" GITHUB_REPOSITORY=example/nemu GITHUB_STEP_SUMMARY="$tmp/summary.md"
 mkdir -p "$tmp/bin" "$tmp/refresh"
+tip=$(printf '%040d' 1)
+export BASE=$tip RELATION=identical
 
 failed=0
 expect() {
@@ -38,7 +40,10 @@ case "$method ${path#repos/example/nemu/}" in
   "GET pulls?state=open&base=canary&head=example:refresh/nemu-os")
     if [ "$(cat "$FAKE/pull/state" 2>/dev/null)" = open ]; then echo '[{"number":7}]'; else echo '[]'; fi | answer ;;
   "GET compare/canary...refresh/nemu-os") answer <"$FAKE/commits" ;;
-  "GET git/commits/base-sha") echo '{"tree":{"sha":"base-tree"}}' | answer ;;
+  "GET compare/canary...$BASE")
+    [ -n "${RELATION:-}" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    jq -n --arg status "$RELATION" '{$status}' | answer ;;
+  "GET git/commits/$BASE") echo '{"tree":{"sha":"base-tree"}}' | answer ;;
   "POST git/trees") echo "$input" >"$FAKE/tree"; echo '{"sha":"new-tree"}' | answer ;;
   "POST git/commits") echo "$input" >"$FAKE/commit"; echo '{"sha":"new-commit"}' | answer ;;
   "GET git/ref/heads/refresh/nemu-os") [ -e "$FAKE/ref" ] ;;
@@ -57,7 +62,7 @@ export PATH="$tmp/bin:$PATH"
 reset() { rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{"commits":[]}' >"$FAKE/commits"; : >"$FAKE/writes"; : >"$GITHUB_STEP_SUMMARY"; }
 # refresh TITLE: runs the script, with a description that must reach GitHub as it is.
 refresh() {
-  jq -n --arg title "$1" '{title: $title, base: "base-sha"}' >"$tmp/refresh/refresh.json"
+  jq -n --arg title "$1" --arg base "$BASE" '{$title, $base}' >"$tmp/refresh/refresh.json"
   # shellcheck disable=SC2016
   printf '%s $(touch %s/pwned) `id`\n' "$1" "$tmp" >"$tmp/refresh/body.md"
   echo "{\"lock\":\"$1\"}" >"$tmp/refresh/lock.json"
@@ -73,7 +78,7 @@ expect "the first run opens a pull request into canary" "1 canary" "$(created) $
 expect "its description is what was written" "$(cat "$tmp/refresh/body.md")" "$(jq -r .body "$FAKE/pull/json")"
 expect "no upstream text ran as a command" no "$([ -e "$tmp/pwned" ] && echo yes || echo no)"
 expect "its commit changes only the lock" 'os/lock.json {"lock":"first"}' "$(jq -r '.tree[] | "\(.path) \(.content)"' "$FAKE/tree")"
-expect "its commit starts at the compared one" base-sha "$(jq -r '.parents | join(" ")' "$FAKE/commit")"
+expect "its commit starts at the compared one" "$tip" "$(jq -r '.parents | join(" ")' "$FAKE/commit")"
 expect "the image checks start on it" 1 "$(started)"
 
 echo '{"commits":[{"sha":"a","parents":[1],"author":{"login":"github-actions[bot]"}},{"sha":"b","parents":[1,2],"author":{"login":"person"}}]}' >"$FAKE/commits"
@@ -98,5 +103,21 @@ expect "the branch is there to open one from" new-commit "$(cat "$FAKE/ref")"
 expect "the summary links to it" 1 "$(grep -c 'compare/canary...refresh/nemu-os' "$GITHUB_STEP_SUMMARY")"
 refresh sixth
 expect "the next run opens it once that is allowed" 1 "$(created)"
+
+refused_base() {
+  if refresh base; then code=0; else code=1; fi
+  expect "$1 is not built on" "1 0" "$code $(grep -c . "$FAKE/writes" || true)"
+  expect "and the error names it" 1 "$(grep -cF "::error title=Refresh not opened::The refresh was made from '$BASE', $2" "$tmp/log")"
+}
+reset
+RELATION=behind refresh seventh
+expect "a base that canary has moved on from is fine" 1 "$(created)"
+reset
+RELATION=ahead refused_base "a commit that canary doesn't have" "which is not a commit of canary"
+RELATION=diverged refused_base "a commit of another branch" "which is not a commit of canary"
+RELATION='' refused_base "a commit that GitHub can't compare" "which GitHub could not compare with canary"
+for base in null canary "${tip%?}" "$tip/../x" "$tip"$'\n'x "${tip%?}G"; do
+  BASE=$base refused_base "the base '${base//$'\n'/ }'" "which is not a full commit SHA"
+done
 
 exit $failed
