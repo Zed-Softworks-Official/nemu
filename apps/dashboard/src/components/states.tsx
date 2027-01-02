@@ -5,6 +5,7 @@ import {
     unreachableDetail,
     useController,
 } from '@nemu/controller'
+import { canStartTrial } from '@nemu/controller/plans'
 import { Button } from '@nemu/ui/components/button'
 import {
     Empty,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { type ReactNode, useState } from 'react'
+import { usePlansRead } from './plan/plans-context'
 
 export function TryAgain({ onClick }: { onClick: () => unknown }) {
     const [retrying, setRetrying] = useState(false)
@@ -116,7 +118,10 @@ export function OwnersOnly({
 
 function useUnreachable(detail: string) {
     const { reprobe, status } = useController()
+    const plans = usePlansRead()
     const needsPlan = status.mode === 'planRequired'
+    const offersTrial =
+        plans?.state === 'loaded' && canStartTrial(plans.home, plans.overview)
     return {
         ...unreachableCopy(status.mode, detail),
         icon: needsPlan ? CloudOffIcon : ServerOffIcon,
@@ -125,7 +130,9 @@ function useUnreachable(detail: string) {
                 <TryAgain onClick={reprobe} />
                 {needsPlan ? (
                     <Button asChild size="sm" variant="outline">
-                        <Link href="/plan">See Plans</Link>
+                        <Link href="/plan">
+                            {offersTrial ? 'Start a Trial' : 'See Plans'}
+                        </Link>
                     </Button>
                 ) : null}
             </div>

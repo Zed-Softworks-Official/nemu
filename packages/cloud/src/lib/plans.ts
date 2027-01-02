@@ -25,21 +25,6 @@ export const subscriptionValidator = v.object({
 
 export type AccountSubscription = Infer<typeof subscriptionValidator>
 
-export const CLERK_PLAN_SLUGS: Readonly<Record<string, Plan>> = {
-    community: 'community',
-    free_user: 'community',
-    supporter: 'supporter',
-    'nemu-cloud': 'supporter',
-    whale: 'whale',
-    'nemu-cloud-plus': 'whale',
-}
-
-export function planForSlug(slug: string): Plan | null {
-    return Object.hasOwn(CLERK_PLAN_SLUGS, slug)
-        ? (CLERK_PLAN_SLUGS[slug] as Plan)
-        : null
-}
-
 export const planRank = (plan: Plan): number => PLANS.indexOf(plan)
 
 export async function planRow(ctx: QueryCtx, accountId: string) {

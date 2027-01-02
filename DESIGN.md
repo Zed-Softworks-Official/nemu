@@ -111,6 +111,7 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | Add, edit, delete, close | `Plus`, `Pencil`, `Trash2`, `X` |
 | Restart, log, backup | `RotateCw`, `Logs`, `Archive` |
 | Connection: Home network, Relay, connecting, offline, needs a Plan | `House`, `Wifi`, `LoaderCircle`, `ServerOff`, `CloudOff` |
+| Plan, Trial | `Cloud` |
 | Access Client, person, people | `Laptop`, `User`, `Users` |
 | Recovery Key or Backup key, owners only | `KeyRound`, `Lock` |
 | Home meter, Device gone | `Gauge`, `CircleOff` |

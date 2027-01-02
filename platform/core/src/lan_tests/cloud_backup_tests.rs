@@ -517,7 +517,7 @@ async fn a_lapsed_plan_skips_the_night_without_uploading() {
         skipped,
         Attempt::Skipped {
             code: "cloud_backup_not_entitled".into(),
-            reason: "No Owner of this Home is on the Cloud or Cloud+ Plan.".into(),
+            reason: "No Plan covers this Home.".into(),
         }
     );
     assert!(cloud.archiver().uploads.lock().unwrap().is_empty());

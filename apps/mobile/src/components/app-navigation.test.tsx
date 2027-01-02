@@ -86,6 +86,7 @@ const app = {
     '(app)/(tabs)/(home,devices,energy)/account': stub('Account screen'),
     '(app)/(tabs)/(home,devices,energy)/settings': stub('Settings screen'),
     '(app)/(tabs)/(home,devices,energy)/system': stub('System screen'),
+    '(app)/(tabs)/(home,devices,energy)/plan': stub('Plan screen'),
 }
 
 async function openFromDrawer(label: string) {
@@ -103,6 +104,7 @@ describe('Signed-in navigation', () => {
         ['Settings', 'settings'],
         ['Account', 'account'],
         ['System', 'system'],
+        ['Plan', 'plan'],
     ])('opens %s inside the active tab, so the tab bar stays', async (label, route) => {
         await renderRouter(app, { initialUrl: '/energy' })
         expect(screen).toHaveSegments(['(app)', '(tabs)', '(energy)', 'energy'])

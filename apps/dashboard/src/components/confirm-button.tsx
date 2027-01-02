@@ -21,11 +21,13 @@ export function ConfirmButton({
     busy = false,
     disabled = false,
     actionVariant = 'destructive',
+    cancel,
     onConfirm,
     children,
     ...props
 }: Omit<ComponentProps<typeof Button>, 'onClick'> & {
     confirmation: Confirmation
+    cancel?: string
     actionVariant?: ComponentProps<typeof Button>['variant']
     onConfirm: () => void
 }) {
@@ -44,6 +46,7 @@ export function ConfirmButton({
             </AlertDialogTrigger>
             <ConfirmContent
                 actionVariant={actionVariant}
+                cancel={cancel}
                 confirmation={confirmation}
                 disabled={busy || disabled}
                 onConfirm={onConfirm}

@@ -1,4 +1,7 @@
-import { createMemoryBackupKeyStore } from '@nemu/controller'
+import {
+    CLOUD_BACKUP_NEEDS_PLAN,
+    createMemoryBackupKeyStore,
+} from '@nemu/controller'
 import {
     FakeCloud,
     FakeController,
@@ -694,11 +697,11 @@ describe('Cloud backup settings', () => {
         const { controller, cloud } = home({ plan: 'community' })
         show(controller, cloud)
 
-        expect(
-            await screen.findByText(
-                /needs an Owner of this Home on the Cloud or Cloud\+ Plan/
-            )
-        ).toBeVisible()
+        expect(await screen.findByText(CLOUD_BACKUP_NEEDS_PLAN)).toBeVisible()
+        expect(screen.getByRole('link', { name: 'See Plans' })).toHaveAttribute(
+            'href',
+            '/plan'
+        )
         expect(
             screen.getByRole('switch', { name: 'Cloud backup' })
         ).toBeDisabled()

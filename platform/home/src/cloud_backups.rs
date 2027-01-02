@@ -33,7 +33,7 @@ pub type Download = mpsc::Receiver<std::result::Result<Vec<u8>, String>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CloudError {
-    #[error("no Owner of this Home is on the Cloud or Cloud+ Plan")]
+    #[error("no Plan covers this Home")]
     NotEntitled,
     #[error("Cloud backup is off for this Home in the cloud")]
     NotOptedIn,
@@ -311,7 +311,7 @@ fn cloud_error(error: &CloudError) -> Error {
     match error {
         CloudError::NotEntitled => Error::forbidden(
             "cloud_backup_not_entitled",
-            "Cloud backup needs an Owner of this Home on the Cloud or Cloud+ Plan.",
+            "Cloud backup needs a Cloud Plan.",
         ),
         CloudError::NotOptedIn => Error::conflict(
             "cloud_backup_off",
@@ -417,7 +417,7 @@ fn from_cloud(error: CloudError) -> Attempt {
     match error {
         CloudError::NotEntitled => Attempt::Skipped {
             code: "cloud_backup_not_entitled".into(),
-            reason: "No Owner of this Home is on the Cloud or Cloud+ Plan.".into(),
+            reason: "No Plan covers this Home.".into(),
         },
         CloudError::NotOptedIn => Attempt::Skipped {
             code: "cloud_backup_off".into(),
