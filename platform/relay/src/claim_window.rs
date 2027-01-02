@@ -14,8 +14,6 @@ use nemu_home::pairing::claim::{self, ClaimStatus};
 use nemu_home::{DbPool, Home};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(2);
-/// The closing time is worked out from two clocks read one after the other, so
-/// it differs by milliseconds from one check to the next.
 const CLOSING_TIME_JITTER: chrono::Duration = chrono::Duration::seconds(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

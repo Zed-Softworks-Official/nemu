@@ -66,7 +66,6 @@ pub struct FilesystemUsage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BootTime {
     pub boot_id: Uuid,
-    /// Since that boot, including time the host was suspended.
     pub uptime: Duration,
 }
 

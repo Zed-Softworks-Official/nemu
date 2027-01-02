@@ -4,8 +4,6 @@ use chrono::{DateTime, Utc};
 use nemu_system::{BootTime, Host};
 use tracing::warn;
 
-/// The host's wall clock, which network time can move, beside the time since
-/// the Controller started, which it can't.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostTime {
     pub(crate) wall: DateTime<Utc>,
