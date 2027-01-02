@@ -36,5 +36,5 @@ Nemu Cloud was the Supporter Plan and Nemu Cloud Plus was the Whale Plan. Older 
 ## Consequences
 
 - Convex stores which Homes each Account chose to cover, and one Trial record per Controller ID that outlives the Home (amends ADR-0011).
-- The catalog lists the approved backup counts before they are enforced. Until NEM-611, Convex still keeps 2 and 7.
+- The backup counts apply at once. The storage caps wait for their switch (ADR-0050, NEM-611).
 - A new slug in Clerk has to be added to the code before anyone can subscribe with it. Until then its webhook events fail and retry.

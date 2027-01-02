@@ -50,3 +50,5 @@ export const TRIAL_PLAN: Plan = 'supporter'
 export const TRIAL_DAYS = 30
 
 export const BACKUP_GRACE_DAYS = 30
+
+export const MIN_BACKUPS_KEPT = 2

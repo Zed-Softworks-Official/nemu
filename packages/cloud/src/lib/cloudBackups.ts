@@ -1,4 +1,8 @@
-import { BACKUP_GRACE_DAYS } from '@nemu/protocol/plans'
+import {
+    BACKUP_GRACE_DAYS,
+    MIN_BACKUPS_KEPT,
+    PLAN_CATALOG,
+} from '@nemu/protocol/plans'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
 import {
@@ -22,6 +26,7 @@ export type CloudBackupErrorCode =
     | 'no_current_backup'
     | 'grant_not_found'
     | 'wrong_controller'
+    | 'storage_limit'
 
 export async function backupHome(ctx: QueryCtx, controllerId: string) {
     return await ctx.db
@@ -73,14 +78,14 @@ export async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
     }
 }
 
+const bytesOf = (backups: Array<Doc<'cloudBackups'>>) =>
+    backups.reduce((total, backup) => total + backup.bytes, 0)
+
 export async function backupBytes(
     ctx: QueryCtx,
     controllerId: string
 ): Promise<number> {
-    return (await backupsOf(ctx, controllerId)).reduce(
-        (total, backup) => total + backup.bytes,
-        0
-    )
+    return bytesOf(await backupsOf(ctx, controllerId))
 }
 
 export async function accountBackupBytes(
@@ -93,6 +98,73 @@ export async function accountBackupBytes(
         if (payer === accountId) total += await backupBytes(ctx, controllerId)
     }
     return total
+}
+
+export async function homeStorage(
+    ctx: QueryCtx,
+    controllerId: string,
+    { plan, payer }: Pick<Entitlement, 'plan' | 'payer'>
+): Promise<{ usedBytes: number; allowedBytes: number }> {
+    const { homeBytes, accountBytes } = PLAN_CATALOG[plan]
+    const usedBytes = await backupBytes(ctx, controllerId)
+    if (payer === null) return { usedBytes, allowedBytes: homeBytes }
+    const otherHomes = (await accountBackupBytes(ctx, payer)) - usedBytes
+    return {
+        usedBytes,
+        allowedBytes: Math.max(
+            0,
+            Math.min(homeBytes, accountBytes - otherHomes)
+        ),
+    }
+}
+
+type Upload = Pick<Doc<'cloudBackups'>, 'createdAt' | 'keyGeneration'>
+
+function neverThinned(
+    upload: Upload,
+    newestFirst: Array<Doc<'cloudBackups'>>
+): Array<Doc<'cloudBackups'>> {
+    const current = newestFirst.filter(
+        (backup) => backup.keyGeneration >= upload.keyGeneration
+    )
+    const newer = current.filter(
+        (backup) => backup.createdAt > upload.createdAt
+    ).length
+    return current.slice(
+        0,
+        Math.min(MIN_BACKUPS_KEPT, Math.max(newer, MIN_BACKUPS_KEPT - 1))
+    )
+}
+
+export function largestUpload(
+    keyGeneration: number,
+    newestFirst: Array<Doc<'cloudBackups'>>,
+    allowedBytes: number
+): number {
+    const kept = neverThinned(
+        { createdAt: Number.POSITIVE_INFINITY, keyGeneration },
+        newestFirst
+    )
+    return Math.max(0, allowedBytes - bytesOf(kept))
+}
+
+export function replacedBy(
+    upload: Upload & { bytes: number },
+    newestFirst: Array<Doc<'cloudBackups'>>,
+    retention: number,
+    allowedBytes: number
+): Array<Doc<'cloudBackups'>> | null {
+    const kept = newestFirst.slice(0, retention - 1)
+    const replaced = newestFirst.slice(retention - 1)
+    const safe = neverThinned(upload, kept)
+    let bytes = upload.bytes + bytesOf(kept)
+    for (const backup of kept.reverse()) {
+        if (bytes <= allowedBytes) break
+        if (safe.includes(backup)) continue
+        replaced.push(backup)
+        bytes -= backup.bytes
+    }
+    return bytes <= allowedBytes ? replaced : null
 }
 
 export async function deleteFile(

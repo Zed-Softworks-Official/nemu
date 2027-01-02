@@ -160,7 +160,7 @@ describe('A Home’s Trial', () => {
         expect(trial.endsAt - trial.startedAt).toBe(TRIAL)
         expect(await entitlement(t)).toEqual({
             plan: 'supporter',
-            retention: 2,
+            retention: 7,
             source: 'trial',
             payer: null,
         })
