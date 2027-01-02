@@ -264,6 +264,41 @@ mod tests {
         assert_eq!(convex.reports(), [ClaimWindowReport::Open { closes_at }]);
     }
 
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_clock_correction_reaches_convex_once_and_clock_jitter_never() {
+        let _home = HOME_TABLES.lock().await;
+        let pool = test_pool();
+        clear_memberships(&pool).await;
+        let opened = host_time(now(), Some(uuid::Uuid::from_u128(1)));
+        let closes_at = claim::record_registration(&pool, &fresh_controller_id(), opened)
+            .await
+            .unwrap()
+            .unwrap();
+        let convex = FakeConvex::default();
+        let mut reporter = ClaimWindowReporter::default();
+        let corrected = opened.with_clock_moved(chrono::Duration::days(1));
+
+        for clock in [opened, corrected] {
+            for (check, jitter_ms) in [0, 9, -9, 4].into_iter().enumerate() {
+                let now = clock
+                    .after(CHECK_INTERVAL * check as u32)
+                    .with_clock_moved(chrono::Duration::milliseconds(jitter_ms));
+                reporter.check(&pool, &convex, now).await.unwrap();
+            }
+        }
+
+        assert_eq!(
+            convex.reports(),
+            [
+                ClaimWindowReport::Open { closes_at },
+                ClaimWindowReport::Open {
+                    closes_at: closes_at + chrono::Duration::days(1)
+                },
+            ]
+        );
+    }
+
     #[test]
     fn convex_reads_the_window_as_open_until_or_closed() {
         let closes_at = DateTime::from_timestamp_millis(1_780_000_000_000).unwrap();

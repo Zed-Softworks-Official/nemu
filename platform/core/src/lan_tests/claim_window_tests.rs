@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
@@ -6,7 +8,7 @@ use super::fixture::{CONTROLLER_ID, Home};
 use super::local_pairing_tests::{refused, token, try_pair_signed};
 use crate::cli::open_line;
 use nemu_home::pairing::claim::{self, ClaimStatus, OpenOutcome};
-use nemu_home::test_support::host_time;
+use nemu_home::test_support::{FakeHost, HostScript, host_time};
 
 async fn identify(home: &Home) -> Value {
     let (status, body) = home.call("GET", "/api/identify").await;
@@ -119,6 +121,29 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
         })
         .expect("a pairing record");
     assert_eq!(paired["detail"]["method"], "first_owner_claim");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_home_can_be_claimed_after_network_time_moves_an_old_clock_forward() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::uncached_on_host(Arc::new(FakeHost::new(HostScript {
+        boot_id: Some(uuid::Uuid::from_u128(1)),
+        host_uptime: Some(std::time::Duration::from_secs(60)),
+        ..HostScript::default()
+    })))
+    .await;
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, home.state.system.host_time())
+        .await
+        .unwrap()
+        .expect("first boot opens the window");
+
+    home.state.system.advance(Duration::days(1));
+
+    assert_eq!(identify(&home).await["claimable"], true);
+    try_pair_signed(&home, 94, &token("owner-1", "owner@example.com"))
+        .await
+        .expect("the claim pairs");
 }
 
 #[tokio::test]

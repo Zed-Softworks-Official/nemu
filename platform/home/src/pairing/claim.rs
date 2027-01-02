@@ -422,6 +422,18 @@ mod tests {
         open_on_boot(pool, CONTROLLER_ID, now).await.unwrap()
     }
 
+    async fn claim(pool: &DbPool, now: HostTime) -> ClaimOutcome {
+        on_db(pool, move |conn| {
+            let account = AccountIdentity {
+                subject: "owner-1".into(),
+                email: "owner@example.com".into(),
+                display_name: None,
+            };
+            claim_first_owner_on(conn, &account, now).map_err(|error| anyhow::anyhow!("{error:?}"))
+        })
+        .await
+    }
+
     async fn last_audited_opening(pool: &DbPool) -> Value {
         on_db(pool, |conn| {
             Ok(audit_records::table
@@ -501,18 +513,10 @@ mod tests {
         let pool = unclaimed().await;
         let start = host_time(installed(), Some(BOOT));
         start_core(&pool, start).await;
-        on_db(&pool, move |conn| {
-            let account = AccountIdentity {
-                subject: "owner-1".into(),
-                email: "owner@example.com".into(),
-                display_name: None,
-            };
-            let outcome = claim_first_owner_on(conn, &account, start)
-                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-            assert!(matches!(outcome, ClaimOutcome::Claimed(_)));
-            Ok(())
-        })
-        .await;
+        assert!(matches!(
+            claim(&pool, start).await,
+            ClaimOutcome::Claimed(_)
+        ));
         let restarted = host_time(start.wall + Duration::hours(2), Some(NEXT_BOOT));
 
         assert_eq!(start_core(&pool, restarted).await, None);
@@ -587,6 +591,113 @@ mod tests {
         assert_eq!(start_core(&pool, later).await, None);
         let restarted = host_time(later.wall, Some(NEXT_BOOT));
         assert!(start_core(&pool, restarted).await.is_some());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_window_lasts_30_minutes_when_network_time_moves_an_old_clock_forward() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let corrected = start.after(minutes(10)).with_clock_moved(Duration::days(1));
+        let open = ClaimStatus::Open {
+            expires_at: corrected.wall + Duration::minutes(20),
+        };
+
+        assert_eq!(status(&pool, corrected).await.unwrap(), open);
+        let last_minute = corrected.after(minutes(19));
+        assert_eq!(status(&pool, last_minute).await.unwrap(), open);
+        assert!(
+            may_open_link(&pool, "stranger-1", None, last_minute)
+                .await
+                .unwrap()
+        );
+
+        let over = corrected.after(minutes(20));
+        assert_eq!(status(&pool, over).await.unwrap(), ClaimStatus::Closed);
+        assert!(matches!(
+            claim(&pool, over).await,
+            ClaimOutcome::WindowClosed
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_first_owner_claims_after_network_time_moves_an_old_clock_forward() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+
+        let outcome = claim(&pool, start.with_clock_moved(Duration::days(1))).await;
+
+        assert!(matches!(outcome, ClaimOutcome::Claimed(_)));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_clock_moved_backward_does_not_extend_the_window() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let corrected = start.with_clock_moved(-Duration::days(1));
+
+        assert_eq!(
+            status(&pool, corrected).await.unwrap(),
+            ClaimStatus::Open {
+                expires_at: corrected.wall + Duration::minutes(30),
+            }
+        );
+        assert_eq!(
+            status(&pool, corrected.after(minutes(30))).await.unwrap(),
+            ClaimStatus::Closed
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_service_restart_after_a_clock_correction_leaves_the_window_as_it_was() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let corrected = start.after(minutes(10)).with_clock_moved(Duration::days(1));
+
+        assert_eq!(start_core(&pool, corrected).await, None);
+
+        assert_eq!(
+            status(&pool, corrected).await.unwrap(),
+            ClaimStatus::Open {
+                expires_at: corrected.wall + Duration::minutes(20),
+            }
+        );
+        assert_eq!(
+            status(&pool, corrected.after(minutes(20))).await.unwrap(),
+            ClaimStatus::Closed
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_wall_clock_decides_when_the_time_since_start_cannot() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        let expires_at = start_core(&pool, start).await.unwrap();
+
+        for boot_id in [None, Some(NEXT_BOOT)] {
+            let before = host_time(expires_at - Duration::minutes(1), boot_id);
+            assert_eq!(
+                status(&pool, before).await.unwrap(),
+                ClaimStatus::Open { expires_at }
+            );
+            assert_eq!(
+                status(&pool, host_time(expires_at, boot_id)).await.unwrap(),
+                ClaimStatus::Closed
+            );
+        }
     }
 
     #[test]
