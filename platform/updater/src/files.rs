@@ -75,6 +75,18 @@ pub(crate) fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+pub(crate) fn lock(path: &Path) -> Result<File, String> {
+    create_parent(path)?;
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(failed("open", path))?;
+    file.lock().map_err(failed("lock", path))?;
+    Ok(file)
+}
+
 pub(crate) fn create_parent(path: &Path) -> Result<(), String> {
     match path.parent() {
         Some(parent) => std::fs::create_dir_all(parent).map_err(failed("create", parent)),

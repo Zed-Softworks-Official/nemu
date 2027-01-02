@@ -11,11 +11,13 @@ use crate::HostBinary;
 use crate::ReleaseChannel;
 use crate::boot::KernelBoot;
 use crate::command::run_within;
+use crate::files;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
     InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
+use crate::manifest_download::{self, Fetched, ManifestDownload};
 use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
 use crate::os_update::{Downloads, OsUpdateEnv};
 use crate::system_slot::RugixSlots;
@@ -27,6 +29,7 @@ const UNIT_DIR: &str = "/etc/systemd/system";
 const LOOK_WITHIN: Duration = Duration::from_secs(20);
 const SWITCH_WITHIN: Duration = Duration::from_secs(90);
 
+#[derive(Clone)]
 pub struct DirectoryManifestHost {
     controller_dir: PathBuf,
     folder: &'static str,
@@ -48,7 +51,7 @@ impl DirectoryManifestHost {
     }
 
     pub(crate) fn keep(&self, channel: ReleaseChannel, bytes: &[u8]) -> Result<(), String> {
-        crate::files::write(&self.path(channel), bytes)
+        files::write(&self.path(channel), bytes)
     }
 
     fn path(&self, channel: ReleaseChannel) -> PathBuf {
@@ -72,29 +75,56 @@ impl ManifestHost for DirectoryManifestHost {
 }
 
 pub const DEFAULT_RELEASE_BASE_URL: &str = "https://get.nemu.sh";
-const MANIFEST_FETCH_SECS: &str = "20";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestCaller {
+    AsksAgain,
+    AsksOnce,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ManifestLimits {
+    answer_within: Duration,
+    connect_secs: u32,
+    stalled_after_secs: u32,
+}
+
+const MANIFEST_LIMITS: ManifestLimits = ManifestLimits {
+    answer_within: Duration::from_secs(20),
+    connect_secs: 15,
+    stalled_after_secs: 30,
+};
+
+#[derive(Clone)]
 pub struct RemoteManifestHost {
     base_url: String,
     cache: DirectoryManifestHost,
     keeps_a_copy: bool,
+    caller: ManifestCaller,
+    limits: ManifestLimits,
 }
 
 impl RemoteManifestHost {
-    pub fn new(controller_dir: impl Into<PathBuf>, base_url: impl Into<String>) -> Self {
+    pub fn new(
+        controller_dir: impl Into<PathBuf>,
+        base_url: impl Into<String>,
+        caller: ManifestCaller,
+    ) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             cache: DirectoryManifestHost::new(controller_dir),
             keeps_a_copy: true,
+            caller,
+            limits: MANIFEST_LIMITS,
         }
     }
 
-    pub fn from_env(controller_dir: impl Into<PathBuf>) -> Self {
+    pub fn from_env(controller_dir: impl Into<PathBuf>, caller: ManifestCaller) -> Self {
         let base = std::env::var("NEMU_RELEASE_BASE_URL")
             .ok()
             .filter(|url| !url.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_RELEASE_BASE_URL.to_string());
-        Self::new(controller_dir, base)
+        Self::new(controller_dir, base, caller)
     }
 
     pub fn for_os_releases(self) -> Self {
@@ -104,65 +134,72 @@ impl RemoteManifestHost {
             ..self
         }
     }
-}
 
-impl ManifestHost for RemoteManifestHost {
-    fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
+    fn kept(&self, channel: ReleaseChannel) -> Fetched {
+        if self.keeps_a_copy {
+            self.cache.fetch(channel)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn keep(&self, channel: ReleaseChannel, bytes: &[u8]) -> Result<(), String> {
+        if !self.keeps_a_copy {
+            return Ok(());
+        }
+        let _keeping = files::lock(&self.cache.path(channel).with_extension("json.lock"))?;
+        self.cache.keep(channel, bytes)
+    }
+
+    fn download(&self, channel: ReleaseChannel) -> Fetched {
         let url = format!(
             "{}/releases/{}{}.json",
             self.base_url,
             self.cache.folder,
             channel.as_str()
         );
-        let cached = self.cache.path(channel);
-        let download = cached.with_extension("json.download");
-        if let Some(parent) = cached.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
-        }
-        let output = Command::new("curl")
-            .args(["-sS", "-L", "--max-time", MANIFEST_FETCH_SECS, "-o"])
-            .arg(&download)
-            .args(["-w", "%{http_code}"])
-            .arg(&url)
-            .output();
-        let code = match &output {
-            Ok(output) if output.status.success() => {
-                String::from_utf8_lossy(&output.stdout).trim().to_string()
-            }
-            _ => String::new(),
-        };
-        match code.as_str() {
-            "200" => {
-                let served = if self.keeps_a_copy {
-                    std::fs::rename(&download, &cached)
-                        .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
-                    cached
-                } else {
-                    download
-                };
-                std::fs::read(&served)
-                    .map(Some)
-                    .map_err(|error| ManifestHostError::Unavailable(error.to_string()))
-            }
-            "404" => {
-                let _ = std::fs::remove_file(&download);
-                Ok(None)
-            }
-            _ => {
-                let _ = std::fs::remove_file(&download);
-                let copy = if self.keeps_a_copy {
-                    self.cache.fetch(channel)?
-                } else {
-                    None
-                };
-                match copy {
-                    Some(bytes) => Ok(Some(bytes)),
-                    None => Err(ManifestHostError::Unavailable(format!(
-                        "could not fetch {url}"
-                    ))),
+        let ManifestLimits {
+            connect_secs,
+            stalled_after_secs,
+            ..
+        } = self.limits;
+        match manifest_download::download(&url, connect_secs, stalled_after_secs) {
+            Ok(Some(bytes)) => {
+                if let Err(error) = self.keep(channel, &bytes) {
+                    eprintln!("updater: {error}");
                 }
+                Ok(Some(bytes))
             }
+            Ok(None) => Ok(None),
+            Err(error) => {
+                let failed = format!("could not fetch {url}: {error}");
+                let Some(kept) = self.kept(channel)? else {
+                    return Err(ManifestHostError::Unavailable(failed));
+                };
+                eprintln!("updater: {failed}; using the manifest it kept");
+                Ok(Some(kept))
+            }
+        }
+    }
+}
+
+impl ManifestHost for RemoteManifestHost {
+    fn fetch(&self, channel: ReleaseChannel) -> Fetched {
+        let host = self.clone();
+        let download = ManifestDownload::join_or_start(&self.cache.path(channel), move || {
+            host.download(channel)
+        });
+        if let Some(fetched) = download.wait_within(self.limits.answer_within) {
+            return fetched;
+        }
+        if let Some(kept) = self.kept(channel)? {
+            return Ok(Some(kept));
+        }
+        match self.caller {
+            ManifestCaller::AsksOnce => download.wait(),
+            ManifestCaller::AsksAgain => Err(ManifestHostError::Unavailable(
+                "the manifest is still downloading, try again in a few minutes".to_string(),
+            )),
         }
     }
 }
@@ -242,13 +279,13 @@ pub fn run_install(controller_dir: &Path, confirmed: Option<&str>) -> Result<(),
 }
 
 pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
-    let manifests = RemoteManifestHost::from_env(controller_dir);
+    let manifests = RemoteManifestHost::from_env(controller_dir, ManifestCaller::AsksAgain);
     let release_key = load_release_key(controller_dir);
     let runtime = DockerComposeRuntime::new(controller_dir);
     let health = HttpCoreHealth::from_env(controller_dir);
     let space = PosixFreeSpace::new(controller_dir);
     let clock = SystemClock;
-    let os_manifests = RemoteManifestHost::from_env(controller_dir).for_os_releases();
+    let os_manifests = manifests.clone().for_os_releases();
     let slots = RugixSlots::new();
     let downloads = CurlDownloads::new();
     use_env(&InstallEnv {
@@ -893,6 +930,10 @@ pub(crate) fn service_block(compose: &str, service: &str) -> String {
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "manifest_host_tests.rs"]
+mod manifest_host_tests;
 
 #[cfg(test)]
 mod tests {
