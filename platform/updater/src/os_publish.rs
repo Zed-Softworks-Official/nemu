@@ -134,6 +134,14 @@ pub enum OsPublishError {
     StaleCommit,
     #[error("this commit is already cut as OS version {0}")]
     AlreadyCut(OsVersion),
+    #[error(
+        "this commit is already cut as OS version {version} with the minimum Platform version {cut}, not {asked}; run it again with {cut} to finish that cut, or cut a new commit to change the minimum"
+    )]
+    MinimumDiffers {
+        version: OsVersion,
+        cut: PlatformVersion,
+        asked: PlatformVersion,
+    },
     #[error("OS version {0} was never cut")]
     NeverCut(OsVersion),
     #[error("OS version {0} was an urgent fix for Stable and was never on Canary")]
@@ -375,6 +383,14 @@ fn decide_build(facts: &OsFacts, urgent: bool) -> Result<OsDecision, OsPublishEr
             return Err(OsPublishError::AlreadyCut(version));
         }
         facts.not_withdrawn(version)?;
+        let asked = min_platform_version(&facts.inputs)?;
+        if cut.manifest.min_platform_version != asked {
+            return Err(OsPublishError::MinimumDiffers {
+                version,
+                cut: cut.manifest.min_platform_version,
+                asked,
+            });
+        }
         let moves = serves.is_none_or(|served| served <= version);
         return Ok(decision(OsAction::Finish, version, moves));
     }
@@ -781,6 +797,26 @@ mod tests {
             contents(&try_plan(&finished, Vec::new()).unwrap()),
             contents(&cut_plan)
         );
+    }
+
+    #[test]
+    fn a_rerun_with_another_minimum_is_refused() {
+        for (action, tagged) in [
+            (OsRequestKind::Cut, cut("0.1.0", "head", "recipe")),
+            (OsRequestKind::Urgent, urgent_cut("0.1.0", "head", "recipe")),
+        ] {
+            let mut again = facts(action, "", &[tagged]);
+            assert_eq!(decide_os(&again).unwrap().action, OsAction::Finish);
+            for minimum in ["0.1.0", "0.3.0"] {
+                again.inputs.min_platform_version = minimum.to_string();
+                assert_eq!(
+                    decide_os(&again).unwrap_err().to_string(),
+                    format!(
+                        "this commit is already cut as OS version 0.1.0 with the minimum Platform version 0.2.0, not {minimum}; run it again with 0.2.0 to finish that cut, or cut a new commit to change the minimum"
+                    )
+                );
+            }
+        }
     }
 
     #[test]
