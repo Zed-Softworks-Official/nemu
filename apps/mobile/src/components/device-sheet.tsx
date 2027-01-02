@@ -24,11 +24,7 @@ import {
     useDeviceStatus,
     useLastKnown,
 } from '~/components/control-surface'
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import {
     RoomChoice,
     SetupStatus,
@@ -158,7 +154,7 @@ export function DeviceSheet({
 
 function DeviceRename({ device }: { device: Device }) {
     const { renameDevice } = useController()
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const { state, run, dismiss, busy } = useSetupAction(`rename:${device.id}`)
     const [name, setName] = useState(device.name)
     const trimmed = name.trim()
@@ -202,9 +198,8 @@ function DeviceRename({ device }: { device: Device }) {
 }
 
 function DeviceRoom({ device }: { device: Device }) {
-    const { rooms } = useHomeControl()
+    const { live: reachable, rooms } = useHomeControl()
     const { assignRoom } = useController()
-    const { reachable } = useControllerSheet()
     const { state, run, dismiss, busy } = useSetupAction(
         `device-room:${device.id}`
     )
@@ -245,8 +240,7 @@ function DeviceRemoval({
     onRemoved: () => void
 }) {
     const { removeDevice } = useController()
-    const { showNotice } = useHomeControl()
-    const { reachable } = useControllerSheet()
+    const { live: reachable, showNotice } = useHomeControl()
     const { state, run, dismiss, busy } = useSetupAction(`remove:${device.id}`)
     const [confirming, setConfirming] = useState(false)
 

@@ -36,11 +36,7 @@ import { ActivityIndicator, View } from 'react-native'
 
 import { AutomationEditor } from '~/components/automation-editor'
 import { Confirmation } from '~/components/confirmation'
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import { useHomeControl } from '~/components/home-control'
 import { NativeToggle } from '~/components/native-toggle'
 import { RetryButton } from '~/components/retry-button'
@@ -279,7 +275,7 @@ function Overview({
 }) {
     const { setAutomationEnabled, runAutomationNow, deleteAutomation } =
         useController()
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const { loaded: home } = useHomeTimeAndPlace()
     const timezone = home?.timezone.timezone ?? null
     const [running, setRunning] = useState<Action | null>(null)

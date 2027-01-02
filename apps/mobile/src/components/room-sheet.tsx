@@ -18,11 +18,7 @@ import {
     useDeviceStatus,
     useLastKnown,
 } from '~/components/control-surface'
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import { DeviceIconTile } from '~/components/device-icon'
 import {
     SetupStatus,
@@ -164,7 +160,7 @@ function RoomDevices({
 
 function RoomRename({ room }: { room: Room }) {
     const { renameRoom } = useController()
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const { state, run, dismiss, busy } = useSetupAction(
         `room-rename:${room.id}`
     )
@@ -215,9 +211,8 @@ function RoomDeletion({
     contents: Device[] | undefined
     onDeleted: () => void
 }) {
-    const { rooms, showNotice } = useHomeControl()
+    const { live: reachable, rooms, showNotice } = useHomeControl()
     const { deleteRoom } = useController()
-    const { reachable } = useControllerSheet()
     const { state, run, dismiss, busy } = useSetupAction(
         `room-delete:${room.id}`
     )
@@ -316,8 +311,7 @@ export function CreateRoomSheet({ onClose }: { onClose: () => void }) {
 
 function NewRoom({ onCreated }: { onCreated: () => void }) {
     const { createRoom } = useController()
-    const { showNotice } = useHomeControl()
-    const { reachable } = useControllerSheet()
+    const { live: reachable, showNotice } = useHomeControl()
     const { state, run, dismiss, busy } = useSetupAction('new-room')
     const [name, setName] = useState('')
     const trimmed = name.trim()

@@ -53,11 +53,7 @@ import { Plus } from 'lucide-react-native'
 import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, View } from 'react-native'
 
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import { Field } from '~/components/field'
 import { useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
@@ -159,7 +155,7 @@ function EditorForm({
     context: AutomationContext
     onSaved: (automation: Automation) => void
 }) {
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const {
         draft,
         change,

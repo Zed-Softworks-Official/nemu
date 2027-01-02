@@ -29,10 +29,7 @@ import { type ComponentType, type ReactNode, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
 import { DevicesView } from '~/components/control-surface'
-import {
-    ControllerSheet,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet } from '~/components/controller-sheet'
 import { DeviceIconTile } from '~/components/device-icon'
 import { DeviceNameAndRoom } from '~/components/device-setup'
 import { Field } from '~/components/field'
@@ -92,9 +89,8 @@ function AddDeviceSteps({
     Scanner?: CodeScanner
     onClose: () => void
 }) {
-    const { reachable } = useControllerSheet()
     const pairing = useDevicePairing()
-    const { showNotice } = useHomeControl()
+    const { live: reachable, showNotice } = useHomeControl()
     const [notice, setNotice] = useState<string | null>(null)
 
     function cancel() {
@@ -283,7 +279,7 @@ function MatterCodeStep({
     wifiConfigured: boolean | undefined
     onCode: (code: string) => void
 }) {
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const [typing, setTyping] = useState(Scanner === undefined)
     const [entry, setEntry] = useState('')
     const [scanProblem, setScanProblem] = useState<string | null>(null)
@@ -383,7 +379,7 @@ function Working({
     onCancel: () => void
     children?: ReactNode
 }) {
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
 
     return (
         <View className="gap-3">
@@ -480,7 +476,7 @@ function ZigbeeSearch({
     onSelect: (device: Device) => void
     onCancel: () => void
 }) {
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
 
     return (
         <View className="gap-4">
