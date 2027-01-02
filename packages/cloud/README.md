@@ -48,7 +48,10 @@ Canary before the dashboard relies on the listing.
 A Home may keep Cloud backups while it is a Covered Home: Convex keeps the
 newest 7 on the Cloud Plan or during a Trial, and 30 on the Cloud+ Plan
 (`backupsPerHome`). A smaller Plan deletes the extra ones only when the next
-backup is recorded. A Home that stops being covered stops
+backup is recorded. Newest and oldest, here and under Storage caps, mean the
+order in which Convex recorded the backups, because a Controller's clock can be
+wrong. Lists show and sort by the Controller's own date (`createdAt`).
+A Home that stops being covered stops
 uploading at once and keeps its backups restorable for 30 days; the hourly
 `sweep Cloud backups` cron deletes them after that. Opting out or
 deregistering deletes them at once.
