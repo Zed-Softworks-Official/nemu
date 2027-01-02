@@ -4,35 +4,58 @@ import { Plans } from '~/components/pricing/plans'
 
 afterEach(cleanup)
 
-function plan(name: string) {
-    return screen.getByRole('region', { name }).textContent
-}
+const prices = () =>
+    screen
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent?.replace(/\s+/g, ' '))
 
-it('switches every price between monthly and annual', () => {
+const row = (name: string) =>
+    [
+        ...(screen.getByRole('rowheader', { name }).closest('tr')?.cells ?? []),
+    ].map((cell) => cell.textContent?.replace('—', ''))
+
+it('switches every price between monthly and yearly', () => {
     render(<Plans />)
-    const billing = screen.getByRole('switch', { name: 'Bill annually' })
-    expect(billing.getAttribute('aria-checked')).toBe('false')
-    expect(plan('Community')).toContain('$0')
-    expect(plan('Nemu Cloud')).toContain('$6.50 a month')
-    expect(plan('Nemu Cloud Plus')).toContain('$12 a month')
+    const monthly = [
+        'Community Free forever',
+        'Cloud $6.50 a month',
+        'Cloud+ $12 a month',
+    ]
+    expect(prices()).toEqual(monthly)
+
+    const billing = screen.getByRole('switch', { name: 'Pay yearly' })
+    fireEvent.click(billing)
+    expect(prices()).toEqual([
+        'Community Free forever',
+        'Cloud $65 a year',
+        'Cloud+ $120 a year',
+    ])
 
     fireEvent.click(billing)
-    expect(billing.getAttribute('aria-checked')).toBe('true')
-    expect(plan('Community')).toContain('$0')
-    expect(plan('Nemu Cloud')).toContain('$65 a year')
-    expect(plan('Nemu Cloud Plus')).toContain('$120 a year')
-    expect(plan('Nemu Cloud')).not.toContain('a month')
-
-    fireEvent.click(billing)
-    expect(plan('Nemu Cloud')).toContain('$6.50 a month')
+    expect(prices()).toEqual(monthly)
 })
 
-it('states the limits of each paid Plan', () => {
+it('compares what each Plan includes', () => {
     render(<Plans />)
-    expect(plan('Nemu Cloud')).toContain('Covers 1 Home')
-    expect(plan('Nemu Cloud')).toContain('7 Cloud backups, up to 1\u00a0GB')
-    expect(plan('Nemu Cloud Plus')).toContain('Covers up to 3 Homes')
-    expect(plan('Nemu Cloud Plus')).toContain(
-        '30 Cloud backups for each Home, up to 3\u00a0GB a Home'
-    )
+    expect(row('Control at home').slice(1)).toEqual([
+        'Included',
+        'Included',
+        'Included',
+    ])
+    expect(row('Remote access').slice(1)).toEqual([
+        'Not included',
+        'Included',
+        'Included',
+    ])
+    expect(row('Homes covered').slice(1)).toEqual(['Not included', '1', '3'])
+    expect(row('Cloud backups per Home').slice(1)).toEqual([
+        'Not included',
+        '7',
+        '30',
+    ])
+    expect(row('Backup storage per Home').slice(1)).toEqual([
+        'Not included',
+        '1\u00a0GB',
+        '3\u00a0GB',
+    ])
 })

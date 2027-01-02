@@ -138,7 +138,7 @@ const pillars = [
     {
         id: 'local',
         title: 'Local-first, cloud if you want it',
-        body: `On your Home network, control needs no subscription and keeps working if the internet drops. ${cloudPlan.name} adds remote access through the end-to-end encrypted Relay.`,
+        body: `On your Home network, control needs no subscription and keeps working if the internet drops. A ${cloudPlan.name} Plan adds remote access through the end-to-end encrypted Relay.`,
         sticker: dizzy,
         stickerAlt: 'Nemu holding its head, with spirals for eyes',
     },
@@ -204,7 +204,7 @@ const steps = [
         id: 'apps',
         number: '03',
         title: 'Connect from your apps',
-        body: `A phone or browser pairs on the Home network and talks to the Controller directly. To reach it away from home, add ${cloudPlan.name}.`,
+        body: `A phone or browser pairs on the Home network and talks to the Controller directly. To reach it away from home, add a ${cloudPlan.name} Plan.`,
         icon: Smartphone,
     },
 ] as const
@@ -283,7 +283,7 @@ const features = [
     {
         id: 'relay',
         title: 'Relay when you leave',
-        body: `With ${cloudPlan.name}, a paired app away from home uses the end-to-end encrypted Relay, then returns to the Home network as soon as it can.`,
+        body: `With a ${cloudPlan.name} Plan, a paired app away from home uses the end-to-end encrypted Relay, then returns to the Home network as soon as it can.`,
         icon: Lock,
     },
 ] as const
@@ -489,11 +489,8 @@ function Pricing() {
                         second="The cloud is optional."
                     />
                     <p className="mt-4 max-w-md text-muted-foreground leading-relaxed">
-                        Controlling your Home on your Home network needs no
-                        subscription. A paid Plan adds the services we host:
-                        remote access, Cloud backups, and push notifications for
-                        Owners about Controller health. Every Plan has the same
-                        end-to-end encryption.
+                        Control at home needs no subscription. A Plan adds
+                        remote access, Cloud backups, and health alerts.
                     </p>
                     <div className="not-typeset mt-8">
                         <Button asChild variant="outline">

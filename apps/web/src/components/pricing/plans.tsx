@@ -1,5 +1,8 @@
 'use client'
 
+import noteTake from '@nemu/assets/emotes/note-take.png'
+import sparkle from '@nemu/assets/emotes/sparkle.png'
+import star from '@nemu/assets/emotes/star.png'
 import {
     PLAN_CATALOG,
     PLANS,
@@ -8,6 +11,9 @@ import {
 } from '@nemu/protocol/plans'
 import { Card } from '@nemu/ui/components/card'
 import { Switch } from '@nemu/ui/components/switch'
+import { cn } from '@nemu/ui/lib/utils'
+import { CheckIcon } from 'lucide-react'
+import Image from 'next/image'
 import { useId, useState } from 'react'
 import { formatPrice } from '~/lib/format-price'
 
@@ -15,48 +21,38 @@ type Interval = 'month' | 'year'
 
 const BYTES_PER_GB = 1_000_000_000
 
-const summaries: Record<Plan, string> = {
-    community: 'Everything that runs in your home.',
-    supporter: 'Reach your Home from anywhere, and keep a copy safe.',
-    whale: 'The same services for more Homes, with more backups.',
-}
+const LIT_PLAN: Plan = 'supporter'
+
+const stickers = { community: noteTake, supporter: star, whale: sparkle }
 
 const support: Record<Plan, string> = {
-    community: 'Help from the docs and the community',
-    supporter: 'Email support, with a target of 2 business days',
-    whale: 'First in the email support queue, with a target of 1 business day',
+    community: 'Docs',
+    supporter: 'Email',
+    whale: 'Priority',
 }
 
-function priceNote(offer: PlanOffer, interval: Interval) {
-    if (offer.monthlyCents === 0) return 'No subscription'
-    if (interval === 'month')
-        return `Or ${formatPrice(offer.annualCents)} a year`
-    const saved = offer.monthlyCents * 12 - offer.annualCents
-    return `${formatPrice(saved)} less than paying monthly`
-}
+const hosted = (offer: PlanOffer) => offer.homes > 0
 
-function localFeatures() {
-    return [
-        'Control on your Home network',
-        'Automations and History',
-        'Everyone in your household',
-        'Backups you save as a file',
-    ]
-}
+const rows: Array<{
+    label: string
+    value: (offer: PlanOffer, plan: Plan) => string | number | boolean
+}> = [
+    { label: 'Control at home', value: () => true },
+    { label: 'Automations and History', value: () => true },
+    { label: 'Remote access', value: hosted },
+    { label: 'Health alerts', value: hosted },
+    { label: 'Homes covered', value: (offer) => offer.homes },
+    { label: 'Cloud backups per Home', value: (offer) => offer.backupsPerHome },
+    {
+        label: 'Backup storage per Home',
+        value: (offer) =>
+            offer.homeBytes && `${offer.homeBytes / BYTES_PER_GB}\u00a0GB`,
+    },
+    { label: 'Support', value: (_, plan) => support[plan] },
+]
 
-function hostedFeatures(offer: PlanOffer) {
-    const storage = `${offer.homeBytes / BYTES_PER_GB}\u00a0GB`
-    return [
-        offer.homes === 1
-            ? 'Covers 1 Home'
-            : `Covers up to ${offer.homes} Homes`,
-        'Remote access through the encrypted Relay',
-        offer.homes === 1
-            ? `${offer.backupsPerHome} Cloud backups, up to ${storage}`
-            : `${offer.backupsPerHome} Cloud backups for each Home, up to ${storage} a Home`,
-        'Push notifications for Owners about Controller health',
-    ]
-}
+const column = (plan: Plan) =>
+    plan === LIT_PLAN && 'border-primary/25 border-x bg-primary/10'
 
 export function Plans() {
     const [interval, setInterval] = useState<Interval>('month')
@@ -64,71 +60,132 @@ export function Plans() {
 
     return (
         <div className="not-typeset">
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pb-4">
-                <label
-                    className="flex min-h-11 cursor-pointer items-center gap-3 font-medium"
-                    htmlFor={switchId}
-                >
-                    <Switch
-                        checked={interval === 'year'}
-                        id={switchId}
-                        onCheckedChange={(annual) =>
-                            setInterval(annual ? 'year' : 'month')
-                        }
-                    />
-                    Bill annually
-                </label>
-                <p className="text-muted-foreground text-sm">
-                    Prices are in US dollars, before tax.
-                </p>
-            </div>
-            <Card className="grid gap-0 divide-y divide-border py-0 lg:grid-cols-3 lg:divide-x lg:divide-y-0">
-                {PLANS.map((plan) => (
-                    <PlanColumn interval={interval} key={plan} plan={plan} />
-                ))}
+            <label
+                className="flex min-h-11 w-fit cursor-pointer items-center gap-3 pb-4 font-medium text-base"
+                htmlFor={switchId}
+            >
+                <Switch
+                    checked={interval === 'year'}
+                    id={switchId}
+                    onCheckedChange={(annual) =>
+                        setInterval(annual ? 'year' : 'month')
+                    }
+                />
+                Pay yearly
+            </label>
+            <Card className="py-0">
+                <table className="w-full table-fixed border-collapse text-center text-sm sm:text-base">
+                    <caption className="sr-only">
+                        What each Plan costs and includes
+                    </caption>
+                    <colgroup>
+                        <col className="w-[31%]" />
+                        <col />
+                        <col />
+                        <col />
+                    </colgroup>
+                    <thead>
+                        <tr className="border-border border-b">
+                            <td />
+                            {PLANS.map((plan) => (
+                                <PlanHeader
+                                    interval={interval}
+                                    key={plan}
+                                    plan={plan}
+                                />
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                        {rows.map(({ label, value }) => (
+                            <tr key={label}>
+                                <th
+                                    className="py-3.5 pr-2 pl-4 text-left font-normal text-muted-foreground sm:px-6"
+                                    scope="row"
+                                >
+                                    {label}
+                                </th>
+                                {PLANS.map((plan) => (
+                                    <td
+                                        className={cn(
+                                            'px-1 py-3.5 font-medium tabular-nums',
+                                            column(plan)
+                                        )}
+                                        key={plan}
+                                    >
+                                        <Value
+                                            value={value(
+                                                PLAN_CATALOG[plan],
+                                                plan
+                                            )}
+                                        />
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
             </Card>
+            <p className="mt-3 text-muted-foreground text-sm">
+                US dollars, before tax.
+            </p>
         </div>
     )
 }
 
-function PlanColumn({ interval, plan }: { interval: Interval; plan: Plan }) {
-    const nameId = useId()
+function PlanHeader({ interval, plan }: { interval: Interval; plan: Plan }) {
     const offer = PLAN_CATALOG[plan]
-    const paid = offer.monthlyCents > 0
     const cents = interval === 'year' ? offer.annualCents : offer.monthlyCents
-    const features = paid ? hostedFeatures(offer) : localFeatures()
 
     return (
-        <section aria-labelledby={nameId} className="p-6 lg:p-8">
-            <h2 className="font-semibold text-xl tracking-tight" id={nameId}>
+        <th
+            className={cn(
+                'px-1 pt-5 pb-5 align-bottom font-normal sm:pt-8 sm:pb-7',
+                column(plan)
+            )}
+            scope="col"
+        >
+            <Image
+                alt=""
+                className="mx-auto mb-3 h-auto w-12 sm:mb-4 sm:w-24"
+                height={96}
+                src={stickers[plan]}
+                width={96}
+            />
+            <span className="block font-medium text-xs sm:text-lg">
                 {offer.name}
-            </h2>
-            <p className="mt-1 text-base text-muted-foreground leading-relaxed lg:min-h-13">
-                {summaries[plan]}
-            </p>
-            <p className="mt-6">
-                <span className="font-semibold text-4xl tabular-nums tracking-tight">
-                    {formatPrice(cents)}
-                </span>
-                {paid ? (
-                    <span className="text-base text-muted-foreground">
-                        {` a ${interval}`}
-                    </span>
-                ) : null}
-            </p>
-            <p className="mt-1 text-muted-foreground tabular-nums">
-                {priceNote(offer, interval)}
-            </p>
-            <p className="mt-8 font-medium text-base">
-                {paid
-                    ? `Everything in ${PLAN_CATALOG.community.name}, plus`
-                    : 'Free for every Home'}
-            </p>
-            <ul className="mt-3 flex flex-col gap-3 text-base text-muted-foreground leading-relaxed">
-                {[...features, support[plan]].map((feature) => (
-                    <li key={feature}>{feature}</li>
-                ))}
-            </ul>
-        </section>
+            </span>{' '}
+            <span className="mt-1 block font-semibold text-xl tabular-nums tracking-tight sm:text-4xl">
+                {cents === 0 ? 'Free' : formatPrice(cents)}
+            </span>{' '}
+            <span className="mt-1 block text-muted-foreground text-xs sm:text-sm">
+                {cents === 0 ? 'forever' : `a ${interval}`}
+            </span>
+        </th>
     )
+}
+
+function Value({ value }: { value: string | number | boolean }) {
+    if (value === true) {
+        return (
+            <>
+                <CheckIcon
+                    aria-hidden
+                    className="mx-auto size-5 text-primary"
+                />
+                <span className="sr-only">Included</span>
+            </>
+        )
+    }
+    if (!value) {
+        return (
+            <>
+                <span aria-hidden className="text-muted-foreground">
+                    —
+                </span>
+                <span className="sr-only">Not included</span>
+            </>
+        )
+    }
+    return value
 }
