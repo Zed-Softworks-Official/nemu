@@ -38,19 +38,28 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@nemu/ui/components/dialog'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { Switch } from '@nemu/ui/components/switch'
 import { cn } from '@nemu/ui/lib/utils'
 import { PencilIcon, PlayIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useId, useState } from 'react'
 import { ConfirmButton } from '~/components/confirm-button'
+import { DisconnectedNotice } from '~/components/dashboard/device-states'
 import { PageColumns } from '~/components/dashboard/page'
 import { BackLink, PageHeader } from '~/components/dashboard/page-header'
 import { EmptyState, LoadFailed, TryAgain } from '~/components/states'
 import { useConnected, useOnConnect } from '~/lib/use-on-reconnect'
+import { EditAutomation } from './automation-editor'
 import {
     failureText,
     useAutomationEvents,
@@ -70,6 +79,7 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     const [error, setError] = useState<string | null>(null)
     const [runs, setRuns] = useState<Runs | null>(null)
     const [runsError, setRunsError] = useState<Failure | null>(null)
+    const [editing, setEditing] = useState(false)
 
     const load = useCallback(async () => {
         try {
@@ -123,7 +133,7 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
         if (rereadsAutomationRuns(event, automationId)) void loadNewestRuns()
     })
 
-    if (gone) {
+    if (gone && !editing) {
         return (
             <div className="space-y-4">
                 <BackLink {...ALL_AUTOMATIONS} />
@@ -176,7 +186,9 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
         <div className="space-y-6">
             <AutomationHeader
                 automation={automation}
+                editing={editing}
                 onChange={setAutomation}
+                onEditing={setEditing}
                 onRun={(run) =>
                     setRuns(
                         (was) =>
@@ -216,12 +228,16 @@ const FAILED: Record<Action, string> = {
 
 function AutomationHeader({
     automation,
+    editing,
     stale,
     onChange,
+    onEditing,
     onRun,
 }: {
     automation: Automation
+    editing: boolean
     stale: boolean
+    onEditing: (editing: boolean) => void
     onChange: (automation: Automation) => void
     onRun: (run: AutomationRun) => void
 }) {
@@ -285,21 +301,13 @@ function AutomationHeader({
                                 ? automationCopy.runNow.busy
                                 : automationCopy.runNow.action}
                         </Button>
-                        {disabled ? (
-                            <Button disabled size="sm" variant="outline">
-                                <PencilIcon data-icon="inline-start" />
-                                Edit
-                            </Button>
-                        ) : (
-                            <Button asChild size="sm" variant="outline">
-                                <Link
-                                    href={`/automations/${automation.id}/edit`}
-                                >
-                                    <PencilIcon data-icon="inline-start" />
-                                    Edit
-                                </Link>
-                            </Button>
-                        )}
+                        <EditAutomationDialog
+                            automationId={automation.id}
+                            disabled={disabled}
+                            onOpenChange={onEditing}
+                            onSaved={onChange}
+                            open={editing}
+                        />
                         <ConfirmButton
                             busy={busy === 'delete'}
                             confirmation={deleteAutomationConfirmation(
@@ -342,6 +350,67 @@ function AutomationHeader({
                 />
             ) : null}
         </div>
+    )
+}
+
+function EditAutomationDialog({
+    automationId,
+    open,
+    disabled,
+    onOpenChange,
+    onSaved,
+}: {
+    automationId: string
+    open: boolean
+    disabled: boolean
+    onOpenChange: (open: boolean) => void
+    onSaved: (saved: Automation) => void
+}) {
+    const [saving, setSaving] = useState(false)
+    return (
+        <Dialog
+            onOpenChange={(next) => {
+                if (!saving) onOpenChange(next)
+            }}
+            open={open}
+        >
+            <DialogTrigger asChild>
+                <Button disabled={disabled} size="sm" variant="outline">
+                    <PencilIcon data-icon="inline-start" />
+                    Edit
+                </Button>
+            </DialogTrigger>
+            <DialogContent
+                className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-3xl"
+                onInteractOutside={(event) => event.preventDefault()}
+                onOpenAutoFocus={(event) => {
+                    event.preventDefault()
+                    if (event.currentTarget instanceof HTMLElement) {
+                        event.currentTarget.focus()
+                    }
+                }}
+            >
+                <DialogHeader className="border-b p-6 pr-14">
+                    <DialogTitle>Edit Automation</DialogTitle>
+                    <DialogDescription>
+                        Saving replaces the whole Automation for everyone in the
+                        Home.
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="min-h-0 space-y-6 overflow-y-auto p-6">
+                    <DisconnectedNotice />
+                    <EditAutomation
+                        automationId={automationId}
+                        onCancel={() => onOpenChange(false)}
+                        onSaved={(saved) => {
+                            onSaved(saved)
+                            onOpenChange(false)
+                        }}
+                        onSaving={setSaving}
+                    />
+                </div>
+            </DialogContent>
+        </Dialog>
     )
 }
 

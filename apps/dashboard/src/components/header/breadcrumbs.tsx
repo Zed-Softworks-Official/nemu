@@ -64,11 +64,7 @@ function crumbsFor(pathname: string, automationName: string): Crumb[] {
             if (second === 'new') {
                 return [first, { label: automationCopy.newAutomation }]
             }
-            return [
-                first,
-                { label: automationName, href: `/${section}/${second}` },
-                ...(third ? [{ label: titleCase(third) }] : []),
-            ]
+            return [first, { label: automationName }]
         case 'rooms':
             return [first, { label: newRoomCopy.title }]
         case 'devices':

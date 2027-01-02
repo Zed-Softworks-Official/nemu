@@ -63,7 +63,14 @@ import { Switch } from '@nemu/ui/components/switch'
 import { PlusIcon, WorkflowIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import {
+    type ReactNode,
+    useCallback,
+    useEffect,
+    useId,
+    useMemo,
+    useState,
+} from 'react'
 import { EmptyState, LoadFailed } from '~/components/states'
 import { useLastKnown } from '~/lib/use-last-known'
 import {
@@ -87,7 +94,26 @@ const {
 
 type Option = { value: string; label: string; disabled?: boolean }
 
-export function AutomationEditor({ automation }: { automation?: Automation }) {
+type EditorProps = {
+    onSaved: (saved: Automation) => void
+    onCancel: () => void
+    onSaving?: (saving: boolean) => void
+}
+
+export function NewAutomation() {
+    const router = useRouter()
+    return (
+        <AutomationEditor
+            onCancel={() => router.push('/automations')}
+            onSaved={(saved) => router.push(`/automations/${saved.id}`)}
+        />
+    )
+}
+
+function AutomationEditor({
+    automation,
+    ...props
+}: EditorProps & { automation?: Automation }) {
     const connected = useConnected()
     const read = useStateFields()
     useOnReconnect(read.reload)
@@ -117,10 +143,13 @@ export function AutomationEditor({ automation }: { automation?: Automation }) {
             <Skeleton className="h-64 w-full" />
         )
     }
-    return <EditorForm automation={automation} context={context} />
+    return <EditorForm automation={automation} context={context} {...props} />
 }
 
-export function EditAutomation({ automationId }: { automationId: string }) {
+export function EditAutomation({
+    automationId,
+    ...props
+}: EditorProps & { automationId: string }) {
     const { getAutomation } = useController()
     const [automation, setAutomation] = useState<Automation | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -166,7 +195,7 @@ export function EditAutomation({ automationId }: { automationId: string }) {
             <Skeleton className="h-64 w-full" />
         )
     }
-    return <AutomationEditor automation={automation} />
+    return <AutomationEditor automation={automation} {...props} />
 }
 
 function HomeSettingsLink() {
@@ -183,11 +212,13 @@ function HomeSettingsLink() {
 function EditorForm({
     automation,
     context,
-}: {
+    onSaved,
+    onCancel,
+    onSaving,
+}: EditorProps & {
     automation?: Automation
     context: AutomationContext
 }) {
-    const router = useRouter()
     const nameId = useId()
     const enabledId = useId()
     const {
@@ -199,24 +230,29 @@ function EditorForm({
         refusal,
         save,
         startFromTheirs,
-    } = useAutomationDraft(automation, context, (saved) =>
-        router.push(`/automations/${saved.id}`)
-    )
+    } = useAutomationDraft(automation, context, onSaved)
 
     const connected = useConnected()
     const submit = automation ? automationCopy.save : automationCopy.create
     const { triggers, conditions, actions } = draft
+    const Section = automation ? PlainSection : CardSection
+
+    async function submitDraft() {
+        onSaving?.(true)
+        await save()
+        onSaving?.(false)
+    }
 
     return (
         <form
             className="space-y-6"
             onSubmit={(event) => {
                 event.preventDefault()
-                void save()
+                void submitDraft()
             }}
         >
-            <Card>
-                <CardContent className="space-y-2">
+            <Section>
+                <div className="space-y-2">
                     <label
                         className="block font-medium text-sm"
                         htmlFor={nameId}
@@ -260,10 +296,10 @@ function EditorForm({
                             {automationCopy.enabled}
                         </label>
                     </div>
-                </CardContent>
-            </Card>
+                </div>
+            </Section>
 
-            <PartsCard
+            <Parts
                 copy={automationCopy.triggers}
                 count={triggers.length}
                 limit={AUTOMATION_LIMITS.triggers}
@@ -279,6 +315,7 @@ function EditorForm({
                         ],
                     })
                 }
+                Section={Section}
             >
                 {triggers.map((trigger, index) => (
                     <TriggerEditor
@@ -301,9 +338,9 @@ function EditorForm({
                         trigger={trigger}
                     />
                 ))}
-            </PartsCard>
+            </Parts>
 
-            <PartsCard
+            <Parts
                 copy={automationCopy.conditions}
                 count={conditions.length}
                 limit={AUTOMATION_LIMITS.conditions}
@@ -319,6 +356,7 @@ function EditorForm({
                         ],
                     })
                 }
+                Section={Section}
             >
                 {conditions.length === 0 ? (
                     <p className="text-muted-foreground text-sm">
@@ -341,9 +379,9 @@ function EditorForm({
                         }
                     />
                 ))}
-            </PartsCard>
+            </Parts>
 
-            <PartsCard
+            <Parts
                 copy={automationCopy.actions}
                 count={actions.length}
                 limit={AUTOMATION_LIMITS.actions}
@@ -351,6 +389,7 @@ function EditorForm({
                 onAdd={() =>
                     update({ actions: [...actions, newAction(context)] })
                 }
+                Section={Section}
             >
                 {actions.map((action, index) => (
                     <ActionEditor
@@ -371,7 +410,7 @@ function EditorForm({
                         }
                     />
                 ))}
-            </PartsCard>
+            </Parts>
 
             <p className="text-muted-foreground text-sm">
                 {automationCopy.limits}
@@ -444,23 +483,57 @@ function EditorForm({
                 >
                     {saving ? submit.busy : submit.action}
                 </Button>
-                <Button asChild variant="ghost">
-                    <Link
-                        href={
-                            automation
-                                ? `/automations/${automation.id}`
-                                : '/automations'
-                        }
-                    >
-                        Cancel
-                    </Link>
+                <Button
+                    disabled={saving}
+                    onClick={onCancel}
+                    type="button"
+                    variant="ghost"
+                >
+                    Cancel
                 </Button>
             </div>
         </form>
     )
 }
 
-function PartsCard({
+type SectionProps = {
+    title?: string
+    description?: string
+    children: ReactNode
+}
+
+function CardSection({ title, description, children }: SectionProps) {
+    return (
+        <Card>
+            {title ? (
+                <CardHeader>
+                    <CardTitle>{title}</CardTitle>
+                    <CardDescription>{description}</CardDescription>
+                </CardHeader>
+            ) : null}
+            <CardContent className="space-y-3">{children}</CardContent>
+        </Card>
+    )
+}
+
+function PlainSection({ title, description, children }: SectionProps) {
+    return (
+        <section className="space-y-3">
+            {title ? (
+                <div className="space-y-1">
+                    <h3 className="font-medium text-base">{title}</h3>
+                    <p className="text-muted-foreground text-sm">
+                        {description}
+                    </p>
+                </div>
+            ) : null}
+            {children}
+        </section>
+    )
+}
+
+function Parts({
+    Section,
     copy,
     noun,
     count,
@@ -468,41 +541,36 @@ function PartsCard({
     onAdd,
     children,
 }: {
+    Section: (props: SectionProps) => ReactNode
     copy: { title: string; description: string; add: string }
     noun: string
     count: number
     limit: number
     onAdd: () => void
-    children: React.ReactNode
+    children: ReactNode
 }) {
     const full = count >= limit
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>{copy.title}</CardTitle>
-                <CardDescription>{copy.description}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-                {children}
-                <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                        disabled={full}
-                        onClick={onAdd}
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                    >
-                        <PlusIcon data-icon="inline-start" />
-                        {copy.add}
-                    </Button>
-                    {full ? (
-                        <p className="text-muted-foreground text-xs">
-                            An Automation can have up to {limit} {noun}s.
-                        </p>
-                    ) : null}
-                </div>
-            </CardContent>
-        </Card>
+        <Section description={copy.description} title={copy.title}>
+            {children}
+            <div className="flex flex-wrap items-center gap-3">
+                <Button
+                    disabled={full}
+                    onClick={onAdd}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                >
+                    <PlusIcon data-icon="inline-start" />
+                    {copy.add}
+                </Button>
+                {full ? (
+                    <p className="text-muted-foreground text-xs">
+                        An Automation can have up to {limit} {noun}s.
+                    </p>
+                ) : null}
+            </div>
+        </Section>
     )
 }
 
