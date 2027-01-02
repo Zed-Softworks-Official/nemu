@@ -349,6 +349,47 @@ describe.each([
         vi.unstubAllGlobals()
     })
 
+    it('waits for the browser’s location before it can be saved', async () => {
+        const answers: PositionCallback[] = []
+        vi.stubGlobal('navigator', {
+            ...navigator,
+            geolocation: {
+                getCurrentPosition: (success: PositionCallback) =>
+                    answers.push(success),
+            },
+        })
+        const controller = home({ lanReachable })
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        renderWithController(<HomeTimeAndPlace />, controller)
+        const find = { name: 'Use this browser’s location' }
+        const save = { name: 'Save location' }
+
+        const closed = await openDialog('Change location')
+        fireEvent.click(closed.getByRole('button', find))
+        expect(closed.getByRole('button', save)).toBeDisabled()
+        fireEvent.click(closed.getByRole('button', { name: 'Cancel' }))
+        await dialogClosed()
+
+        const dialog = await openDialog('Change location')
+        expect(dialog.getByRole('button', save)).toBeEnabled()
+        fireEvent.click(dialog.getByRole('button', find))
+        const answer = (latitude: number, longitude: number) =>
+            ({ coords: { latitude, longitude } }) as GeolocationPosition
+        await act(async () => answers[0]?.(answer(1, 1)))
+        expect(dialog.getByRole('button', save)).toBeDisabled()
+        expect(dialog.getByLabelText('Latitude')).toHaveValue('51.51')
+
+        await act(async () => answers[1]?.(answer(48.858_37, 2.294_481)))
+        expect(dialog.getByLabelText('Latitude')).toHaveValue('48.86')
+        fireEvent.click(dialog.getByRole('button', save))
+        await dialogClosed()
+        expect(controller.automations.location).toEqual({
+            latitude: 48.86,
+            longitude: 2.29,
+        })
+        vi.unstubAllGlobals()
+    })
+
     it('shows a Member both settings without a way to change them', async () => {
         browserIn('Europe/Lisbon')
         const controller = home({ lanReachable, role: 'member' })

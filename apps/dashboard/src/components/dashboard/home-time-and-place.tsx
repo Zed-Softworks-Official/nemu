@@ -390,9 +390,11 @@ function LocationDialog({
     onLocation: (location: HomeLocation) => void
 }) {
     const { setHomeLocation } = useController()
+    const [finding, setFinding] = useState(false)
     return (
         <EditDialog
             action="Save location"
+            canSave={() => !finding}
             description="Sunrise and sunset use the Home location, rounded to about 1 km."
             failed={failureTitle.saveLocation}
             onSave={async ({ latitude, longitude }) => {
@@ -417,7 +419,9 @@ function LocationDialog({
             {(draft, setDraft, saving) => (
                 <LocationFields
                     disabled={saving}
+                    finding={finding}
                     onChange={setDraft}
+                    onFinding={setFinding}
                     value={draft}
                 />
             )}
@@ -449,24 +453,28 @@ function browserLocation(): Promise<HomeLocation> {
 function LocationFields({
     value,
     disabled,
+    finding,
     onChange,
+    onFinding,
 }: {
     value: Coordinates
     disabled: boolean
+    finding: boolean
     onChange: (value: Coordinates) => void
+    onFinding: (finding: boolean) => void
 }) {
-    const [finding, setFinding] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const onScreen = useRef(false)
     useEffect(() => {
         onScreen.current = true
         return () => {
             onScreen.current = false
+            onFinding(false)
         }
-    }, [])
+    }, [onFinding])
 
     async function fillFromBrowser() {
-        setFinding(true)
+        onFinding(true)
         setError(null)
         try {
             const found = await browserLocation()
@@ -474,7 +482,7 @@ function LocationFields({
         } catch (cause) {
             setError(failure(cause))
         } finally {
-            setFinding(false)
+            if (onScreen.current) onFinding(false)
         }
     }
 
