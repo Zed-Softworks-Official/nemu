@@ -1,4 +1,4 @@
-# Offer Nemu Cloud plans for hosted services
+# Offer Cloud Plans for hosted services
 
 Status: accepted. Amends ADR-0050. The Plan names, prices and Clerk slugs ship first (NEM-608). The other rules ship in later tickets of NEM-607.
 
@@ -6,18 +6,18 @@ Everything that runs on the Controller is free and stays free: Devices, Automati
 
 There are three Plans, in USD before tax:
 
-| | Community | Nemu Cloud | Nemu Cloud Plus |
+| | Community | Cloud | Cloud+ |
 | --- | --- | --- | --- |
 | Price | Free | $6.50 a month or $65 a year | $12 a month or $120 a year |
 | Covered Homes | 0 | 1 | 3 |
 | Cloud backups kept per Home | 0 | 7 | 30 |
 | Cloud backup storage | None | 1 GB per Account | 9 GB per Account, 3 GB per Home |
 
-Nemu Cloud was the Supporter Plan and Nemu Cloud Plus was the Whale Plan. Older ADRs use those names. The stored values `community`, `supporter` and `whale` don't change, because released Controllers read only those. Names, prices and limits live in one catalog, `packages/protocol/src/plans.ts`, which the cloud and the apps both read.
+Cloud was the Supporter Plan and Cloud+ was the Whale Plan. Older ADRs use those names. The stored values `community`, `supporter` and `whale` don't change, because released Controllers read only those. Names, prices and limits live in one catalog, `packages/protocol/src/plans.ts`, which the cloud and the apps both read.
 
 **Covered Homes.** A Plan belongs to an Account and covers Homes that Account owns, up to the Plan's limit. The Owner chooses which are covered first, and their Homes registered first fill the slots that are left. Everyone in a Covered Home gets its hosted services. Members don't pay, and their own Plans don't count. When the Plans of two Owners cover the same Home, the better one counts, then the lowest Account ID. The Home uses a slot of each, and its Cloud backup storage counts only towards the Account whose Plan counts.
 
-**Trial.** Each Home gets one 30-day Trial of Nemu Cloud, with no card. Convex remembers the Trial by Controller ID and keeps that record after the Home is deleted, so a Home can't start a second one.
+**Trial.** Each Home gets one 30-day Trial of the Cloud Plan, with no card. Convex remembers the Trial by Controller ID and keeps that record after the Home is deleted, so a Home can't start a second one.
 
 **Enforcement.** Convex enforces every paid rule, because a check in an app or on a Controller can be skipped. Buying a Plan, starting a Trial, the Home limit, the storage caps and the Relay rule each have a server-side switch that starts off, so each can be turned on, or off again, without a Release.
 

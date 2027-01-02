@@ -658,7 +658,7 @@ describe('Cloud backup settings', () => {
 
         expect(
             await screen.findByText(
-                /needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus/
+                /needs an Owner of this Home on the Cloud or Cloud\+ Plan/
             )
         ).toBeVisible()
         expect(

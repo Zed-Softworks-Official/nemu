@@ -238,7 +238,7 @@ describe('Cloud backup settings', () => {
         assert.equal(state.kind, 'needsPlan')
         assert.equal(
             state.message,
-            'Cloud backup needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus.'
+            'Cloud backup needs an Owner of this Home on the Cloud or Cloud+ Plan.'
         )
     })
 
@@ -256,7 +256,7 @@ describe('Cloud backup settings', () => {
         assert.equal(state.kind === 'lapsed' && state.daysLeft, 28)
         assert.match(
             state.message,
-            /^No Owner of this Home is on Nemu Cloud or Nemu Cloud Plus any more\. .* 28 days/
+            /^No Owner of this Home is on the Cloud or Cloud\+ Plan any more\. .* 28 days/
         )
     })
 
@@ -267,7 +267,7 @@ describe('Cloud backup settings', () => {
             deleteAt: null,
         })
         assert.equal(state.kind, 'entitled')
-        assert.match(state.message, /on Nemu Cloud Plus\.$/)
+        assert.match(state.message, /on the Cloud\+ Plan\.$/)
     })
 
     it('summarises the Last backup', () => {

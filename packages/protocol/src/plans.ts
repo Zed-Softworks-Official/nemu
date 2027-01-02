@@ -25,7 +25,7 @@ export const PLAN_CATALOG: Readonly<Record<Plan, Readonly<PlanOffer>>> = {
         homeBytes: 0,
     },
     supporter: {
-        name: 'Nemu Cloud',
+        name: 'Cloud',
         monthlyCents: 650,
         annualCents: 6_500,
         homes: 1,
@@ -34,7 +34,7 @@ export const PLAN_CATALOG: Readonly<Record<Plan, Readonly<PlanOffer>>> = {
         homeBytes: GB,
     },
     whale: {
-        name: 'Nemu Cloud Plus',
+        name: 'Cloud+',
         monthlyCents: 1_200,
         annualCents: 12_000,
         homes: 3,

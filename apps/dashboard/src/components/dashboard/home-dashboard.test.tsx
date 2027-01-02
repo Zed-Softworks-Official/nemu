@@ -132,7 +132,7 @@ it('says what remote access needs, and that the Home still works at home', async
         })
     )
     expect(
-        await screen.findByText('Remote access needs Nemu Cloud')
+        await screen.findByText('Remote access needs a Cloud Plan')
     ).toBeInTheDocument()
     expect(
         screen.getByText(

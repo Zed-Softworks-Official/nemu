@@ -46,7 +46,7 @@ Canary before the dashboard relies on the listing.
 ## Cloud backups and Plans (ADR-0050, ADR-0055)
 
 A Home may keep Cloud backups while it is a Covered Home: Convex keeps the
-newest 2 on Nemu Cloud or 7 on Nemu Cloud Plus (`PLAN_RETENTION`, until
+newest 2 on Cloud or 7 on Cloud+ (`PLAN_RETENTION`, until
 NEM-611 raises them to 7 and 30). A Home that stops being covered stops
 uploading at once and keeps its backups restorable for 30 days; the hourly
 `sweep Cloud backups` cron deletes them after that. Opting out or
@@ -59,8 +59,8 @@ backups and get one-time, 10-minute download grants over the websocket
 so no archive streams through an HTTP action. Convex stores only a
 SHA-256 of a grant's token.
 
-Names, prices and limits are in `PLAN_CATALOG`, in `@nemu/protocol/plans`. Nemu
-Cloud is stored as `supporter` and Nemu Cloud Plus as `whale`, because released
+Names, prices and limits are in `PLAN_CATALOG`, in `@nemu/protocol/plans`.
+Cloud is stored as `supporter` and Cloud+ as `whale`, because released
 Controllers read those values.
 
 ### Covered Homes
@@ -70,7 +70,7 @@ covered, by which Plan and who pays. It works the answer out on every read and
 stores nothing.
 
 - A Plan covers Homes its Account owns: an active `owner` route at the Home's
-  current identity epoch. Nemu Cloud covers 1 and Nemu Cloud Plus covers 3.
+  current identity epoch. Cloud covers 1 and Cloud+ covers 3.
   Members' Plans never count.
 - An Owner chooses Homes with `plans:chooseHomes`, kept in `hostedHomes`. The
   Homes they chose are covered first, in that order. Any slots left go to their
@@ -83,7 +83,7 @@ stores nothing.
 - When several Owners cover a Home, the best Plan counts, then the lowest
   Account ID. The Home uses a slot of each of them, and its storage counts only
   towards the one that pays.
-- A running Trial counts as Nemu Cloud when no paid Plan covers the Home. It
+- A running Trial counts as the Cloud Plan when no paid Plan covers the Home. It
   has no payer and uses nobody's slot or storage.
 
 The apps read `plans:overview` (the Account) and `plans:home` (one Home).
@@ -126,8 +126,8 @@ a Trial, and the hourly sweep starts any grace they missed.
 | Clerk slug | Plan |
 | --- | --- |
 | `community`, `free_user` | Community |
-| `supporter`, `nemu-cloud` | Nemu Cloud |
-| `whale`, `nemu-cloud-plus` | Nemu Cloud Plus |
+| `supporter`, `nemu-cloud` | Cloud |
+| `whale`, `nemu-cloud-plus` | Cloud+ |
 
 An item that gives a Plan under any other slug is refused with 503
 `unknown_plan`, so Svix retries it and the Account keeps its Plan. The log has
@@ -141,7 +141,7 @@ about it), so a Plan event from before the deletion can't bring it back.
 
 ### Trials
 
-`plans:startTrial` gives a Home its one 30-day Trial of Nemu Cloud. Any Owner
+`plans:startTrial` gives a Home its one 30-day Trial of the Cloud Plan. Any Owner
 can start it, without a card. The `trials` row holds the Controller ID, the
 start and the end. Deregistering doesn't delete it, so a restored or
 re-registered Home can't start a second one. Starting a Trial that is already
@@ -193,8 +193,8 @@ instance needs Kevin's approval.
 
 | Plan | Slug | Monthly | Annual |
 | --- | --- | --- | --- |
-| Nemu Cloud | `supporter` | $6.50 | See below |
-| Nemu Cloud Plus | `whale` | $12.00 | $10.00 a month, $120.00 a year |
+| Cloud | `supporter` | $6.50 | See below |
+| Cloud+ | `whale` | $12.00 | $10.00 a month, $120.00 a year |
 
 1. Edit the existing `supporter` and `whale` Plans. Don't create new ones. If
    Clerk won't change a price in place, make new Plans with the slugs
@@ -253,8 +253,8 @@ at the next sweep, with their Cloud backups, if it is within the 30 days.
 existing subscriber pays. After step 1 on production and before the next
 renewal, either:
 
-- switch in the app: open the account's Billing tab, pick Nemu Cloud or Nemu
-  Cloud Plus, and check the amount at checkout; or
+- switch in the app: open the account's Billing tab, pick Cloud or
+  Cloud+, and check the amount at checkout; or
 - in the Clerk dashboard, under Billing, Subscriptions, open Kevin's
   subscription, choose **Change price** (or **Change plan**) in the item's menu,
   and pick the new price.

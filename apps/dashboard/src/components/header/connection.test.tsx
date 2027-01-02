@@ -72,7 +72,7 @@ describe('Connection badge', () => {
             })
         )
         const badge = await screen.findByRole('link', {
-            name: 'Remote access needs Nemu Cloud',
+            name: 'Remote access needs a Cloud Plan',
         })
         expect(badge).toHaveAttribute('href', '/plan')
         expect(badge).toHaveAttribute('data-variant', 'warning-soft')

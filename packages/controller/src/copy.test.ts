@@ -118,7 +118,7 @@ describe('Shared copy', () => {
                 'Relay',
                 'Connecting…',
                 'Offline',
-                'Remote access needs Nemu Cloud',
+                'Remote access needs a Cloud Plan',
             ]
         )
     })

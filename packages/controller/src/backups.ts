@@ -130,7 +130,7 @@ export function retentionLabel(kept: number, retention: number): string {
     return `${kept} of ${retention} kept`
 }
 
-const ON_A_PAID_PLAN = `on ${PLAN_CATALOG.supporter.name} or ${PLAN_CATALOG.whale.name}`
+const ON_A_PAID_PLAN = `on the ${PLAN_CATALOG.supporter.name} or ${PLAN_CATALOG.whale.name} Plan`
 
 export const CLOUD_BACKUP_NEEDS_PLAN = `Cloud backup needs an Owner of this Home ${ON_A_PAID_PLAN}.`
 
@@ -159,7 +159,7 @@ export function cloudBackupPlanState(
     }
     return {
         kind: 'entitled',
-        message: `Included because an Owner of this Home is on ${PLAN_CATALOG[cloud.plan].name}.`,
+        message: `Included because an Owner of this Home is on the ${PLAN_CATALOG[cloud.plan].name} Plan.`,
     }
 }
 

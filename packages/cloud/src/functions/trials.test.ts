@@ -147,7 +147,7 @@ function answerWith(respond: () => Response | Promise<Response>) {
 }
 
 describe('A Home’s Trial', () => {
-    test('gives the Home Nemu Cloud for exactly 30 days', async () => {
+    test('gives the Home the Cloud Plan for exactly 30 days', async () => {
         const t = setup()
         await seedHome(t)
         expect((await entitlement(t)).plan).toBe('community')

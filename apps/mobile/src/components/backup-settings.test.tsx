@@ -93,7 +93,7 @@ describe('Backups in Settings', () => {
 
         expect(
             await screen.findByText(
-                'Cloud backup needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus.'
+                'Cloud backup needs an Owner of this Home on the Cloud or Cloud+ Plan.'
             )
         ).toBeTruthy()
     })

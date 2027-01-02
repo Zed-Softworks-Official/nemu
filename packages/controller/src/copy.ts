@@ -153,7 +153,7 @@ export function dismissAutomationNoticeConfirmation(
     }
 }
 
-export const REMOTE_ACCESS_NEEDS_PLAN = `Remote access needs ${PLAN_CATALOG.supporter.name}`
+export const REMOTE_ACCESS_NEEDS_PLAN = `Remote access needs a ${PLAN_CATALOG.supporter.name} Plan`
 
 const WORKS_AT_HOME = 'This Home still works on the Home network.'
 

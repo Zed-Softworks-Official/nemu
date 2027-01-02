@@ -46,7 +46,7 @@ export function ConnectionBadge() {
                     <ConnectionIcon mode={mode} />
                     <span className="max-sm:hidden">{label}</span>
                     <span className="sm:hidden">
-                        Needs {PLAN_CATALOG.supporter.name}
+                        Needs a {PLAN_CATALOG.supporter.name} Plan
                     </span>
                 </Link>
             </Badge>

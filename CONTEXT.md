@@ -116,7 +116,7 @@ A Home backup that the Controller stores in Convex on a schedule, for a Covered 
 _Avoid_: Remote backup, sync
 
 **Plan**:
-The subscription tier of an Account: Community, Nemu Cloud or Nemu Cloud Plus. A Plan belongs to an Account, not a Home, and pays only for hosted services. Everything local is free on every Plan. The stored values are `community`, `supporter` and `whale`.
+The subscription tier of an Account: Community, Cloud or Cloud+. A Plan belongs to an Account, not a Home, and pays only for hosted services. Everything local is free on every Plan. The stored values are `community`, `supporter` and `whale`.
 _Avoid_: Tier, subscription level, Supporter, Whale
 
 **Covered Home**:
@@ -124,7 +124,7 @@ A Home that gets hosted services, because the Plan of one of its Owners covers i
 _Avoid_: Paid Home, premium Home
 
 **Trial**:
-The one 30-day period in which a Home gets Nemu Cloud without a card. It belongs to the Home, not an Account, and a Home never gets a second one.
+The one 30-day period in which a Home gets the Cloud Plan without a card. It belongs to the Home, not an Account, and a Home never gets a second one.
 _Avoid_: Free plan, demo
 
 **Room**:

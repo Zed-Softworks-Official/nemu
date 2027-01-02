@@ -382,7 +382,7 @@ describe('connection status', () => {
 
     it('says remote access needs a Plan without selling one', async () => {
         await renderSurface(home({ lanReachable: false, relayCovered: false }))
-        await screen.findByText('Remote access needs Nemu Cloud')
+        await screen.findByText('Remote access needs a Cloud Plan')
         expect(
             screen.getByText(
                 'This Home still works on the Home network. Your Devices appear here once it can be reached.'
@@ -390,7 +390,7 @@ describe('connection status', () => {
         ).toBeTruthy()
         expect(screen.getByText('Try again')).toBeTruthy()
         expect(screen.queryByRole('link')).toBeNull()
-        expect(screen.queryByText(/Plan|\$|nemu\./)).toBeNull()
+        expect(screen.queryByText(/See Plans|subscribe|\$|nemu\./)).toBeNull()
         expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
     })
 })
