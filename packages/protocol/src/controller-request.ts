@@ -210,9 +210,6 @@ export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
-        'commissionMatter',
-        'getMatterWifi',
-        'saveMatterWifi',
         'tailServiceLog',
         'openUpdaterLink',
         'replaceRecoveryKey',

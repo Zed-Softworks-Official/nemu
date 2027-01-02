@@ -465,7 +465,7 @@ export class ControllerConnection {
     async commissionMatter(
         request: CommissionRequest
     ): Promise<CommissionResponse> {
-        const transport = this.requireHomeNetworkTransport(
+        const transport = this.requireConnectedTransport(
             'Adding Matter Devices'
         )
         if (!transport.commissionMatter) {
@@ -489,7 +489,7 @@ export class ControllerConnection {
     }
 
     async getMatterWifi(): Promise<MatterWifiResponse> {
-        const transport = this.requireHomeNetworkTransport(
+        const transport = this.requireConnectedTransport(
             'Adding Matter Devices'
         )
         if (!transport.getMatterWifi) {
@@ -503,7 +503,7 @@ export class ControllerConnection {
     async saveMatterWifi(
         request: SaveMatterWifiRequest
     ): Promise<MatterWifiResponse> {
-        const transport = this.requireHomeNetworkTransport(
+        const transport = this.requireConnectedTransport(
             'Adding Matter Devices'
         )
         if (!transport.saveMatterWifi) {

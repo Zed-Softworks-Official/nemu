@@ -5,7 +5,6 @@ import {
     commissioningFailureGuidance,
     deviceKind,
     failureTitle,
-    matterNeedsHomeNetworkCopy,
     readMatterCode,
     useDevicePairing,
 } from '@nemu/controller'
@@ -20,7 +19,6 @@ import {
     Circle,
     CircleCheck,
     CircleDot,
-    House,
     type LucideIcon,
     Plus,
     TriangleAlert,
@@ -172,20 +170,6 @@ function AddDeviceSteps({
                 />
             )
         }
-        if (pairingKind === 'matter' && pairing.matterNeedsHomeNetwork) {
-            return (
-                <View className="gap-3">
-                    <MatterNeedsHomeNetwork />
-                    <View className="flex-row">
-                        <Button
-                            onPress={pairing.reset}
-                            title="Back"
-                            variant="outline"
-                        />
-                    </View>
-                </View>
-            )
-        }
         if (pairingKind === 'matter') {
             return (
                 <MatterCodeStep
@@ -224,7 +208,7 @@ function AddDeviceSteps({
                 </Text>
                 <View className="flex-row gap-2">
                     <Button
-                        disabled={!reachable || pairing.matterNeedsHomeNetwork}
+                        disabled={!reachable}
                         onPress={() => {
                             setNotice(null)
                             pairing.chooseMatter()
@@ -242,9 +226,6 @@ function AddDeviceSteps({
                         variant="outline"
                     />
                 </View>
-                {pairing.matterNeedsHomeNetwork ? (
-                    <MatterNeedsHomeNetwork />
-                ) : null}
             </View>
         )
     })()
@@ -261,16 +242,6 @@ function AddDeviceSteps({
             ) : null}
             {step}
         </>
-    )
-}
-
-function MatterNeedsHomeNetwork() {
-    return (
-        <Notice
-            description={matterNeedsHomeNetworkCopy.description}
-            icon={House}
-            title={matterNeedsHomeNetworkCopy.title}
-        />
     )
 }
 

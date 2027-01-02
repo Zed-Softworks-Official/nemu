@@ -871,7 +871,6 @@ export function useDevicePairing(): {
     error: Error | null
     secondsRemaining: number
     commissioningStep: CommissioningProgress | null
-    matterNeedsHomeNetwork: boolean
     savedWifi: MatterWifiResponse | null
     chooseMatter: () => void
     chooseZigbee: () => void
@@ -1156,7 +1155,12 @@ export function useDevicePairing(): {
     }, [])
 
     useEffect(() => {
-        if (pairingKind !== 'matter' || status.mode !== 'lan') return
+        if (
+            pairingKind !== 'matter' ||
+            (status.mode !== 'lan' && status.mode !== 'relay')
+        ) {
+            return
+        }
         let current = true
         getMatterWifi()
             .catch(() => ({ configured: false }))
@@ -1208,14 +1212,6 @@ export function useDevicePairing(): {
                 knownDeviceIds.current = new Set(
                     existing.map((device) => device.id)
                 )
-                const { mode } = connection.getStatus()
-                if (mode !== 'lan') {
-                    throw new Error(
-                        mode === 'relay'
-                            ? 'Adding a Matter Device needs the Home network. Connect to it and try again.'
-                            : 'The Controller can’t be reached. Nothing was started.'
-                    )
-                }
             } catch (err) {
                 if (!isCurrentPairingAttempt(attempt)) return
                 setError(toError(err))
@@ -1244,13 +1240,7 @@ export function useDevicePairing(): {
                 setPhase('error')
             }
         },
-        [
-            absorbMatterJoins,
-            commissionMatter,
-            connection,
-            getDevices,
-            stopPairingRadios,
-        ]
+        [absorbMatterJoins, commissionMatter, getDevices, stopPairingRadios]
     )
 
     const selectDevice = useCallback(
@@ -1321,7 +1311,6 @@ export function useDevicePairing(): {
         error,
         secondsRemaining,
         commissioningStep,
-        matterNeedsHomeNetwork: status.mode === 'relay',
         savedWifi,
         chooseMatter,
         chooseZigbee,

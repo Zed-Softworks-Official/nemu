@@ -6,7 +6,6 @@ import {
     CONTROLLER_UNREACHABLE,
     connectionCopy,
     failureTitle,
-    matterNeedsHomeNetworkCopy,
     NO_ROOM,
     readMatterCode,
     roomChoiceMissing,
@@ -173,13 +172,6 @@ export function DevicePairingWizard() {
 
             {pairing.pairingKind === 'matter' &&
             pairing.phase === 'idle' &&
-            pairing.matterNeedsHomeNetwork ? (
-                <MatterNeedsHomeNetwork onBack={pairing.reset} />
-            ) : null}
-
-            {pairing.pairingKind === 'matter' &&
-            pairing.phase === 'idle' &&
-            !pairing.matterNeedsHomeNetwork &&
             pairing.matterStep === 'ready' ? (
                 <MatterReadyStep
                     onBack={pairing.reset}
@@ -189,7 +181,6 @@ export function DevicePairingWizard() {
 
             {pairing.pairingKind === 'matter' &&
             pairing.phase === 'idle' &&
-            !pairing.matterNeedsHomeNetwork &&
             pairing.matterStep === 'scan' ? (
                 <MatterScanStep
                     code={matterCode}
@@ -203,7 +194,6 @@ export function DevicePairingWizard() {
 
             {pairing.pairingKind === 'matter' &&
             pairing.phase === 'idle' &&
-            !pairing.matterNeedsHomeNetwork &&
             pairing.matterStep === 'wifi' ? (
                 <MatterWifiStep
                     hasSavedWifi={hasSavedWifi}
@@ -388,26 +378,6 @@ function ZigbeePrepareStep({
             </Card>
             <ZigbeeTips />
         </PageColumns>
-    )
-}
-
-function MatterNeedsHomeNetwork({ onBack }: { onBack: () => void }) {
-    return (
-        <Card>
-            <CardHeader className="text-center">
-                <CardTitle>
-                    <h2>{matterNeedsHomeNetworkCopy.title}</h2>
-                </CardTitle>
-                <CardDescription className="mx-auto max-w-md leading-relaxed">
-                    {matterNeedsHomeNetworkCopy.description}
-                </CardDescription>
-            </CardHeader>
-            <CardFooter className="border-t">
-                <Button onClick={onBack} variant="ghost">
-                    Back
-                </Button>
-            </CardFooter>
-        </Card>
     )
 }
 

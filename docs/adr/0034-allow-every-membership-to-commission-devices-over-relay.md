@@ -8,7 +8,7 @@ More generally, Relay matches LAN for every authorized operation except the thre
 
 ## Pairing codes and Wi-Fi credentials
 
-From 2026-11-23, an interim limit kept Matter pairing codes and Matter Wi-Fi credentials off the Relay, because Convex could read Relay envelopes. Envelopes are now encrypted end to end (NEM-63), and ADR-0044's amendment of 2027-01-01 lifts the limit. The decision above holds in full for Matter and Zigbee. Core and the clients keep refusing these actions over the Relay until NEM-98 ships.
+From 2026-11-23, an interim limit kept Matter pairing codes and Matter Wi-Fi credentials off the Relay, because Convex could read Relay envelopes. Envelopes are now encrypted end to end (NEM-63), and ADR-0044's amendment of 2027-01-01 lifted the limit, implemented in NEM-98. The decision above holds in full for Matter and Zigbee.
 
 ADR-0044 also holds the list of actions that need a Local link. It is longer than the three Presence checks above.
 

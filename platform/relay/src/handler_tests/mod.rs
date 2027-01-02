@@ -896,56 +896,60 @@ async fn reads_store_no_outcome() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_link() {
+async fn local_link_only_actions_are_refused_over_the_relay() {
+    const RECOVERY_KEY: &str = "Replacing the Recovery Key needs this device on the Home network.";
+    const LOCAL_BACKUP: &str = "Saving a local backup needs this device on the Home network.";
+    const RESTORE: &str = "Restoring a Home needs this device on the Home network.";
+    const CONTROLLER_WIFI: &str =
+        "Changing the Controller's Wi-Fi needs this device on the Home network.";
+
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
-    let matter_refusal = |action: &str| {
-        (
-            "unsupported_action",
-            format!(
-                "{action:?} is not available over Relay. It needs this phone on the Home network."
-            ),
-        )
-    };
-    let cases = [
-        (
-            json!({ "type": "commissionMatter", "code": "34970112332" }),
-            matter_refusal("commissionMatter"),
-        ),
-        (
-            json!({ "type": "getMatterWifi" }),
-            matter_refusal("getMatterWifi"),
-        ),
-        (
-            json!({ "type": "saveMatterWifi", "wifiSsid": "home", "wifiPassword": "hunter2" }),
-            matter_refusal("saveMatterWifi"),
-        ),
-        (
-            json!({ "type": "tailServiceLog", "service": "core" }),
-            (
-                "tail_needs_lan",
-                "Live tail needs the Home network. Over Relay, read a Service log snapshot."
-                    .to_string(),
-            ),
-        ),
+    let tail = json!({ "type": "tailServiceLog", "service": "core" });
+    let sent = client.seal("tail", tail);
+    let refused = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&refused), "tail_needs_lan", "{refused}");
+
+    for (action, message) in [
         (
             json!({ "type": "openUpdaterLink", "offer": "v=0" }),
-            (
-                "unsupported_action",
-                "The Updater link needs a Local link to the Controller.".to_string(),
-            ),
+            "The Updater link needs a Local link to the Controller.",
         ),
-    ];
-    for (action, (code, message)) in cases {
+        (json!({ "type": "replaceRecoveryKey" }), RECOVERY_KEY),
+        (json!({ "type": "saveLocalBackup" }), LOCAL_BACKUP),
+        (
+            json!({ "type": "readLocalBackup", "downloadId": "d", "offset": 0 }),
+            LOCAL_BACKUP,
+        ),
+        (json!({ "type": "beginRestore", "confirm": true }), RESTORE),
+        (
+            json!({ "type": "uploadRestorePiece", "uploadId": "u", "offset": 0, "data": "" }),
+            RESTORE,
+        ),
+        (
+            json!({ "type": "restoreCloudBackup", "confirm": true }),
+            RESTORE,
+        ),
+        (
+            json!({ "type": "listControllerWifiNetworks" }),
+            CONTROLLER_WIFI,
+        ),
+        (
+            json!({ "type": "joinControllerWifi", "ssid": "home", "password": "hunter2" }),
+            CONTROLLER_WIFI,
+        ),
+        (
+            json!({ "type": "confirmControllerWifi", "changeId": "c" }),
+            CONTROLLER_WIFI,
+        ),
+        (json!({ "type": "forgetControllerWifi" }), CONTROLLER_WIFI),
+    ] {
         let sent = client.seal("relay", action);
-        let refused = home.exchange_on(RequestPath::RELAY, &client, &sent).await;
-        assert_eq!(error_code(&refused), code, "{refused}");
+        let refused = home.exchange(&client, &sent).await;
+        assert_eq!(error_code(&refused), "unsupported_action", "{refused}");
         assert_eq!(refused["error"]["message"], message, "{refused}");
-        for secret in ["34970112332", "hunter2"] {
-            assert!(!refused.to_string().contains(secret), "{refused}");
-        }
     }
 }
 
@@ -1027,6 +1031,169 @@ async fn matter_commissioning_on_a_local_link_hands_the_code_to_the_matter_adapt
     );
 }
 
+const PAIRING_CODE: &str = "34970112332";
+const WIFI_NAME: &str = "attic-network";
+const WIFI_PASSWORD: &str = "hunter22-secret";
+
+fn commission_matter() -> Value {
+    json!({
+        "type": "commissionMatter",
+        "code": PAIRING_CODE,
+        "wifiSsid": WIFI_NAME,
+        "wifiPassword": WIFI_PASSWORD,
+    })
+}
+
+async fn relay_commissionings(home: &Home, client: &Client) -> Vec<nemu_home::audit::AuditRow> {
+    nemu_home::audit::list_recent(&home.state().home.db, 1_000)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|row| {
+            row.kind == "relay_commissioning" && row.detail["accessClientId"] == client.id.as_str()
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_and_a_member_each_commission_a_matter_device_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+
+    for (role, seed) in [("owner", 1), ("member", 2)] {
+        let user_id = format!("user_{role}");
+        let mut client = home.client(&user_id, role, seed).await;
+        let member = find_member_by_user_id(&home.state().home.db, &user_id)
+            .await
+            .unwrap()
+            .unwrap();
+        matter.commissioned.lock().unwrap().clear();
+
+        let sent = client.seal("commission", commission_matter());
+        let started = home.exchange(&client, &sent).await;
+        let retry = client.seal("commission", commission_matter());
+        let retried = home.exchange(&client, &retry).await;
+
+        assert_eq!(started, json!({ "type": "commissionMatter", "ok": true }));
+        assert_eq!(retried, started);
+        assert_eq!(
+            *matter.commissioned.lock().unwrap(),
+            vec![json!({
+                "code": PAIRING_CODE,
+                "wifiSsid": WIFI_NAME,
+                "wifiPassword": WIFI_PASSWORD,
+            })]
+        );
+
+        let audited = relay_commissionings(&home, &client).await;
+        assert_eq!(audited.len(), 1, "{audited:?}");
+        assert_eq!(audited[0].actor_user_id.as_deref(), Some(user_id.as_str()));
+        assert_eq!(
+            audited[0].summary,
+            format!("{role} started matter commissioning over Relay from phone")
+        );
+        assert_eq!(
+            audited[0].detail,
+            json!({
+                "membershipId": member.id,
+                "role": role,
+                "accessClientId": client.id,
+                "accessClientLabel": "phone",
+                "protocol": "matter",
+                "via": "relay",
+            })
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn only_commissioning_started_over_the_relay_is_audited_as_relay_commissioning() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::with_commands(Arc::new(RecordingMatter::default())).await;
+    let mut client = home.client("user_member", "member", 1).await;
+    let permit_join = json!({ "type": "permitJoin", "seconds": 60 });
+
+    for (request_id, action) in [
+        ("matter", commission_matter()),
+        ("zigbee", permit_join.clone()),
+    ] {
+        let sent = client.seal(request_id, action);
+        let reply = home.exchange_on(home.local_link(), &client, &sent).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    assert!(relay_commissionings(&home, &client).await.is_empty());
+
+    let sent = client.seal("zigbee-relay", permit_join);
+    assert_eq!(home.exchange(&client, &sent).await["ok"], true);
+    let audited = relay_commissionings(&home, &client).await;
+    assert_eq!(audited.len(), 1, "{audited:?}");
+    assert_eq!(audited[0].detail["protocol"], "zigbee");
+}
+
+fn everything_convex_can_read(envelope: &impl serde::Serialize) -> Vec<u8> {
+    let envelope = serde_json::to_value(envelope).unwrap();
+    let mut readable = envelope.to_string().into_bytes();
+    for opaque in ["enc", "ciphertext", "signature"] {
+        if let Some(encoded) = envelope[opaque].as_str() {
+            readable.extend(b64url_decode(encoded).unwrap());
+        }
+    }
+    readable
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn no_pairing_code_or_wifi_credential_is_readable_in_a_relay_envelope() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_member", "member", 1).await;
+    let wifi = json!({ "type": "matterWifi", "configured": true, "networkName": WIFI_NAME });
+
+    for (request_id, action, expected) in [
+        (
+            "commission",
+            commission_matter(),
+            json!({ "type": "commissionMatter", "ok": true }),
+        ),
+        (
+            "save",
+            json!({
+                "type": "saveMatterWifi",
+                "wifiSsid": WIFI_NAME,
+                "wifiPassword": WIFI_PASSWORD,
+            }),
+            wifi.clone(),
+        ),
+        ("read", json!({ "type": "getMatterWifi" }), wifi.clone()),
+    ] {
+        let sent = client.seal(request_id, action);
+        let reply = home
+            .mailbox
+            .deliver(RequestPath::RELAY, &sent.sealed)
+            .await
+            .unwrap();
+        for envelope in [
+            everything_convex_can_read(&sent.sealed),
+            everything_convex_can_read(&reply),
+        ] {
+            for secret in [PAIRING_CODE, WIFI_NAME, WIFI_PASSWORD, "Matter", "matter"] {
+                assert!(
+                    !envelope
+                        .windows(secret.len())
+                        .any(|bytes| bytes == secret.as_bytes()),
+                    "{secret} is readable in {request_id}"
+                );
+            }
+        }
+        assert_eq!(client.open(&sent, Some(reply)), expected);
+    }
+    assert_eq!(matter.commissioned.lock().unwrap()[0]["code"], PAIRING_CODE);
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
@@ -1102,22 +1269,31 @@ async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
+async fn matter_wifi_is_saved_and_read_on_either_path_without_its_password() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let mut client = home.client("user_owner", "owner", 1).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
 
-    let sent = client.seal(
-        "save",
-        json!({ "type": "saveMatterWifi", "wifiSsid": "attic", "wifiPassword": "hunter22" }),
-    );
-    let saved = home.exchange_on(home.local_link(), &client, &sent).await;
-    let expected = json!({ "type": "matterWifi", "configured": true, "networkName": "attic" });
-    assert_eq!(saved, expected);
+    for (path, ssid) in [(home.local_link(), "attic"), (RequestPath::RELAY, "cellar")] {
+        for (client, name) in [
+            (&mut owner, format!("{ssid}-owner")),
+            (&mut member, format!("{ssid}-member")),
+        ] {
+            let save = json!({
+                "type": "saveMatterWifi",
+                "wifiSsid": name,
+                "wifiPassword": "hunter22",
+            });
+            let sent = client.seal(&format!("save-{name}"), save);
+            let saved = home.exchange_on(path, client, &sent).await;
+            let expected = json!({ "type": "matterWifi", "configured": true, "networkName": name });
+            assert_eq!(saved, expected);
 
-    let sent = client.seal("read", json!({ "type": "getMatterWifi" }));
-    let read = home.exchange_on(home.local_link(), &client, &sent).await;
-    assert_eq!(read, expected);
+            let sent = client.seal("read", json!({ "type": "getMatterWifi" }));
+            assert_eq!(home.exchange_on(path, client, &sent).await, expected);
+        }
+    }
 }
 
 use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
