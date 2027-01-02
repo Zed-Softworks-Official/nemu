@@ -71,6 +71,7 @@ export type PlanEvent =
           accountId: string
           eventAt: number
       }
+    | { kind: 'unknown_plan'; slug: string | null }
     | { kind: 'ignored' }
 
 const SUBSCRIPTION_EVENTS = new Set([
@@ -109,14 +110,17 @@ export function planEvent(event: unknown): PlanEvent | null {
     ) {
         return null
     }
-    const plans = data.items
-        .filter(
-            (item): item is Record<string, unknown> =>
-                isRecord(item) && item.status === 'active'
-        )
-        .map((item) =>
-            planForSlug(isRecord(item.plan) ? item.plan.slug : undefined)
-        )
+    const plans: Plan[] = []
+    for (const item of data.items) {
+        if (!isRecord(item) || item.status !== 'active') continue
+        const slug =
+            isRecord(item.plan) && typeof item.plan.slug === 'string'
+                ? item.plan.slug
+                : null
+        const plan = slug === null ? null : planForSlug(slug)
+        if (plan === null) return { kind: 'unknown_plan', slug }
+        plans.push(plan)
+    }
     return {
         kind: 'plan',
         accountId: data.payer.user_id,

@@ -1,3 +1,4 @@
+import { BACKUP_GRACE_DAYS } from '@nemu/protocol/plans'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
 import { type Entitlement, homeEntitlement } from './plans'
@@ -5,7 +6,7 @@ import { type Entitlement, homeEntitlement } from './plans'
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
-export const GRACE_MS = 30 * DAY
+export const GRACE_MS = BACKUP_GRACE_DAYS * DAY
 
 export const GRANT_TTL_MS = 10 * MINUTE
 

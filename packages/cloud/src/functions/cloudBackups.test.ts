@@ -7,6 +7,7 @@ import {
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import type { Plan } from '../lib/plans'
 import { api, internal } from './_generated/api'
 import schema from './schema'
 
@@ -22,7 +23,6 @@ const STRANGER = 'user_stranger'
 const SITE_URL = 'https://nemu-test.convex.site'
 const DAY = 24 * 60 * 60 * 1000
 
-type Plan = 'community' | 'supporter' | 'whale'
 type Route = {
     accountId: string
     role?: 'owner' | 'member'
@@ -540,7 +540,7 @@ describe('Unrecorded uploads', () => {
 })
 
 describe('Retention', () => {
-    test('keeps the newest 2 for a Supporter Home', async () => {
+    test('keeps the newest 2 for a Nemu Cloud Home', async () => {
         const t = setup()
         await seedHome(t)
         await setPlan(t, OWNER, 'supporter')
@@ -557,7 +557,7 @@ describe('Retention', () => {
         expect(await storedFiles(t)).toHaveLength(2)
     })
 
-    test('keeps the newest 7 for a Whale Home', async () => {
+    test('keeps the newest 7 for a Nemu Cloud Plus Home', async () => {
         const t = setup()
         await seedHome(t)
         await setPlan(t, OWNER, 'whale')
@@ -591,7 +591,7 @@ describe('Retention', () => {
         ])
     })
 
-    test('a Whale→Supporter drop keeps extra backups until the next recorded backup', async () => {
+    test('a drop from Nemu Cloud Plus to Nemu Cloud keeps extra backups until the next recorded backup', async () => {
         const t = setup()
         await seedHome(t)
         await setPlan(t, OWNER, 'whale')

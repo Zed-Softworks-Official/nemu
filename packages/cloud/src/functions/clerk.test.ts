@@ -30,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllEnvs()
+    vi.restoreAllMocks()
 })
 
 async function sign(
@@ -161,6 +162,102 @@ describe('The Clerk webhook', () => {
             ).toEqual({ status: 200, body: { ok: true } })
             expect(await planOf(t), type).toBe(plan)
         }
+    })
+
+    test('maps every Clerk slug to its Plan', async () => {
+        const t = setup()
+
+        for (const [slug, plan] of [
+            ['supporter', 'supporter'],
+            ['community', 'community'],
+            ['nemu-cloud', 'supporter'],
+            ['free_user', 'community'],
+            ['whale', 'whale'],
+            ['nemu-cloud-plus', 'whale'],
+        ] as const) {
+            expect(
+                await deliver(
+                    t,
+                    subscription('subscription.updated', [
+                        { status: 'active', slug },
+                    ])
+                ),
+                slug
+            ).toEqual({ status: 200, body: { ok: true } })
+            expect(await planOf(t), slug).toBe(plan)
+        }
+    })
+
+    test('an unknown active slug is refused for a retry and leaves the Account’s Plan alone', async () => {
+        const t = setup()
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        await deliver(
+            t,
+            subscription('subscription.created', [
+                { status: 'active', slug: 'whale' },
+            ])
+        )
+
+        for (const items of [
+            [{ status: 'active', slug: 'nemu-cloud-max' }],
+            [
+                { status: 'active', slug: 'community' },
+                { status: 'active', slug: 'nemu-cloud-max' },
+            ],
+        ]) {
+            log.mockClear()
+            expect(
+                await deliver(t, subscription('subscription.updated', items))
+            ).toEqual({ status: 503, body: { error: 'unknown_plan' } })
+            expect(await planOf(t)).toBe('whale')
+            expect(log.mock.calls).toEqual([
+                [
+                    'Unknown Clerk plan slug',
+                    { slug: 'nemu-cloud-max', svixId: `msg_${eventCount}` },
+                ],
+            ])
+        }
+    })
+
+    test('an unknown slug that is no longer active does not hold up the event', async () => {
+        const t = setup()
+        await deliver(
+            t,
+            subscription('subscription.created', [
+                { status: 'active', slug: 'whale' },
+            ])
+        )
+
+        expect(
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'ended', slug: 'nemu-cloud-max' },
+                    { status: 'active', slug: 'supporter' },
+                ])
+            )
+        ).toEqual({ status: 200, body: { ok: true } })
+        expect(await planOf(t)).toBe('supporter')
+    })
+
+    test('a cancellation moves the Account to Community', async () => {
+        const t = setup()
+        await deliver(
+            t,
+            subscription('subscription.created', [
+                { status: 'active', slug: 'nemu-cloud' },
+            ])
+        )
+
+        expect(
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'ended', slug: 'nemu-cloud' },
+                ])
+            )
+        ).toEqual({ status: 200, body: { ok: true } })
+        expect(await planOf(t)).toBe('community')
     })
 
     test('user.deleted forgets the Account’s Plan', async () => {

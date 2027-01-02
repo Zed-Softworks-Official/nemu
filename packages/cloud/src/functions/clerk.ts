@@ -2,7 +2,7 @@ import { v } from 'convex/values'
 import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
 import { reevaluate } from '../lib/cloudBackups'
 import { json, jsonError } from '../lib/http'
-import { homesOwnedBy } from '../lib/plans'
+import { homesOwnedBy, planValidator } from '../lib/plans'
 import { internal } from './_generated/api'
 import {
     httpAction,
@@ -34,11 +34,7 @@ export const setAccountPlan = internalMutation({
     args: {
         accountId: v.string(),
         eventAt: v.number(),
-        plan: v.union(
-            v.literal('community'),
-            v.literal('supporter'),
-            v.literal('whale')
-        ),
+        plan: planValidator,
     },
     returns: v.null(),
     handler: async (ctx, { accountId, plan, eventAt }) => {
@@ -126,6 +122,14 @@ export const clerkWebhookHttp = httpAction(async (ctx, req) => {
     }
     const event = planEvent(parsed)
     if (!event) return jsonError(400, 'malformed')
+    if (event.kind === 'unknown_plan') {
+        // biome-ignore lint/suspicious/noConsole: the only trace of a slug missing from CLERK_PLAN_SLUGS
+        console.error('Unknown Clerk plan slug', {
+            slug: event.slug,
+            svixId: req.headers.get('svix-id'),
+        })
+        return jsonError(503, 'unknown_plan')
+    }
 
     try {
         if (event.kind === 'plan') {

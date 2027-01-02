@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
+import { planValidator } from '../lib/plans'
 
 export default defineSchema({
     controllers: defineTable({
@@ -100,11 +101,7 @@ export default defineSchema({
 
     accountPlans: defineTable({
         accountId: v.string(),
-        plan: v.union(
-            v.literal('community'),
-            v.literal('supporter'),
-            v.literal('whale')
-        ),
+        plan: planValidator,
         eventAt: v.optional(v.number()),
         updatedAt: v.number(),
     }).index('by_account', ['accountId']),

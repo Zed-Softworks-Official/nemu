@@ -19,7 +19,12 @@ import { authedMutation, authedQuery } from '../lib/customFunctions'
 import { codedError } from '../lib/errors'
 import { json, jsonError, readJson, withControllerSession } from '../lib/http'
 import { currentEpoch } from '../lib/membershipRoutes'
-import { homeEntitlement, homesOwnedBy, isHomeOwner } from '../lib/plans'
+import {
+    homeEntitlement,
+    homesOwnedBy,
+    isHomeOwner,
+    planValidator,
+} from '../lib/plans'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import {
@@ -43,12 +48,6 @@ const errorValidator = v.object({
         v.literal('wrong_controller')
     ),
 })
-
-const planValidator = v.union(
-    v.literal('community'),
-    v.literal('supporter'),
-    v.literal('whale')
-)
 
 const backupViewValidator = v.object({
     backupId: v.id('cloudBackups'),

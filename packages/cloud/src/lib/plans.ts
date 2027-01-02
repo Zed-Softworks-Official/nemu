@@ -1,9 +1,11 @@
+import { PLANS, type Plan } from '@nemu/protocol/plans'
+import { literals } from 'convex-helpers/validators'
 import type { QueryCtx } from '../functions/_generated/server'
 import { currentEpoch } from './membershipRoutes'
 
-export const PLANS = ['community', 'supporter', 'whale'] as const
+export { PLANS, type Plan }
 
-export type Plan = (typeof PLANS)[number]
+export const planValidator = literals(...PLANS)
 
 export const PLAN_RETENTION: Record<Plan, number> = {
     community: 0,
@@ -12,14 +14,18 @@ export const PLAN_RETENTION: Record<Plan, number> = {
 }
 
 export const CLERK_PLAN_SLUGS: Readonly<Record<string, Plan>> = {
+    community: 'community',
+    free_user: 'community',
     supporter: 'supporter',
+    'nemu-cloud': 'supporter',
     whale: 'whale',
+    'nemu-cloud-plus': 'whale',
 }
 
-export function planForSlug(slug: unknown): Plan {
-    return typeof slug === 'string' && Object.hasOwn(CLERK_PLAN_SLUGS, slug)
+export function planForSlug(slug: string): Plan | null {
+    return Object.hasOwn(CLERK_PLAN_SLUGS, slug)
         ? (CLERK_PLAN_SLUGS[slug] as Plan)
-        : 'community'
+        : null
 }
 
 export function bestPlan(plans: Iterable<Plan>): Plan {
