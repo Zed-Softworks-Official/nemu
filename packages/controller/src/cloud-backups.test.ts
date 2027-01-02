@@ -79,7 +79,7 @@ describe('Cloud backup settings', () => {
         assert.equal(status.backupTime, '04:15')
     })
 
-    it('a Home whose Owners have no Supporter or Whale Plan cannot turn it on', async () => {
+    it('a Home whose Owners are all on Community cannot turn it on', async () => {
         const cloud = new FakeCloud({ plan: 'community' })
         const connection = await connected('lan', home(cloud))
 

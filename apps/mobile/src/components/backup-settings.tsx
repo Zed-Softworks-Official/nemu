@@ -1,6 +1,7 @@
 import {
     BACKUP_KEY_CHANGED,
     backupKeyChangedSinceSeen,
+    CLOUD_BACKUP_NEEDS_PLAN,
     failureTitle,
     lastBackupSummary,
     noCloudBackupTitle,
@@ -261,7 +262,7 @@ function CloudBackup({
             ) : (
                 <Text className="text-muted-foreground text-sm">
                     {status.cloud?.plan === 'community'
-                        ? 'Cloud backup needs an Owner on the Supporter Plan.'
+                        ? CLOUD_BACKUP_NEEDS_PLAN
                         : 'Cloud backup is off. Turn it on from the Backups page on the dashboard.'}
                 </Text>
             )}

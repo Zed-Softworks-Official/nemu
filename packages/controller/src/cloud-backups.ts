@@ -1,6 +1,7 @@
 import {
     ApiError,
     type CloudRestoreProgress,
+    type Plan,
     type RestoreOutcome,
 } from '@nemu/protocol'
 import {
@@ -40,7 +41,7 @@ export type CloudBackup = {
 
 export type HomeCloudBackups = {
     optedIn: boolean
-    plan: 'community' | 'supporter' | 'whale'
+    plan: Plan
     retention: number
     lapsedAt: number | null
     deleteAt: number | null

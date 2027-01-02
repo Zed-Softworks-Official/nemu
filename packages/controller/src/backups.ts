@@ -2,6 +2,7 @@ import {
     ApiError,
     type CloudBackupStatus,
     type ConnectionMode,
+    PLAN_CATALOG,
     UNKNOWN_ACCESS_CLIENT_ERROR_CODE,
 } from '@nemu/protocol'
 import type {
@@ -129,17 +130,15 @@ export function retentionLabel(kept: number, retention: number): string {
     return `${kept} of ${retention} kept`
 }
 
-const PLAN_NAMES: Record<HomeCloudBackups['plan'], string> = {
-    community: 'Community',
-    supporter: 'Supporter',
-    whale: 'Whale',
-}
+const ON_A_PAID_PLAN = `on ${PLAN_CATALOG.supporter.name} or ${PLAN_CATALOG.whale.name}`
+
+export const CLOUD_BACKUP_NEEDS_PLAN = `Cloud backup needs an Owner of this Home ${ON_A_PAID_PLAN}.`
 
 const DAY_MS = 86_400_000
 
 export type CloudBackupPlanState =
     | { kind: 'entitled'; message: string }
-    | { kind: 'needsSupporter'; message: string }
+    | { kind: 'needsPlan'; message: string }
     | { kind: 'lapsed'; daysLeft: number; deleteAt: number; message: string }
 
 export function cloudBackupPlanState(
@@ -152,19 +151,15 @@ export function cloudBackupPlanState(
             kind: 'lapsed',
             daysLeft,
             deleteAt: cloud.deleteAt,
-            message: `No Owner of this Home is on the Supporter or Whale Plan any more. Its Cloud backups are deleted in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}: download one or renew before then.`,
+            message: `No Owner of this Home is ${ON_A_PAID_PLAN} any more. Its Cloud backups are deleted in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}: download one or renew before then.`,
         }
     }
     if (cloud.plan === 'community') {
-        return {
-            kind: 'needsSupporter',
-            message:
-                'Cloud backup needs an Owner of this Home on the Supporter or Whale Plan.',
-        }
+        return { kind: 'needsPlan', message: CLOUD_BACKUP_NEEDS_PLAN }
     }
     return {
         kind: 'entitled',
-        message: `Included with an Owner’s ${PLAN_NAMES[cloud.plan]} Plan.`,
+        message: `Included because an Owner of this Home is on ${PLAN_CATALOG[cloud.plan].name}.`,
     }
 }
 

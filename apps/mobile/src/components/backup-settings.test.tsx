@@ -1,6 +1,6 @@
 import { BACKUP_KEY_CHANGED, useController } from '@nemu/controller'
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
-import type { SessionRole } from '@nemu/protocol'
+import type { Plan, SessionRole } from '@nemu/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
@@ -31,14 +31,18 @@ beforeEach(() => {
     mockShared.length = 0
 })
 
-function lake(role: SessionRole, lanReachable = true): FakeController {
+function lake(
+    role: SessionRole,
+    lanReachable = true,
+    plan: Plan = 'supporter'
+): FakeController {
     const controller = new FakeController({
         controllerId: 'lake',
         name: 'Lake House',
         lanReachable,
         acceptedAccessClients: ['phone'],
         role,
-        cloud: new FakeCloud({ plan: 'supporter' }),
+        cloud: new FakeCloud({ plan }),
     })
     controller.cloudBackup.enabled = true
     return controller
@@ -80,6 +84,18 @@ describe('Backups in Settings', () => {
             await screen.findByText('Last backup: Succeeded', { exact: false })
         ).toBeTruthy()
         expect(controller.cloud?.backupsOf('lake')).toHaveLength(1)
+    })
+
+    it('says which Plans include Cloud backup on Community', async () => {
+        const controller = lake('owner', true, 'community')
+        controller.cloudBackup.enabled = false
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText(
+                'Cloud backup needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus.'
+            )
+        ).toBeTruthy()
     })
 
     it('shows the failed Last backup and its reason', async () => {

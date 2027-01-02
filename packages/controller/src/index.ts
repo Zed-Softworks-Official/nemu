@@ -60,6 +60,7 @@ export {
     type BackupsOverview,
     backupActionsOver,
     backupKeyChangedSinceSeen,
+    CLOUD_BACKUP_NEEDS_PLAN,
     type CloudBackupPlanState,
     type CloudBackupSource,
     cloudBackupPlanState,

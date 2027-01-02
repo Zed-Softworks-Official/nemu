@@ -1,13 +1,10 @@
-import { ApiError } from '@nemu/protocol'
+import { ApiError, type Plan } from '@nemu/protocol'
 import { getFunctionName, makeFunctionReference } from 'convex/server'
 import type {
     CloudBackup,
     CloudBackupApi,
     CloudBackupConvex,
-    HomeCloudBackups,
 } from './cloud-backups.ts'
-
-type Plan = HomeCloudBackups['plan']
 
 type Stored = CloudBackup & { controllerId: string; file: Uint8Array }
 

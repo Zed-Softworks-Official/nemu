@@ -229,14 +229,17 @@ describe('Cloud backup settings', () => {
         assert.equal(retentionLabel(1, 7), '1 of 7 kept')
     })
 
-    it('says Cloud backup needs Supporter on the Community Plan', () => {
+    it('says which Plans include Cloud backup on Community', () => {
         const state = cloudBackupPlanState({
             plan: 'community',
             lapsedAt: null,
             deleteAt: null,
         })
-        assert.equal(state.kind, 'needsSupporter')
-        assert.match(state.message, /Supporter/)
+        assert.equal(state.kind, 'needsPlan')
+        assert.equal(
+            state.message,
+            'Cloud backup needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus.'
+        )
     })
 
     it('counts down to deletion when the Plan lapsed', () => {
@@ -251,7 +254,10 @@ describe('Cloud backup settings', () => {
         )
         assert.equal(state.kind, 'lapsed')
         assert.equal(state.kind === 'lapsed' && state.daysLeft, 28)
-        assert.match(state.message, /28 days/)
+        assert.match(
+            state.message,
+            /^No Owner of this Home is on Nemu Cloud or Nemu Cloud Plus any more\. .* 28 days/
+        )
     })
 
     it('names the Plan that entitles the Home', () => {
@@ -261,7 +267,7 @@ describe('Cloud backup settings', () => {
             deleteAt: null,
         })
         assert.equal(state.kind, 'entitled')
-        assert.match(state.message, /Whale/)
+        assert.match(state.message, /on Nemu Cloud Plus\.$/)
     })
 
     it('summarises the Last backup', () => {

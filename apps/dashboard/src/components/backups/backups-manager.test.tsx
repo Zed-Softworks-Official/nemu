@@ -5,7 +5,7 @@ import {
     FakeTransport,
     fakeBackupFile,
 } from '@nemu/controller/testing'
-import type { LocalBackupRecord } from '@nemu/protocol'
+import type { LocalBackupRecord, Plan } from '@nemu/protocol'
 import {
     fireEvent,
     isInaccessible,
@@ -62,7 +62,7 @@ function record(
 function home(options?: {
     lanReachable?: boolean
     role?: 'owner' | 'member'
-    plan?: 'community' | 'supporter' | 'whale'
+    plan?: Plan
 }) {
     const cloud = new FakeCloud({ plan: options?.plan ?? 'supporter' })
     const controller = new FakeController({
@@ -652,13 +652,13 @@ describe('Cloud backup settings', () => {
         ).toHaveValue('03:30')
     })
 
-    it('explains that Cloud backup needs Supporter on the Community Plan', async () => {
+    it('explains which Plans include Cloud backup on Community', async () => {
         const { controller, cloud } = home({ plan: 'community' })
         show(controller, cloud)
 
         expect(
             await screen.findByText(
-                /needs an Owner of this Home on the Supporter/
+                /needs an Owner of this Home on Nemu Cloud or Nemu Cloud Plus/
             )
         ).toBeVisible()
         expect(
