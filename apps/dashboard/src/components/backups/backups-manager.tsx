@@ -375,7 +375,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                             onStarted,
                         })
                       : null
-            if (!outcome) throw new Error('Nemu cloud is not available')
+            if (!outcome) throw new Error('Nemu’s servers are not available')
             setRestore({ kind: 'done', ...restoreOutcomeMessage(outcome) })
         } catch (error) {
             if (restoreDroppedThisClient(error)) {

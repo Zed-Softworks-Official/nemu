@@ -183,7 +183,7 @@ function Results({
                                 accessibilityLiveRegion="polite"
                                 className="text-muted-foreground text-sm"
                             >
-                                Still connecting to Nemu cloud…
+                                Still connecting to Nemu’s servers…
                             </Text>
                         </View>
                         <ActivityIndicator color={colors.primary} />

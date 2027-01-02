@@ -53,7 +53,7 @@ export function CloudBackupCard({
                 <CardTitle>Cloud backup</CardTitle>
                 <CardDescription>
                     Every night the Controller uploads an encrypted backup to
-                    Nemu cloud, which can’t read it.
+                    Nemu’s servers, which can’t read it.
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 text-sm">
@@ -88,8 +88,8 @@ export function CloudBackupCard({
                     </p>
                 ) : cloudError ? (
                     <p className="text-muted-foreground text-xs">
-                        Nemu cloud couldn’t be reached, so Cloud backups aren’t
-                        listed: {cloudError}
+                        Nemu’s servers couldn’t be reached, so Cloud backups
+                        aren’t listed: {cloudError}
                     </p>
                 ) : null}
                 {stale ? (

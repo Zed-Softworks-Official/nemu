@@ -93,7 +93,7 @@ describe('PairingGate', () => {
         expect(nav.replace).not.toHaveBeenCalled()
     })
 
-    it('opens a paired Home before sign-in and Nemu cloud’s list of Homes arrive', async () => {
+    it('opens a paired Home before sign-in and the list of Homes from Nemu’s servers arrive', async () => {
         const controller = lake()
         const keyStore = keys.store
         if (!keyStore) throw new Error('no key store')
@@ -109,7 +109,7 @@ describe('PairingGate', () => {
         ).not.toBeInTheDocument()
     })
 
-    it('still sends a paired browser to setup once Nemu cloud lists none of its Homes', async () => {
+    it('still sends a paired browser to setup once Nemu’s servers list none of its Homes', async () => {
         const controller = lake()
         const keyStore = keys.store
         if (!keyStore) throw new Error('no key store')
@@ -134,7 +134,7 @@ describe('PairingGate', () => {
         expect(screen.queryByText('Home')).not.toBeInTheDocument()
     })
 
-    it('sends a revoked browser to pair again before Nemu cloud’s list of Homes arrives', async () => {
+    it('sends a revoked browser to pair again before the list of Homes from Nemu’s servers arrives', async () => {
         const controller = lake()
         const keyStore = keys.store
         if (!keyStore) throw new Error('no key store')
