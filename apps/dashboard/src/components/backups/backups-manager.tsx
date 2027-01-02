@@ -101,7 +101,6 @@ const ACT_FAILED = {
     delete: 'Couldn’t delete the backup',
     download: 'Couldn’t download the backup',
     now: failureTitle.takeCloudBackup,
-    time: 'Couldn’t save the backup time',
     cloud: 'Couldn’t change Cloud backup',
     recoveryKey: 'Couldn’t replace the Recovery Key',
 }
@@ -163,7 +162,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
     const [recoveryKey, setRecoveryKey] = useState('')
     const [restore, setRestore] = useState<RestoreState>({ kind: 'idle' })
     const [newRecoveryKey, setNewRecoveryKey] = useState<string | null>(null)
-    const [typedTime, setTypedTime] = useState<string | null>(null)
     const fileInput = useRef<HTMLInputElement>(null)
     const restoring = restore.kind === 'running'
 
@@ -251,7 +249,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         cloudHome?.backups.length ?? status_?.cloud?.backups ?? null
     const retention = cloudHome?.retention ?? status_?.cloud?.retention ?? null
     const entries = overview?.entries ?? []
-    const backupTime = typedTime ?? status_?.backupTime ?? ''
     const stale = !connected || loadError !== null
     const blocked = busy !== null || restoring || !connected
 
@@ -605,7 +602,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
             </Card>
 
             <CloudBackupCard
-                backupTime={backupTime}
                 busy={busy}
                 cloudError={overview?.cloudError ?? null}
                 disabled={
@@ -618,17 +614,11 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                         await reload()
                     })
                 }
-                onSaveTime={() =>
-                    void act('time', async () => {
-                        const saved =
-                            await connection.setCloudBackupTime(backupTime)
-                        setOverview((was) => was && { ...was, status: saved })
-                        setTypedTime((typed) =>
-                            typed === backupTime ? null : typed
-                        )
-                        await reload()
-                    })
-                }
+                onSaveTime={async (time) => {
+                    const saved = await connection.setCloudBackupTime(time)
+                    setOverview((was) => was && { ...was, status: saved })
+                    await reload()
+                }}
                 onTurnOff={() => setPending({ kind: 'cloudOff' })}
                 onTurnOn={() =>
                     void act('cloud', async () => {
@@ -638,7 +628,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 }
                 planState={planState}
                 retention={retention}
-                setBackupTime={setTypedTime}
                 stale={stale && overview !== null}
                 status={status_}
             />
