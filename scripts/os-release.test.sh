@@ -42,7 +42,10 @@ releases() {
       '{id: $id, tag_name: $tag, target_commitish: $commit, draft: $draft, assets: .}'
   done | jq -s .
 }
-of_tag() { grep -lxF "$1" "$FAKE"/github/*/tag | xargs dirname; }
+of_tag() {
+  local file
+  file=$(grep -lxF "$1" "$FAKE"/github/*/tag) && dirname "$file"
+}
 case "$args" in
   "release download "*)
     [ "${FAIL_AT:-}" != download ] && [ "${FAIL_AT:-}" != github ] || { echo "no answer from GitHub" >&2; exit 1; }
