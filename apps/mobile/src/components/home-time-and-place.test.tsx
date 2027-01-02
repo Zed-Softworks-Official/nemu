@@ -1,5 +1,5 @@
 import { useController, useControllerFeature } from '@nemu/controller'
-import { FakeController } from '@nemu/controller/testing'
+import { FakeController, FakeTransport } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
 import * as Location from 'expo-location'
 import { Slot } from 'expo-router'
@@ -336,6 +336,36 @@ describe.each([
         await press('Change location')
         await screen.findByLabelText('Latitude')
         expect(field('Latitude')).toBe('-33.87')
+    })
+
+    it('says Settings may be out of date when it can’t read a saved change back', async () => {
+        const controller = lake('owner')
+        controller.automations.timezone = 'Europe/London'
+        const rendered = await openTimezone(controller)
+        const read = jest
+            .spyOn(FakeTransport.prototype, 'getHomeTimezone')
+            .mockRejectedValue(new Error('The Controller is starting.'))
+        await fireEvent.changeText(
+            screen.getByLabelText('Home timezone'),
+            'Asia/Tokyo'
+        )
+        await press('Save timezone')
+
+        expect(
+            await screen.findByText('Couldn’t refresh the Home time and place')
+        ).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('settings')
+
+        read.mockRestore()
+        for (const again of screen.getAllByRole('button', {
+            name: 'Try again',
+        })) {
+            await fireEvent.press(again)
+        }
+        expect(await screen.findByText(/Asia\/Tokyo/)).toBeTruthy()
+        expect(
+            screen.queryByText('Couldn’t refresh the Home time and place')
+        ).toBeNull()
     })
 
     it('clears the location in place, after asking', async () => {

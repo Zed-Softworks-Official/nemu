@@ -59,18 +59,15 @@ export function useHomeTimeAndPlace(): {
         const update = (change: Partial<HomeTimeAndPlace>) => {
             if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
         }
+        const fail = (cause: unknown) => {
+            if (current) setError(cause ?? new Error('Read failed'))
+        }
         const unsubscribe = connection.subscribeEvents((event) => {
             if (rereadsHomeTimezone(event)) {
-                getHomeTimezone().then(
-                    (timezone) => update({ timezone }),
-                    () => {}
-                )
+                getHomeTimezone().then((timezone) => update({ timezone }), fail)
             }
             if (rereadsHomeLocation(event)) {
-                getHomeLocation().then(
-                    (location) => update({ location }),
-                    () => {}
-                )
+                getHomeLocation().then((location) => update({ location }), fail)
             }
         })
         return () => {
