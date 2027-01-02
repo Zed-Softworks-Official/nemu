@@ -5,6 +5,7 @@ import type { Id } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
 import { codedError } from './errors'
 import { currentEpoch } from './membershipRoutes'
+import { homeEntitlement } from './plans'
 
 export const healthAlertValidator = v.union(
     v.literal('health_warning'),
@@ -84,6 +85,8 @@ export async function healthAlertRecipients(
     ctx: QueryCtx,
     controllerId: string
 ): Promise<Id<'healthPushTokens'>[]> {
+    const { source } = await homeEntitlement(ctx, controllerId)
+    if (source === null) return []
     const rows = await ctx.db
         .query('healthPushTokens')
         .withIndex('by_controller_and_access_client', (q) =>

@@ -56,7 +56,8 @@ function OwnerHealthAlerts({ alerts }: { alerts: HealthAlerts }) {
     const registered = alerts.onThisPhone?.some(
         (row) => row.controllerId === controllerId
     )
-    const blocked = allowed === false && (registered || refused)
+    const needsPlan = alerts.covered[controllerId] === false
+    const blocked = !needsPlan && allowed === false && (registered || refused)
 
     async function change(controllerId: string, on: boolean) {
         setChangingTo(on)
@@ -95,16 +96,24 @@ function OwnerHealthAlerts({ alerts }: { alerts: HealthAlerts }) {
                 </Text>
                 <NativeToggle
                     disabled={
+                        needsPlan ||
                         changingTo !== null ||
                         registered === undefined ||
                         allowed === null
                     }
                     label={healthAlertsCopy.toggle}
                     onValueChange={(on) => void change(controllerId, on)}
-                    value={changingTo ?? (registered === true && !!allowed)}
+                    value={
+                        changingTo ??
+                        (registered === true && !!allowed && !needsPlan)
+                    }
                 />
             </View>
-            {registered === undefined ? (
+            {needsPlan ? (
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {healthAlertsCopy.needsPlan}
+                </Text>
+            ) : registered === undefined ? (
                 <Text className="text-muted-foreground text-sm">
                     {healthAlertsCopy.needsInternet}
                 </Text>

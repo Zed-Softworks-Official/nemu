@@ -4,6 +4,7 @@ import {
     ConvexProviderWithClerk,
     ConvexReactClient,
     useConvexAuth,
+    useQueries,
     useQuery,
 } from '@nemu/cloud'
 import {
@@ -64,6 +65,32 @@ const registerHealthPush: HealthAlertsCloud['register'] = (phone) =>
 
 const unregisterHealthPush: HealthAlertsCloud['unregister'] = (phone) =>
     convex.mutation(api.healthPush.unregister, phone)
+
+function useCoveredHomes(homes: MobileHome[] | undefined) {
+    const answers = useQueries(
+        useMemo(
+            () =>
+                Object.fromEntries(
+                    (homes ?? []).map(({ controllerId }) => [
+                        controllerId,
+                        { query: api.plans.home, args: { controllerId } },
+                    ])
+                ),
+            [homes]
+        )
+    )
+    return useMemo(
+        () =>
+            Object.fromEntries(
+                Object.entries(answers).flatMap(([controllerId, home]) =>
+                    home && !(home instanceof Error)
+                        ? [[controllerId, home.source !== null]]
+                        : []
+                )
+            ),
+        [answers]
+    )
+}
 
 export function NemuProvider(props: { children: React.ReactNode }) {
     return (
@@ -145,13 +172,15 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         api.healthPush.mine,
         isAuthenticated ? {} : 'skip'
     )
+    const covered = useCoveredHomes(liveHomes)
     const healthAlerts = useMemo(
         () => ({
             registrations,
+            covered,
             register: registerHealthPush,
             unregister: unregisterHealthPush,
         }),
-        [registrations]
+        [registrations, covered]
     )
     const dismissals = useMemo(
         () => createSecureAttentionDismissalStore(accountId),

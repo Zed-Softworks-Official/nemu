@@ -90,6 +90,7 @@ const BLOCKED = 'Notifications are off for Nemu'
 
 type Cloud = {
     rows: HealthAlertRegistration[]
+    covered: Record<string, boolean>
     tokens: string[]
     failing: boolean
     online: boolean
@@ -149,7 +150,11 @@ function FakeCloud({
     return (
         <HealthAlertsProvider
             accessClientKeyStore={accessClientKeyStore}
-            cloud={{ registrations: cloud.online ? rows : undefined, ...api }}
+            cloud={{
+                registrations: cloud.online ? rows : undefined,
+                covered: cloud.covered,
+                ...api,
+            }}
         >
             {children}
         </HealthAlertsProvider>
@@ -183,6 +188,7 @@ async function openApp(
     const { role = 'owner', homes = [LAKE], url = '/settings' } = options
     const cloud: Cloud = {
         rows: [],
+        covered: { lake: true },
         tokens: [],
         failing: false,
         online: true,
@@ -366,6 +372,29 @@ describe('Controller health alerts in Settings', () => {
         expect(
             screen.getByText('Turning alerts on or off needs the Internet.')
         ).toBeTruthy()
+    })
+
+    it('are off and explained while the Home has no Plan, and keep the choice', async () => {
+        mockPhone.allowed = true
+        const cloud = await openApp({
+            rows: [registration('lake')],
+            covered: { lake: false },
+        })
+        expect(isOn()).toBe(false)
+        expect(isDisabled()).toBe(true)
+        const explanation = screen.getByText(
+            /^Alerts on a phone need a .+ Plan\./
+        )
+        expect(explanation.props.children).not.toMatch(
+            /\$|price|subscribe|upgrade|buy|http/i
+        )
+        expect(cloud.rows).toEqual([registration('lake')])
+    })
+
+    it('say nothing about a Plan until it is known that there is none', async () => {
+        await openApp({ covered: {} })
+        expect(isDisabled()).toBe(false)
+        expect(screen.queryByText(/ Plan\./)).toBeNull()
     })
 
     it('ignore the Owner’s other phones', async () => {

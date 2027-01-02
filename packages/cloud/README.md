@@ -343,6 +343,15 @@ metric it is about. Its only data is the ID of the row it was sent for.
 `healthAlertRecipients` in `src/lib/healthPush.ts` is the one place that
 picks who gets an alert. A rule about who may have them belongs there.
 
+Alerts go out only while the Home is a Covered Home. No switch turns that
+off. A Controller that reports an alert for any other Home still gets a 200,
+so it doesn't try again. The opt-ins stay, so alerts start again on the same
+phones once the Home is covered. Anyone can opt in or out at any time.
+
+This rule is for health alerts only. An alert about an Account's security, or
+a future safety alert such as a leak or smoke, must stay free, so give it its
+own recipients function and rate limit instead of adding a type here.
+
 A row is deleted when its Owner opts out, loses the Access Client, the
 Owner role or the Membership, when the Home deregisters, when Clerk deletes
 the Account, and when Expo reports `DeviceNotRegistered`. Convex checks
