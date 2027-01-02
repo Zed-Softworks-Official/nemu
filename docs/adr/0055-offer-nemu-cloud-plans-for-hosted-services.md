@@ -15,7 +15,7 @@ There are three Plans, in USD before tax:
 
 Nemu Cloud was the Supporter Plan and Nemu Cloud Plus was the Whale Plan. Older ADRs use those names. The stored values `community`, `supporter` and `whale` don't change, because released Controllers read only those. Names, prices and limits live in one catalog, `packages/protocol/src/plans.ts`, which the cloud and the apps both read.
 
-**Covered Homes.** A Plan belongs to an Account and covers Homes that Account owns, up to the Plan's limit. The Owner chooses which, and until they do, the Homes registered first are covered. Everyone in a Covered Home gets its hosted services. Members don't pay, and their own Plans don't count. When the Plans of two Owners cover the same Home, the better one counts, then the lowest Account ID. The Home uses a slot of each, and its Cloud backup storage counts only towards the Account whose Plan counts.
+**Covered Homes.** A Plan belongs to an Account and covers Homes that Account owns, up to the Plan's limit. The Owner chooses which are covered first, and their Homes registered first fill the slots that are left. Everyone in a Covered Home gets its hosted services. Members don't pay, and their own Plans don't count. When the Plans of two Owners cover the same Home, the better one counts, then the lowest Account ID. The Home uses a slot of each, and its Cloud backup storage counts only towards the Account whose Plan counts.
 
 **Trial.** Each Home gets one 30-day Trial of Nemu Cloud, with no card. Convex remembers the Trial by Controller ID and keeps that record after the Home is deleted, so a Home can't start a second one.
 

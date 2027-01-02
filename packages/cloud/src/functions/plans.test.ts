@@ -128,6 +128,12 @@ const covered = async (t: TestConvex, accountId = OWNER) =>
         .map((row) => row.controllerId)
         .sort()
 
+const chosen = async (t: TestConvex) =>
+    (await overview(t)).homes
+        .filter((row) => row.chosen)
+        .map((row) => row.controllerId)
+        .sort()
+
 async function choose(
     t: TestConvex,
     controllerIds: string[],
@@ -235,16 +241,57 @@ describe('Covered Homes', () => {
         await seedHomes(t)
         await setPlan(t, OWNER, 'whale')
 
-        expect(await choose(t, [D, A, D])).toBeNull()
-        expect(await covered(t)).toEqual([A, D])
-        expect(await choose(t, [C])).toBeNull()
-        expect(await covered(t)).toEqual([C])
-        expect(
-            (await overview(t)).homes.filter((row) => row.chosen)
-        ).toMatchObject([{ controllerId: C, name: 'Home c' }])
+        expect(await choose(t, [D, A, C, D])).toBeNull()
+        expect(await covered(t)).toEqual([A, C, D])
+        expect(await choose(t, [A, D])).toBeNull()
+        expect(await chosen(t)).toEqual([A, D])
 
         expect(await choose(t, [])).toBeNull()
+        expect(await chosen(t)).toEqual([])
         expect(await covered(t)).toEqual([A, B, C])
+    })
+
+    test('slots the Owner left empty go to the Homes registered first', async () => {
+        const t = setup()
+        await seedHomes(t)
+        await setPlan(t, OWNER, 'whale')
+
+        await choose(t, [D])
+
+        expect(await covered(t)).toEqual([B, C, D])
+        expect(await chosen(t)).toEqual([D])
+    })
+
+    test('an upgrade covers the Homes the smaller Plan had no slot for', async () => {
+        const t = setup()
+        await seedHome(t, A, START - 3 * DAY)
+        await seedHome(t, B, START - 2 * DAY)
+        await seedHome(t, C, START - DAY)
+        await setPlan(t, OWNER, 'supporter')
+        await choose(t, [C])
+        expect(await covered(t)).toEqual([C])
+        expect(await upload(t, A)).toBe(403)
+        expect(await lapsed(t, A)).toBe(true)
+
+        await setPlan(t, OWNER, 'whale')
+
+        expect(await covered(t)).toEqual([A, B, C])
+        expect(await chosen(t)).toEqual([C])
+        expect(await lapsed(t, A)).toBe(false)
+        expect(await upload(t, A)).toBe(200)
+    })
+
+    test('the next Home takes the slot of a chosen Home the Owner leaves', async () => {
+        const t = setup()
+        await seedHomes(t)
+        await setPlan(t, OWNER, 'whale')
+        await choose(t, [D, A, C])
+        expect(await covered(t)).toEqual([A, C, D])
+
+        await endMembership(t, A, OWNER)
+
+        expect(await covered(t)).toEqual([B, C, D])
+        expect(await upload(t, B)).toBe(200)
     })
 
     test('refuses more Homes than the Plan covers', async () => {
@@ -275,6 +322,7 @@ describe('Covered Homes', () => {
         for (const id of [B, C, D, 'not-a-home']) {
             expect(await choose(t, [A, id]), id).toBe('forbidden')
         }
+        expect(await chosen(t)).toEqual([A])
         expect(await covered(t)).toEqual([A])
         await expect(
             t.mutation(api.plans.chooseHomes, { controllerIds: [A] })
@@ -299,7 +347,8 @@ describe('Covered Homes', () => {
         )
         const held = rows.map((row) => row.controllerId).sort()
         expect([[A, B, C], [D], [B, C, D], [A, D]]).toContainEqual(held)
-        expect(await covered(t)).toEqual(held)
+        expect(await covered(t)).toHaveLength(3)
+        expect(await covered(t)).toEqual(expect.arrayContaining(held))
     })
 
     test('a downgrade keeps the Home chosen first, and an upgrade brings the rest back', async () => {
@@ -419,10 +468,10 @@ describe('Covered Homes', () => {
     test('a better Plan that does not cover the Home does not count', async () => {
         const t = setup()
         await seedHome(t, A, START, [OWNER, CO_OWNER])
-        await seedHome(t, B, START, [CO_OWNER])
+        for (const id of [B, C, D]) await seedHome(t, id, START, [CO_OWNER])
         await setPlan(t, OWNER, 'supporter')
         await setPlan(t, CO_OWNER, 'whale')
-        await choose(t, [B], CO_OWNER)
+        await choose(t, [B, C, D], CO_OWNER)
 
         expect(await homeView(t, A)).toMatchObject({
             plan: 'supporter',
@@ -520,6 +569,7 @@ describe('plans.overview', () => {
             allowedBytes: 9_000_000_000,
         })
         await choose(t, [B])
+        await setPlan(t, OWNER, 'supporter')
         expect((await overview(t)).usedBytes).toBe(3)
     })
 })

@@ -47,9 +47,10 @@ Canary before the dashboard relies on the listing.
 
 A Home may keep Cloud backups while it is a Covered Home: Convex keeps the
 newest 2 on Nemu Cloud or 7 on Nemu Cloud Plus (`PLAN_RETENTION`, until
-NEM-611 raises them to 7 and 30). A Home that stops being covered stops uploading at once and keeps its backups restorable for 30
-days; the hourly `sweep Cloud backups` cron deletes them after that. Opting
-out or deregistering deletes them at once.
+NEM-611 raises them to 7 and 30). A Home that stops being covered stops
+uploading at once and keeps its backups restorable for 30 days; the hourly
+`sweep Cloud backups` cron deletes them after that. Opting out or
+deregistering deletes them at once.
 
 The Controller uploads the sealed archive straight to a Convex upload URL
 (`/backups/upload-url`), then records it (`/backups/record`). Owners list
@@ -71,13 +72,14 @@ stores nothing.
 - A Plan covers Homes its Account owns: an active `owner` route at the Home's
   current identity epoch. Nemu Cloud covers 1 and Nemu Cloud Plus covers 3.
   Members' Plans never count.
-- An Owner chooses the Homes with `plans:chooseHomes`, kept in `hostedHomes`.
-  Until they do, the Homes registered first are covered, then the lowest
-  Controller ID. An empty choice goes back to that.
-- After a downgrade the Homes chosen first stay covered. The rest keep their
-  place for an upgrade.
-- A Home the Account no longer owns, or that is deleted, frees its slot. A
-  restore keeps the Controller ID, so it keeps the choice.
+- An Owner chooses Homes with `plans:chooseHomes`, kept in `hostedHomes`. The
+  Homes they chose are covered first, in that order. Any slots left go to their
+  other Homes, the one registered first before the rest, then by Controller ID.
+  So with nothing chosen, the Homes registered first are covered.
+- A downgrade keeps the Homes at the front of that order, and an upgrade covers
+  the next ones at once.
+- A Home the Account no longer owns, or that is deleted, frees its slot for the
+  next one. A restore keeps the Controller ID, so it keeps the choice.
 - When several Owners cover a Home, the best Plan counts, then the lowest
   Account ID. The Home uses a slot of each of them, and its storage counts only
   towards the one that pays.

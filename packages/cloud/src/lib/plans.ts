@@ -174,8 +174,8 @@ export async function coveredHomes(
     const chosen = (await chosenHomes(ctx, accountId))
         .map((row) => row.controllerId)
         .filter((controllerId) => owned.includes(controllerId))
-    const homes = chosen.length > 0 ? chosen : await byRegistration(ctx, owned)
-    return homes.slice(0, PLAN_CATALOG[plan].homes)
+    const homes = new Set([...chosen, ...(await byRegistration(ctx, owned))])
+    return [...homes].slice(0, PLAN_CATALOG[plan].homes)
 }
 
 export type Entitlement = {
