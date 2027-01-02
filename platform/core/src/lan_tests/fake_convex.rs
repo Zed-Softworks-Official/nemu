@@ -36,6 +36,8 @@ struct Deployment {
     live_connections: usize,
     answered_offers: Vec<String>,
     cloud_entitled: bool,
+    cloud_full: bool,
+    cloud_upload_requests: Vec<Value>,
     cloud_records: Vec<Value>,
     cloud_archive: Vec<u8>,
     retired: bool,
@@ -135,10 +137,30 @@ async fn handle(
         "/backups/upload-url" if !deployment.cloud_entitled => {
             refuse(StatusCode::FORBIDDEN, "not_entitled")
         }
-        "/backups/upload-url" => Json(json!({
-            "uploadUrl": format!("{}/api/storage/upload?token=t", fake.site_url),
-        }))
-        .into_response(),
+        "/backups/upload-url" => {
+            deployment.cloud_upload_requests.push(body);
+            let mut grant = json!({
+                "uploadUrl": format!("{}/api/storage/upload?token=t", fake.site_url),
+            });
+            if deployment.cloud_full {
+                grant["remainingBytes"] = json!(4000);
+            }
+            Json(grant).into_response()
+        }
+        "/backups/status" => {
+            let mut status = json!({
+                "optedIn": true, "plan": "supporter", "retention": 7, "backups": 3,
+                "lapsedAt": null, "deleteAt": null,
+            });
+            if deployment.cloud_full {
+                status["usedBytes"] = json!(999_996_000);
+                status["allowedBytes"] = json!(1_000_000_000);
+            }
+            Json(status).into_response()
+        }
+        "/backups/record" if deployment.cloud_full => {
+            refuse(StatusCode::PAYLOAD_TOO_LARGE, "storage_limit")
+        }
         "/backups/record" => {
             deployment.cloud_records.push(body);
             Json(json!({ "backupId": "backup-1", "deleted": 0 })).into_response()
@@ -293,6 +315,14 @@ impl FakeConvex {
         let mut deployment = self.deployment.lock().unwrap();
         deployment.cloud_entitled = true;
         deployment.cloud_archive = archive;
+    }
+
+    pub(super) fn fill_cloud_storage(&self) {
+        self.deployment.lock().unwrap().cloud_full = true;
+    }
+
+    pub(super) fn cloud_upload_requests(&self) -> Vec<Value> {
+        self.read(|deployment| deployment.cloud_upload_requests.clone())
     }
 
     pub(super) fn cloud_records(&self) -> Vec<Value> {

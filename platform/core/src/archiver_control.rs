@@ -161,7 +161,13 @@ impl ArchiverControl for SocketArchiver {
         let mut reader = BufReader::new(stream.try_clone().map_err(|_| unavailable())?);
         let output = match destination {
             BackupDestination::Stream => json!({ "kind": "stream" }),
-            BackupDestination::Upload { url } => json!({ "kind": "upload", "url": url }),
+            BackupDestination::Upload { url, max_bytes } => {
+                let mut output = json!({ "kind": "upload", "url": url });
+                if let Some(max_bytes) = max_bytes {
+                    output["maxBytes"] = json!(max_bytes);
+                }
+                output
+            }
         };
         let mut request = json!({
             "op": "backup",
@@ -522,6 +528,7 @@ mod tests {
                 &key(3),
                 &BackupDestination::Upload {
                     url: "https://convex.test/api/storage/upload?token=t".into(),
+                    max_bytes: Some(600_000_000),
                 },
                 &mut Recorder::default(),
             )
@@ -537,7 +544,11 @@ mod tests {
         let seen = archiver.join().unwrap();
         assert_eq!(
             seen[0]["output"],
-            json!({ "kind": "upload", "url": "https://convex.test/api/storage/upload?token=t" })
+            json!({
+                "kind": "upload",
+                "url": "https://convex.test/api/storage/upload?token=t",
+                "maxBytes": 600_000_000,
+            })
         );
     }
 
@@ -566,6 +577,7 @@ mod tests {
                 &key(1),
                 &BackupDestination::Upload {
                     url: "https://example.test/upload".into(),
+                    max_bytes: None,
                 },
                 &mut Recorder::default(),
             );
