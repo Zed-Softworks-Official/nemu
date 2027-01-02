@@ -7,6 +7,7 @@ import {
 } from '@nemu/controller/controller-network'
 import { FakeController, FakeTransport } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
+import { router } from 'expo-router'
 import { act, fireEvent, screen } from 'expo-router/testing-library'
 import * as SecureStore from 'expo-secure-store'
 import { AccessibilityInfo } from 'react-native'
@@ -341,6 +342,127 @@ describe('joining', () => {
         await press('Try again')
         expect(screen.queryByText(copy.scanFailed)).toBeNull()
         expect(button(HEARTH)).toBeTruthy()
+    })
+})
+
+describe('closing the sheet during a join', () => {
+    const sheetOpen = (app: Awaited<ReturnType<typeof openSettings>>) =>
+        app.getSegments().at(-1) === 'join-wifi'
+
+    it('opens above Settings, and closes itself when the join starts', async () => {
+        const controller = lake()
+        const app = await openSettings(controller)
+        await press(copy.join)
+        expect(app.getSegments().slice(-2)).toEqual(['settings', 'join-wifi'])
+        await press(HEARTH)
+        await typePassword(PASSWORD)
+        await press(copy.joinAction)
+        expect(app.getSegments().at(-1)).toBe('settings')
+        expect(screen.getByText('Joining Hearth…')).toBeTruthy()
+    })
+
+    it('keeps following, and confirms, when it was closed before the answer', async () => {
+        const controller = lake()
+        const app = await openSettings(controller)
+        const request = held<void>()
+        const { joinControllerWifi } = FakeTransport.prototype
+        jest.spyOn(
+            FakeTransport.prototype,
+            'joinControllerWifi'
+        ).mockImplementationOnce(async function (this: FakeTransport, wifi) {
+            await request.answer
+            return await joinControllerWifi.call(this, wifi)
+        })
+        await join()
+        expect(sheetOpen(app)).toBe(true)
+        await press('Done')
+        expect(sheetOpen(app)).toBe(false)
+
+        await act(async () => request.resolve())
+        await pass(0)
+        expect(screen.getByText('Joining Hearth…')).toBeTruthy()
+        controller.finishWifiJoin()
+        await pass(1_500)
+        expect(controller.wifiConfirmations).toEqual(['wifi-change-1'])
+        expect(screen.getByText(JOINED)).toBeTruthy()
+        expect(app.getSegments().at(-1)).toBe('settings')
+    })
+
+    it('keeps following when the phone lost the network before the answer', async () => {
+        const controller = lake()
+        const app = await openSettings(controller)
+        const request = held<never>()
+        jest.spyOn(
+            FakeTransport.prototype,
+            'joinControllerWifi'
+        ).mockImplementationOnce(async (wifi) => {
+            controller.startWifiChange(wifi)
+            controller.restart()
+            return await request.answer
+        })
+        await join()
+        await press('Done')
+        await act(async () => request.reject(new Error('Network Error')))
+        await pass(1_000)
+        expect(screen.getByText('The Controller didn’t answer')).toBeTruthy()
+        await pass(20_000)
+        expect(controller.wifiConfirmations).toEqual([])
+
+        controller.finishWifiJoin()
+        controller.finishRestart()
+        await pass(15_000)
+        expect(controller.wifiConfirmations).toEqual(['wifi-change-1'])
+        expect(screen.getByText(JOINED)).toBeTruthy()
+        expect(screen.queryByText('The Controller didn’t answer')).toBeNull()
+        expect(app.getSegments().at(-1)).toBe('settings')
+    })
+
+    it('keeps following after Settings is left too', async () => {
+        const controller = lake()
+        const app = await openSettings(controller)
+        await join()
+        await act(async () => router.replace('/energy'))
+        expect(app.getSegments().at(-1)).toBe('energy')
+        controller.finishWifiJoin()
+        await pass(1_500)
+        expect(controller.wifiConfirmations).toEqual(['wifi-change-1'])
+    })
+
+    it('says in Settings why a join was refused after it was closed', async () => {
+        const controller = lake()
+        await openSettings(controller)
+        const request = held<void>()
+        const { joinControllerWifi } = FakeTransport.prototype
+        jest.spyOn(
+            FakeTransport.prototype,
+            'joinControllerWifi'
+        ).mockImplementationOnce(async function (this: FakeTransport, wifi) {
+            await request.answer
+            return await joinControllerWifi.call(this, wifi)
+        })
+        await join()
+        await press('Done')
+        controller.deviceBeingAdded = true
+        await act(async () => request.resolve())
+        await pass(0)
+        expect(screen.getByText(copy.joinFailed)).toBeTruthy()
+        await press('Dismiss')
+        expect(screen.queryByText(copy.joinFailed)).toBeNull()
+    })
+
+    it('reads the network only while Settings is in use', async () => {
+        const controller = lake()
+        const read = jest.spyOn(FakeTransport.prototype, 'getControllerNetwork')
+        await openApp(controller, '/')
+        await pass(11_000)
+        expect(read).not.toHaveBeenCalled()
+        await act(async () => router.navigate('/settings'))
+        await pass(6_000)
+        expect(read.mock.calls.length).toBeGreaterThanOrEqual(2)
+        await press(copy.join)
+        read.mockClear()
+        await pass(11_000)
+        expect(read).toHaveBeenCalled()
     })
 })
 

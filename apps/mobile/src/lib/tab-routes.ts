@@ -75,6 +75,10 @@ export function homeLocationHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/home-location` as const
 }
 
+export function joinWifiHref(segments: readonly string[]) {
+    return `/(app)/(tabs)/${activeTab(segments)}/settings/join-wifi` as const
+}
+
 const TAB_ROOTS = {
     '(home)': '/(app)/(tabs)/(home)',
     '(devices)': '/(app)/(tabs)/(devices)/devices',
@@ -103,7 +107,10 @@ export function openScreenOrTabRootHref(segments: readonly string[]) {
         : TAB_ROOTS[tab]
 }
 
+export function showsSettings(segments: readonly string[]): boolean {
+    return segments.includes('settings')
+}
+
 export function showsUpdates(segments: readonly string[]): boolean {
-    const screen = segments.at(-1)
-    return screen === 'settings' || screen === 'update'
+    return showsSettings(segments) || segments.at(-1) === 'update'
 }

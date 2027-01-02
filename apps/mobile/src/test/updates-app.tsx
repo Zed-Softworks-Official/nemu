@@ -52,6 +52,9 @@ export function updatesRoutes(
         '(app)/(tabs)/(home,devices,energy)/settings': require(
             `${TABS}/settings`
         ),
+        '(app)/(tabs)/(home,devices,energy)/settings/join-wifi': require(
+            `${TABS}/settings/join-wifi`
+        ),
         '(app)/(tabs)/(home,devices,energy)/system': require(`${TABS}/system`),
         '(app)/(tabs)/(home,devices,energy)/update': require(`${TABS}/update`),
     }

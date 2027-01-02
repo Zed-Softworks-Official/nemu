@@ -35,6 +35,7 @@ export default function TabStackLayout() {
             <Stack.Screen name="room/[roomId]/rename" options={sheetOptions} />
             <Stack.Screen name="home-timezone" options={sheetOptions} />
             <Stack.Screen name="home-location" options={sheetOptions} />
+            <Stack.Screen name="settings/join-wifi" options={sheetOptions} />
             <Stack.Screen name="service-log/[service]" options={sheetOptions} />
             <Stack.Screen
                 name="automation/[automationId]"
