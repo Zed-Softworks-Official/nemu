@@ -280,7 +280,7 @@ When to publish one, and how a security fix gets from upstream to Homes: [Securi
 | Publish an urgent fix to Stable | `master` | action `urgent`, minimum Platform version |
 | Withdraw an OS release | `canary` or `master` | action `withdraw`, OS version |
 
-**Before you cut.** Run the virtual machine test on the commit you are about to publish: **Actions → nemuOS → Run workflow**, on the same branch, and wait for `vm`. It takes over an hour. A pull request doesn't run it, and **Publish OS release** doesn't check that it passed. Skip it only if `vm` already passed on the same `os/`. To run it on your computer, see [the image recipe](../../os/README.md#the-virtual-machine). An urgent fix needs it too.
+**Before you cut.** Run the virtual machine test on the commit you are about to publish: **Actions → nemuOS → Run workflow**, on the same branch, and wait for `vm`. It takes over an hour. Skip it only if `vm` already passed on the same `os/`. **Publish OS release** doesn't check that it passed. That run does test first start, local recovery and the trial guard, and checks the image, and publishes nothing if one fails. Pull requests run no nemuOS checks. To run it on your computer, see [the image recipe](../../os/README.md#the-virtual-machine). An urgent fix needs it too.
 
 `get.nemu.sh` is deployed from `master`. Before the first cut, check that `master` has the `/releases/os/` rewrite in [`apps/web/vercel.json`](../../apps/web/vercel.json). Without it, no Controller can read the manifest and the run fails after it publishes.
 

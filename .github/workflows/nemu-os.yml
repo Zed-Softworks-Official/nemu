@@ -1,17 +1,12 @@
-# Builds the nemuOS image from os/lock.json. A pull request builds pi5 only.
-# A run started by hand, or by the weekly refresh, also builds vm and starts it,
-# which takes hours. Nothing here is signed or published.
+# Builds the nemuOS images from os/lock.json, tests them, and starts vm, which
+# takes hours. Nothing here is signed or published.
+#
+# No pull request runs it. The weekly refresh starts it on the branch it opens,
+# and a maintainer starts it before an OS release. publish-os-release.yml tests
+# the scripts and the pi5 image again on every cut.
 name: nemuOS
 
 on:
-  pull_request:
-    paths:
-      - os/**
-      # os/first-start.test.sh compares the image's copies with these.
-      - scripts/install.sh
-      - scripts/matter-roots.sha256
-      - infra/prod/zigbee2mqtt/configuration.yaml
-      - .github/workflows/nemu-os.yml
   workflow_dispatch:
 
 concurrency:
@@ -24,13 +19,10 @@ permissions:
 jobs:
   image:
     name: ${{ matrix.board }}
-    # The refresh starts this workflow itself on the pull request it opens.
-    # Approving that pull request's waiting runs would build it a second time.
-    if: github.event_name != 'pull_request' || github.head_ref != 'refresh/nemu-os' || github.actor != 'github-actions[bot]'
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["pi5", "vm"]' || '["pi5"]') }}
+        board: [pi5, vm]
     # The packages are arm64, so the build runs on arm64. Only the virtual
     # machine needs the bigger runner.
     runs-on: ${{ matrix.board == 'vm' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-2vcpu-ubuntu-2404-arm' }}

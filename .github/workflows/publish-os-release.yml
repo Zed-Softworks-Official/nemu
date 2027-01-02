@@ -98,6 +98,30 @@ jobs:
           jq -r '"action=\(.action)", "version=\(.osVersion)", "commit=\(.commit)"' \
             "$RUNNER_TEMP/decision.json" >> "$GITHUB_OUTPUT"
 
+  # Beside the build rather than before it, so it delays no urgent fix.
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.action == 'build'
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Lint the scripts
+        run: os/lint.sh
+
+      - name: Test first start
+        run: os/first-start.test.sh
+
+      - name: Test local recovery
+        run: os/local-recovery.test.sh
+
+      - name: Test the trial guard
+        run: os/trial-guard.test.sh
+
   build:
     needs: prepare
     if: needs.prepare.outputs.action == 'build'
@@ -178,11 +202,13 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    needs: [prepare, build]
+    needs: [prepare, test, build]
+    # A promotion and a withdrawal build nothing, so they skip test and build.
     if: >-
       !cancelled() &&
       !inputs.dry_run &&
       needs.prepare.result == 'success' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     environment: release-signing
     concurrency:
