@@ -73,6 +73,32 @@ describe('reachController', () => {
         ])
     })
 
+    it('lists an address that was still silent when its time ran out', async () => {
+        const attempts: LinkAttempt[] = []
+        const deadline = new AbortController()
+        const asked: string[] = []
+
+        await expect(
+            reachController({
+                controllerId: 'nemu_lake',
+                addresses: [{ host: '192.168.1.20' }, { host: '192.168.1.21' }],
+                identify: async (baseUrl) => {
+                    asked.push(baseUrl)
+                    deadline.abort()
+                    throw new Error('timed out')
+                },
+                openLink: new FakeHomeNetwork().openLink,
+                signal: deadline.signal,
+                onAttempt: (attempt) => attempts.push(attempt),
+            })
+        ).rejects.toMatchObject({ code: 'not_on_home_network' })
+
+        expect(asked).toEqual(['http://192.168.1.20:6368'])
+        expect(attempts).toEqual([
+            { host: '192.168.1.20', typed: false, outcome: 'no_answer' },
+        ])
+    })
+
     it('says the Home is not on this network when nothing links', async () => {
         const network = new FakeHomeNetwork()
         await expect(

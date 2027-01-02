@@ -26,6 +26,7 @@ export type LinkAttemptOutcome =
     | 'other_controller'
     | 'not_registered'
     | 'wrong_identity'
+    | 'unfinished'
 
 export type LinkAttempt = {
     host: string
@@ -40,6 +41,8 @@ const OUTCOME_TEXT: Record<LinkAttemptOutcome, string> = {
     other_controller: 'Another Home’s Controller answered',
     not_registered: 'A Controller here has not finished installing',
     wrong_identity: 'It could not prove it is your Home’s Controller',
+    unfinished:
+        'The Controller here answered, but the connection did not finish',
 }
 
 export function attemptText(attempt: LinkAttempt): string {
@@ -112,7 +115,6 @@ export async function reachController(
             try {
                 identity = await options.identify(identifyUrl(address.host))
             } catch {
-                if (signal.aborted) break
                 report(address, 'no_answer')
                 continue
             }

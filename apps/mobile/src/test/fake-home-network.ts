@@ -7,14 +7,23 @@ import {
     type FakePairingControllerOptions,
 } from '@nemu/controller/testing'
 import type { IdentifyResponse, PairingHandshake } from '@nemu/protocol'
-
+import type { SealedRequest } from '@nemu/protocol/relay-crypto'
 import type { OpenLink } from '~/lib/local-link-reach'
+import type { FakeRelayMailbox } from '../../../../packages/controller/src/transports/fake-relay-mailbox'
 
 type OpeningWebSocket = ReturnType<
     NonNullable<OpenWebSocketLinkOptions['createWebSocket']>
 >
 
+export type FakeEnvelopes = FakeRelayMailbox | 'hangsUp'
+
 type Host =
+    | {
+          kind: 'paired'
+          name: string
+          controllerId: string
+          envelopes: FakeEnvelopes
+      }
     | { kind: 'controller'; name: string; controller: FakePairingController }
     | { kind: 'unregistered'; name: string }
     | { kind: 'refusing'; identity: IdentifyResponse }
@@ -25,12 +34,12 @@ class FakeSocket implements OpeningWebSocket {
         string,
         Array<(event: { data: unknown }) => void>
     >()
-    private readonly controller: FakePairingController | null
+    private readonly host: Host | undefined
 
-    constructor(controller: FakePairingController | null) {
-        this.controller = controller
+    constructor(host: Host | undefined) {
+        this.host = host
         queueMicrotask(() => {
-            if (!controller) {
+            if (host?.kind !== 'controller' && host?.kind !== 'paired') {
                 this.readyState = 3
                 this.fire('error')
                 return
@@ -44,17 +53,40 @@ class FakeSocket implements OpeningWebSocket {
         const message = JSON.parse(data) as {
             type: string
             message?: PairingHandshake
+            sealed?: SealedRequest
         }
-        const controller = this.controller
-        if (message.type !== 'handshake' || !message.message || !controller) {
+        if (this.host?.kind === 'paired' && message.sealed) {
+            void this.answer(this.host.envelopes, message.sealed)
             return
         }
-        void controller.handshake(message.message).then((reply) => {
+        if (this.host?.kind !== 'controller' || !message.message) return
+        void this.host.controller.handshake(message.message).then((reply) => {
             if (this.readyState !== 1) return
             this.fire('message', {
                 data: JSON.stringify({ type: 'handshake', message: reply }),
             })
         })
+    }
+
+    private async answer(
+        envelopes: FakeEnvelopes,
+        sealed: SealedRequest
+    ): Promise<void> {
+        if (envelopes === 'hangsUp') {
+            this.close()
+            return
+        }
+        await envelopes.receive(sealed)
+        const { requestId } = sealed.header
+        const replies = envelopes.stored.filter(
+            (stored) => stored.sealed.header.requestId === requestId
+        )
+        envelopes.take(replies.map((stored) => stored._id))
+        for (const { kind, sealed } of replies) {
+            this.fire('message', {
+                data: JSON.stringify({ type: kind, sealed }),
+            })
+        }
     }
 
     close(): void {
@@ -85,6 +117,7 @@ function hostOf(url: string): string {
 
 export class FakeHomeNetwork {
     private readonly answering = new Map<string, Host>()
+    private readonly sockets = new Set<FakeSocket>()
     readonly linkUrls: string[] = []
 
     controller(
@@ -97,6 +130,39 @@ export class FakeHomeNetwork {
             this.answering.set(host, { kind: 'controller', name, controller })
         }
         return controller
+    }
+
+    paired(
+        name: string,
+        host: string,
+        controllerId: string,
+        envelopes: FakeEnvelopes
+    ): void {
+        this.answering.set(host, {
+            kind: 'paired',
+            name,
+            controllerId,
+            envelopes,
+        })
+    }
+
+    goSilent(host: string): void {
+        this.answering.delete(host)
+    }
+
+    closeLinks(): void {
+        for (const socket of this.sockets) socket.close()
+        this.sockets.clear()
+    }
+
+    holdAnswers(): Array<() => void> {
+        const { identify } = this
+        const held: Array<() => void> = []
+        this.identify = (baseUrl) =>
+            new Promise((resolve, reject) => {
+                held.push(() => identify(baseUrl).then(resolve, reject))
+            })
+        return held
     }
 
     hosts(): string[] {
@@ -122,6 +188,12 @@ export class FakeHomeNetwork {
                     name: host.name,
                     claimable: true,
                 }
+            case 'paired':
+                return {
+                    registered: true,
+                    controllerId: host.controllerId,
+                    name: host.name,
+                }
             case 'unregistered':
                 return { registered: false, name: host.name }
             case 'refusing':
@@ -135,10 +207,11 @@ export class FakeHomeNetwork {
         return openWebSocketLink({
             url,
             signal,
-            createWebSocket: () =>
-                new FakeSocket(
-                    host?.kind === 'controller' ? host.controller : null
-                ),
+            createWebSocket: () => {
+                const socket = new FakeSocket(host)
+                this.sockets.add(socket)
+                return socket
+            },
         })
     }
 }
