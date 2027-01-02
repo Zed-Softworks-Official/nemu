@@ -450,6 +450,26 @@ describe('closing the sheet during a join', () => {
         expect(screen.queryByText(copy.joinFailed)).toBeNull()
     })
 
+    it('can’t join from an open sheet while the network can’t be read', async () => {
+        const app = await openSettings(lake())
+        await chooseHearth()
+        await typePassword(PASSWORD)
+        expect(isDisabled(copy.joinAction)).toBe(false)
+        const read = jest
+            .spyOn(FakeTransport.prototype, 'getControllerNetwork')
+            .mockRejectedValue(new Error('Network Error'))
+        await pass(6_000)
+        expect(sheetOpen(app)).toBe(true)
+        expect(screen.getByText(copy.refreshFailed)).toBeTruthy()
+        expect(isDisabled(copy.joinAction)).toBe(true)
+
+        read.mockRestore()
+        await press('Try again')
+        expect(screen.queryByText(copy.refreshFailed)).toBeNull()
+        expect(isDisabled(copy.joinAction)).toBe(false)
+        expect(passwordField().props.value).toBe(PASSWORD)
+    })
+
     it('reads the network only while Settings is in use', async () => {
         const controller = lake()
         const read = jest.spyOn(FakeTransport.prototype, 'getControllerNetwork')

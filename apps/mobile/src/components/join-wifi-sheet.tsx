@@ -1,4 +1,4 @@
-import { useController } from '@nemu/controller'
+import { STALE_VALUES, useController } from '@nemu/controller'
 import {
     controllerNetworkCopy,
     controllerNetworkRefusalCopy,
@@ -76,12 +76,19 @@ export function JoinWifiSheet({ onClose }: { onClose: () => void }) {
 }
 
 function JoinForm({ onJoined }: { onJoined: () => void }) {
-    const { mode } = useController().status
-    const { join, joining, joinFailure } = useControllerNetworkView()
+    const { status } = useController()
+    const { mode } = status
+    const {
+        join,
+        joining,
+        joinFailure,
+        error: readError,
+        reload,
+    } = useControllerNetworkView()
     const { networks, scanning, error, scan } = useControllerWifiScan()
     const [picked, setPicked] = useState<string | null>(null)
     const [typed, setTyped] = useState({ ssid: '', password: '' })
-    const disabled = mode !== 'lan'
+    const disabled = mode !== 'lan' || readError !== null
     const found = networks !== null && networks.length > 0
     const chosen = networks?.find(({ ssid }) => ssid === picked) ?? null
     const password = typed.ssid === chosen?.ssid ? typed.password : ''
@@ -106,6 +113,15 @@ function JoinForm({ onJoined }: { onJoined: () => void }) {
                 <Text className="text-muted-foreground text-sm leading-relaxed">
                     {controllerNetworkCopy.needsHomeNetwork}
                 </Text>
+            ) : null}
+            {readError !== null && isConnected(status) ? (
+                <Notice
+                    description={`${STALE_VALUES} ${controllerNetworkRefusalCopy(readError)}`}
+                    title={controllerNetworkCopy.refreshFailed}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={reload} />
+                </Notice>
             ) : null}
             {error ? (
                 <Notice
