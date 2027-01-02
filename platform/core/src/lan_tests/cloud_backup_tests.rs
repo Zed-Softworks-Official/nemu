@@ -417,7 +417,7 @@ async fn a_lapsed_plan_skips_the_night_without_uploading() {
         skipped,
         Attempt::Skipped {
             code: "cloud_backup_not_entitled".into(),
-            reason: "No Owner of this Home is on the Supporter Plan or above.".into(),
+            reason: "No Owner of this Home is on Nemu Cloud or Nemu Cloud Plus.".into(),
         }
     );
     assert!(cloud.archiver().uploads.lock().unwrap().is_empty());
