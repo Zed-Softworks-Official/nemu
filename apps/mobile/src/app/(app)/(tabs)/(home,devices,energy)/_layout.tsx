@@ -26,8 +26,13 @@ export default function TabStackLayout() {
             }}
         >
             <Stack.Screen name="device/[deviceId]" options={sheetOptions} />
+            <Stack.Screen
+                name="device/[deviceId]/rename"
+                options={sheetOptions}
+            />
             <Stack.Screen name="update" options={sheetOptions} />
             <Stack.Screen name="room/[roomId]" options={sheetOptions} />
+            <Stack.Screen name="room/[roomId]/rename" options={sheetOptions} />
             <Stack.Screen name="service-log/[service]" options={sheetOptions} />
             <Stack.Screen
                 name="automation/[automationId]"

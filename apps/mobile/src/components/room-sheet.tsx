@@ -8,7 +8,8 @@ import {
     useController,
 } from '@nemu/controller'
 import { type Device, devicesInRoom, type Room } from '@nemu/protocol'
-import { DoorOpen, Trash2 } from 'lucide-react-native'
+import { useRouter, useSegments } from 'expo-router'
+import { DoorOpen, Pencil, Trash2 } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
@@ -20,11 +21,7 @@ import {
 } from '~/components/control-surface'
 import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import { DeviceIconTile } from '~/components/device-icon'
-import {
-    SetupStatus,
-    SetupTextInput,
-    useSetupAction,
-} from '~/components/device-setup'
+import { SetupStatus, useSetupAction } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
 import { RetryButton } from '~/components/retry-button'
@@ -33,6 +30,7 @@ import { Empty } from '~/components/ui/empty'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { roomDeletedNotice } from '~/lib/room-presentation'
+import { renameRoomHref } from '~/lib/tab-routes'
 
 const NO_ROOM_VALUE = ''
 
@@ -43,51 +41,14 @@ export function RoomSheet({
     roomId: string
     onClose: () => void
 }) {
-    const {
-        rooms,
-        roomsFailed,
-        devices,
-        live,
-        refreshInventory,
-        setSetupState,
-    } = useHomeControl()
+    const { rooms, devices, setSetupState } = useHomeControl()
     const room = rooms?.find((candidate) => candidate.id === roomId)
 
     useEffect(() => {
-        for (const subject of ['room-rename', 'room-delete']) {
-            setSetupState(`${subject}:${roomId}`, { phase: 'idle' })
-        }
+        setSetupState(`room-delete:${roomId}`, { phase: 'idle' })
     }, [roomId, setSetupState])
 
-    if (!room) {
-        return (
-            <ControllerSheet
-                missing={
-                    rooms === undefined ? 'The Room and its Devices' : undefined
-                }
-                onClose={onClose}
-                title="Room"
-            >
-                {rooms ? (
-                    <Empty
-                        description="This Room is no longer in this Home."
-                        icon={DoorOpen}
-                        title="Room not found"
-                    />
-                ) : live && roomsFailed ? (
-                    <Empty
-                        description="Connected, but the Controller did not return its Rooms."
-                        failed
-                        title={failureTitle.loadRooms}
-                    >
-                        <RetryButton onRetry={refreshInventory} />
-                    </Empty>
-                ) : live ? (
-                    <ActivityIndicator color={colors.primary} />
-                ) : null}
-            </ControllerSheet>
-        )
-    }
+    if (!room) return <MissingRoomSheet onClose={onClose} />
 
     const contents = devices ? devicesInRoom(devices, room.id) : undefined
 
@@ -98,13 +59,44 @@ export function RoomSheet({
                 <RoomDevices contents={contents} room={room} />
             </SheetSection>
             <SheetSection title="Edit">
-                <RoomRename room={room} />
+                <RenameRoom room={room} />
                 <RoomDeletion
                     contents={contents}
                     onDeleted={onClose}
                     room={room}
                 />
             </SheetSection>
+        </ControllerSheet>
+    )
+}
+
+export function MissingRoomSheet({ onClose }: { onClose: () => void }) {
+    const { rooms, roomsFailed, live, refreshInventory } = useHomeControl()
+    return (
+        <ControllerSheet
+            missing={
+                rooms === undefined ? 'The Room and its Devices' : undefined
+            }
+            onClose={onClose}
+            title="Room"
+        >
+            {rooms ? (
+                <Empty
+                    description="This Room is no longer in this Home."
+                    icon={DoorOpen}
+                    title="Room not found"
+                />
+            ) : live && roomsFailed ? (
+                <Empty
+                    description="Connected, but the Controller did not return its Rooms."
+                    failed
+                    title={failureTitle.loadRooms}
+                >
+                    <RetryButton onRetry={refreshInventory} />
+                </Empty>
+            ) : live ? (
+                <ActivityIndicator color={colors.primary} />
+            ) : null}
         </ControllerSheet>
     )
 }
@@ -158,45 +150,18 @@ function RoomDevices({
     ))
 }
 
-function RoomRename({ room }: { room: Room }) {
-    const { renameRoom } = useController()
-    const { live: reachable } = useHomeControl()
-    const { state, run, dismiss, busy } = useSetupAction(
-        `room-rename:${room.id}`
-    )
-    const [name, setName] = useState(room.name)
-    const trimmed = name.trim()
-    const enabled = reachable && !busy
-
+function RenameRoom({ room }: { room: Room }) {
+    const router = useRouter()
+    const segments = useSegments()
+    const { live } = useHomeControl()
     return (
-        <View className="gap-2">
-            <SetupTextInput
-                editable={enabled}
-                label="Room name"
-                onChangeText={setName}
-                value={name}
-            />
-            <View className="flex-row">
-                <Button
-                    busy={busy}
-                    disabled={
-                        !enabled || trimmed === '' || trimmed === room.name
-                    }
-                    onPress={() =>
-                        run(
-                            () =>
-                                renameRoom({ roomId: room.id, name: trimmed }),
-                            `Renamed to ${trimmed}`
-                        )
-                    }
-                    title={busy ? 'Saving…' : 'Save name'}
-                    variant="outline"
-                />
-            </View>
-            <SetupStatus
-                failure={failureTitle.renameRoom}
-                onDismiss={dismiss}
-                state={state}
+        <View className="flex-row">
+            <Button
+                disabled={!live}
+                icon={Pencil}
+                onPress={() => router.push(renameRoomHref(segments, room.id))}
+                title="Rename"
+                variant="outline"
             />
         </View>
     )

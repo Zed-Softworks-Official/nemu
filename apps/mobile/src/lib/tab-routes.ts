@@ -17,6 +17,16 @@ export function deviceSheetHref(segments: readonly string[], deviceId: string) {
     } as const
 }
 
+export function renameDeviceHref(
+    segments: readonly string[],
+    deviceId: string
+) {
+    return {
+        pathname: `/(app)/(tabs)/${activeTab(segments)}/device/[deviceId]/rename`,
+        params: { deviceId },
+    } as const
+}
+
 export function updateSheetHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/update` as const
 }
@@ -24,6 +34,13 @@ export function updateSheetHref(segments: readonly string[]) {
 export function roomSheetHref(segments: readonly string[], roomId: string) {
     return {
         pathname: `/(app)/(tabs)/${activeTab(segments)}/room/[roomId]`,
+        params: { roomId },
+    } as const
+}
+
+export function renameRoomHref(segments: readonly string[], roomId: string) {
+    return {
+        pathname: `/(app)/(tabs)/${activeTab(segments)}/room/[roomId]/rename`,
         params: { roomId },
     } as const
 }

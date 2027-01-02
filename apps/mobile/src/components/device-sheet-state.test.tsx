@@ -82,7 +82,7 @@ describe.each([
         ['cover', { state: 'OPEN', position: 60 }, ['Open', '60%']],
     ])('shows what a %s reports', async (type, state, texts) => {
         await show(home(type, state))
-        await screen.findByLabelText('Device name')
+        await screen.findByRole('button', { name: 'Rename' })
         for (const text of texts) {
             expect(screen.getAllByText(text).length).toBeGreaterThan(0)
         }
@@ -187,7 +187,7 @@ describe.each([
                     <DevicesView />
                 </>
             )
-            await screen.findByLabelText('Device name')
+            await screen.findByRole('button', { name: 'Rename' })
             controller.devicesAvailable = false
             await act(async () => {
                 await jest.advanceTimersByTimeAsync(5_000)
