@@ -45,6 +45,8 @@ export type HomeCloudBackups = {
     retention: number
     lapsedAt: number | null
     deleteAt: number | null
+    usedBytes: number
+    allowedBytes: number
     backups: CloudBackup[]
 }
 

@@ -95,7 +95,11 @@ export const cloudBackupAccountSchema = z.object({
     backups: z.number().int().nonnegative(),
     lapsedAt: z.number().nullable(),
     deleteAt: z.number().nullable(),
+    usedBytes: z.number().int().nonnegative().optional(),
+    allowedBytes: z.number().int().nonnegative().optional(),
 })
+
+export const STORAGE_LIMIT_ERROR_CODE = 'storage_limit'
 
 export const lastCloudBackupSchema = z.object({
     state: z.enum(['succeeded', 'failed', 'skipped']),

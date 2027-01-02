@@ -1,5 +1,6 @@
 import {
     type CloudBackupPlanState,
+    type CloudBackupStorage,
     lastBackupSummary,
     retentionLabel,
 } from '@nemu/controller'
@@ -24,6 +25,7 @@ export function CloudBackupCard({
     cloudError,
     keptCount,
     retention,
+    storage,
     busy,
     disabled,
     stale,
@@ -37,6 +39,7 @@ export function CloudBackupCard({
     cloudError: string | null
     keptCount: number | null
     retention: number | null
+    storage: CloudBackupStorage | null
     busy: string | null
     disabled: boolean
     stale: boolean
@@ -118,6 +121,11 @@ export function CloudBackupCard({
                                 ? retentionLabel(keptCount, retention)
                                 : '—'}
                         </dd>
+                        {storage ? (
+                            <p className="mt-1 text-muted-foreground text-xs tabular-nums">
+                                {storage.label}
+                            </p>
+                        ) : null}
                     </div>
                     <div>
                         <dt className="text-muted-foreground text-xs">

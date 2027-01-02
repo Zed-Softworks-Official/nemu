@@ -3,6 +3,7 @@ import {
     type CloudBackupStatus,
     type ConnectionMode,
     PLAN_CATALOG,
+    STORAGE_LIMIT_ERROR_CODE,
     UNKNOWN_ACCESS_CLIENT_ERROR_CODE,
 } from '@nemu/protocol'
 import type {
@@ -12,6 +13,8 @@ import type {
     HomeCloudBackups,
 } from './cloud-backups.ts'
 import type { ControllerConnection } from './connection.ts'
+import { noCloudBackupTitle } from './copy.ts'
+import { formatStorage } from './system.ts'
 
 export type BackupEntry = {
     id: string
@@ -128,6 +131,60 @@ export function backupActionsOver(mode: ConnectionMode): BackupActions {
 
 export function retentionLabel(kept: number, retention: number): string {
     return `${kept} of ${retention} kept`
+}
+
+const STORAGE_WARNING_SHARE = 0.8
+
+export type CloudBackupStorage = { label: string; share: number }
+
+export function cloudBackupStorage(
+    cloud: { usedBytes?: number; allowedBytes?: number } | null | undefined
+): CloudBackupStorage | null {
+    if (cloud?.usedBytes === undefined || !cloud.allowedBytes) return null
+    return {
+        label: `${formatStorage(cloud.usedBytes)} of ${formatStorage(cloud.allowedBytes)} used`,
+        share: cloud.usedBytes / cloud.allowedBytes,
+    }
+}
+
+export type CloudBackupNotice = {
+    tone: 'warning' | 'destructive'
+    title: string
+    description?: string
+}
+
+export function cloudBackupNotices(
+    status: Pick<
+        CloudBackupStatus,
+        'banner' | 'lastBackup' | 'nightsWithoutSuccess'
+    > | null,
+    storage: CloudBackupStorage | null
+): CloudBackupNotice[] {
+    const refused = status?.lastBackup?.code === STORAGE_LIMIT_ERROR_CODE
+    const notices: CloudBackupNotice[] = []
+    if (status && (status.banner || refused)) {
+        notices.push({
+            tone: 'destructive',
+            title: status.banner
+                ? noCloudBackupTitle(status.nightsWithoutSuccess)
+                : 'The last Cloud backup didn’t fit',
+            ...(refused && {
+                description:
+                    'Earlier Cloud backups are kept. Save a local backup on the Home network.',
+            }),
+        })
+    }
+    if (!refused && storage && storage.share >= STORAGE_WARNING_SHARE) {
+        notices.push({
+            tone: 'warning',
+            title:
+                storage.share >= 1
+                    ? 'Cloud backup storage is full'
+                    : 'Cloud backup storage is almost full',
+            description: `${storage.label}. New backups replace the oldest.`,
+        })
+    }
+    return notices
 }
 
 const ON_A_PAID_PLAN = `on ${PLAN_CATALOG.supporter.name} or ${PLAN_CATALOG.whale.name}`
