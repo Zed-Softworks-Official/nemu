@@ -3,8 +3,9 @@
 # and channel facts the planner decides from. It decides nothing itself. PLANNER,
 # the publish-release binary, verifies each manifest before it is used.
 #
-# Needs the tags fetched, gh, jq, and curl. Reads PLANNER, SOURCE, BRANCH, COMMIT, PUSH,
-# RESUMING, MINOR_BUMP, ADVANCE_VERSION, CANDIDATE, and HOTFIX from the environment.
+# Needs the tags fetched, gh, jq, and curl. Reads PLANNER, SOURCE, BRANCH, COMMIT,
+# NIGHTLY, RESUMING, MINOR_BUMP, ADVANCE_VERSION, CANDIDATE, and HOTFIX from the
+# environment.
 #
 # Usage: release-facts.sh <work-directory>
 
@@ -41,17 +42,10 @@ channel_version() {
   esac
 }
 
-minor="${MINOR_BUMP:-false}"
-if [ "$SOURCE" = "canary" ]; then
-  message=$(git log -1 --format=%B "$COMMIT")
-  if grep -Eq '^Bump-Platform-Minor: true$' <<<"$message"; then
-    minor="true"
-  fi
-fi
-
 version_tag='^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-canary\.[1-9][0-9]*)?$'
 tags=$(git tag -l 'v0.*')
 : > "$work/cuts.jsonl"
+earlier=()
 while IFS= read -r tag; do
   [[ "$tag" =~ $version_tag ]] || continue
   cut_commit=$(git rev-parse "refs/tags/${tag}^{commit}")
@@ -73,6 +67,8 @@ while IFS= read -r tag; do
   contains="false"
   if git merge-base --is-ancestor "$COMMIT" "$cut_commit"; then
     contains="true"
+  else
+    earlier+=("^$cut_commit")
   fi
   tree=$(platform_tree "$cut_commit")
   jq -cn \
@@ -82,17 +78,27 @@ while IFS= read -r tag; do
       hotfix: $hotfix, containsRequest: $contains}' >> "$work/cuts.jsonl"
 done <<<"$tags"
 
+# Any commit merged since the earlier Releases may ask for a minor bump. A
+# Release of COMMIT itself isn't earlier, so a retry reads the same commits.
+minor="${MINOR_BUMP:-false}"
+if [ "$SOURCE" = "canary" ]; then
+  messages=$(git log --first-parent --format=%B "$COMMIT" ${earlier[@]+"${earlier[@]}"})
+  if grep -Eq '^Bump-Platform-Minor: true$' <<<"$messages"; then
+    minor="true"
+  fi
+fi
+
 canary=$(channel_version canary)
 stable=$(channel_version stable)
 tree=$(platform_tree "$COMMIT")
 
 jq -n \
   --arg source "$SOURCE" --arg branch "$BRANCH" --arg commit "$COMMIT" --arg tree "$tree" \
-  --argjson push "${PUSH:-false}" --argjson resuming "${RESUMING:-false}" --argjson minor "$minor" \
+  --argjson nightly "${NIGHTLY:-false}" --argjson resuming "${RESUMING:-false}" --argjson minor "$minor" \
   --argjson advance "${ADVANCE_VERSION:-false}" --arg candidate "${CANDIDATE:-}" \
   --argjson hotfix "${HOTFIX:-false}" --argjson canary "$canary" --argjson stable "$stable" \
   --slurpfile cuts "$work/cuts.jsonl" \
-  '{source: $source, branch: $branch, commit: $commit, platformTree: $tree, push: $push,
+  '{source: $source, branch: $branch, commit: $commit, platformTree: $tree, nightly: $nightly,
     resuming: $resuming,
     minorBump: $minor, advanceVersion: $advance, candidate: $candidate, hotfix: $hotfix,
     cutReleases: $cuts, channels: {canary: $canary, stable: $stable}}'

@@ -63,7 +63,7 @@ Start with the refresh pull request that has the fix.
    ```
 
    If the refresh is merged already, take the file from `origin/canary`.
-2. Open a pull request into `master`. It builds `pi5` only, so also start **Actions → nemuOS** by hand on your branch. Wait for `pi5` and `vm`, and merge it with a merge commit.
+2. Open a pull request into `master`. It runs no nemuOS checks, so start **Actions → nemuOS** by hand on your branch. Wait for `pi5` and `vm`, and merge it with a merge commit.
 3. Run **Publish OS release** on `master` with the action `urgent`. It goes to Stable without having run on a Canary Home.
 4. Merge the sync pull request into `canary` that the run opens. OS versions that were cut earlier can't be promoted any more, so cut a new one from `canary`.
 

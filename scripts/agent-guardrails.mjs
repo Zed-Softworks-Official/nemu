@@ -382,20 +382,16 @@ const NO_TICKET_LINE = /^No ticket: \S.*$/m
 const PROMOTION_HEAD = /^(canary|promote\/.+)$/
 const NO_TICKET_HEAD = /^(sync\/|dependabot\/)/
 
-function tickets(text, verbs = 'Closes|Refs') {
-    const line = new RegExp(`^(?:${verbs}) (NEM-\\d+)\\s*$`, 'gm')
-    return new Set([...text.matchAll(line)].map(([, id]) => id))
-}
-
-export function checkPullRequest({ base, head, body, commits = [] }) {
+export function checkPullRequest({ base, head, body }) {
     const errors = []
-    const warnings = []
-    if (base === 'master' && !PROMOTION_HEAD.test(head)) {
+    const promotion = PROMOTION_HEAD.test(head)
+    if (base === 'master' && !promotion) {
         errors.push(
             `${head} -> master: only canary or a promote/* branch merges into master. Retarget this PR to canary.`
         )
     }
     if (
+        !(base === 'master' && promotion) &&
         !NO_TICKET_HEAD.test(head) &&
         !TICKET_LINE.test(body ?? '') &&
         !NO_TICKET_LINE.test(body ?? '')
@@ -404,41 +400,21 @@ export function checkPullRequest({ base, head, body, commits = [] }) {
             'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches, or a `No ticket: <reason>` line for a quick fix with no ticket.'
         )
     }
-    if (base === 'master') {
-        const closed = tickets(body ?? '', 'Closes')
-        const carried = new Set(commits.flatMap((m) => [...tickets(m)]))
-        for (const id of [...carried].filter((t) => !closed.has(t)).sort()) {
-            warnings.push(
-                `${id} is referenced by a promoted commit but not closed here: add \`Closes ${id}\` if its work is In Review.`
-            )
-        }
-    }
-    return { errors, warnings }
+    return errors
 }
 
-function pullRequestFromEvent(root) {
+function pullRequestFromEvent() {
     const event = JSON.parse(
         readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')
     )
     const { base, head, body } = event.pull_request
-    const commits =
-        base.ref === 'master'
-            ? execFileSync(
-                  'git',
-                  ['log', '--format=%B%x00', `${base.sha}..${head.sha}`],
-                  { cwd: root, encoding: 'utf8' }
-              ).split('\0')
-            : []
-    return { base: base.ref, head: head.ref, body, commits }
+    return { base: base.ref, head: head.ref, body }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
     if (process.argv.includes('--pr')) {
-        const { errors, warnings } = checkPullRequest(
-            pullRequestFromEvent(root)
-        )
-        for (const warning of warnings) console.log(`::warning::${warning}`)
+        const errors = checkPullRequest(pullRequestFromEvent())
         for (const error of errors) console.log(`::error::${error}`)
         process.exit(errors.length ? 1 : 0)
     }

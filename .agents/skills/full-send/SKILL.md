@@ -50,8 +50,8 @@ one appears.
 - Branches follow "Branches" in `AGENTS.md`. Never touch `master` or open a
   `canary` → `master` promotion PR. Where a locked tstack skill says "main"
   or "default branch", read `canary`.
-- Linear follows `docs/agents/issue-tracker.md`. This workflow never marks a
-  ticket Done.
+- Linear follows `docs/agents/issue-tracker.md`. Never mark a
+  ticket Done before its PR merges into `canary`.
 - **Scope** is the spec's (or single ticket's) acceptance criteria. Build
   that, fix what review shows is wrong in it, and decline the rest. Leftover
   work that an agent could do is not built on this branch.
@@ -211,8 +211,9 @@ handoff.
 Merge when the merge gate passes: `gh pr merge <n> --merge` (or the owner
 merge, per "Merge gate"), a merge commit,
 matching recent `canary` merges. Then confirm GitHub reports the PR merged and
-record the merge commit. The `canary` merge leaves tickets In Review; leave
-them there.
+record the merge commit. The `canary` merge moves each ticket that the PR
+`Closes` to Done. If one hasn't moved within a few minutes, set it with the
+MCP.
 
 ### 10. Clean up
 
@@ -235,9 +236,9 @@ merge, call `unwatch_pull_request` first.
 ## Proof
 
 Proof is evidence you observed yourself in this session: command output, a
-reproduction, a screenshot. CI runs none of the repo's checks except the
-Matter workflow, so run them locally on the work branch, after
-`pnpm install --frozen-lockfile`:
+reproduction, a screenshot. On a PR, CI runs the agent guardrails and Biome,
+but none of the repo's tests: the release tests run at night, after the merge.
+Run these locally on the work branch, after `pnpm install --frozen-lockfile`:
 
 - Always: `pnpm check-types`, `pnpm lint`, `pnpm test`.
 - Rust under `platform/core` or `platform/updater`: `pnpm clippy`, then
@@ -246,10 +247,10 @@ Matter workflow, so run them locally on the work branch, after
   in `platform/core` with `CAPABILITY_TEST_DATABASE_URL` set to a scratch
   PostgreSQL, and `bash platform/core/scripts/verify-capability-migration.sh`
   for migrations (it shows how to start that database).
-- Matter (the paths `.github/workflows/matter-harness.yml` watches): PRs
-  run only its `checks` job. Start the full run on the work branch's final
-  head with `gh workflow run matter-harness.yml --ref <branch>`; that run's
-  `harness` job counts as proof. Name its URL.
+- Matter (the paths `.github/workflows/matter-harness.yml` lists): PRs don't
+  run it. Start it on the work branch's final head with `gh workflow run
+  matter-harness.yml --ref <branch>`; a green run counts as proof. Name its
+  URL.
 - UI or runtime behavior: run the app (`pnpm dev`, `pnpm dev:dashboard`,
   `pnpm dev:mobile`) and look at the change. Green mocked tests do not prove
   that the user experience works. Attach screenshots to the PR when they help

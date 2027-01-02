@@ -25,17 +25,17 @@ Ticket identifiers look like `NEM-123` (or whatever prefix the Nemu team uses). 
 | **Backlog** / **Todo** | Not started. | — |
 | **In Progress** | The first write of the session that starts the ticket: before any code, branch, or worktree. Also assign it. | The agent or person starting it, through the MCP. |
 | **In Review** | A PR containing the ticket's work is open, or the ticket's branch has been merged into an integration branch that has an open PR. | The agent or person opening the PR, through the MCP. |
-| **Done** | The PR containing the work merges into `master`. | Linear's GitHub integration, from `Closes NEM-123` in the PR description. If the ticket hasn't moved within a few minutes of the merge, set it with the MCP. |
+| **Done** | The PR containing the work merges into `canary`, or directly into `master`. | Linear's GitHub integration, from `Closes NEM-123` in the PR description. If the ticket hasn't moved within a few minutes of the merge, set it with the MCP. |
 
-The Nemu team's Git automations match this table: a PR merged into `master` moves its linked tickets to Done, and a PR merged into any other branch (`canary`, an integration branch) moves them to In Review. A `Closes` line on a PR into `canary` or an integration branch therefore leaves the ticket In Review; only the promotion PR closes it.
+The Nemu team's Git automations match this table: a PR merged into `canary` or `master` moves the tickets it `Closes` to Done, and a PR merged into any other branch, such as an integration branch, moves them to In Review. Done says that the work is merged, not that a Home has it. Canary gets it with the next nightly Release, and Stable with the next promotion.
 
 Rules:
 
-- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish, such as a parent spec with open sub-issues. A quick fix with no ticket carries `No ticket: <reason>` instead. CI fails a PR with none of these.
+- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish. Never close a parent that still has open sub-issues. A quick fix with no ticket carries `No ticket: <reason>` instead. CI fails a PR with none of these.
 - Name branches with the Linear branch name from the ticket's `gitBranchName` (for example `kzoltany/nem-123-short-title`), so Linear links the branch and PR to the ticket. An integration branch for a spec uses the spec ticket's branch name. Per-ticket branches under an integration branch stay local (see "Branches" in `AGENTS.md`), so their tickets link to the integration PR through its `Closes` lines and their commits' `Refs` lines.
 - Put `Refs NEM-123` in the body of each commit for a ticket.
-- A `canary` → `master` promotion PR closes each carried ticket that is In Review. CI warns about every ticket its commits reference that it doesn't close.
-- Never mark a ticket Done just because its branch merged into a feature or integration branch. That's In Review until the work reaches `master`.
+- A `canary` → `master` promotion PR needs no ticket lines. Its tickets were closed when their work merged into `canary`.
+- Never mark a ticket Done just because its branch merged into a feature or integration branch. That's In Review until the work reaches `canary`.
 - If work is abandoned, move the ticket back to Todo, or to Canceled with a comment saying why.
 - Comment on the ticket when moving it to In Review. Say what shipped, what wasn't verified, and any follow-up tickets.
 

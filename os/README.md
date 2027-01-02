@@ -203,7 +203,8 @@ speed, and `updates` takes about 20 minutes. Anywhere else, CI included, QEMU ru
 in a container and emulates every instruction, which needs only Docker and takes hours.
 `NEMU_VM_EMULATE=1` does that on a Mac too.
 
-A pull request doesn't run it. The weekly refresh does, and so does **Actions → nemuOS**
+Pull requests run no nemuOS checks, so run the tests above yourself when you change `os/`.
+The weekly refresh runs the virtual machine, and so does **Actions → nemuOS**
 when you start it by hand. Run it before you cut an OS release.
 
 [vm/vm.sh](vm/vm.sh) starts, stops and cuts the power of the same machine by hand, and
