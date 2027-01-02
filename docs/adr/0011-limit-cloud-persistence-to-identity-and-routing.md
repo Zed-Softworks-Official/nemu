@@ -7,3 +7,5 @@ Amended by ADR-0044: Convex no longer keeps ACME records, because the Controller
 Amended by ADR-0050: Convex stores encrypted Cloud backups for opted-in Homes on the Supporter Plan or above. It can read each backup's creation time, size, Release and Backup key generation, and nothing about the Home's contents. It issues short-lived grants for uploading and downloading an archive.
 
 Amended by ADR-0050: a Membership routing projection carries the Membership's role, Owner or Member, signed by the Controller like the rest of the projection, so Convex can tell which Accounts' Plans entitle a Home to Cloud backup.
+
+Amended by ADR-0029: Convex stores an Expo push token for each phone whose Owner turned on Controller health alerts, with its Account, Controller and Access Client. It receives the type of an alert from the Controller and doesn't store it in a table. The type stays in Convex's record of scheduled functions for a few days. Convex never receives a metric value, a service name or anything about a Device.

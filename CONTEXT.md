@@ -439,6 +439,10 @@ Controller-local operational readings such as CPU temperature, CPU and memory us
 The Controller's 24-hour record of its own Controller health metrics and service-status changes. It is not History, does not count toward the History budget, and is not part of a Home backup.
 _Avoid_: Health history, metrics history
 
+**Controller health alert**:
+A push notification that tells an Owner's phone that the Controller needs attention or has recovered. Each Owner turns it on for one phone and one Home. It never says what is wrong or which Home it is about.
+_Avoid_: Health notification, system alert
+
 **Audit log**:
 An Owner-only, Controller-local record of security and administrative changes. Audit records follow explicit retention rules and are not Product analytics.
 

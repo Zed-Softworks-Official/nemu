@@ -19,3 +19,13 @@ Amended on 2026-11-30 for Service logs (ADR-0042). For Owners only, a tap on a s
 ## Amended Controller network
 
 Amended on 2027-01-01 for Controller Wi-Fi (NEM-566). Mobile Settings shows every Membership how the Controller is connected, over LAN or Relay. Owners on a Local link also join, change and forget Controller Wi-Fi there, because the phone is often the only Access Client in reach while a Controller moves to another network. This replaces "networking" in the lists of dashboard-only work above; Relay configuration stays dashboard-only.
+
+## Amended Controller health alerts
+
+Amended on 2027-01-01 for Controller health alerts (NEM-233). An Owner can turn on operating-system push notifications for Controller health in mobile Settings, for one phone and one Home at a time. They are off until the Owner turns them on and the phone allows notifications. This replaces "in-app only" above and "in-app and display-only" in the System screen amendment, for Controller health only. Members get no push notifications, and Automations and Devices send none.
+
+Core raises an alert when a health metric or a service has been in warning or critical for 5 minutes, or when the Restarter gives up on a service (ADR-0053). Core leaves a service that the Restarter is still restarting to the Restarter, so a restart that works sends nothing. The Relay and Convex links raise no alert, because an alert can't leave while they are down. An alert isn't repeated while its condition lasts. A condition ends after 10 minutes clear of its warning threshold by a margin: 5 °C for the CPU temperature, 5 points for CPU load, and 3 points for memory and disk. Core reports one recovery when no alerted condition is left. Conditions that start together send one alert.
+
+Core keeps what it has alerted on, and any alert it has not delivered, in a file on its own volume, outside Home backups and Rollback snapshots. A Core restart therefore neither repeats an alert nor loses its recovery. The 5-minute and 10-minute waits start again after a restart.
+
+A notification holds no content. Core sends production Convex only the alert type, with its Controller session, and the session says which Controller it is. Convex sends one of two fixed texts through the Expo Push Service, "Controller needs attention" or "Controller health recovered". Neither names the Home, a service, a Device or a value. The only data in the notification is the ID of the phone's registration, so the app can open the System page of the right Home. Expo, Apple and Google learn that some Controller needs attention and which phone was told, and nothing else about the Home.
