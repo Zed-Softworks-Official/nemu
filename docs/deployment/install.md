@@ -216,7 +216,7 @@ systemd runs each of the three in a sandbox. Its settings are in the units, whic
 
 The sandbox limits what a bug in one of them can damage by accident, and what an attacker finds at hand. It doesn't hold an attacker who runs their own code in one: all three reach the Docker socket, and whoever does can start a container with full access to the host. The Restarter can also ask systemd for anything. The Updater has no sandbox, because it writes units and programs across the host.
 
-A new Updater compares the three units with its own when it starts, and rewrites and restarts the ones that differ. It waits for a running backup, restore or restart, and does nothing in Maintenance mode. Put a local change in a drop-in (`systemctl edit nemu-logs`), because the unit itself is overwritten.
+The Updater compares the three units with its own when it starts and after each of its regular checks, and rewrites and restarts the ones that differ. It waits for a running backup, restore or restart, and does nothing in Maintenance mode. Put a local change in a drop-in (`systemctl edit nemu-logs`), because the unit itself is overwritten.
 
 ```bash
 systemd-analyze security nemu-logs nemu-archiver nemu-restarter

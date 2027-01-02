@@ -354,11 +354,11 @@ impl HostOps {
         std::thread::spawn(move || {
             ops.resume_os_update();
             ops.busy.store(false, Ordering::SeqCst);
-            ops.renew_host_units();
             ops.install_missing_host_binaries();
             loop {
                 ops.follow_zigbee_coordinator();
                 ops.hourly_tick();
+                ops.renew_host_units();
                 ops.restart_for_os_release();
                 std::thread::sleep(Duration::from_secs(HOURLY_TICK_SECS));
             }
