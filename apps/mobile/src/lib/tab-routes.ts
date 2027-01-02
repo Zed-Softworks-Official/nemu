@@ -93,11 +93,18 @@ const TAB_ROOTS = {
     '(energy)': '/(app)/(tabs)/(energy)/energy',
 } as const satisfies Record<Tab, string>
 
-type StackScreen = 'account' | 'automations' | 'rooms' | 'settings' | 'system'
+type StackScreen =
+    | 'account'
+    | 'automations'
+    | 'plan'
+    | 'rooms'
+    | 'settings'
+    | 'system'
 
 const STACK_SCREENS: readonly StackScreen[] = [
     'account',
     'automations',
+    'plan',
     'rooms',
     'settings',
     'system',
