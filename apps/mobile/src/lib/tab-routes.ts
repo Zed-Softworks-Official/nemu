@@ -75,6 +75,10 @@ export function homeLocationHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/home-location` as const
 }
 
+export function controllerAddressHref(segments: readonly string[]) {
+    return `/(app)/(tabs)/${activeTab(segments)}/settings/controller-address` as const
+}
+
 export function joinWifiHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/settings/join-wifi` as const
 }

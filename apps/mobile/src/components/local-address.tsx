@@ -17,31 +17,42 @@ export function TypedAddressField(props: {
     address: string | null
     onChange: (address: string | null) => void
 }) {
+    return props.address ? (
+        <TypedAddress
+            address={props.address}
+            onForget={() => props.onChange(null)}
+        />
+    ) : (
+        <AddressForm onUse={props.onChange} />
+    )
+}
+
+export function TypedAddress(props: { address: string; onForget: () => void }) {
+    return (
+        <View className="flex-row items-center justify-between gap-3">
+            <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
+                Also looking at {props.address}
+            </Text>
+            <Button
+                onPress={props.onForget}
+                size="sm"
+                title="Forget address"
+                variant="ghost"
+            />
+        </View>
+    )
+}
+
+export function AddressForm(props: { onUse: (address: string) => void }) {
     const [text, setText] = useState('')
     const [invalid, setInvalid] = useState(false)
-
-    if (props.address) {
-        return (
-            <View className="flex-row items-center justify-between gap-3">
-                <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
-                    Also looking at {props.address}
-                </Text>
-                <Button
-                    onPress={() => props.onChange(null)}
-                    size="sm"
-                    title="Forget address"
-                    variant="ghost"
-                />
-            </View>
-        )
-    }
 
     const use = () => {
         const address = parseTypedAddress(text)
         setInvalid(address === null)
         if (address) {
             setText('')
-            props.onChange(address)
+            props.onUse(address)
         }
     }
 

@@ -2,13 +2,15 @@ import {
     FakeController,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
+import { Stack } from 'expo-router'
 import {
     act,
     fireEvent,
-    render,
+    renderRouter,
     screen,
     waitFor,
-} from '@testing-library/react-native'
+} from 'expo-router/testing-library'
+import { useState } from 'react'
 
 import {
     HomeSessionProvider,
@@ -24,13 +26,8 @@ import {
     FAKE_HOME_ID,
     FakeRelayMailbox,
 } from '../../../../packages/controller/src/transports/fake-relay-mailbox'
-import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
-jest.mock('expo-router', () => ({
-    useRouter: () => ({ push: () => {} }),
-    useIsFocused: () => true,
-    useSegments: () => [],
-}))
+const TAB = '(app)/(tabs)/(home,devices,energy)'
 
 jest.mock('~/components/drawer-menu-button', () => ({
     DrawerMenuButton: () => null,
@@ -80,21 +77,36 @@ async function openSettings(mailbox: FakeRelayMailbox, options: Setup) {
         connectors: { createRelayTransport, readUpdaterStatus },
     } satisfies Partial<HomeSessionServices>)
     if (saved) services.typedAddressStore.set(FAKE_HOME_ID, saved)
-    const tree = (relayAllowed: boolean) => (
-        <HomeSessionProvider
-            homes={[{ controllerId: FAKE_HOME_ID, name: 'Lake House' }]}
-            relayAllowed={relayAllowed}
-            services={services}
-        >
-            <UpdatesHost>
-                <SettingsScreen />
-            </UpdatesHost>
-        </HomeSessionProvider>
+    let allowRelay = () => {}
+    function App() {
+        const [relayAllowed, setRelayAllowed] = useState(
+            options.relayAllowed ?? true
+        )
+        allowRelay = () => setRelayAllowed(true)
+        return (
+            <HomeSessionProvider
+                homes={[{ controllerId: FAKE_HOME_ID, name: 'Lake House' }]}
+                relayAllowed={relayAllowed}
+                services={services}
+            >
+                <UpdatesHost>
+                    <Stack />
+                </UpdatesHost>
+            </HomeSessionProvider>
+        )
+    }
+    const app = await renderRouter(
+        {
+            _layout: App,
+            [`${TAB}/settings`]: require('../app/(app)/(tabs)/(home,devices,energy)/settings'),
+            [`${TAB}/settings/controller-address`]: require('../app/(app)/(tabs)/(home,devices,energy)/settings/controller-address'),
+        },
+        { initialUrl: '/settings' }
     )
-    const view = await render(tree(options.relayAllowed ?? true))
     return {
+        app,
         services,
-        allowRelay: () => view.rerender(tree(true)),
+        allowRelay: () => act(async () => allowRelay()),
     }
 }
 
@@ -265,18 +277,31 @@ describe('The saved IP address in Settings', () => {
     it('connects at a typed address straight away and clears the list', async () => {
         const mailbox = await lakeKeys()
         const network = lakeAt(HERE, mailbox)
-        const { services } = await openSettings(mailbox, { network })
+        const { app, services } = await openSettings(mailbox, { network })
         await screen.findByText(NO_CONTROLLER_FOUND)
+        expect(screen.queryByLabelText('Controller IP address')).toBeNull()
 
-        await fireEvent.changeText(
-            screen.getByLabelText('Controller IP address'),
-            HERE
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Enter IP address' })
         )
+        expect(app.getSegments().at(-1)).toBe('controller-address')
+        const address = await screen.findByLabelText('Controller IP address')
+        await fireEvent.changeText(address, 'lake')
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Use address' })
+        )
+        expect(
+            screen.getByText('Enter an IP address, like 192.168.1.20.')
+        ).toBeTruthy()
+        expect(services.typedAddressStore.get(FAKE_HOME_ID)).toBeNull()
+
+        await fireEvent.changeText(address, HERE)
         await fireEvent.press(
             screen.getByRole('button', { name: 'Use address' })
         )
 
         expect(await screen.findByText(ON_HOME_NETWORK)).toBeTruthy()
+        expect(app.getSegments().at(-1)).toBe('settings')
         expect(screen.getByText(`Also looking at ${HERE}`)).toBeTruthy()
         expect(screen.queryByText(NO_CONTROLLER_FOUND)).toBeNull()
         expect(services.typedAddressStore.get(FAKE_HOME_ID)).toBe(HERE)
@@ -327,7 +352,9 @@ describe('The saved IP address in Settings', () => {
 
         expect(await screen.findByText(ON_HOME_NETWORK)).toBeTruthy()
         expect(screen.queryByText(new RegExp(SAVED))).toBeNull()
-        expect(screen.getByLabelText('Controller IP address')).toBeTruthy()
+        expect(
+            screen.getByRole('button', { name: 'Enter IP address' })
+        ).toBeTruthy()
         expect(services.typedAddressStore.get(FAKE_HOME_ID)).toBeNull()
     })
 })
