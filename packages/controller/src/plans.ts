@@ -1,7 +1,9 @@
 import {
     BACKUP_GRACE_DAYS,
+    type BillingInterval,
     PLAN_CATALOG,
     type Plan,
+    type PlanChoice,
     TRIAL_DAYS,
     TRIAL_PLAN,
 } from '@nemu/protocol/plans'
@@ -10,7 +12,7 @@ import type { Confirmation } from './copy.ts'
 import { formatStorage } from './system.ts'
 import { convexErrorCode } from './transports/relay.ts'
 
-export type BillingInterval = 'month' | 'annual'
+export type { BillingInterval, PlanChoice }
 
 export type PlanOverview = {
     plan: Plan
@@ -18,10 +20,11 @@ export type PlanOverview = {
     trialsEnabled: boolean
     homeLimit: number
     subscription: {
-        interval: BillingInterval | null
-        status: 'active' | 'past_due' | null
+        interval: BillingInterval
+        status: 'active' | 'past_due'
         periodEnd: number | null
-        canceledAt: number | null
+        ending: boolean
+        next: PlanChoice | null
     } | null
     usedBytes: number
     allowedBytes: number

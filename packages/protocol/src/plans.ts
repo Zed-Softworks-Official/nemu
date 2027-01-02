@@ -52,3 +52,16 @@ export const TRIAL_DAYS = 30
 export const BACKUP_GRACE_DAYS = 30
 
 export const MIN_BACKUPS_KEPT = 2
+
+export const BILLING_INTERVALS = ['month', 'annual'] as const
+
+export type BillingInterval = (typeof BILLING_INTERVALS)[number]
+
+export type PlanChoice = { plan: Plan; interval: BillingInterval }
+
+export function changesNow(from: PlanChoice, to: PlanChoice): boolean {
+    if (from.plan !== to.plan) {
+        return PLANS.indexOf(to.plan) > PLANS.indexOf(from.plan)
+    }
+    return from.interval === 'month' && to.interval === 'annual'
+}
