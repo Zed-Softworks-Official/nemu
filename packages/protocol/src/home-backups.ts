@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PLANS } from './plans.ts'
 import { sealedRestoreKeySchema } from './relay-crypto/local-pairing.ts'
 
 export const localBackupRecordSchema = z.object({
@@ -89,7 +90,7 @@ export type RestorePiece = Omit<
 
 export const cloudBackupAccountSchema = z.object({
     optedIn: z.boolean(),
-    plan: z.enum(['community', 'supporter', 'whale']),
+    plan: z.enum(PLANS),
     retention: z.number().int().nonnegative(),
     backups: z.number().int().nonnegative(),
     lapsedAt: z.number().nullable(),
