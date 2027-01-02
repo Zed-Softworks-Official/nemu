@@ -221,7 +221,9 @@ export class FakeController {
         type: string
         via: TransportMode
     }> = []
-    readonly relayCommissioningAudit: Array<{ protocol: 'zigbee' }> = []
+    readonly relayCommissioningAudit: Array<{
+        protocol: 'matter' | 'zigbee'
+    }> = []
     members: HouseholdMember[] = []
     accessClients: AccessClient[] = []
     readonly revokedAccessClients: string[] = []
@@ -556,12 +558,12 @@ export class FakeController {
         type: ControllerRequest['type'],
         via: TransportMode,
         apply: () => T,
-        startsZigbee = false
+        starts?: 'matter' | 'zigbee'
     ): T {
         this.refuseOffLocalLink(type, via)
         this.requireActiveMembership()
-        if (via === 'relay' && startsZigbee) {
-            this.relayCommissioningAudit.push({ protocol: 'zigbee' })
+        if (via === 'relay' && starts) {
+            this.relayCommissioningAudit.push({ protocol: starts })
         }
         this.commissioningRequests.push({ type, via })
         return apply()
@@ -1700,17 +1702,21 @@ export class FakeTransport implements ControllerTransport {
                 this.controller.zigbeeJoinOpenFor = seconds
                 return { ok: true, seconds }
             },
-            seconds > 0
+            seconds > 0 ? 'zigbee' : undefined
         )
     }
 
     async commissionMatter(
         request: CommissionRequest
     ): Promise<CommissionResponse> {
-        return this.commission('commissionMatter', () => {
-            this.controller.matterCommissioning = structuredClone(request)
-            return { ok: true }
-        })
+        return this.commission(
+            'commissionMatter',
+            () => {
+                this.controller.matterCommissioning = structuredClone(request)
+                return { ok: true }
+            },
+            'matter'
+        )
     }
 
     async cancelMatterCommission(): Promise<CommissionResponse> {
@@ -2083,7 +2089,6 @@ export class FakeTransport implements ControllerTransport {
 
     async getMatterWifi(): Promise<MatterWifiResponse> {
         this.authorize()
-        this.controller.refuseOffLocalLink('getMatterWifi', this.mode)
         this.controller.requireActiveMembership()
         return structuredClone(this.controller.matterWifi)
     }
@@ -2103,10 +2108,10 @@ export class FakeTransport implements ControllerTransport {
     private commission<T>(
         type: ControllerRequest['type'],
         apply: () => T,
-        startsZigbee = false
+        starts?: 'matter' | 'zigbee'
     ): T {
         this.authorize()
-        return this.controller.commission(type, this.mode, apply, startsZigbee)
+        return this.controller.commission(type, this.mode, apply, starts)
     }
 
     private setup<T>(type: string, apply: () => T): T {

@@ -1,6 +1,7 @@
 import { ControllerProvider, useController } from '@nemu/controller'
 import {
     FakeController,
+    FakeTransport,
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
@@ -533,7 +534,7 @@ describe('Adding a Device while the connection changes', () => {
         }
     })
 
-    it('sends no pairing code once the phone moves to Relay mid-flow', async () => {
+    it('keeps the typed pairing code and sends it when the phone moves to Relay mid-flow', async () => {
         const controller = home(true)
         await renderDevicesTab(controller)
         await startAdding()
@@ -546,18 +547,18 @@ describe('Adding a Device while the connection changes', () => {
 
         controller.lanReachable = false
         await act(() => reprobe())
-        await screen.findByText(/only be added on your Home network/)
-        expect(screen.queryByLabelText('Pairing code')).toBeNull()
-        expect(
-            screen.queryByRole('button', { name: 'Scan with the camera' })
-        ).toBeNull()
+        await screen.findByText('Connected over relay')
+        await press('Add Device')
 
-        await press('Back')
-        expect(isDisabled('Matter')).toBe(true)
-        expect(controller.matterCommissioning).toBeNull()
-        expect(controller.commissioningRequests).not.toContainEqual(
-            expect.objectContaining({ type: 'commissionMatter' })
+        await waitFor(() =>
+            expect(controller.matterCommissioning).toEqual({
+                code: '34970112332',
+            })
         )
+        expect(controller.commissioningRequests).toContainEqual({
+            type: 'commissionMatter',
+            via: 'relay',
+        })
     })
 
     it('starts nothing when reading the Devices drops the Home network', async () => {
@@ -700,18 +701,46 @@ describe('Adding a Device over Relay', () => {
         ['a Member', 'member'],
         ['an Owner', 'owner'],
     ] as const)('as %s', (_label, role) => {
-        it('is told Matter needs the Home network', async () => {
+        it('may commission a Matter Device, and sees the step that failed', async () => {
             const controller = home(false, role)
             await renderDevicesTab(controller)
             await screen.findByText(`Session role: ${role}`)
             await startAddingAway()
-
-            await screen.findByText(/only be added on your Home network/)
-            expect(isDisabled('Matter')).toBe(true)
             await press('Matter')
-            expect(screen.queryByLabelText('Pairing code')).toBeNull()
-            expect(controller.commissioningRequests).toEqual([])
-            expect(controller.relayCommissioningAudit).toEqual([])
+            await screen.findByText(/need the Home Wi‑Fi saved/)
+            await press('Enter a code instead')
+            await fireEvent.changeText(
+                screen.getByLabelText('Pairing code'),
+                '34970112332'
+            )
+            await press('Add Device')
+
+            await waitFor(() =>
+                expect(controller.matterCommissioning).toEqual({
+                    code: '34970112332',
+                })
+            )
+            expect(controller.relayCommissioningAudit).toEqual([
+                { protocol: 'matter' },
+            ])
+            await act(async () =>
+                controller.commissioningStep({
+                    status: 'active',
+                    step: 'connecting',
+                })
+            )
+            await screen.findByLabelText('Connecting securely, in progress')
+            await act(async () =>
+                controller.commissioningStep({
+                    status: 'failed',
+                    step: 'configuring_network',
+                    reason: 'network_rejected',
+                })
+            )
+            await screen.findByText('Couldn’t add the Device')
+            expect(
+                screen.getByText(/The Device couldn’t get on your Wi‑Fi\./)
+            ).toBeTruthy()
         })
 
         it('may add a Zigbee Device through permit-join', async () => {
@@ -750,6 +779,20 @@ describe('Adding a Device over Relay', () => {
                 controller.devices.find((d) => d.id === 'sensor')
             ).toMatchObject({ name: 'Hall Sensor', roomId: 'living' })
         })
+    })
+
+    it('doesn’t claim the Home Wi-Fi is missing when it can’t be read', async () => {
+        const read = jest
+            .spyOn(FakeTransport.prototype, 'getMatterWifi')
+            .mockRejectedValue(new Error('The Controller did not answer'))
+        await renderDevicesTab(home(false))
+        await startAddingAway()
+        await press('Matter')
+
+        await waitFor(() => expect(read).toHaveBeenCalled())
+        await screen.findByRole('button', { name: 'Enter a code instead' })
+        expect(screen.queryByText(/need the Home Wi‑Fi saved/)).toBeNull()
+        read.mockRestore()
     })
 
     it('is refused for an inactive Membership', async () => {

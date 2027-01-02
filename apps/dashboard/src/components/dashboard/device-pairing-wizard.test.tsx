@@ -12,43 +12,13 @@ vi.mock('next/navigation', () => ({
     useRouter: () => ({ push: vi.fn() }),
 }))
 
-describe('Adding a Matter Device from the dashboard', () => {
-    it('is not offered over Relay, and sends nothing', async () => {
-        const controller = new FakeController({
-            controllerId: 'lake',
-            acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
-            lanReachable: false,
-        })
-        renderWithController(<DevicePairingWizard />, controller)
-        const user = userEvent.setup()
-        await user.click(await screen.findByRole('button', { name: /Matter/ }))
-        expect(
-            await screen.findByText(/only be added on your Home network/)
-        ).toBeInTheDocument()
-        expect(controller.commissioningRequests).toEqual([])
-    })
-
-    it('starts on the Home network', async () => {
-        const controller = new FakeController({
-            controllerId: 'lake',
-            acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
-        })
-        renderWithController(<DevicePairingWizard />, controller)
-        const user = userEvent.setup()
-        await user.click(await screen.findByRole('button', { name: /Matter/ }))
-        expect(
-            await screen.findByRole('button', { name: 'Next' })
-        ).toBeInTheDocument()
-    })
-})
-
 describe('Commissioning a Matter Device from the dashboard', () => {
-    it('shows each commissioning step the Controller reports', async () => {
-        const controller = new FakeController({
-            controllerId: 'lake',
-            acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
-        })
-        renderWithController(<DevicePairingWizard />, controller)
+    it.each([
+        ['the Home network', true],
+        ['the Relay', false],
+    ])('offers the saved Wi-Fi and shows each step over %s', async (_path, lanReachable) => {
+        const controller = wizard({ lanReachable })
+        controller.matterWifi = { configured: true, networkName: 'Attic' }
         const user = userEvent.setup()
         await user.click(await screen.findByRole('button', { name: /Matter/ }))
         await user.click(await screen.findByRole('button', { name: 'Next' }))
@@ -57,14 +27,19 @@ describe('Commissioning a Matter Device from the dashboard', () => {
         )
         await user.type(screen.getByLabelText('Pairing code'), '34970112332')
         await user.click(screen.getByRole('button', { name: 'Next' }))
+        expect(await screen.findByText(/Attic/)).toBeInTheDocument()
         await user.click(
             await screen.findByRole('button', {
                 name: 'Already on this network',
             })
         )
         await waitFor(() =>
-            expect(controller.matterCommissioning).not.toBeNull()
+            expect(controller.commissioningRequests).toContainEqual({
+                type: 'commissionMatter',
+                via: lanReachable ? 'lan' : 'relay',
+            })
         )
+        expect(controller.matterCommissioning?.code).toBe('34970112332')
 
         act(() =>
             controller.commissioningStep({

@@ -549,6 +549,79 @@ describe('Falling back from a Local link while another attempt runs', () => {
     })
 })
 
+describe('A request still running on the Relay when the Local link opens', () => {
+    mockReprobeTimer()
+
+    const unanswered = () =>
+        Promise.reject(new Error('Relay transport disconnected'))
+    const requests: Record<
+        string,
+        {
+            hold: (relay: ControllerTransport, wait: Promise<void>) => void
+            send: (connection: ControllerConnection) => Promise<unknown>
+        }
+    > = {
+        Command: {
+            hold: (relay, wait) => {
+                relay.sendCommand = () => wait.then(unanswered)
+            },
+            send: (connection) =>
+                connection.sendCommand({ deviceId: 'lamp', payload: {} }),
+        },
+        'Device list': {
+            hold: (relay, wait) => {
+                relay.getDevices = () => wait.then(unanswered)
+            },
+            send: (connection) => connection.getDevices(),
+        },
+        'service log': {
+            hold: (relay, wait) => {
+                relay.getServiceLog = () => wait.then(unanswered)
+            },
+            send: (connection) => connection.getServiceLog({ service: 'core' }),
+        },
+    }
+
+    for (const [name, { hold, send }] of Object.entries(requests)) {
+        it(`keeps the Local link when the ${name} goes unanswered`, async () => {
+            const home = relayHome()
+            const reply = held()
+            const fake = fakeControllerConnectors(home)
+            const connection = connect({
+                controllerId: home.controllerId,
+                accessClientKeyStore: fakeAccessClientKeyStore({
+                    [home.controllerId]: 'client-a',
+                }),
+                connectors: {
+                    ...fake,
+                    createRelayTransport: (options) => {
+                        const relay = fake.createRelayTransport(options)
+                        if (relay) hold(relay, reply.wait)
+                        return relay
+                    },
+                },
+                reprobeIntervalMs,
+                localLinkRetryMs: 0,
+            })
+            await connection.start()
+            assert.equal(connection.getStatus().mode, 'relay')
+            const sending = assert.rejects(send(connection))
+
+            home.lanReachable = true
+            await tick()
+            assert.equal(connection.getStatus().mode, 'lan')
+            reply.release()
+            await sending
+
+            assert.equal(connection.getStatus().mode, 'lan')
+            assert.deepEqual(
+                home.connectedTransports().map((transport) => transport.mode),
+                ['lan']
+            )
+        })
+    }
+})
+
 describe('A Local link that does not open', () => {
     mockReprobeTimer()
 

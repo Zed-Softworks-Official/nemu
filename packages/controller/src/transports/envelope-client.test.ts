@@ -232,7 +232,7 @@ describe('EnvelopeClient over a Local link', () => {
         }
     })
 
-    it('commissions Matter, which only a Local link may carry', async () => {
+    it('commissions Matter over a Local link', async () => {
         const { client } = await overLocalLink()
         await client.connect()
         try {

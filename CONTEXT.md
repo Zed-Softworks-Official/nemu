@@ -300,7 +300,7 @@ A bounded Controller-local record of raw protocol payloads used for troubleshoot
 The short-lived cloud path used when an Access Client cannot reach a Controller over a Local link. Relay envelopes are encrypted end to end and contain no durable home model or history.
 
 **Presence check**:
-An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Every other authorized operation works the same over the Relay, except that Matter pairing codes and Matter Wi-Fi credentials stay on Local links until NEM-98 lifts that limit, and changing Controller Wi-Fi needs a Local link.
+An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Most other authorized operations work the same over the Relay, including Commissioning and Matter Wi-Fi credentials. ADR-0044 lists the few that need a Local link for another reason, such as changing Controller Wi-Fi.
 
 **Release channel**:
 The stream of Releases assigned to a Home. Stable is the default; an Owner can move a Home to Canary, and the Home installs that channel's Release only when it is newer than the installed Release.

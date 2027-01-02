@@ -1,5 +1,24 @@
+const { transform } = require('jest-expo/jest-preset')
+
+const { expo } = require('./app.json')
+
+const SOURCE = '\\.[jt]sx?$'
+const [babelJest, babelOptions] = transform[SOURCE]
+
 module.exports = {
     preset: 'jest-expo',
+    transform: {
+        [SOURCE]: [
+            babelJest,
+            {
+                ...babelOptions,
+                caller: {
+                    ...babelOptions.caller,
+                    supportsReactCompiler: expo.experiments.reactCompiler,
+                },
+            },
+        ],
+    },
     testMatch: ['<rootDir>/src/**/*.test.ts?(x)'],
     moduleNameMapper: {
         '^~/(.*)$': '<rootDir>/src/$1',
