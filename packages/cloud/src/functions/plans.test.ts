@@ -202,6 +202,23 @@ describe('Covered Homes', () => {
         })
     })
 
+    test('Homes chosen for an upgrade are the ones the new Plan covers', async () => {
+        const t = setup()
+        for (const [index, home] of [A, B, C, D].entries()) {
+            await seedHome(t, home, START + index)
+        }
+        await setPlan(t, OWNER, 'supporter')
+        await as(t, OWNER).mutation(api.plans.chooseHomes, {
+            controllerIds: [B, C, D],
+            changingTo: 'whale',
+        })
+        expect(await covered(t)).toEqual([B])
+
+        await setPlan(t, OWNER, 'whale')
+
+        expect(await covered(t)).toEqual([B, C, D])
+    })
+
     test('until the Owner chooses, the Homes registered first are covered, then the lowest Controller ID', async () => {
         const t = setup()
         await seedHomes(t)

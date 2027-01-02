@@ -167,12 +167,18 @@ export const home = authedQuery({
 })
 
 export const chooseHomes = authedMutation({
-    args: { controllerIds: v.array(v.string()) },
+    args: {
+        controllerIds: v.array(v.string()),
+        changingTo: v.optional(planValidator),
+    },
     returns: v.null(),
     handler: async (ctx, args) => {
         const accountId = ctx.identity.subject
         const controllerIds = [...new Set(args.controllerIds)]
-        const limit = PLAN_CATALOG[await accountPlan(ctx, accountId)].homes
+        const limit = Math.max(
+            PLAN_CATALOG[await accountPlan(ctx, accountId)].homes,
+            PLAN_CATALOG[args.changingTo ?? 'community'].homes
+        )
         if (controllerIds.length > limit) throw codedError('too_many_homes')
         const owned = await homesOwnedBy(ctx, accountId)
         if (controllerIds.some((id) => !owned.includes(id))) {

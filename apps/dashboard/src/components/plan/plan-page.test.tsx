@@ -496,7 +496,10 @@ describe('Changing a Plan', () => {
         expect(convex.calls).toEqual([
             {
                 name: 'plans:chooseHomes',
-                args: { controllerIds: ['home-1', 'lake', 'home-2'] },
+                args: {
+                    controllerIds: ['home-1', 'lake', 'home-2'],
+                    changingTo: 'supporter',
+                },
             },
         ])
         const shown = await dialogFacts()
@@ -507,6 +510,38 @@ describe('Changing a Plan', () => {
         await waitFor(() => expect(fakeClerk.checkout).not.toBeNull())
         act(() => fakeClerk.checkout?.onSubscriptionComplete())
         expect(screen.queryByText(/Turning on/)).toBeNull()
+    })
+
+    it('saves every Home picked for an upgrade, not only as many as the current Plan covers', async () => {
+        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
+        const overview = fakePlanOverview('supporter', {
+            names: ['Lake House', 'Cabin', 'Studio', 'Barn'],
+        })
+        const convex = show(
+            {
+                ...overview,
+                homes: overview.homes.map((home) => ({
+                    ...home,
+                    covered: true,
+                })),
+            },
+            fakeHomePlan('supporter', 'plan')
+        )
+        await card('Your Plan')
+        await userEvent.click(button(`Upgrade: ${CLOUD_PLUS}`))
+        for (const name of ['Cabin', 'Studio', 'Barn']) {
+            await userEvent.click(screen.getByRole('checkbox', { name }))
+        }
+        await userEvent.click(button('Continue'))
+        expect(convex.calls).toEqual([
+            {
+                name: 'plans:chooseHomes',
+                args: {
+                    controllerIds: ['home-1', 'home-2', 'home-3'],
+                    changingTo: 'whale',
+                },
+            },
+        ])
     })
 
     it('stays on the question when the choice can’t be saved', async () => {

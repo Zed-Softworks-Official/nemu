@@ -89,7 +89,8 @@ export function ChangePlanDialog({
         const others = covered
             .map((home) => home.controllerId)
             .filter((id) => !kept.includes(id))
-        if (await choose([...kept, ...others].slice(0, overview.homeLimit))) {
+        const most = Math.max(limit, overview.homeLimit)
+        if (await choose([...kept, ...others].slice(0, most), plan)) {
             setAsksHomes(false)
         }
     }
