@@ -173,6 +173,7 @@ export function useAutomationDraft(
     onSaved: (saved: Automation) => void
 ): {
     draft: AutomationInput
+    changed: boolean
     change: (next: Partial<AutomationInput>) => void
     problems: string[]
     conflict: EditConflict
@@ -185,12 +186,18 @@ export function useAutomationDraft(
     const [draft, setDraft] = useState<AutomationInput>(() =>
         draftFrom(automation, context)
     )
+    const [opened, setOpened] = useState(draft)
     const [saving, setSaving] = useState(false)
     const [refusal, setRefusal] = useState<string | null>(null)
     const { conflict, ownSave, loadTheirs } = useEditConflict(automation)
     const problems = useMemo(
         () => automationProblems(draft, context),
         [draft, context]
+    )
+
+    const changed = useMemo(
+        () => JSON.stringify(draft) !== JSON.stringify(opened),
+        [draft, opened]
     )
 
     const change = useCallback((next: Partial<AutomationInput>) => {
@@ -220,7 +227,9 @@ export function useAutomationDraft(
     const startFromTheirs = async () => {
         setRefusal(null)
         try {
-            setDraft(draftFrom(await loadTheirs(), context))
+            const theirs = draftFrom(await loadTheirs(), context)
+            setOpened(theirs)
+            setDraft(theirs)
         } catch (cause) {
             setRefusal(refusalText(cause, context))
         }
@@ -228,6 +237,7 @@ export function useAutomationDraft(
 
     return {
         draft,
+        changed,
         change,
         problems,
         conflict,

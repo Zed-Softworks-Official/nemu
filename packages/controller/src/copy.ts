@@ -115,6 +115,13 @@ export const ROLL_BACK_CONFIRMATION: Confirmation = {
     busy: 'Starting…',
 }
 
+export const DISCARD_AUTOMATION_CHANGES_CONFIRMATION: Confirmation = {
+    title: 'Discard your changes to this Automation?',
+    body: 'They haven’t been saved, and you can’t get them back.',
+    action: 'Discard',
+    busy: 'Discarding…',
+}
+
 export const CLEAR_LOCATION_CONFIRMATION: Confirmation = {
     title: 'Clear the Home location?',
     body: 'The saved coordinates are deleted. Automations that use sunrise or sunset skip their runs until you set a location again and edit them.',

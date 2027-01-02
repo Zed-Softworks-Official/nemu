@@ -1,6 +1,7 @@
 'use client'
 
 import {
+    DISCARD_AUTOMATION_CHANGES_CONFIRMATION,
     deleteAutomationConfirmation,
     failureTitle,
     STALE_CONTROLS,
@@ -30,6 +31,7 @@ import {
     type Automation,
     type AutomationRun,
 } from '@nemu/protocol'
+import { AlertDialog } from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -52,8 +54,8 @@ import { Switch } from '@nemu/ui/components/switch'
 import { cn } from '@nemu/ui/lib/utils'
 import { PencilIcon, PlayIcon, Trash2Icon, WorkflowIcon } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useCallback, useId, useState } from 'react'
-import { ConfirmButton } from '~/components/confirm-button'
+import { useCallback, useId, useRef, useState } from 'react'
+import { ConfirmButton, ConfirmContent } from '~/components/confirm-button'
 import { DisconnectedNotice } from '~/components/dashboard/device-states'
 import { PageColumns } from '~/components/dashboard/page'
 import { BackLink, PageHeader } from '~/components/dashboard/page-header'
@@ -367,13 +369,22 @@ function EditAutomationDialog({
     onSaved: (saved: Automation) => void
 }) {
     const [saving, setSaving] = useState(false)
+    const [changed, setChanged] = useState(false)
+    const [discarding, setDiscarding] = useState(false)
+    const askedFrom = useRef<Element | null>(null)
+
+    function changeOpen(next: boolean) {
+        if (saving) return
+        if (next || !changed) {
+            onOpenChange(next)
+            return
+        }
+        askedFrom.current = document.activeElement
+        setDiscarding(true)
+    }
+
     return (
-        <Dialog
-            onOpenChange={(next) => {
-                if (!saving) onOpenChange(next)
-            }}
-            open={open}
-        >
+        <Dialog onOpenChange={changeOpen} open={open}>
             <DialogTrigger asChild>
                 <Button disabled={disabled} size="sm" variant="outline">
                     <PencilIcon data-icon="inline-start" />
@@ -401,7 +412,8 @@ function EditAutomationDialog({
                     <DisconnectedNotice />
                     <EditAutomation
                         automationId={automationId}
-                        onCancel={() => onOpenChange(false)}
+                        onCancel={() => changeOpen(false)}
+                        onChanged={setChanged}
                         onSaved={(saved) => {
                             onSaved(saved)
                             onOpenChange(false)
@@ -409,6 +421,19 @@ function EditAutomationDialog({
                         onSaving={setSaving}
                     />
                 </div>
+                <AlertDialog onOpenChange={setDiscarding} open={discarding}>
+                    <ConfirmContent
+                        cancel="Keep editing"
+                        confirmation={DISCARD_AUTOMATION_CHANGES_CONFIRMATION}
+                        onCloseAutoFocus={(event) => {
+                            event.preventDefault()
+                            if (askedFrom.current instanceof HTMLElement) {
+                                askedFrom.current.focus()
+                            }
+                        }}
+                        onConfirm={() => onOpenChange(false)}
+                    />
+                </AlertDialog>
             </DialogContent>
         </Dialog>
     )

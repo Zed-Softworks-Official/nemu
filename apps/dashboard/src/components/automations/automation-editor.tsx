@@ -99,6 +99,7 @@ type EditorProps = {
     onSaved: (saved: Automation) => void
     onCancel: () => void
     onSaving?: (saving: boolean) => void
+    onChanged?: (changed: boolean) => void
 }
 
 export function NewAutomation() {
@@ -216,6 +217,7 @@ function EditorForm({
     onSaved,
     onCancel,
     onSaving,
+    onChanged,
 }: EditorProps & {
     automation?: Automation
     context: AutomationContext
@@ -224,6 +226,7 @@ function EditorForm({
     const enabledId = useId()
     const {
         draft,
+        changed,
         change: update,
         problems,
         conflict,
@@ -237,6 +240,11 @@ function EditorForm({
     const submit = automation ? automationCopy.save : automationCopy.create
     const { triggers, conditions, actions } = draft
     const Section = automation ? PlainSection : CardSection
+
+    useEffect(() => {
+        onChanged?.(changed)
+        return () => onChanged?.(false)
+    }, [changed, onChanged])
 
     async function submitDraft() {
         onSaving?.(true)

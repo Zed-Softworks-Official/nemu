@@ -6,6 +6,7 @@ import {
     CLEAR_LOCATION_CONFIRMATION,
     type Confirmation,
     connectionCopy,
+    DISCARD_AUTOMATION_CHANGES_CONFIRMATION,
     deleteAutomationConfirmation,
     deleteRoomConfirmation,
     dismissAutomationNoticeConfirmation,
@@ -40,6 +41,7 @@ const CONFIRMATIONS: Confirmation[] = [
     }),
     ROLL_BACK_CONFIRMATION,
     CLEAR_LOCATION_CONFIRMATION,
+    DISCARD_AUTOMATION_CHANGES_CONFIRMATION,
     dismissNoticeConfirmation('phone'),
     dismissAutomationNoticeConfirmation('Porch failed', 'browser'),
 ]

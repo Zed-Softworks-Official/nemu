@@ -1,3 +1,4 @@
+import { DISCARD_AUTOMATION_CHANGES_CONFIRMATION } from '@nemu/controller'
 import { type FakeController, FakeTransport } from '@nemu/controller/testing'
 import { ApiError, AUTOMATION_ERROR_CODES } from '@nemu/protocol'
 import { act, screen, waitFor, within } from '@testing-library/react'
@@ -47,6 +48,17 @@ async function openEditor(user: UserEvent) {
 
 async function editorClosed() {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+}
+
+const button = (name: string) => screen.getByRole('button', { name })
+
+async function discard(user: UserEvent) {
+    const question = await screen.findByRole('alertdialog', {
+        name: DISCARD_AUTOMATION_CHANGES_CONFIRMATION.title,
+    })
+    await user.click(within(question).getByRole('button', { name: 'Discard' }))
+    await editorClosed()
 }
 
 describe('Editing an Automation', () => {
@@ -369,7 +381,7 @@ describe('Editing an Automation', () => {
         expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     })
 
-    it('keeps the draft through a click outside, and drops it on Cancel', async () => {
+    it('keeps the draft through a click outside, and asks before Cancel drops it', async () => {
         const controller = automationHome()
         const created = controller.automations.create(MORNING_LIGHT)
         const user = await renderEdit(controller, created.id)
@@ -384,7 +396,8 @@ describe('Editing an Automation', () => {
         )
 
         await user.click(screen.getByRole('button', { name: 'Cancel' }))
-        await editorClosed()
+        await discard(user)
+        await waitFor(() => expect(editButton()).toHaveFocus())
         expect(controller.automations.get(created.id).name).toBe(
             'Morning light'
         )
@@ -423,6 +436,69 @@ describe('Editing an Automation', () => {
         )
         expect(screen.getByLabelText('Name')).toHaveValue(
             'Morning light (mine)'
+        )
+        await user.keyboard('{Escape}')
+        await discard(user)
+    })
+
+    it.each([
+        ['Escape', (user: UserEvent) => user.keyboard('{Escape}')],
+        ['X', (user: UserEvent) => user.click(button('Close'))],
+        ['Cancel', (user: UserEvent) => user.click(button('Cancel'))],
+    ])('asks before %s discards changes, and can keep editing', async (_, close) => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        const user = await renderEdit(controller, created.id)
+        await user.type(screen.getByLabelText('Name'), ' (mine)')
+
+        await close(user)
+        const question = await screen.findByRole('alertdialog', {
+            name: DISCARD_AUTOMATION_CHANGES_CONFIRMATION.title,
+        })
+        await user.click(
+            within(question).getByRole('button', { name: 'Keep editing' })
+        )
+        await waitFor(() =>
+            expect(screen.queryByRole('alertdialog')).toBeNull()
+        )
+        expect(screen.getByLabelText('Name')).toHaveValue(
+            'Morning light (mine)'
+        )
+        await waitFor(() =>
+            expect(dialog()).toContainElement(
+                document.activeElement as HTMLElement
+            )
+        )
+
+        await close(user)
+        await discard(user)
+        await openEditor(user)
+        await screen.findByLabelText('Name')
+        await close(user)
+        await editorClosed()
+    })
+
+    it('closes without asking when nothing differs from what was opened', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        const user = await renderEdit(controller, created.id)
+        await user.type(screen.getByLabelText('Name'), '!{Backspace}')
+        await user.keyboard('{Escape}')
+        await editorClosed()
+
+        await openEditor(user)
+        await user.type(await screen.findByLabelText('Name'), ' (mine)')
+        act(() => {
+            controller.automations.update(created.id, {
+                ...MORNING_LIGHT,
+                name: 'Their light',
+            })
+        })
+        await user.click(
+            await screen.findByRole('button', { name: 'Load their version' })
+        )
+        await waitFor(() =>
+            expect(screen.getByLabelText('Name')).toHaveValue('Their light')
         )
         await user.keyboard('{Escape}')
         await editorClosed()
