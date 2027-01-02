@@ -32,11 +32,11 @@ export function HomeSwitcher(props: { onDone: () => void }) {
                 onPress={() => setOpen((was) => !was)}
             >
                 <View className="size-9 items-center justify-center rounded-sm bg-primary">
-                    <House color={colors.foreground} size={18} />
+                    <House color={colors.primaryForeground} size={20} />
                 </View>
                 <View className="min-w-0 flex-1">
                     <Text
-                        className="font-sans-medium text-base text-foreground"
+                        className="font-medium text-base text-foreground"
                         numberOfLines={1}
                     >
                         {activeHome.name}
@@ -48,7 +48,7 @@ export function HomeSwitcher(props: { onDone: () => void }) {
                 <ChevronsUpDown color={colors.mutedForeground} size={16} />
             </Pressable>
             {open ? (
-                <View className="gap-0.5 rounded-sm border border-border p-1">
+                <View className="gap-1 rounded-sm border border-border bg-popover p-1">
                     {(homes ?? []).map((home) => {
                         const selected =
                             home.controllerId === activeHome.controllerId
@@ -57,7 +57,7 @@ export function HomeSwitcher(props: { onDone: () => void }) {
                                 accessibilityLabel={home.name}
                                 accessibilityRole="button"
                                 accessibilityState={{ selected }}
-                                className="flex-row items-center gap-2 rounded-sm px-2 py-2.5 active:bg-muted"
+                                className="min-h-12 flex-row items-center gap-2 rounded-sm px-2 active:bg-muted"
                                 key={home.controllerId}
                                 onPress={() =>
                                     choose(() => selectHome(home.controllerId))
@@ -79,7 +79,7 @@ export function HomeSwitcher(props: { onDone: () => void }) {
                     <Pressable
                         accessibilityLabel="Add a Home"
                         accessibilityRole="button"
-                        className="flex-row items-center gap-2 rounded-sm px-2 py-2.5 active:bg-muted"
+                        className="min-h-12 flex-row items-center gap-2 rounded-sm px-2 active:bg-muted"
                         onPress={() => choose(switchHome)}
                     >
                         <Plus color={colors.mutedForeground} size={16} />

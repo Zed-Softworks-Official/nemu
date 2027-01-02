@@ -1,73 +1,101 @@
-import { useController, useControllerFeature } from '@nemu/controller'
 import {
-    coordinateText,
+    CLEAR_LOCATION_CONFIRMATION,
+    failureTitle,
+    homeTimeAndPlaceCopy,
+    STALE_VALUES,
+    useController,
+} from '@nemu/controller'
+import {
     effectiveDay,
-    formTimezone,
     type HomeTimeAndPlace as HomeTimeAndPlaceValues,
     useHomeTimeAndPlace,
 } from '@nemu/controller/home-time-and-place'
-import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
-import {
-    type HomeLocation,
-    type HomeTimezone,
-    roundCoordinate,
-} from '@nemu/protocol'
+import type { HomeTimezone } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import * as Location from 'expo-location'
-import { useEffect, useState } from 'react'
-import { Pressable, TextInput, View } from 'react-native'
+import { useRouter, useSegments } from 'expo-router'
+import { useState } from 'react'
+import { ActivityIndicator, View } from 'react-native'
 
-import { useMembershipRole } from '~/components/membership-role'
+import { Confirmation } from '~/components/confirmation'
+import { useLastKnownRole } from '~/components/membership-role'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
-
-export const HOME_READ_FAILED = 'Could not read the Home settings.'
+import { homeLocationHref, homeTimezoneHref } from '~/lib/tab-routes'
+import { useAutomationsSupported } from '~/lib/use-automations-supported'
+import { useOnReconnect } from '~/lib/use-on-reconnect'
 
 export function HomeTimeAndPlace() {
-    const supported = useControllerFeature('automations')
-    const role = useMembershipRole()
+    const supported = useAutomationsSupported()
+    const role = useLastKnownRole()
     if (supported !== true || role === null) return null
     return <HomeTimeAndPlaceSection owner={role === 'owner'} />
 }
 
 function HomeTimeAndPlaceSection({ owner }: { owner: boolean }) {
-    const { loaded, error, setLoaded } = useHomeTimeAndPlace()
+    const { status } = useController()
+    const live = isConnected(status)
+    const { loaded, error, reload, setLoaded } = useHomeTimeAndPlace()
+    useOnReconnect(reload)
+    if (loaded === null && !live) return null
 
     return (
         <View className="gap-3">
-            <Text className="font-semibold text-foreground text-lg">
-                Home time and place
+            <Text
+                accessibilityRole="header"
+                className="font-medium text-foreground text-lg"
+            >
+                {homeTimeAndPlaceCopy.title}
             </Text>
-            <Text className="text-muted-foreground text-sm">
-                Schedules run in the Home timezone. Sunrise and sunset use the
-                Home location, rounded to about 1 km. Both stay on the
-                Controller.
+            <Text className="text-muted-foreground text-sm leading-relaxed">
+                {homeTimeAndPlaceCopy.description}
             </Text>
-            {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {errorMessage(error, HOME_READ_FAILED)}
-                </Text>
+            {loaded !== null && error && live ? (
+                <Notice
+                    description={`${STALE_VALUES} ${errorMessage(error, '')}`.trim()}
+                    title={failureTitle.refreshHomeTimeAndPlace}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={reload} />
+                </Notice>
             ) : null}
-            {loaded === null ? null : owner ? (
-                <OwnerForm
-                    current={loaded}
-                    onLocation={(location) =>
-                        setLoaded((was) => (was ? { ...was, location } : was))
-                    }
-                    onTimezone={(timezone) =>
-                        setLoaded((was) => (was ? { ...was, timezone } : was))
+            {loaded === null ? (
+                error ? (
+                    <Empty
+                        description={errorMessage(error, '')}
+                        failed
+                        title={failureTitle.loadHomeTimeAndPlace}
+                    >
+                        <RetryButton onRetry={reload} />
+                    </Empty>
+                ) : (
+                    <ActivityIndicator
+                        accessibilityLabel="Reading the Home settings…"
+                        color={colors.primary}
+                    />
+                )
+            ) : owner ? (
+                <OwnerView
+                    current={live && !error}
+                    loaded={loaded}
+                    onCleared={() =>
+                        setLoaded((was) =>
+                            was ? { ...was, location: null } : was
+                        )
                     }
                 />
             ) : (
-                <MemberView loaded={loaded} />
+                <MemberView current={live && !error} loaded={loaded} />
             )}
         </View>
     )
 }
 
-function PendingChange({ timezone }: { timezone: HomeTimezone }) {
+export function PendingChange({ timezone }: { timezone: HomeTimezone }) {
     if (!timezone.next) return null
     return (
         <Text className="text-muted-foreground text-sm">
@@ -77,252 +105,141 @@ function PendingChange({ timezone }: { timezone: HomeTimezone }) {
     )
 }
 
-function MemberView({ loaded }: { loaded: HomeTimeAndPlaceValues }) {
-    const { timezone, location } = loaded
+function SavedTimezone({
+    loaded: { timezone },
+    current,
+}: {
+    loaded: HomeTimeAndPlaceValues
+    current: boolean
+}) {
     return (
-        <View className="gap-2">
+        <View className="gap-1">
             <Text className="text-muted-foreground text-sm">Home timezone</Text>
-            <Text>{timezone.timezone ?? 'Timezone not set'}</Text>
+            <Text
+                className={cn('text-sm', !current && 'text-muted-foreground')}
+            >
+                {timezone.timezone ?? homeTimeAndPlaceCopy.noTimezone}
+            </Text>
             <PendingChange timezone={timezone} />
+        </View>
+    )
+}
+
+function SavedLocation({
+    loaded: { location },
+    current,
+}: {
+    loaded: HomeTimeAndPlaceValues
+    current: boolean
+}) {
+    return (
+        <View className="gap-1">
             <Text className="text-muted-foreground text-sm">Home location</Text>
-            <Text>
+            <Text
+                className={cn('text-sm', !current && 'text-muted-foreground')}
+            >
                 {location
                     ? `${location.latitude}, ${location.longitude}`
-                    : 'Location not set'}
-            </Text>
-            <Text className="text-muted-foreground text-sm">
-                Only Owners can change these.
+                    : homeTimeAndPlaceCopy.noLocation}
             </Text>
         </View>
     )
 }
 
-function Field({
-    label,
-    value,
-    onChangeText,
-    editable,
-    placeholder,
-    numeric,
-}: {
-    label: string
-    value: string
-    onChangeText: (value: string) => void
-    editable: boolean
-    placeholder: string
-    numeric?: boolean
+function MemberView(props: {
+    loaded: HomeTimeAndPlaceValues
+    current: boolean
 }) {
     return (
-        <View className="flex-1 gap-1">
-            <Text className="text-muted-foreground text-sm">{label}</Text>
-            <TextInput
-                accessibilityLabel={label}
-                autoCapitalize="none"
-                autoCorrect={false}
-                className={cn(
-                    'h-11 rounded-sm border border-border px-3 text-foreground',
-                    !editable && 'opacity-50'
-                )}
-                editable={editable}
-                keyboardType={numeric ? 'numbers-and-punctuation' : 'default'}
-                onChangeText={onChangeText}
-                placeholder={placeholder}
-                placeholderTextColor={colors.mutedForeground}
-                value={value}
-            />
+        <View className="gap-3">
+            <SavedTimezone {...props} />
+            <SavedLocation {...props} />
+            <Text className="text-muted-foreground text-sm">
+                {homeTimeAndPlaceCopy.ownersOnly}
+            </Text>
         </View>
     )
 }
 
-function OwnerForm({
+function OwnerView({
+    loaded,
     current,
-    onTimezone,
-    onLocation,
+    onCleared,
 }: {
-    current: HomeTimeAndPlaceValues
-    onTimezone: (timezone: HomeTimezone) => void
-    onLocation: (location: HomeLocation | null) => void
+    loaded: HomeTimeAndPlaceValues
+    current: boolean
+    onCleared: () => void
 }) {
-    const { status, setHomeTimezone, setHomeLocation, clearHomeLocation } =
-        useController()
-    const live = isConnected(status)
-    const saved = current.timezone
-    const [timezone, setTimezone] = useState(() => formTimezone(saved))
-    const [searching, setSearching] = useState(false)
-    const [latitude, setLatitude] = useState(
-        coordinateText(current.location?.latitude)
-    )
-    const [longitude, setLongitude] = useState(
-        coordinateText(current.location?.longitude)
-    )
-    const [busy, setBusy] = useState(false)
+    const router = useRouter()
+    const segments = useSegments()
+    const { status, clearHomeLocation } = useController()
+    const [confirming, setConfirming] = useState(false)
+    const [clearing, setClearing] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const disabled = clearing || !isConnected(status)
 
-    useEffect(() => {
-        setTimezone(formTimezone(saved))
-        setSearching(false)
-    }, [saved])
-    const matches = searching ? searchTimezones(timezone) : []
-    const choosable =
-        isListedTimezone(timezone) || timezone === formTimezone(saved)
-    useEffect(() => {
-        setLatitude(coordinateText(current.location?.latitude))
-        setLongitude(coordinateText(current.location?.longitude))
-    }, [current.location])
-
-    async function run(work: () => Promise<void>) {
-        setBusy(true)
+    async function clear() {
+        setClearing(true)
         setError(null)
         try {
-            await work()
+            await clearHomeLocation()
+            setConfirming(false)
+            onCleared()
         } catch (cause) {
-            setError(errorMessage(cause, 'That did not work.'))
+            setError(errorMessage(cause, ''))
         } finally {
-            setBusy(false)
+            setClearing(false)
         }
     }
 
-    function showLocation(location: HomeLocation | null) {
-        setLatitude(coordinateText(location?.latitude))
-        setLongitude(coordinateText(location?.longitude))
-    }
-
-    const saveTimezone = () =>
-        run(async () => {
-            onTimezone(await setHomeTimezone(timezone.trim()))
-        })
-
-    const saveLocation = () =>
-        run(async () => {
-            if (latitude.trim() === '' || longitude.trim() === '') {
-                throw new Error('Enter both a latitude and a longitude.')
-            }
-            const location = await setHomeLocation({
-                latitude: roundCoordinate(Number(latitude)),
-                longitude: roundCoordinate(Number(longitude)),
-            })
-            showLocation(location)
-            onLocation(location)
-        })
-
-    const clearLocation = () =>
-        run(async () => {
-            await clearHomeLocation()
-            showLocation(null)
-            onLocation(null)
-        })
-
-    const fillFromPhone = () =>
-        run(async () => {
-            const permission =
-                await Location.requestForegroundPermissionsAsync()
-            if (!permission.granted) {
-                throw new Error(
-                    'Allow location access in Settings, or type the coordinates.'
-                )
-            }
-            const { coords } = await Location.getCurrentPositionAsync({
-                accuracy: Location.Accuracy.Low,
-            })
-            showLocation({
-                latitude: roundCoordinate(coords.latitude),
-                longitude: roundCoordinate(coords.longitude),
-            })
-        })
-
-    const disabled = busy || !live
-
     return (
-        <View className="gap-3">
-            <Field
-                editable={!busy}
-                label="Home timezone"
-                onChangeText={(text) => {
-                    setTimezone(text)
-                    setSearching(true)
-                }}
-                placeholder="Search, e.g. London"
-                value={timezone}
-            />
-            {matches.length > 0 ? (
-                <View className="rounded-sm border border-border">
-                    {matches.map((match) => (
-                        <Pressable
-                            accessibilityLabel={match}
-                            accessibilityRole="button"
-                            className="px-3 py-2 active:bg-muted"
-                            key={match}
-                            onPress={() => {
-                                setTimezone(match)
-                                setSearching(false)
-                            }}
-                        >
-                            <Text>{match}</Text>
-                        </Pressable>
-                    ))}
+        <View className="gap-4">
+            <View className="gap-3">
+                <SavedTimezone current={current} loaded={loaded} />
+                <View className="flex-row">
+                    <Button
+                        disabled={disabled}
+                        onPress={() => router.push(homeTimezoneHref(segments))}
+                        title={homeTimeAndPlaceCopy.changeTimezone}
+                        variant="outline"
+                    />
                 </View>
-            ) : null}
-            {choosable ? null : (
-                <Text className="text-muted-foreground text-sm">
-                    Pick a timezone from the list.
-                </Text>
-            )}
-            {saved.timezone === null ? (
-                <Text className="text-muted-foreground text-sm">
-                    Not set yet. The first timezone applies at once.
-                </Text>
-            ) : (
-                <PendingChange timezone={saved} />
-            )}
-            <View className="flex-row">
-                <Button
-                    disabled={disabled || !choosable}
-                    onPress={() => void saveTimezone()}
-                    title="Save timezone"
-                />
             </View>
-            <View className="flex-row gap-3">
-                <Field
-                    editable={!busy}
-                    label="Latitude"
-                    numeric
-                    onChangeText={setLatitude}
-                    placeholder="51.51"
-                    value={latitude}
-                />
-                <Field
-                    editable={!busy}
-                    label="Longitude"
-                    numeric
-                    onChangeText={setLongitude}
-                    placeholder="-0.13"
-                    value={longitude}
-                />
+            <View className="gap-3">
+                <SavedLocation current={current} loaded={loaded} />
+                <View className="flex-row flex-wrap gap-2">
+                    <Button
+                        disabled={disabled}
+                        onPress={() => router.push(homeLocationHref(segments))}
+                        title={homeTimeAndPlaceCopy.changeLocation}
+                        variant="outline"
+                    />
+                    {confirming || loaded.location === null ? null : (
+                        <Button
+                            disabled={disabled}
+                            onPress={() => setConfirming(true)}
+                            title="Clear location"
+                            variant="ghost"
+                        />
+                    )}
+                </View>
+                {confirming ? (
+                    <Confirmation
+                        busy={clearing}
+                        copy={CLEAR_LOCATION_CONFIRMATION}
+                        disabled={disabled}
+                        onCancel={() => setConfirming(false)}
+                        onConfirm={() => void clear()}
+                    />
+                ) : null}
+                {error !== null ? (
+                    <Notice
+                        description={error}
+                        title={failureTitle.clearLocation}
+                        tone="destructive"
+                    />
+                ) : null}
             </View>
-            <View className="flex-row flex-wrap gap-3">
-                <Button
-                    disabled={busy}
-                    onPress={() => void fillFromPhone()}
-                    title="Use this phone's location"
-                    variant="outline"
-                />
-                <Button
-                    disabled={disabled}
-                    onPress={() => void saveLocation()}
-                    title="Save location"
-                />
-                <Button
-                    disabled={disabled}
-                    onPress={() => void clearLocation()}
-                    title="Clear location"
-                    variant="outline"
-                />
-            </View>
-            {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
-            ) : null}
         </View>
     )
 }

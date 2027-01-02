@@ -1,6 +1,6 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import { STALE_VALUES, useController } from '@nemu/controller'
 import {
     formatDuration,
     formatValue,
@@ -25,10 +25,20 @@ import {
     ChartTooltip,
     ChartTooltipContent,
 } from '@nemu/ui/components/chart'
+import {
+    Empty,
+    EmptyDescription,
+    EmptyHeader,
+    EmptyMedia,
+    EmptyTitle,
+} from '@nemu/ui/components/empty'
+import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
+import { ServerIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
+import { TryAgain } from '~/components/states'
 import {
     appendHealthTrend,
     HEALTH_TREND_WINDOW_MS,
@@ -97,14 +107,11 @@ export function SystemHealthTrend({
     stale: boolean
     now: number
 }) {
-    const read = useHealthTrend()
+    const { read, retry } = useHealthTrend()
     return (
         <Card
             aria-label="Health trend"
-            className={cn(
-                'transition-opacity',
-                stale && 'opacity-50 grayscale'
-            )}
+            className={cn(stale && 'grayscale')}
             role="region"
         >
             <CardHeader>
@@ -118,17 +125,37 @@ export function SystemHealthTrend({
                 {read.kind === 'loading' ? (
                     <Skeleton className="h-64" />
                 ) : read.kind === 'failed' ? (
-                    <TrendNotice
-                        description="Nemu tries again every minute."
-                        title="The Health trend could not be read"
+                    <Notice
+                        action={<TryAgain onClick={retry} />}
+                        description="Nemu also tries by itself every minute."
+                        icon={TriangleAlertIcon}
+                        title="Couldn’t load the Health trend"
+                        tone="destructive"
                     />
                 ) : (
                     <>
-                        {read.trend.samples.length === 0 ? (
-                            <TrendNotice
-                                description="The Controller records a sample every minute. The trend starts empty after a restore."
-                                title="No Health trend yet"
+                        {read.behind && !stale ? (
+                            <Notice
+                                action={<TryAgain onClick={retry} />}
+                                description={`${STALE_VALUES} Nemu also tries by itself every minute.`}
+                                title="Couldn’t refresh the Health trend"
+                                tone="destructive"
                             />
+                        ) : null}
+                        {read.trend.samples.length === 0 ? (
+                            <Empty className="p-6">
+                                <EmptyHeader>
+                                    <EmptyMedia variant="icon">
+                                        <ServerIcon />
+                                    </EmptyMedia>
+                                    <EmptyTitle>No Health trend yet</EmptyTitle>
+                                    <EmptyDescription>
+                                        The Controller records a sample every
+                                        minute. The trend starts empty after a
+                                        restore.
+                                    </EmptyDescription>
+                                </EmptyHeader>
+                            </Empty>
                         ) : (
                             <div className="grid gap-6 md:grid-cols-2">
                                 {SERIES.map((series) => (
@@ -136,6 +163,7 @@ export function SystemHealthTrend({
                                         key={series.key}
                                         samples={read.trend.samples}
                                         series={series}
+                                        stale={stale || read.behind}
                                     />
                                 ))}
                             </div>
@@ -155,12 +183,13 @@ export function SystemHealthTrend({
 type TrendRead =
     | { kind: 'loading' }
     | { kind: 'failed' }
-    | { kind: 'loaded'; trend: HealthTrend }
+    | { kind: 'loaded'; trend: HealthTrend; behind: boolean }
 
-function useHealthTrend(): TrendRead {
+function useHealthTrend(): { read: TrendRead; retry: () => void } {
     const { status, getHealthTrend } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'
     const [read, setRead] = useState<TrendRead>({ kind: 'loading' })
+    const [attempt, setAttempt] = useState(0)
     const latest = useRef<HealthTrend | null>(null)
 
     useEffect(() => {
@@ -178,12 +207,15 @@ function useHealthTrend(): TrendRead {
                         Date.now()
                     )
                     latest.current = next
-                    setRead({ kind: 'loaded', trend: next })
+                    setRead({ kind: 'loaded', trend: next, behind: false })
                 },
                 () => {
-                    if (!cancelled && latest.current === null) {
-                        setRead({ kind: 'failed' })
-                    }
+                    if (cancelled) return
+                    setRead((was) =>
+                        was.kind === 'loaded'
+                            ? { ...was, behind: true }
+                            : { kind: 'failed' }
+                    )
                 }
             )
         }
@@ -193,34 +225,19 @@ function useHealthTrend(): TrendRead {
             cancelled = true
             clearInterval(timer)
         }
-    }, [connected, getHealthTrend])
+    }, [attempt, connected, getHealthTrend])
 
-    return read
-}
-
-function TrendNotice({
-    title,
-    description,
-}: {
-    title: string
-    description: string
-}) {
-    return (
-        <div className="flex min-h-40 flex-col items-center justify-center px-6 text-center">
-            <p className="font-heading font-medium">{title}</p>
-            <p className="mt-1 max-w-sm text-muted-foreground text-sm leading-relaxed">
-                {description}
-            </p>
-        </div>
-    )
+    return { read, retry: () => setAttempt((value) => value + 1) }
 }
 
 function TrendChart({
     samples,
     series,
+    stale,
 }: {
     samples: HealthTrendSample[]
     series: (typeof SERIES)[number]
+    stale: boolean
 }) {
     const rows = samples.map((sample) => ({
         at: Date.parse(sample.at),
@@ -235,7 +252,7 @@ function TrendChart({
             <figcaption className="mb-2 flex items-baseline justify-between gap-2">
                 <span className="font-medium text-sm">{series.title}</span>
                 <span className="text-muted-foreground text-xs tabular-nums">
-                    Latest{' '}
+                    {stale ? 'Last known' : 'Latest'}{' '}
                     {newest === null
                         ? levelLabel.unavailable
                         : formatValue(newest, series.unit)}
@@ -347,6 +364,27 @@ function ServiceTimelineList({
                     )
                 })}
             </ul>
+            <div
+                aria-hidden
+                className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs"
+            >
+                {(['up', 'degraded', 'down', 'unknown'] as const).map(
+                    (status) => (
+                        <span
+                            className="flex items-center gap-1.5"
+                            key={status}
+                        >
+                            <span
+                                className={cn(
+                                    'size-2 rounded-full',
+                                    timelineColor[status]
+                                )}
+                            />
+                            {timelineLabel[status]}
+                        </span>
+                    )
+                )}
+            </div>
         </div>
     )
 }

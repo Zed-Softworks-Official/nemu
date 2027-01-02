@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use nemu_home::os_update::OsInstallRefusal;
 use nemu_home::updater_control::{
     AvailableRelease, ClockSync, ReleaseChannel, ReleaseStatus, SwitchChannelOutcome,
-    UPDATER_UNAVAILABLE, UpdaterControl, UpdaterLinkAnswer,
+    UPDATER_UNAVAILABLE, UpdaterControl, UpdaterLinkAnswer, ZigbeeCoordinator,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -18,6 +19,22 @@ const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 const CLOCK_SYNC_TIMEOUT: Duration = Duration::from_secs(2);
+const ZIGBEE_COORDINATOR_TIMEOUT: Duration = Duration::from_secs(2);
+const UPDATE_WINDOW_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct Refused {
+    reason: Option<String>,
+    message: String,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        Self {
+            reason: None,
+            message,
+        }
+    }
+}
 
 pub struct SocketUpdater {
     socket: PathBuf,
@@ -33,7 +50,11 @@ impl SocketUpdater {
     }
 
     fn request(&self, body: Value, timeout: Duration) -> Result<Value, String> {
-        let call = || -> Result<Value, String> {
+        self.ask(body, timeout).map_err(|refused| refused.message)
+    }
+
+    fn ask(&self, body: Value, timeout: Duration) -> Result<Value, Refused> {
+        let call = || -> Result<Value, Refused> {
             let mut stream =
                 UnixStream::connect(&self.socket).map_err(|_| UPDATER_UNAVAILABLE.to_string())?;
             stream
@@ -54,11 +75,13 @@ impl SocketUpdater {
             if value.get("ok").and_then(Value::as_bool) == Some(true) {
                 Ok(value)
             } else {
-                Err(value
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("the Updater refused the request")
-                    .to_string())
+                let text = |name: &str| value.get(name).and_then(Value::as_str);
+                Err(Refused {
+                    reason: text("reason").map(str::to_string),
+                    message: text("error")
+                        .unwrap_or("the Updater refused the request")
+                        .to_string(),
+                })
             }
         };
         match tokio::runtime::Handle::try_current() {
@@ -92,6 +115,7 @@ impl SocketUpdater {
             rollback_stuck: flag("rollbackStuck"),
             update: readable(status, "update"),
             last_update_result: readable(status, "lastUpdateResult"),
+            os: readable(status, "os"),
             canary_convex_site_url: readable(status, "canaryConvexSiteUrl"),
         })
     }
@@ -117,6 +141,14 @@ impl UpdaterControl for SocketUpdater {
     fn rollback(&self) -> Result<(), String> {
         self.request(json!({ "op": "rollback" }), REQUEST_TIMEOUT)
             .map(|_| ())
+    }
+
+    fn install_os_release(&self) -> Result<(), OsInstallRefusal> {
+        self.ask(json!({ "op": "installOsRelease" }), REQUEST_TIMEOUT)
+            .map(drop)
+            .map_err(|Refused { reason, message }| {
+                OsInstallRefusal::from_updater(reason.as_deref(), message)
+            })
     }
 
     fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String> {
@@ -182,6 +214,22 @@ impl UpdaterControl for SocketUpdater {
             .and_then(|value| readable(&value, "clockSync"))
             .unwrap_or(ClockSync::Unknown)
     }
+
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
+        self.request(
+            json!({ "op": "zigbeeCoordinator" }),
+            ZIGBEE_COORDINATOR_TIMEOUT,
+        )
+        .ok()
+        .and_then(|value| readable(&value, "zigbeeCoordinator"))
+    }
+
+    fn set_update_window(&self, start: &str, end: &str, timezone: &str) -> Result<(), String> {
+        let request = json!({
+            "op": "setUpdateWindow", "start": start, "end": end, "timezone": timezone,
+        });
+        self.request(request, UPDATE_WINDOW_TIMEOUT).map(drop)
+    }
 }
 
 fn available_release(status: &Value) -> Option<AvailableRelease> {
@@ -228,6 +276,30 @@ mod tests {
             seen
         });
         (socket, handle)
+    }
+
+    #[test]
+    fn the_update_window_is_sent_to_the_updater_and_its_refusal_comes_back() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"updateWindow":{"start":"01:00","end":"02:30","timezone":"Asia/Tokyo"}}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let set = || updater.set_update_window("01:00", "02:30", "Asia/Tokyo");
+        assert_eq!(set(), Ok(()));
+        assert_eq!(set(), Err("unknown request".to_string()));
+
+        let sent: serde_json::Value = serde_json::from_str(&server.join().unwrap()[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "op": "setUpdateWindow",
+                "start": "01:00",
+                "end": "02:30",
+                "timezone": "Asia/Tokyo",
+            })
+        );
     }
 
     #[test]
@@ -501,6 +573,32 @@ mod tests {
         check(true, true);
         assert_eq!(server.join().unwrap(), [r#"{"op":"clockSync"}"#; 8]);
         check(false, true);
+    }
+
+    #[test]
+    fn the_zigbee_coordinator_is_what_the_updater_says_or_not_known() {
+        use nemu_home::updater_control::ZigbeeCoordinator;
+
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"zigbeeCoordinator":"found"}"#,
+            r#"{"ok":true,"zigbeeCoordinator":"notFound"}"#,
+            r#"{"ok":true,"zigbeeCoordinator":"unclear"}"#,
+            r#"{"ok":true,"zigbeeCoordinator":null}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        for expected in [
+            Some(ZigbeeCoordinator::Found),
+            Some(ZigbeeCoordinator::NotFound),
+            Some(ZigbeeCoordinator::Unclear),
+            None,
+            None,
+        ] {
+            assert_eq!(updater.zigbee_coordinator(), expected);
+        }
+        assert_eq!(server.join().unwrap(), [r#"{"op":"zigbeeCoordinator"}"#; 5]);
+        assert_eq!(updater.zigbee_coordinator(), None);
     }
 
     #[test]

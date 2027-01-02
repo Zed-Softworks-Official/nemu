@@ -15,6 +15,7 @@ use nemu_home::relay_crypto::local_pairing;
 use nemu_home::relay_crypto::projection::MembershipRoutingState;
 use nemu_home::relay_crypto::recovery_key::{self, RecoveryKey};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
+use nemu_home::test_support::host_time;
 use nemu_relay::handler::{RequestPath, handle_handshake};
 
 fn link(home: &Home) -> RequestPath {
@@ -76,7 +77,9 @@ async fn a_handshake_over_the_relay_is_refused_before_it_is_read() {
         assert_eq!(code(&refused), "needs_local_link", "{refused}");
     }
     assert_eq!(
-        claim::status(&home.state.db, Utc::now()).await.unwrap(),
+        claim::status(&home.state.db, host_time(Utc::now(), None))
+            .await
+            .unwrap(),
         ClaimStatus::Closed
     );
 }
@@ -94,7 +97,7 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
     assert_eq!(code(&closed), "claim_window_closed", "{closed}");
 
     let now = Utc::now();
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, now)
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, host_time(now, None))
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -105,7 +108,9 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
     let grant = verify_grant(&owner.grant, CONTROLLER_ID, &owner.pinned.signing_key).unwrap();
     assert_eq!(grant.access_client_id, owner.access_client_id);
     assert_eq!(
-        claim::status(&home.state.db, now).await.unwrap(),
+        claim::status(&home.state.db, host_time(now, None))
+            .await
+            .unwrap(),
         ClaimStatus::Claimed {
             email: Some("owner@example.com".into())
         }
@@ -168,7 +173,7 @@ async fn the_first_owner_claim_shows_a_recovery_key_once_and_it_recovers_the_own
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = routed_home().await;
     let convex = FakeConvex::for_home(&home);
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, host_time(Utc::now(), None))
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -649,7 +654,7 @@ async fn claiming_on_a_local_link_publishes_a_signed_active_projection_and_leavi
     claim::open_on_boot(
         &home.state.db,
         CONTROLLER_ID,
-        Utc::now() - Duration::minutes(1),
+        host_time(Utc::now() - Duration::minutes(1), None),
     )
     .await
     .unwrap();

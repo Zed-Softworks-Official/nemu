@@ -7,6 +7,7 @@ import {
     HEATER_PLUG_ID,
     MORNING_LIGHT,
 } from '~/components/automations/test-home'
+import { Reconnect } from '~/test/reconnect'
 import { renderWithController } from '~/test/render-with-controller'
 import AutomationsPage from './page'
 
@@ -49,12 +50,19 @@ describe('Setting up schedules on first opening Automations (story 49)', () => {
         const setup = await screen.findByRole('region', {
             name: 'Set up schedules',
         })
-        const timezone = await within(setup).findByLabelText('Home timezone')
-        expect((timezone as HTMLInputElement).value).toBe('Europe/Lisbon')
+        fireEvent.click(
+            await within(setup).findByRole('button', {
+                name: 'Change timezone',
+            })
+        )
+        const dialog = screen.getByRole('dialog', { name: 'Change timezone' })
+        expect(within(dialog).getByLabelText('Home timezone')).toHaveValue(
+            'Europe/Lisbon'
+        )
         expect(controller.automations.timezone).toBeNull()
 
         fireEvent.click(
-            within(setup).getByRole('button', { name: 'Save timezone' })
+            within(dialog).getByRole('button', { name: 'Save timezone' })
         )
         await waitFor(() =>
             expect(controller.automations.timezone).toBe('Europe/Lisbon')
@@ -107,7 +115,9 @@ describe.each([
         ).toBeInTheDocument()
         expect(within(morningRow).getByText('On')).toBeInTheDocument()
         expect(
-            within(morningRow).getByText(/Ran on time, succeeded/)
+            within(morningRow).getByText(
+                /^Last run .* · Ran on time, succeeded$/
+            )
         ).toBeInTheDocument()
 
         const doorRow = row('Door opens')
@@ -205,12 +215,59 @@ describe('Automations list', () => {
 
         expect(
             await screen.findByText(
-                "This Controller doesn't run Automations yet. Update it to use them."
+                'This Controller doesn’t run Automations yet. Update it to use them.'
             )
         ).toBeInTheDocument()
         expect(
             screen.queryByRole('link', { name: 'New Automation' })
         ).toBeNull()
         expect(controller.automations.requests).toEqual([])
+    })
+
+    it('keeps the last known Automations while the Controller can’t be reached', async () => {
+        const controller = automationHome()
+        controller.automations.create(MORNING_LIGHT)
+        renderWithController(
+            <>
+                <Reconnect />
+                {await AutomationsPage()}
+            </>,
+            controller
+        )
+        await screen.findByRole('link', { name: /Morning light/ })
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
+
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: /Morning light/ })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: 'New Automation' })
+        ).toBeDisabled()
+
+        controller.automations.create(DOOR_OPEN)
+        controller.lanReachable = true
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+        expect(
+            await screen.findByRole('link', { name: /Door opens/ })
+        ).toBeInTheDocument()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
+    })
+
+    it('says the Controller can’t be reached when nothing was ever read', async () => {
+        const controller = automationHome()
+        controller.goOffline()
+        await renderList(controller)
+
+        expect(
+            await screen.findByText(
+                'Automations appear here once it can be reached.'
+            )
+        ).toBeInTheDocument()
     })
 })

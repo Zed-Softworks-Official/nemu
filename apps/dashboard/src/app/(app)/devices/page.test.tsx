@@ -77,7 +77,7 @@ describe('Devices page', () => {
 
         await screen.findByText('Reading Lamp')
         await user.type(
-            screen.getByRole('textbox', { name: 'Search devices' }),
+            screen.getByRole('textbox', { name: 'Search Devices' }),
             'lamp'
         )
 
@@ -93,19 +93,19 @@ describe('Devices page', () => {
 
         await screen.findByText('Reading Lamp')
         await user.type(
-            screen.getByRole('textbox', { name: 'Search devices' }),
+            screen.getByRole('textbox', { name: 'Search Devices' }),
             'thermostat'
         )
 
         expect(
-            await screen.findByText('No matching devices')
+            await screen.findByText('No matching Devices')
         ).toBeInTheDocument()
     })
 
     it('says when the Home has no Devices yet', async () => {
         await renderDevices(home({ devices: [] }))
 
-        expect(await screen.findByText('No devices yet')).toBeInTheDocument()
+        expect(await screen.findByText('No Devices yet')).toBeInTheDocument()
     })
 
     it('says when the Controller cannot be reached', async () => {
@@ -114,7 +114,7 @@ describe('Devices page', () => {
         )
 
         expect(
-            await screen.findByText('Controller offline')
+            await screen.findByText('Can’t reach the Controller')
         ).toBeInTheDocument()
         expect(screen.queryByText('Reading Lamp')).not.toBeInTheDocument()
     })

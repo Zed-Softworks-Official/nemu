@@ -32,6 +32,8 @@ pub struct Home {
     pub updater: Arc<dyn UpdaterControl>,
     pub archiver: Arc<dyn crate::archiver_control::ArchiverControl>,
     pub restarter: Arc<dyn crate::restarter_control::RestarterControl>,
+    pub controller_network: Arc<dyn crate::controller_network::ControllerNetwork>,
+    pub controller_wifi: Arc<crate::controller_network::ControllerWifi>,
     pub backup_activity: Arc<crate::backup_activity::BackupActivity>,
     pub trustworthy_time: Arc<crate::trustworthy_time::TrustworthyTime>,
     pub automations: Arc<crate::automations::AutomationEngine>,
@@ -52,6 +54,7 @@ pub struct HealthFlags {
     pub(crate) mqtt_connected: AtomicBool,
     pub(crate) zigbee_online: AtomicBool,
     pub(crate) matter_online: AtomicBool,
+    pub adding: crate::devices_being_added::DevicesBeingAdded,
     wifi_online: Reported,
     relay_connected: Reported,
 }

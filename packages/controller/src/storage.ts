@@ -8,9 +8,9 @@ import {
     type BackupKeySeenStore,
     createMemoryBackupKeySeenStore,
 } from './backups.ts'
+import { lastSeenUpdateSchema } from './followed-update.ts'
 import {
     createMemoryUpdateMemoryStore,
-    lastSeenUpdateSchema,
     type UpdateMemoryStore,
 } from './update-follower.ts'
 
@@ -68,12 +68,21 @@ export function webUpdateMemoryStore(): UpdateMemoryStore {
 }
 
 const ATTENTION_DISMISSALS_KEY = 'nemu.automations.dismissedBanners'
+const FALLBACK_DISMISSALS_KEY = 'nemu.updates.dismissedFallbacks'
 
 export function webAttentionDismissalStore(): AttentionDismissalStore {
+    return webDismissalStore(ATTENTION_DISMISSALS_KEY)
+}
+
+export function webFallbackDismissalStore(): AttentionDismissalStore {
+    return webDismissalStore(FALLBACK_DISMISSALS_KEY)
+}
+
+function webDismissalStore(key: string): AttentionDismissalStore {
     if (!canUseStorage()) return createMemoryAttentionDismissalStore()
     return textAttentionDismissalStore(
-        () => localStorage.getItem(ATTENTION_DISMISSALS_KEY),
-        (text) => localStorage.setItem(ATTENTION_DISMISSALS_KEY, text)
+        () => localStorage.getItem(key),
+        (text) => localStorage.setItem(key, text)
     )
 }
 

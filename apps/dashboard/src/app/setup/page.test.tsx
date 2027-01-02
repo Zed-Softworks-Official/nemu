@@ -14,6 +14,7 @@ import { ApiError } from '@nemu/protocol'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { setupNotice } from '~/lib/setup-notice'
 import SetupPage from './page'
 
 const HOME = 'nemu_25d5ba67a8c15121c405e90e7fdffe80'
@@ -201,6 +202,18 @@ beforeEach(() => {
 })
 
 describe('SetupPage', () => {
+    it('says once when this browser had already been removed', async () => {
+        setupNotice.leave('This browser was already removed from Lake House.')
+        const { unmount } = render(<SetupPage />)
+        expect(
+            await screen.findByText(
+                'This browser was already removed from Lake House.'
+            )
+        ).toBeInTheDocument()
+        unmount()
+        expect(setupNotice.take()).toBeNull()
+    })
+
     it('tells a browser without Web Crypto Ed25519 and X25519 to use a current browser', async () => {
         keys.supported = false
 
@@ -212,7 +225,7 @@ describe('SetupPage', () => {
             )
         ).toBeInTheDocument()
         expect(
-            screen.queryByRole('button', { name: /Claim/ })
+            screen.queryByRole('button', { name: /Set up/ })
         ).not.toBeInTheDocument()
     })
 
@@ -237,7 +250,7 @@ describe('SetupPage', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Join Lake House' }))
         expect(
-            await screen.findByText('Checking Lake House with Nemu cloud…')
+            await screen.findByText('Checking that this is Lake House…')
         ).toBeInTheDocument()
         expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
@@ -314,8 +327,8 @@ describe('SetupPage', () => {
     })
 
     it.each([
-        ['approval_denied', 'This device was denied.'],
-        ['approval_expired', /Nobody approved this device within 5 minutes/],
+        ['approval_denied', 'Someone in the Home denied this request.'],
+        ['approval_expired', /Nobody approved this request within 5 minutes/],
     ])('says so when the approval request is %s', async (code, message) => {
         inviteToLakeHouse()
         refuse(code)
@@ -348,13 +361,34 @@ describe('SetupPage', () => {
         expect(network.pair.mock.calls[0]?.[1].controllerId).toBe(HOME)
     })
 
+    it('fills only one button however many ways in there are', async () => {
+        cloud.homes = [
+            { controllerId: `nemu_${'c'.repeat(32)}`, name: 'Cabin' },
+            { controllerId: `nemu_${'d'.repeat(32)}`, name: 'Boathouse' },
+        ]
+        inviteToLakeHouse()
+        cloud.onYourNetwork.mockResolvedValue([
+            { controllerId: GARAGE, name: 'Garage Controller' },
+        ])
+
+        render(<SetupPage />)
+        await screen.findByRole('button', { name: 'Set up Garage Controller' })
+
+        const filled = () =>
+            screen
+                .getAllByRole('button')
+                .filter((button) => button.dataset.variant === 'default')
+                .map((button) => button.textContent)
+        expect(filled()).toEqual(['Pair with Cabin'])
+    })
+
     describe('with a claim link', () => {
         it('claims the Controller the link names over a Local link', async () => {
             openClaimLink(HOME)
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Set up Controller' })
             )
 
             await waitFor(() =>
@@ -375,7 +409,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Set up Controller' })
             )
 
             expect(await screen.findByText(recoveryKey)).toBeInTheDocument()
@@ -401,7 +435,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Set up Controller' })
             )
 
             expect(
@@ -417,7 +451,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Set up Controller' })
             )
 
             expect(
@@ -432,7 +466,7 @@ describe('SetupPage', () => {
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Set up Controller' })
             )
 
             expect(
@@ -443,17 +477,19 @@ describe('SetupPage', () => {
             ).toBeInTheDocument()
         })
 
-        it('names the host command when the Claim window has closed', async () => {
+        it('says to restart the Controller when the Claim window has closed', async () => {
             openClaimLink(HOME)
             refuse('claim_window_closed')
 
             render(<SetupPage />)
             fireEvent.click(
-                await screen.findByRole('button', { name: 'Claim controller' })
+                await screen.findByRole('button', { name: 'Set up Controller' })
             )
 
             expect(
-                await screen.findByText(/nemu-core claim open/)
+                await screen.findByText(
+                    /Unplug the Controller, wait ten seconds, plug it in again/
+                )
             ).toBeInTheDocument()
         })
 
@@ -502,18 +538,18 @@ describe('SetupPage', () => {
 
             expect(
                 await screen.findByText(
-                    /This claim link doesn’t name a Nemu controller/
+                    /This claim link doesn’t name a Nemu Controller/
                 )
             ).toBeInTheDocument()
             expect(
-                screen.queryByRole('button', { name: 'Claim controller' })
+                screen.queryByRole('button', { name: 'Set up Controller' })
             ).not.toBeInTheDocument()
             expect(network.open).not.toHaveBeenCalled()
         })
     })
 
     describe('without a claim link', () => {
-        it('lists the Controllers on this network waiting to be claimed, and claims the one picked', async () => {
+        it('lists the Controllers on this network waiting to be set up, and sets up the one picked', async () => {
             cloud.onYourNetwork.mockResolvedValue([
                 { controllerId: GARAGE, name: 'Garage Controller' },
                 { controllerId: HOME, name: 'Lake House' },
@@ -530,7 +566,7 @@ describe('SetupPage', () => {
                 token: 'clerk-token/convex',
             })
             fireEvent.click(
-                screen.getByRole('button', { name: 'Claim Lake House' })
+                screen.getByRole('button', { name: 'Set up Lake House' })
             )
 
             await waitFor(() =>
@@ -539,7 +575,7 @@ describe('SetupPage', () => {
             expect(linkedTo()).toEqual([HOME])
         })
 
-        it('says when no Controller on this network is waiting to be claimed', async () => {
+        it('says when no Controller on this network is waiting to be set up', async () => {
             cloud.homes = []
             cloud.onYourNetwork.mockResolvedValue([])
 
@@ -547,11 +583,11 @@ describe('SetupPage', () => {
 
             expect(
                 await screen.findByText(
-                    /No controller on this network is waiting to be claimed/
+                    /No Controller on this network is waiting to be set up/
                 )
             ).toBeInTheDocument()
             expect(
-                screen.queryByRole('button', { name: /^Claim / })
+                screen.queryByRole('button', { name: /^Set up / })
             ).not.toBeInTheDocument()
             fireEvent.click(screen.getByRole('button', { name: 'Look again' }))
             await waitFor(() =>
@@ -571,13 +607,13 @@ describe('SetupPage', () => {
 
             expect(
                 await screen.findByText(
-                    /Couldn’t check for controllers on this network/
+                    /Couldn’t check for Controllers on this network/
                 )
             ).toBeInTheDocument()
-            fireEvent.click(screen.getByRole('button', { name: 'Look again' }))
+            fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
             expect(
                 await screen.findByRole('button', {
-                    name: 'Claim Garage Controller',
+                    name: 'Set up Garage Controller',
                 })
             ).toBeInTheDocument()
         })

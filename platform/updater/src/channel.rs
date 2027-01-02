@@ -201,6 +201,13 @@ mod tests {
             Ok(Vec::new())
         }
 
+        fn container(
+            &self,
+            _service: &str,
+        ) -> Result<Option<crate::install::ServiceContainer>, String> {
+            Ok(None)
+        }
+
         fn quiesce(&self) -> Result<(), String> {
             Ok(())
         }
@@ -213,8 +220,12 @@ mod tests {
             Ok(())
         }
 
-        fn remove_images_except(&self, _repository: &str, _keep: &[&str]) -> Result<(), String> {
-            Ok(())
+        fn remove_images_except(
+            &self,
+            _repository: &str,
+            _keep: &[&str],
+        ) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
         }
 
         fn recreate(
@@ -234,6 +245,10 @@ mod tests {
             Ok(())
         }
 
+        fn host_unit_outdated(&self, _binary: crate::HostBinary) -> bool {
+            false
+        }
+
         fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
             Ok(())
         }
@@ -248,6 +263,14 @@ mod tests {
 
         fn unpause(&self, _service: &str) -> Result<(), String> {
             Ok(())
+        }
+
+        fn running(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+
+        fn host_binary_runs(&self, _binary: crate::HostBinary) -> bool {
+            false
         }
 
         fn stop(&self, _services: &[&str]) -> Result<(), String> {
@@ -301,6 +324,7 @@ mod tests {
             convex_reachable: false,
             devices_online: false,
             log_reader_answers: false,
+            commissioning: false,
         }
     }
 
@@ -398,6 +422,7 @@ mod tests {
                 space: world,
                 clock: world,
                 arch: UpdaterArch::Amd64,
+                os: None,
             },
         )
     }
@@ -556,6 +581,7 @@ mod tests {
                     space: world,
                     clock: world,
                     arch: UpdaterArch::Amd64,
+                    os: None,
                 },
             )
         };
@@ -612,6 +638,7 @@ mod tests {
                 space: &world,
                 clock: &world,
                 arch: UpdaterArch::Amd64,
+                os: None,
             },
             None,
         )
@@ -775,6 +802,7 @@ mod tests {
             space: &world,
             clock: &world,
             arch: UpdaterArch::Amd64,
+            os: None,
         };
         install(home.path(), &env, None).expect("candidate");
         crate::rollback::rollback(home.path(), &env).expect("rollback");
@@ -821,6 +849,7 @@ mod tests {
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         }
     }
 

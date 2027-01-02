@@ -165,7 +165,7 @@ async fn run(
         &state.home.db,
         caller.id,
         request_id,
-        store::body_hash(plaintext),
+        store::body_hash(&action.hashed_body(plaintext)),
         Utc::now(),
     )
     .await?;

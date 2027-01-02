@@ -1,44 +1,22 @@
-import {
-    type LanUpdateStatus,
-    type SessionRole,
-    type StepProgress,
-    type Update,
-    type UpdateKind,
-    type UpdateResult,
-    type UpdateStatusResponse,
-    type UpdateStep,
-    updateKindSchema,
+import type {
+    LanUpdateStatus,
+    SessionRole,
+    UpdateStatusResponse,
 } from '@nemu/protocol'
-import { z } from 'zod'
 
-export type UpdateOwnerDetails = Pick<
-    Update,
-    'targetPlatformVersion' | 'previousPlatformVersion' | 'reason'
->
-
-export type FollowedUpdate =
-    | { phase: 'idle' }
-    | {
-          phase: 'updating'
-          kind: UpdateKind
-          steps: UpdateStep[]
-          step: UpdateStep
-          stepProgress: StepProgress
-          ownerDetails?: UpdateOwnerDetails
-      }
-    | { phase: 'restarting'; kind: UpdateKind }
-    | { phase: 'rollbackStuck' }
-    | { phase: 'finished'; result: UpdateResult }
-    | { phase: 'unreachable' }
-
-export const lastSeenUpdateSchema = z.object({
-    kind: updateKindSchema,
-    heardAt: z.number(),
-    expectedUntil: z.number().optional(),
-    platformVersion: z.string().optional(),
-})
-
-export type LastSeenUpdate = z.infer<typeof lastSeenUpdateSchema>
+import {
+    afterSilence,
+    carriesOwnerDetails,
+    expectedUpdate,
+    type FollowedUpdate,
+    type KnownBefore,
+    knownFrom,
+    type LastSeenUpdate,
+    readCore,
+    readLan,
+    silentState,
+    withoutOwnerDetails,
+} from './followed-update.ts'
 
 export interface UpdateMemoryStore {
     load(controllerId: string): Promise<LastSeenUpdate | null>
@@ -58,12 +36,15 @@ export function createMemoryUpdateMemoryStore(): UpdateMemoryStore {
 
 export const UPDATE_POLL_MS = 5_000
 const UPDATE_START_GRACE_MS = 10 * 60_000
-export const UPDATE_SILENCE_LIMIT_MS = 45 * 60_000
+const RESTART_MAY_FOLLOW_MS = 60_000
+const ASLEEP_AFTER_MS = 3 * 60_000
 
-const UPDATE_STEPS: Record<UpdateKind, UpdateStep[]> = {
-    install: ['preparing', 'installing', 'checkingHealth'],
-    rollback: ['rollingBack', 'checkingHealth'],
-}
+const SILENT_PHASES: ReadonlySet<FollowedUpdate['phase']> = new Set([
+    'restarting',
+    'unreachable',
+    'osRestarting',
+    'osUnreachable',
+])
 
 export type UpdateSource = {
     controllerId: () => string | null
@@ -77,15 +58,14 @@ export class UpdateFollower {
     private readonly store: UpdateMemoryStore
     private state: FollowedUpdate = { phase: 'idle' }
     private seen: LastSeenUpdate | null = null
-    private fromCore: Pick<
-        Extract<FollowedUpdate, { phase: 'updating' }>,
-        'kind' | 'steps' | 'ownerDetails'
-    > | null = null
+    private fromCore: FollowedUpdate | null = null
+    private known: KnownBefore = {}
     private role: SessionRole | null = null
-    private platformVersion: string | undefined
     private timer: ReturnType<typeof setTimeout> | null = null
     private stopped = false
     private epoch = 0
+    private listeningSince = 0
+    private lastSilenceAt = 0
     private applying: Promise<void> = Promise.resolve()
     private readonly listeners = new Set<(update: FollowedUpdate) => void>()
 
@@ -115,7 +95,7 @@ export class UpdateFollower {
         if (epoch !== this.epoch || !seen || this.seen) return
         this.seen = seen
         if (seen.expectedUntil === undefined) {
-            this.set({ phase: 'restarting', kind: seen.kind })
+            this.set(silentState(seen, seen.heardAt, seen.heardAt))
         }
         this.schedule()
     }
@@ -124,26 +104,27 @@ export class UpdateFollower {
         if (this.seen) return
         const epoch = this.epoch
         const lan = await this.source.probeLan().catch(() => null)
-        if (!lan?.updating) return
         await this.inTurn(epoch, async () => {
-            if (this.seen) return
-            if (await this.applyLan(lan, epoch)) this.schedule()
+            if (!this.seen) await this.applyLan(lan, epoch)
         })
     }
 
-    expectUpdate(kind: UpdateKind): void {
+    expectUpdate(kind: LastSeenUpdate['kind']): void {
         const epoch = this.epoch
         void this.inTurn(epoch, async () => {
-            if (this.seen && this.seen.expectedUntil === undefined) return
-            const now = Date.now()
-            this.seen = {
-                kind,
-                heardAt: now,
-                expectedUntil: now + UPDATE_START_GRACE_MS,
-                ...(this.platformVersion !== undefined && {
-                    platformVersion: this.platformVersion,
-                }),
+            if (this.seen && this.seen.expectedUntil === undefined) {
+                if (kind === 'osUpdate' && this.seen.kind === 'osUpdate') {
+                    await this.hear({ ...this.seen, asked: true })
+                }
+                return
             }
+            const now = Date.now()
+            this.seen = expectedUpdate(
+                kind,
+                this.known,
+                now,
+                now + UPDATE_START_GRACE_MS
+            )
             await this.save(this.seen)
         })
         this.clearTimer()
@@ -179,77 +160,58 @@ export class UpdateFollower {
         status: UpdateStatusResponse,
         epoch: number
     ): Promise<void> {
-        this.platformVersion = status.platformVersion
-        const { update } = status
-        if (update) {
-            await this.hear(update.kind)
-            if (epoch !== this.epoch) return
-            if (update.stuck) {
-                this.set({ phase: 'rollbackStuck' })
-            } else {
-                const owner = await this.isOwner(epoch)
+        this.known = knownFrom(status)
+        const reading = readCore(status, this.seen, Date.now())
+        switch (reading.now) {
+            case 'notFollowed':
+                return
+            case 'running': {
+                await this.hear(reading.seen)
                 if (epoch !== this.epoch) return
-                const ownerDetails = owner ? ownerDetailsOf(update) : undefined
-                this.fromCore = {
-                    kind: update.kind,
-                    steps: update.steps,
-                    ...(ownerDetails && { ownerDetails }),
-                }
-                this.set({
-                    phase: 'updating',
-                    kind: update.kind,
-                    steps: update.steps,
-                    step: update.step,
-                    stepProgress: update.stepProgress,
-                    ...(ownerDetails && { ownerDetails }),
-                })
-            }
-            this.schedule()
-            return
-        }
-        const seen = this.seen
-        if (!seen) return
-        if (status.rollbackStuck) {
-            await this.hear(seen.kind)
-            if (epoch !== this.epoch) return
-            this.set({ phase: 'rollbackStuck' })
-            this.schedule()
-            return
-        }
-        if (status.maintenanceMode) {
-            await this.hear(seen.kind)
-            if (epoch !== this.epoch) return
-            this.set({ phase: 'restarting', kind: seen.kind })
-            this.schedule()
-            return
-        }
-        const releaseChanged =
-            seen.platformVersion !== undefined &&
-            seen.platformVersion !== status.platformVersion
-        if (seen.expectedUntil !== undefined && !releaseChanged) {
-            if (this.state.phase === 'restarting') this.set({ phase: 'idle' })
-            if (Date.now() < seen.expectedUntil) {
+                const state = await this.shownToRole(reading.state, epoch)
+                if (epoch !== this.epoch) return
+                if (carriesOwnerDetails(state)) this.fromCore = state
+                this.set(state)
                 this.schedule()
-            } else {
+                return
+            }
+            case 'awaitingStart':
+                if (SILENT_PHASES.has(this.state.phase)) {
+                    this.set({ phase: 'idle' })
+                }
+                if (Date.now() < (this.seen?.expectedUntil ?? 0)) {
+                    this.schedule()
+                } else {
+                    this.forget()
+                    void this.save(null)
+                }
+                return
+            case 'readyToRestart':
+                this.forget()
+                await this.hear({
+                    ...reading.seen,
+                    expectedUntil: Date.now() + RESTART_MAY_FOLLOW_MS,
+                })
+                if (epoch !== this.epoch) return
+                this.set({ phase: 'idle' })
+                this.schedule()
+                return
+            case 'ended': {
+                const state = await this.shownToRole(reading.state, epoch)
+                if (epoch !== this.epoch) return
                 this.forget()
                 void this.save(null)
+                this.set(state)
+                if (readCore(status, null, Date.now()).now === 'running') {
+                    this.schedule()
+                }
+                return
             }
-            return
+            default: {
+                const _exhaustive: never = reading
+                return _exhaustive
+            }
         }
-        const result =
-            status.lastUpdateResult ?? resultFromPlatformVersion(seen, status)
-        const owner = result ? await this.isOwner(epoch) : false
-        if (epoch !== this.epoch) return
-        this.forget()
-        void this.save(null)
-        this.set(
-            result
-                ? {
-                      phase: 'finished',
-                      result: owner ? result : withoutOwnerDetails(result),
-                  }
-                : { phase: 'idle' }
-        )
     }
 
     private async poll(epoch: number): Promise<void> {
@@ -268,48 +230,46 @@ export class UpdateFollower {
         lan: LanUpdateStatus | null,
         epoch: number
     ): Promise<void> {
-        if (lan?.updating) {
-            if (await this.applyLan(lan, epoch)) this.schedule()
+        if (await this.applyLan(lan, epoch)) return
+        if (epoch !== this.epoch || !this.seen) return
+        const now = Date.now()
+        if (now - this.lastSilenceAt > ASLEEP_AFTER_MS)
+            this.listeningSince = now
+        this.lastSilenceAt = now
+        const seen = afterSilence(this.seen, now)
+        if (!seen) {
+            this.forget()
+            void this.save(null)
             return
         }
-        const seen = this.seen
-        if (!seen) return
-        this.set(
-            Date.now() - seen.heardAt >= UPDATE_SILENCE_LIMIT_MS
-                ? { phase: 'unreachable' }
-                : { phase: 'restarting', kind: seen.kind }
-        )
+        if (seen !== this.seen) await this.hear(seen)
+        if (epoch !== this.epoch) return
+        this.set(silentState(seen, now, this.listeningSince))
         this.schedule()
     }
 
     private async applyLan(
-        lan: Extract<LanUpdateStatus, { updating: true }>,
+        lan: LanUpdateStatus | null,
         epoch: number
     ): Promise<boolean> {
-        const core = this.fromCore?.kind === lan.kind ? this.fromCore : null
-        await this.hear(lan.kind)
-        if (epoch !== this.epoch) return false
-        const steps = core?.steps ?? UPDATE_STEPS[lan.kind]
-        this.set({
-            phase: 'updating',
-            kind: lan.kind,
-            steps: steps.includes(lan.step) ? steps : [...steps, lan.step],
-            step: lan.step,
-            stepProgress: lan.stepProgress,
-            ...(core?.ownerDetails && { ownerDetails: core.ownerDetails }),
-        })
+        const heard = readLan(
+            lan,
+            this.seen,
+            this.fromCore,
+            this.known,
+            Date.now()
+        )
+        if (!heard) return false
+        await this.hear(heard.seen)
+        if (epoch !== this.epoch) return true
+        this.set(heard.state)
+        this.schedule()
         return true
     }
 
-    private async hear(kind: UpdateKind): Promise<void> {
-        const platformVersion =
-            this.seen?.platformVersion ?? this.platformVersion
-        this.seen = {
-            kind,
-            heardAt: Date.now(),
-            ...(platformVersion !== undefined && { platformVersion }),
-        }
-        await this.save(this.seen)
+    private async hear(seen: LastSeenUpdate): Promise<void> {
+        this.seen = seen
+        await this.save(seen)
     }
 
     private forget(): void {
@@ -323,6 +283,14 @@ export class UpdateFollower {
         const controllerId = this.source.controllerId()
         if (!controllerId) return
         await this.store.save(controllerId, update).catch(() => {})
+    }
+
+    private async shownToRole(
+        state: FollowedUpdate,
+        epoch: number
+    ): Promise<FollowedUpdate> {
+        if (!carriesOwnerDetails(state)) return state
+        return (await this.isOwner(epoch)) ? state : withoutOwnerDetails(state)
     }
 
     private async isOwner(epoch: number): Promise<boolean> {
@@ -351,35 +319,4 @@ export class UpdateFollower {
         this.state = state
         for (const listener of this.listeners) listener(state)
     }
-}
-
-function resultFromPlatformVersion(
-    seen: LastSeenUpdate,
-    status: UpdateStatusResponse
-): UpdateResult | null {
-    if (
-        seen.platformVersion === undefined ||
-        seen.platformVersion === status.platformVersion
-    ) {
-        return null
-    }
-    return seen.kind === 'install'
-        ? { outcome: 'installed', platformVersion: status.platformVersion }
-        : { outcome: 'rolledBack' }
-}
-
-function ownerDetailsOf(update: Update): UpdateOwnerDetails | undefined {
-    const { targetPlatformVersion, previousPlatformVersion, reason } = update
-    const details: UpdateOwnerDetails = {
-        ...(targetPlatformVersion !== undefined && { targetPlatformVersion }),
-        ...(previousPlatformVersion !== undefined && {
-            previousPlatformVersion,
-        }),
-        ...(reason !== undefined && { reason }),
-    }
-    return Object.keys(details).length > 0 ? details : undefined
-}
-
-function withoutOwnerDetails(result: UpdateResult): UpdateResult {
-    return { outcome: result.outcome }
 }

@@ -22,6 +22,7 @@ pub struct Config {
     pub log_reader_socket: PathBuf,
     pub archiver_socket: PathBuf,
     pub restarter_socket: PathBuf,
+    pub system_bus_socket: Option<PathBuf>,
     pub host_firmware: Option<PathBuf>,
     pub convex_url_override: Option<String>,
     pub health_trend_journal_path: PathBuf,
@@ -82,6 +83,9 @@ impl Config {
                 .unwrap_or_else(|| {
                     PathBuf::from(crate::restarter_control::DEFAULT_RESTARTER_SOCKET)
                 }),
+            system_bus_socket: env::var_os("NEMU_SYSTEM_BUS_SOCKET")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
             host_firmware: env::var_os("NEMU_HOST_FIRMWARE")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),

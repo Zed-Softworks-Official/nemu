@@ -1,4 +1,8 @@
-import { ControllerProvider, useController } from '@nemu/controller'
+import {
+    ControllerProvider,
+    deviceNotFoundCopy,
+    useController,
+} from '@nemu/controller'
 import {
     FakeController,
     fakeAccessClientKeyStore,
@@ -95,6 +99,7 @@ function routes(controller: FakeController) {
         ),
         '(app)/(tabs)/(energy)/energy': () => null,
         '(app)/(tabs)/(home,devices,energy)/device/[deviceId]': require('../app/(app)/(tabs)/(home,devices,energy)/device/[deviceId]'),
+        '(app)/(tabs)/(home,devices,energy)/device/[deviceId]/rename': require('../app/(app)/(tabs)/(home,devices,energy)/device/[deviceId]/rename'),
     }
 }
 
@@ -104,6 +109,10 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const press = (name: string | RegExp) =>
     act(async () => {
         fireEvent.press(button(name))
+    })
+const type = (label: string, value: string) =>
+    act(async () => {
+        fireEvent.changeText(screen.getByLabelText(label), value)
     })
 const slide = (value: number) =>
     act(async () => {
@@ -120,7 +129,7 @@ describe.each([
     ['LAN', 'lan', true],
     ['Relay', 'relay', false],
 ] as const)('the Device sheet over %s', (_label, via, lanReachable) => {
-    const connected = via === 'lan' ? 'At home' : 'Away from home'
+    const connected = via === 'lan' ? 'Home network' : 'Relay'
 
     function home(): FakeController {
         return new FakeController({
@@ -145,7 +154,7 @@ describe.each([
     async function openSheet(controller: FakeController, name: string) {
         const rendered = await start(controller)
         await press(name)
-        await screen.findByLabelText('Device name')
+        await screen.findByRole('button', { name: 'Rename' })
         return rendered
     }
 
@@ -169,7 +178,7 @@ describe.each([
             },
         ])
         expect(rendered.getSegments()).not.toContain('device')
-        expect(screen.queryByLabelText('Device name')).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull()
     })
 
     it('opens the Device sheet from the rest of the card, on the same tab', async () => {
@@ -185,7 +194,7 @@ describe.each([
             'device',
             '[deviceId]',
         ])
-        await screen.findByLabelText('Device name')
+        await screen.findByRole('button', { name: 'Rename' })
         expect(screen.getByLabelText('Reading Lamp Brightness')).toBeTruthy()
         expect(controller.commands).toEqual([])
     })
@@ -222,24 +231,38 @@ describe.each([
             '(devices)',
             'device',
         ])
-        expect((await screen.findByLabelText('Device name')).props.value).toBe(
-            'Desk Plug'
-        )
+        expect(
+            await screen.findByRole('header', { name: 'Desk Plug' })
+        ).toBeTruthy()
     })
 
-    it('renames a Device without asking first, and refreshes the list', async () => {
-        const controller = home()
-        await openSheet(controller, 'Reading Lamp')
+    async function openRename(controller: FakeController) {
+        const rendered = await openSheet(controller, 'Reading Lamp')
+        await press('Rename')
+        await screen.findByRole('header', { name: 'Rename Device' })
+        return rendered
+    }
 
-        await act(async () => {
-            fireEvent.changeText(
-                screen.getByLabelText('Device name'),
-                'Sofa Lamp'
-            )
-        })
+    it('renames a Device from a sheet above its own, then returns to it', async () => {
+        const controller = home()
+        const rendered = await openRename(controller)
+        expect(rendered.getSegments().slice(2)).toEqual([
+            '(home)',
+            'device',
+            '[deviceId]',
+            'rename',
+        ])
+        expect(screen.getByLabelText('Device name').props.value).toBe(
+            'Reading Lamp'
+        )
+        expect(isDisabled('Save name')).toBe(true)
+
+        await type('Device name', '  Sofa Lamp ')
         await press('Save name')
 
-        await screen.findByText('Renamed to Sofa Lamp')
+        await screen.findByRole('header', { name: 'Sofa Lamp' })
+        expect(rendered.getSegments().at(-1)).toBe('[deviceId]')
+        expect(screen.queryByLabelText('Device name')).toBeNull()
         expect(controller.devices.find((d) => d.id === 'lamp')?.name).toBe(
             'Sofa Lamp'
         )
@@ -253,6 +276,50 @@ describe.each([
                 ).getByText('Sofa Lamp', behind)
             ).toBeTruthy()
         )
+    })
+
+    it('keeps the rename sheet and its draft when the Controller refuses', async () => {
+        const controller = home()
+        const rendered = await openRename(controller)
+        controller.membershipActive = false
+        await type('Device name', 'Sofa Lamp')
+        await press('Save name')
+
+        await screen.findByText('This Membership is not active')
+        expect(screen.getByText('Couldn’t rename the Device')).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('rename')
+        expect(screen.getByLabelText('Device name').props.value).toBe(
+            'Sofa Lamp'
+        )
+
+        await press('Done')
+        await press('Rename')
+        expect(screen.queryByText('This Membership is not active')).toBeNull()
+        expect(screen.getByLabelText('Device name').props.value).toBe(
+            'Reading Lamp'
+        )
+    })
+
+    it('keeps a rename’s draft, and queues nothing, while the Controller is unreachable', async () => {
+        const controller = home()
+        await openRename(controller)
+        await type('Device name', 'Sofa Lamp')
+
+        controller.goOffline()
+        await act(() => reprobe())
+        await screen.findByText('Can’t reach the Controller')
+        expect(screen.getByLabelText('Device name').props).toMatchObject({
+            value: 'Sofa Lamp',
+            editable: false,
+        })
+        expect(isDisabled('Save name')).toBe(true)
+        await press('Save name')
+
+        controller.lanReachable = lanReachable
+        controller.relayReachable = true
+        await act(() => reprobe())
+        await waitFor(() => expect(isDisabled('Save name')).toBe(false))
+        expect(controller.setupRequests).toEqual([])
     })
 
     it('moves a Device to another Room as soon as it is chosen', async () => {
@@ -280,7 +347,7 @@ describe.each([
         const controller = home()
         await openSheet(controller, 'Reading Lamp')
 
-        await press('Not in a Room')
+        await press('No Room')
 
         await screen.findByText('Moved out of its Room')
         expect(controller.devices.find((d) => d.id === 'lamp')?.roomId).toBe(
@@ -292,10 +359,13 @@ describe.each([
         const controller = home()
         const rendered = await openSheet(controller, 'Reading Lamp')
 
-        await press('Remove device')
+        await press('Remove Device')
+        expect(
+            screen.getByText('Remove Reading Lamp from this Home?')
+        ).toBeTruthy()
         expect(
             screen.getByText(
-                'Remove Reading Lamp from this Home? It will need to be set up again before you can use it.'
+                'It will need to be set up again before you can use it. If it runs on a battery, you may need to wake it first.'
             )
         ).toBeTruthy()
         expect(controller.setupRequests).toEqual([])
@@ -303,8 +373,8 @@ describe.each([
         await press('Cancel')
         expect(controller.removedDevices).toEqual([])
 
-        await press('Remove device')
-        await press('Remove Reading Lamp')
+        await press('Remove Device')
+        await press('Remove')
 
         await screen.findByText('Removed Reading Lamp.')
         await waitFor(() =>
@@ -328,7 +398,7 @@ describe.each([
         await press('Done')
         await press('Reading Lamp')
 
-        await screen.findByLabelText('Device name')
+        await screen.findByRole('button', { name: 'Rename' })
         expect(screen.queryByText('Moved to Bedroom')).toBeNull()
     })
 
@@ -340,7 +410,7 @@ describe.each([
         await press('Bedroom')
 
         await screen.findByText('This Membership is not active')
-        expect(screen.getByText('Not saved')).toBeTruthy()
+        expect(screen.getByText('Couldn’t change the Room')).toBeTruthy()
         expect(controller.devices.find((d) => d.id === 'lamp')?.roomId).toBe(
             'living'
         )
@@ -349,31 +419,16 @@ describe.each([
     it('stays open but disables everything, and queues nothing, when the Controller is unreachable', async () => {
         const controller = home()
         await openSheet(controller, 'Reading Lamp')
-        await act(async () => {
-            fireEvent.changeText(
-                screen.getByLabelText('Device name'),
-                'Sofa Lamp'
-            )
-        })
-        await press('Remove device')
+        await press('Remove Device')
 
         controller.goOffline()
         await act(() => reprobe())
 
-        await screen.findByText('Showing the last known state')
-        expect(screen.getByLabelText('Device name').props.value).toBe(
-            'Sofa Lamp'
-        )
-        expect(screen.getByLabelText('Device name').props.editable).toBe(false)
+        await screen.findByText('Can’t reach the Controller')
         expect(screen.getByLabelText('Reading Lamp Power').props.disabled).toBe(
             true
         )
-        for (const name of [
-            'Save name',
-            'Remove Reading Lamp',
-            'Bedroom',
-            'Not in a Room',
-        ]) {
+        for (const name of ['Rename', 'Remove', 'Bedroom', 'No Room']) {
             expect(isDisabled(name)).toBe(true)
             await press(name)
         }
@@ -393,11 +448,9 @@ describe.each([
         controller.relayReachable = true
         await act(() => reprobe())
         await waitFor(() =>
-            expect(
-                screen.queryByText('Showing the last known state')
-            ).toBeNull()
+            expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
         )
-        expect(isDisabled('Save name')).toBe(false)
+        expect(isDisabled('Rename')).toBe(false)
         expect(controller.setupRequests).toEqual([])
         expect(controller.commands).toEqual([])
         expect(controller.removedDevices).toEqual([])
@@ -419,8 +472,9 @@ describe('the Device lists', () => {
         await screen.findByText('Living Room')
 
         expect(screen.queryByRole('button', { name: /^Set up/ })).toBeNull()
-        expect(screen.queryByLabelText('Device name')).toBeNull()
-        expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull()
+        expect(
+            screen.queryByRole('button', { name: /Rename|Remove/ })
+        ).toBeNull()
         expect(screen.queryByLabelText('Reading Lamp Brightness')).toBeNull()
     })
 
@@ -435,5 +489,19 @@ describe('the Device lists', () => {
         expect(
             await screen.findByText('This Device is no longer in this Home.')
         ).toBeTruthy()
+    })
+
+    it('says in the rename sheet when the Device has left the Home', async () => {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: ['phone-access-client'],
+            devices: [structuredClone(LAMP)],
+        })
+        await renderRouter(routes(controller), {
+            initialUrl: '/device/gone/rename',
+        })
+
+        expect(await screen.findByText(deviceNotFoundCopy.title)).toBeTruthy()
+        expect(screen.queryByLabelText('Device name')).toBeNull()
     })
 })

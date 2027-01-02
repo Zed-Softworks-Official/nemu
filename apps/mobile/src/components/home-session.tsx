@@ -15,7 +15,7 @@ import {
     type LocalPairingProgress,
     listRestorableCloudBackups,
     type OwnedHomeRestoreResult,
-    type PairAgainReason,
+    pairAgainDetail,
     type RelayApi,
     type RestorableCloudBackup,
     readUpdaterStatusAt,
@@ -54,7 +54,12 @@ import {
     readUpdaterStatusNear,
     type TypedAddressStore,
 } from '~/lib/local-link-reach'
-import type { LanBrowser } from '~/lib/mdns-browser'
+import {
+    createLocalLinkSearchLog,
+    type LocalLinkSearch,
+    type LocalLinkSearchLog,
+} from '~/lib/local-link-search'
+import type { LanBrowser, LanBrowserOptions } from '~/lib/mdns-browser'
 import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 
 export type MobileHome = {
@@ -129,6 +134,7 @@ type HomeSessionValue = {
     typedAddress: string | null
     setTypedAddress: (address: string | null) => void
     linkAttempts: LinkAttempt[]
+    localLinkSearch: LocalLinkSearch
     switchHome: () => void
     createPairing: (home: MobileHome) => AccessClientPairing
     completePairing: () => void
@@ -191,10 +197,10 @@ export async function findLanControllers(
 
 async function browse(
     browseLan: LanBrowser | undefined,
-    signal?: AbortSignal
+    options: LanBrowserOptions
 ): Promise<LocalAddress[]> {
     if (!browseLan) return []
-    return browseLan({ signal }).catch(() => [])
+    return browseLan(options).catch(() => [])
 }
 
 type HomeSessionProviderProps = {
@@ -244,13 +250,18 @@ export function HomeSessionProvider({
     const found =
         joined?.home ?? homes?.find((home) => home.controllerId === selectedId)
     const foundName = found?.name
-    const [typedRevision, setTypedRevision] = useState(0)
-    const foundAddress = useMemo(() => {
-        void typedRevision
-        return selectedId === null
-            ? undefined
-            : (typedAddressStore.get(selectedId) ?? undefined)
-    }, [selectedId, typedAddressStore, typedRevision])
+    const [typed, setTyped] = useState<{
+        controllerId: string
+        address: string | null
+    } | null>(null)
+    const savedAddress = useMemo(
+        () => (selectedId === null ? null : typedAddressStore.get(selectedId)),
+        [selectedId, typedAddressStore]
+    )
+    const foundAddress =
+        (typed !== null && typed.controllerId === selectedId
+            ? typed.address
+            : savedAddress) ?? undefined
     const activeHome = useMemo<MobileHome | null>(
         () =>
             selectedId !== null && foundName !== undefined
@@ -321,7 +332,10 @@ export function HomeSessionProvider({
         (home: MobileHome, kind: JoinKind) => {
             if (home.address) {
                 typedAddressStore.set(home.controllerId, home.address)
-                setTypedRevision((n) => n + 1)
+                setTyped({
+                    controllerId: home.controllerId,
+                    address: home.address,
+                })
             }
             setJoin({ home, kind })
             activeHomeStore.set(home.controllerId)
@@ -335,7 +349,7 @@ export function HomeSessionProvider({
             if (!selectedId) return
             if (address) typedAddressStore.set(selectedId, address)
             else typedAddressStore.clear(selectedId)
-            setTypedRevision((n) => n + 1)
+            setTyped({ controllerId: selectedId, address })
         },
         [selectedId, typedAddressStore]
     )
@@ -376,7 +390,7 @@ export function HomeSessionProvider({
         async (signal?: AbortSignal, typed?: string | null) => {
             const addresses: LocalAddress[] = [
                 ...(typed ? [{ host: typed, typed: true }] : []),
-                ...(await browse(browseLan, signal)).filter(
+                ...(await browse(browseLan, { signal })).filter(
                     (address) => address.host !== typed
                 ),
             ]
@@ -426,9 +440,9 @@ export function HomeSessionProvider({
                 }
             }
             const tried = new Set(known.map((address) => address.host))
-            const found = (await browse(browseLan, signal)).filter(
-                (address) => !tried.has(address.host)
-            )
+            const found = (
+                await browse(browseLan, { signal, controllerId })
+            ).filter((address) => !tried.has(address.host))
             return reach(found)
         },
         [browseLan, identify, openLink, lastHostStore]
@@ -436,7 +450,7 @@ export function HomeSessionProvider({
 
     const createPairing = useCallback(
         (home: MobileHome) => {
-            const tried: LinkAttempt[] = []
+            let tried: LinkAttempt[] = []
             const publish = () =>
                 setAttempts({
                     controllerId: home.controllerId,
@@ -447,11 +461,12 @@ export function HomeSessionProvider({
                 keyStore: accessClientKeyStore,
                 linkTimeoutMs: 15_000,
                 openLocalLink: (signal) => {
-                    tried.length = 0
+                    const run: LinkAttempt[] = []
+                    tried = run
                     publish()
                     return reachHome(home, signal, (attempt) => {
-                        tried.push(attempt)
-                        publish()
+                        run.push(attempt)
+                        if (run === tried) publish()
                     })
                 },
                 pairOnLocalLink: async (link, staging, progress) => {
@@ -540,24 +555,32 @@ export function HomeSessionProvider({
         () => createHomeNetwork(homeSubnetStore, activeId, network),
         [homeSubnetStore, activeId, network]
     )
-    const homeName = activeHome?.name
     const homeAddress = activeHome?.address
+    const searchLog = useMemo(
+        () =>
+            createLocalLinkSearchLog((controllerId, signal, onAttempt) =>
+                reachHome(
+                    { name: '', ...activeHome, controllerId },
+                    signal,
+                    onAttempt
+                )
+            ),
+        [reachHome, activeHome]
+    )
+    const localLinkSearch = useSyncExternalStore(
+        searchLog.subscribe,
+        searchLog.get,
+        searchLog.get
+    )
     const controllerConnectors = useMemo<Partial<ControllerConnectors>>(
         () => ({
             openLocalLink: ({ controllerId, signal }) =>
-                reachHome(
-                    {
-                        controllerId,
-                        name: homeName ?? '',
-                        address: homeAddress,
-                    },
-                    signal
-                ),
+                searchLog.open(controllerId, signal),
             readUpdaterStatus: ({ controllerId }) =>
                 readUpdaterStatusNear({
                     controllerId,
                     hosts: [lastHostStore.get(controllerId), homeAddress],
-                    browseLan: () => browse(browseLan),
+                    browseLan: () => browse(browseLan, { controllerId }),
                     read: readUpdaterStatusAt,
                 }),
             ...connectors,
@@ -566,11 +589,10 @@ export function HomeSessionProvider({
         [
             connectors,
             homeNetwork,
-            reachHome,
-            homeName,
             homeAddress,
             lastHostStore,
             browseLan,
+            searchLog,
         ]
     )
 
@@ -587,6 +609,7 @@ export function HomeSessionProvider({
             typedAddress: activeHome?.address ?? null,
             setTypedAddress,
             linkAttempts,
+            localLinkSearch,
             switchHome,
             createPairing,
             completePairing,
@@ -605,6 +628,7 @@ export function HomeSessionProvider({
             findControllers,
             setTypedAddress,
             linkAttempts,
+            localLinkSearch,
             switchHome,
             createPairing,
             completePairing,
@@ -637,6 +661,7 @@ export function HomeSessionProvider({
                     />
                 ) : null}
                 <HomeNetworkWatcher homeNetwork={homeNetwork} />
+                <LocalLinkWatcher searchLog={searchLog} />
                 {children}
             </ControllerProvider>
         </HomeSessionContext.Provider>
@@ -654,27 +679,6 @@ function isMismatch(error: unknown): boolean {
     )
 }
 
-const PAIR_AGAIN_NOTICES: Record<
-    PairAgainReason,
-    (homeName: string) => string
-> = {
-    not_paired: (homeName) =>
-        `This phone’s keys for ${homeName} are gone. Pair it again at home.`,
-    unknown_access_client: (homeName) =>
-        `This phone no longer has access to ${homeName}. It may have been removed. Pair it again at home.`,
-    tombstoned_access_client: (homeName) =>
-        `This phone was removed from ${homeName}. Pair it again at home.`,
-    membership_ended: (homeName) =>
-        `You are no longer a Member of ${homeName}. Ask an Owner for a new Invitation.`,
-}
-
-export function pairAgainNotice(
-    reason: PairAgainReason,
-    homeName: string
-): string {
-    return PAIR_AGAIN_NOTICES[reason](homeName)
-}
-
 function PairAgainWatcher(props: {
     home: MobileHome
     onLost: (notice: string) => void
@@ -687,7 +691,10 @@ function PairAgainWatcher(props: {
         onLost(
             restored && pairingLoss.reason === 'unknown_access_client'
                 ? `${home.name} was restored from a backup taken before this phone was paired. Pair it again at home.`
-                : pairAgainNotice(pairingLoss.reason, home.name)
+                : pairAgainDetail(pairingLoss.reason, {
+                      accessClient: 'phone',
+                      home: home.name,
+                  })
         )
     }, [home, onLost, pairingLoss, restored])
     return null
@@ -702,6 +709,16 @@ function HomeNetworkWatcher(props: { homeNetwork: HomeNetwork }) {
         remember()
         return homeNetwork.onChange(remember)
     }, [homeNetwork, status.mode])
+    return null
+}
+
+function LocalLinkWatcher(props: { searchLog: LocalLinkSearchLog }) {
+    const { connection } = useController()
+    const { searchLog } = props
+    useEffect(
+        () => connection.subscribeStatus(({ mode }) => searchLog.follow(mode)),
+        [connection, searchLog]
+    )
     return null
 }
 

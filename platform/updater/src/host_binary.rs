@@ -3,8 +3,37 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use crate::files;
 use crate::install::UpdaterArch;
 use crate::manifest::ReleaseManifest;
+
+const SHARED_SANDBOX: &str = "\
+Environment=DOCKER_CONFIG=/tmp/docker
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=disconnected
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=identity
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=strict
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=@chown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostBinary {
@@ -59,6 +88,36 @@ impl HostBinary {
         }
     }
 
+    fn own_sandbox(self) -> &'static str {
+        match self {
+            Self::LogReader => {
+                "\
+ReadWritePaths={dir}/run
+CapabilityBoundingSet=CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any"
+            }
+            Self::Archiver => {
+                "\
+ReadWritePaths={dir}
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProcSubset=pid
+SystemCallFilter=setpriority ioprio_set"
+            }
+            Self::Restarter => {
+                "\
+ReadWritePaths={dir}/run {dir}/restarter {dir}/updater
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProcSubset=pid"
+            }
+        }
+    }
+
     pub(crate) fn display_name(self) -> &'static str {
         match self {
             Self::LogReader => "Log reader",
@@ -79,25 +138,17 @@ impl HostBinary {
         BASE64.decode(file.contents.trim()).map(Some)
     }
 
-    pub(crate) fn place(self, controller_dir: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-        use std::os::unix::fs::PermissionsExt;
-
+    pub(crate) fn place(self, controller_dir: &Path, bytes: &[u8]) -> Result<bool, String> {
         let path = controller_dir.join(self.path());
         if std::fs::read(&path).is_ok_and(|current| current == bytes) {
             return Ok(false);
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let staged = path.with_extension("next");
-        std::fs::write(&staged, bytes)?;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&staged, &path)?;
+        files::write_executable(&path, bytes)?;
         Ok(true)
     }
 
-    pub(crate) fn install_unit(self, unit: &Path, controller_dir: &Path) -> std::io::Result<bool> {
-        let text = format!(
+    fn unit(self, controller_dir: &Path) -> String {
+        format!(
             "[Unit]
 Description={description}
 Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
@@ -105,25 +156,32 @@ After=docker.service
 
 [Service]
 Type=simple
-Environment=NEMU_DIR={dir}
-ExecStart={binary}
+Environment=NEMU_DIR={{dir}}
+ExecStart={{dir}}/{binary}
 Restart=always
 RestartSec=5
+{SHARED_SANDBOX}
+{own_sandbox}
 
 [Install]
 WantedBy=multi-user.target
 ",
             description = self.description(),
-            dir = controller_dir.display(),
-            binary = controller_dir.join(self.path()).display(),
-        );
-        if std::fs::read_to_string(unit).is_ok_and(|current| current == text) {
+            binary = self.path(),
+            own_sandbox = self.own_sandbox(),
+        )
+        .replace("{dir}", &controller_dir.display().to_string())
+    }
+
+    pub(crate) fn unit_outdated(self, unit: &Path, controller_dir: &Path) -> bool {
+        std::fs::read_to_string(unit).ok() != Some(self.unit(controller_dir))
+    }
+
+    pub(crate) fn install_unit(self, unit: &Path, controller_dir: &Path) -> Result<bool, String> {
+        if !self.unit_outdated(unit, controller_dir) {
             return Ok(false);
         }
-        if let Some(parent) = unit.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(unit, text)?;
+        files::write(unit, self.unit(controller_dir))?;
         Ok(true)
     }
 }

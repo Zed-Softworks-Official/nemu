@@ -121,19 +121,19 @@ describe.each([
         expect(controller.commands).toEqual([])
     })
 
-    it('keeps the chosen value while pending, then follows the Device', async () => {
+    it('shows the reported value while pending, then follows the Device', async () => {
         const controller = await setup()
         await drag(BRIGHTNESS, 80)
         await letGo(BRIGHTNESS)
         await screen.findByText(/Waiting for the Device to report 80%/)
-        expect(shown(BRIGHTNESS)).toBe('80%')
+        expect(shown(BRIGHTNESS)).toBe('50%')
         expect(slider(BRIGHTNESS).props.disabled).toBe(true)
 
         await report(controller, {
             ...LAMP,
             state: { state: 'ON', brightness: 160, color_temp: 370 },
         })
-        expect(shown(BRIGHTNESS)).toBe('80%')
+        expect(shown(BRIGHTNESS)).toBe('63%')
 
         await report(controller, {
             ...LAMP,
@@ -213,6 +213,43 @@ describe.each([
         expect(shown(COLOR)).toBe('2994 K')
     })
 
+    it('sends nothing when the thumb returns to the reported value', async () => {
+        const controller = await setup()
+        await drag(BRIGHTNESS, 60)
+        await drag(BRIGHTNESS, 50.2)
+        await letGo(BRIGHTNESS)
+        expect(controller.commands).toEqual([])
+    })
+
+    it('picks a color by hue, one Command at a time with the white', async () => {
+        const controller = await setup({
+            device: {
+                ...LAMP,
+                state: { ...LAMP.state, color: { hex: '#FF0000' } },
+            },
+        })
+        const hue = 'Lamp Color'
+        expect(screen.getByTestId('hue-track')).toBeTruthy()
+        expect(shown(hue)).toBe('#FF0000')
+
+        await drag(hue, 119.7)
+        expect(shown(hue)).toBe('#00FF00')
+        await letGo(hue)
+        await screen.findByText(/Waiting for the Device to report #00FF00/)
+        expect(controller.commands[0]?.command.payload).toEqual({
+            color: { hex: '#00FF00' },
+        })
+        expect(shown(hue)).toBe('#FF0000')
+        expect(slider(COLOR).props.disabled).toBe(true)
+        expect(slider(BRIGHTNESS).props.disabled).toBe(false)
+
+        await report(controller, {
+            ...LAMP,
+            state: { ...LAMP.state, color: { x: 0.3, y: 0.6 } },
+        })
+        await screen.findByText('Confirmed: #00FF00')
+    })
+
     it('respects the Device’s own limits', async () => {
         const controller = await setup({ device: LIMITED })
         expect(slider(COLOR).props).toMatchObject({ min: 2500, max: 5000 })
@@ -240,7 +277,7 @@ describe.each([
         await drag(BRIGHTNESS, 80)
         controller.goOffline()
         await act(() => reprobe())
-        await screen.findByText('Showing the last known state')
+        await screen.findByText('Can’t reach the Controller')
         expect(shown(BRIGHTNESS)).toBe('50%')
         expect(slider(BRIGHTNESS).props.disabled).toBe(true)
 

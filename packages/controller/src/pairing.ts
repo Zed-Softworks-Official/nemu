@@ -41,10 +41,7 @@ export async function requestPairingToken(
 ): Promise<string> {
     const token = await getToken({ template: PAIRING_TOKEN_TEMPLATE })
     if (!token) {
-        throw new ApiError(
-            SIGNED_OUT_ERROR_CODE,
-            'Sign in again to pair this device.'
-        )
+        throw new ApiError(SIGNED_OUT_ERROR_CODE, 'Sign in again to pair.')
     }
     return token
 }

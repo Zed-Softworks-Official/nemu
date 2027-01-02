@@ -37,6 +37,10 @@ import {
     capabilitySnapshotEventSchema,
 } from './capability.ts'
 import { commissioningStepEventSchema } from './commissioning-progress.ts'
+import {
+    controllerNetworkReplySchemas,
+    controllerNetworkRequestSchemas,
+} from './controller-network.ts'
 import { deviceSchema, deviceStateSchema, roomSchema } from './device.ts'
 import { healthTrendPageSchema } from './health-trend.ts'
 import {
@@ -75,6 +79,10 @@ import {
     restartServiceResponseSchema,
 } from './service-restart.ts'
 import { systemStatusSchema } from './system-status.ts'
+import {
+    updateWindowReplySchema,
+    updateWindowRequestSchemas,
+} from './update-window.ts'
 
 const relayCommandMessageSchema = z.object({
     type: z.literal('command'),
@@ -175,6 +183,7 @@ export const controllerRequestSchema = z.union([
     z.object({ type: z.literal('releaseStatus') }),
     z.object({ type: z.literal('localReleaseStatus') }),
     applyUpdateRequestSchema.extend({ type: z.literal('installRelease') }),
+    z.object({ type: z.literal('installOsRelease') }),
     z.object({ type: z.literal('rollbackRelease') }),
     z.object({
         type: z.literal('switchReleaseChannel'),
@@ -193,15 +202,14 @@ export const controllerRequestSchema = z.union([
     ...automationRequestSchemas,
     ...backupKeyRequestSchemas,
     ...homeBackupRequestSchemas,
+    ...updateWindowRequestSchemas,
+    ...controllerNetworkRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
-        'commissionMatter',
-        'getMatterWifi',
-        'saveMatterWifi',
         'tailServiceLog',
         'openUpdaterLink',
         'replaceRecoveryKey',
@@ -210,6 +218,10 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'beginRestore',
         'uploadRestorePiece',
         'restoreCloudBackup',
+        'listControllerWifiNetworks',
+        'joinControllerWifi',
+        'confirmControllerWifi',
+        'forgetControllerWifi',
     ])
 
 export const controllerReplySchema = z.union([
@@ -257,6 +269,9 @@ export const controllerReplySchema = z.union([
         type: z.literal('installRelease'),
     }),
     applyUpdateResponseSchema.extend({
+        type: z.literal('installOsRelease'),
+    }),
+    applyUpdateResponseSchema.extend({
         type: z.literal('rollbackRelease'),
     }),
     switchReleaseChannelResponseSchema.extend({
@@ -278,6 +293,8 @@ export const controllerReplySchema = z.union([
     backupKeyReplySchema,
     recoveryKeyReplySchema,
     ...homeBackupReplySchemas,
+    updateWindowReplySchema,
+    ...controllerNetworkReplySchemas,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 

@@ -1,13 +1,7 @@
-import { View } from 'react-native'
+import { NewRoomScreen } from '~/components/new-room-screen'
+import { useCloseRoute } from '~/components/use-close-route'
 
-import { CreateRoomSheet } from '~/components/room-sheet'
-import { useCloseSheet } from '~/components/use-close-sheet'
-
-export default function CreateRoomSheetRoute() {
-    const close = useCloseSheet()
-    return (
-        <View className="flex-1 bg-background">
-            <CreateRoomSheet onClose={close} />
-        </View>
-    )
+export default function NewRoomRoute() {
+    const close = useCloseRoute()
+    return <NewRoomScreen onClose={close} />
 }

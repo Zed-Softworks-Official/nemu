@@ -1,60 +1,38 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import {
+    deviceKind,
+    deviceStatus,
+    isInFlight,
+    isLit,
+    powerControl,
+    useController,
+} from '@nemu/controller'
+import type { CapabilityCurrentState, Device } from '@nemu/protocol'
 import { Card, CardContent } from '@nemu/ui/components/card'
 import { Switch } from '@nemu/ui/components/switch'
 import { cn } from '@nemu/ui/lib/utils'
-import { BatteryMediumIcon } from 'lucide-react'
 import Link from 'next/link'
-import { useState } from 'react'
-import { powerPayload } from '~/lib/device-commands'
-import type { PresentedDevice } from '~/lib/device-presentation'
-import { DeviceIcon } from './device-icon'
+import { DeviceCommandStatus } from './device-command-status'
+import { DeviceBattery, DeviceIcon } from './device-icon'
+import { isConnected } from './device-states'
 import { useCommandConfirmation } from './use-command-confirmation'
 
-export function DeviceCard({ device }: { device: PresentedDevice }) {
-    const { sendCommand, status } = useController()
-    const [pendingPower, setPendingPower] = useState<boolean | null>(null)
-    const [error, setError] = useState<Error | null>(null)
-    const checked = pendingPower ?? device.enabled
-    const canToggle =
-        device.supportsPower &&
-        (status.mode === 'lan' || status.mode === 'relay')
-
-    const track = useCommandConfirmation(device, {
-        onConfirmed: (_payload, errorsLeft) => {
-            setPendingPower(null)
-            if (!errorsLeft) setError(null)
-        },
-        onFailure: (nextError) => {
-            setPendingPower(null)
-            setError(nextError)
-        },
-    })
-
-    async function handleToggle(next: boolean) {
-        setPendingPower(next)
-        setError(null)
-        const payload = powerPayload(next)
-        const command = track(payload)
-        try {
-            const result = await sendCommand({ deviceId: device.id, payload })
-            if (!result.ok) {
-                throw new Error(
-                    result.error?.message ?? 'Command failed on the controller'
-                )
-            }
-            command.accepted(result)
-        } catch (nextError) {
-            command.failed(
-                nextError instanceof Error
-                    ? nextError
-                    : new Error(String(nextError))
-            )
-        }
-    }
-
-    const lit = device.online && device.supportsPower && checked
+export function DeviceCard({
+    device,
+    capabilities,
+    refreshFailed = false,
+}: {
+    device: Device
+    capabilities?: readonly CapabilityCurrentState[]
+    refreshFailed?: boolean
+}) {
+    const { status } = useController()
+    const stale = refreshFailed || !isConnected(status)
+    const canSend = device.online && !stale
+    const commands = useCommandConfirmation(device, canSend)
+    const power = powerControl(device)
+    const lit = isLit(device, stale)
 
     return (
         <Card
@@ -71,41 +49,49 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
                             : 'bg-muted text-muted-foreground'
                     )}
                 >
-                    <DeviceIcon category={device.category} />
+                    <DeviceIcon category={deviceKind(device)} />
                 </div>
-                {device.supportsPower ? (
+                {power ? (
                     <Switch
-                        aria-label={`Toggle ${device.name}`}
-                        checked={checked}
+                        aria-label={`${device.name} ${power.label}`}
+                        checked={power.on}
                         className="z-10"
-                        disabled={!canToggle}
-                        onCheckedChange={(next) => void handleToggle(next)}
+                        disabled={
+                            !canSend || isInFlight(commands.commandFor(power))
+                        }
+                        onCheckedChange={(next) =>
+                            commands.send(power.change(next))
+                        }
                     />
                 ) : null}
             </CardContent>
-            <CardContent>
-                <Link
-                    aria-label={`Open ${device.name}`}
-                    className="block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
-                    href={`/devices/${device.id}`}
-                >
-                    {device.name}
-                </Link>
-                <div className="mt-0.5 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
-                    <span className="truncate">
-                        {device.online ? device.summary : 'Offline'}
-                    </span>
-                    {device.battery ? (
-                        <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
-                            <BatteryMediumIcon className="size-3.5" />
-                            {device.battery}%
+            <CardContent className="space-y-3">
+                <div>
+                    <Link
+                        aria-label={`Open ${device.name}`}
+                        className={cn(
+                            'block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset',
+                            !canSend && 'text-muted-foreground'
+                        )}
+                        href={`/devices/${device.id}`}
+                    >
+                        {device.name}
+                    </Link>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs tabular-nums">
+                        {device.online || stale ? null : (
+                            <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+                        )}
+                        <span>
+                            {deviceStatus(device, {
+                                capabilities,
+                                lastKnown: stale,
+                            })}
                         </span>
-                    ) : null}
+                        <DeviceBattery device={device} />
+                    </div>
                 </div>
-                {error ? (
-                    <p className="mt-1 text-destructive text-xs" role="alert">
-                        {error.message}
-                    </p>
+                {power ? (
+                    <DeviceCommandStatus commands={commands} control={power} />
                 ) : null}
             </CardContent>
         </Card>

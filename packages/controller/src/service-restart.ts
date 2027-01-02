@@ -4,7 +4,7 @@ import {
     type ServiceRestart,
     serviceRestartErrorCode,
 } from '@nemu/protocol'
-
+import type { Confirmation } from './copy.ts'
 import { formatReadingAge, serviceLabel } from './system.ts'
 
 export const RESTART_RESTARTER_COMMAND = 'sudo systemctl restart nemu-restarter'
@@ -28,20 +28,13 @@ const RESTART_EFFECTS: Record<string, string> = {
     archiver: 'Home backups and restores can’t run until it’s back.',
 }
 
-export type ServiceRestartConfirmation = {
-    title: string
-    body: string
-    action: string
-}
-
-export function serviceRestartConfirmation(
-    service: string
-): ServiceRestartConfirmation {
+export function serviceRestartConfirmation(service: string): Confirmation {
     return {
         title: `Restart ${serviceLabel(service)}?`,
         body:
             RESTART_EFFECTS[service] ?? 'It stays unavailable until it’s back.',
         action: 'Restart',
+        busy: 'Restarting…',
     }
 }
 
@@ -94,6 +87,8 @@ const REFUSAL_MESSAGES: Record<string, string> = {
         'The Restarter isn’t available. Restart it on the Controller, then try again.',
     [serviceRestartErrorCode.updateRunning]:
         'An Update is running. Try again after it.',
+    [serviceRestartErrorCode.osUpdateRunning]:
+        'An OS update is running. Try again after it.',
     [serviceRestartErrorCode.backupRunning]:
         'A Home backup is running. Try again after it.',
     [serviceRestartErrorCode.restoreRunning]:

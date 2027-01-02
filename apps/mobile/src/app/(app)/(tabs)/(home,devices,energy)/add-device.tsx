@@ -1,14 +1,8 @@
-import { View } from 'react-native'
-
-import { AddDeviceSheet } from '~/components/add-device'
+import { AddDeviceScreen } from '~/components/add-device'
 import { CameraCodeScanner } from '~/components/camera-code-scanner'
-import { useCloseSheet } from '~/components/use-close-sheet'
+import { useCloseRoute } from '~/components/use-close-route'
 
-export default function AddDeviceSheetRoute() {
-    const close = useCloseSheet()
-    return (
-        <View className="flex-1 bg-background">
-            <AddDeviceSheet onClose={close} Scanner={CameraCodeScanner} />
-        </View>
-    )
+export default function AddDeviceRoute() {
+    const close = useCloseRoute()
+    return <AddDeviceScreen onClose={close} Scanner={CameraCodeScanner} />
 }

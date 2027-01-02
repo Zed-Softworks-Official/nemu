@@ -15,10 +15,11 @@ use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
 use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
+use crate::host_time::HostTime;
 use crate::pairing::members::active_membership;
 use crate::restarter_control::{self, LatestRestart, RestartOutcome, ServiceRestarts};
 use crate::state::Home;
-use crate::updater_control::{self, ReleaseStatus};
+use crate::updater_control::{self, ReleaseStatus, ZigbeeCoordinator};
 
 const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
@@ -253,6 +254,7 @@ pub enum Hardware {
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
     pub platform_version: Option<String>,
+    pub os_version: Option<String>,
     pub release_channel: Option<String>,
     pub core_uptime: Reading<u64>,
     pub host_uptime: Reading<u64>,
@@ -288,6 +290,7 @@ pub struct SystemStatus {
     pub host: HostStatus,
     pub storage: Storage,
     pub services: Vec<ServiceReport>,
+    pub zigbee_coordinator: Option<ZigbeeCoordinator>,
     pub trustworthy_time: bool,
     pub replaced: bool,
 }
@@ -349,7 +352,14 @@ pub struct SystemMonitor {
     trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
     replaced: AtomicBool,
-    last_release: Mutex<Option<(String, String)>>,
+    last_release: Mutex<Option<ReportedRelease>>,
+}
+
+#[derive(Debug, Clone)]
+struct ReportedRelease {
+    platform_version: String,
+    os_version: Option<String>,
+    channel: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -431,12 +441,20 @@ impl SystemMonitor {
     fn remember_release(
         &self,
         release: &std::result::Result<ReleaseStatus, String>,
-    ) -> Option<(String, String)> {
+    ) -> Option<ReportedRelease> {
         let mut last = locked(&self.last_release);
         if let Ok(release) = release {
-            *last = Some((release.platform_version.clone(), release.channel.clone()));
+            *last = Some(ReportedRelease {
+                platform_version: release.platform_version.clone(),
+                os_version: release.os.as_ref().map(|os| os.os_version.clone()),
+                channel: release.channel.clone(),
+            });
         }
         last.clone()
+    }
+
+    pub fn host_time(&self) -> HostTime {
+        HostTime::read(self.host.as_ref(), self.now())
     }
 
     pub fn record_convex_success(&self) {
@@ -669,6 +687,10 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
     if let Ok(status) = &release {
         home.canary_convex.follow(Ok(status)).await;
     }
+    let zigbee_coordinator = match &release {
+        Ok(_) => updater_control::check_zigbee_coordinator(&home.updater).await,
+        Err(_) => None,
+    };
     let statuses = service_statuses(home, &release).await;
     let mut restarts = if statuses.contains(&(Service::Restarter, ServiceStatus::Up)) {
         restarter_control::service_restarts(&home.restarter).await
@@ -699,8 +721,13 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
     let memory = readings.memory.ok();
     Ok(SystemStatus {
         identity: Identity {
-            platform_version: release.as_ref().map(|(version, _)| version.clone()),
-            release_channel: release.map(|(_, channel)| channel),
+            platform_version: release
+                .as_ref()
+                .map(|release| release.platform_version.clone()),
+            os_version: release
+                .as_ref()
+                .and_then(|release| release.os_version.clone()),
+            release_channel: release.map(|release| release.channel),
             core_uptime: seconds(readings.core_uptime.ok()),
             host_uptime: seconds(readings.host_uptime.ok()),
             controller_id: home.identity.controller_id.clone(),
@@ -730,6 +757,7 @@ async fn gather_system_status(home: &Home) -> Result<SystemStatus> {
             history.map(|view| view.budget_bytes),
         ),
         services,
+        zigbee_coordinator,
         trustworthy_time: home.trustworthy_time.is_trustworthy(),
         replaced: monitor.controller_replaced(),
     })

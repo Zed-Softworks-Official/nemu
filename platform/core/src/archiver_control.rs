@@ -128,6 +128,7 @@ fn error_of(answer: &Value) -> ArchiverError {
         .unwrap_or_default()
     {
         "updateRunning" => ArchiverError::UpdateRunning,
+        "osUpdateRunning" => ArchiverError::OsUpdateRunning,
         "busy" => ArchiverError::Busy,
         "inMaintenance" => ArchiverError::InMaintenance,
         "tooLarge" => ArchiverError::TooLarge,
@@ -541,24 +542,37 @@ mod tests {
     }
 
     #[test]
-    fn a_skipped_backup_says_an_update_is_running() {
-        let (socket, _archiver) = fake_archiver(vec![(
-            json!({ "event": "done", "ok": false, "error": {
-                "code": "updateRunning", "message": "skipped: Update running",
-            }}),
-            false,
-        )]);
+    fn a_skipped_backup_says_which_update_is_running() {
+        for (code, expected, message) in [
+            (
+                "updateRunning",
+                ArchiverError::UpdateRunning,
+                "skipped: Update running",
+            ),
+            (
+                "osUpdateRunning",
+                ArchiverError::OsUpdateRunning,
+                "skipped: OS update running",
+            ),
+        ] {
+            let (socket, _archiver) = fake_archiver(vec![(
+                json!({ "event": "done", "ok": false, "error": {
+                    "code": code, "message": message,
+                }}),
+                false,
+            )]);
 
-        let result = SocketArchiver::new(&socket).backup(
-            &key(1),
-            &BackupDestination::Upload {
-                url: "https://example.test/upload".into(),
-            },
-            &mut Recorder::default(),
-        );
+            let result = SocketArchiver::new(&socket).backup(
+                &key(1),
+                &BackupDestination::Upload {
+                    url: "https://example.test/upload".into(),
+                },
+                &mut Recorder::default(),
+            );
 
-        assert_eq!(result, Err(ArchiverError::UpdateRunning));
-        assert_eq!(result.unwrap_err().to_string(), "skipped: Update running");
+            assert_eq!(result, Err(expected));
+            assert_eq!(result.unwrap_err().to_string(), message);
+        }
     }
 
     #[test]

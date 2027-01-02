@@ -1,6 +1,10 @@
 # Provide local Owner recovery
 
+Amended by ADR-0054: on nemuOS, a file on a USB stick is the final local recovery command.
+
 Nemu creates an offline Recovery Key during first-Owner setup. The key and Home-network access can authorize a new Owner Access Client when every existing Access Client is lost. Operating-system access to the Controller provides a final local recovery command. Convex cannot bypass either recovery check.
+
+Amended on 2026-12-30 for unclaimed Controllers (NEM-585). A Controller with no Members opens a fresh 30-minute Claim window once after each Controller restart. Restarting the box proves presence, as operating-system access does above, so an Owner who missed the first window needs no terminal. Core tells a Controller restart from its own by the kernel's boot ID, so a Core that crashes in a loop can't hold the window open. It measures the 30 minutes on the time since the Controller started, so a clock that network time corrects neither shortens nor extends them (NEM-597). The wall clock decides only when the host's uptime can't be read. If Core can't read the boot ID, a restart doesn't reopen a window that has expired, and the host command is the way back. A Controller that has never registered has no window to reopen: its first registration opens one. A claimed Controller never opens a window this way.
 
 ## How the Controller checks the Recovery Key
 
@@ -20,3 +24,9 @@ An Owner on a Local link can replace the Recovery Key (NEM-461). That makes a ne
 - **Keep the Recovery Key as plaintext, as recovery did before NEM-145.** Rejected: anyone who read the database could unwrap every backup.
 - **An augmented PAKE (OPAQUE, SPAKE2+), so the stored verifier can't run a recovery.** Rejected for now. It needs a second PAKE implementation in Rust and TypeScript, and the stored value only authorizes what database access already allows. Revisit with the external crypto review.
 - **A slow password hash (Argon2) over the Recovery Key.** Not needed. The key is 160 random bits, not a password, so it can't be guessed offline.
+
+## Local recovery on nemuOS
+
+Amended on 2026-12-30 by ADR-0054. nemuOS has no terminal for an Owner to use, so the final local recovery command is a file named `nemu-setup.json` on a USB stick. A unit in the image reads it at every start and needs nothing from a Release, so it works when the Home doesn't. Holding the stick at the Controller is the authority, as operating-system access is above, and Convex can't bypass it.
+
+An OS-level reset on nemuOS means a Factory reset asked for by that file. It erases Home data and leaves an unclaimed Controller with a new Controller identity. Each request has an ID that the Owner makes up, and a Controller resets once for it, so a stick that stays in never resets a Controller twice. The First-Owner claim that follows makes a new Recovery Key, and Restore a Home brings the old Home back from a Home backup.

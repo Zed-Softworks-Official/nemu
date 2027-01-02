@@ -22,8 +22,11 @@ import {
     type CommissioningProgress,
     type CommissionRequest,
     type CommissionResponse,
+    type ControllerNetwork,
     type ControllerRequest,
+    type ControllerWifiNetwork,
     type CreateRoomRequest,
+    controllerNetworkErrorCode,
     type Device,
     type DeviceCommand,
     type DeviceEvent,
@@ -37,6 +40,8 @@ import {
     type HomeTimezone,
     type HouseholdMember,
     type IdentifyResponse,
+    type InstallOsReleaseErrorCode,
+    type JoinControllerWifiRequest,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
     type LocalBackupPiece,
@@ -45,7 +50,11 @@ import {
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type MembershipRole,
+    type OsStatus,
+    type OsUpdateResult,
+    type OsUpdateStep,
     type PatchDeviceRequest,
+    type PatchOutletRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
@@ -79,12 +88,17 @@ import {
     type UpdateKind,
     type UpdateStatusResponse,
     type UpdateStep,
+    type UpdateWindow,
+    updateWindowErrorCode,
+    type WifiChange,
+    type WifiChangeFailure,
 } from '@nemu/protocol'
 import {
     b64urlDecode,
     b64urlEncode,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
+import { z } from 'zod'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -127,6 +141,13 @@ export type FakeControllerOptions = {
 
 type TransportMode = 'lan' | 'relay'
 
+export type FakeOsUpdateEnding = 'installed' | 'fellBack' | 'neverAnswers'
+
+type WithoutTimes<Result> = Result extends unknown
+    ? Omit<Result, 'startedAt' | 'finishedAt' | 'osVersion'>
+    : never
+export type FakeOsUpdateEnded = WithoutTimes<OsUpdateResult>
+
 export type FakeClientNetwork = {
     homeNetwork: boolean
     homeNetworkSignal: boolean
@@ -136,6 +157,11 @@ export type FakeClientNetwork = {
 type RestoreKeyFields = Omit<
     BeginRestoreRequest,
     'confirm' | 'previousControllerRetired'
+>
+
+type AvailableControllerNetwork = Extract<
+    ControllerNetwork,
+    { available: true }
 >
 
 export class FakeController {
@@ -195,7 +221,9 @@ export class FakeController {
         type: string
         via: TransportMode
     }> = []
-    readonly relayCommissioningAudit: Array<{ protocol: 'zigbee' }> = []
+    readonly relayCommissioningAudit: Array<{
+        protocol: 'matter' | 'zigbee'
+    }> = []
     members: HouseholdMember[] = []
     accessClients: AccessClient[] = []
     readonly revokedAccessClients: string[] = []
@@ -240,6 +268,13 @@ export class FakeController {
         lastSuccessAt: null,
     }
     cloudBackupNightsWithoutSuccess = 0
+    updateWindow: UpdateWindow = { start: '03:00', end: '05:00' }
+    controllerNetwork: ControllerNetwork = { available: false }
+    wifiInReach: (ControllerWifiNetwork & { password?: string })[] = []
+    deviceBeingAdded = false
+    readonly wifiConfirmations: string[] = []
+    private wifiChanges = 0
+    private wifiPassword: string | undefined
     cloudRestoreProgress: CloudRestoreProgress | null = null
     backupTransfers = {
         download: null as { id: string; offset: number } | null,
@@ -293,6 +328,9 @@ export class FakeController {
     previousPlatformVersion = '0.0.0'
     updaterServing = true
     reportsUpdates = true
+    osReleaseInstallRefusal: InstallOsReleaseErrorCode | null = null
+    osUpdateEnding: FakeOsUpdateEnding = 'installed'
+    readonly osReleaseInstalls: TransportMode[] = []
     reportsLocalReleaseStatus = true
     releaseCheck: Promise<void> | null = null
     canaryConvexReachable = true
@@ -520,12 +558,12 @@ export class FakeController {
         type: ControllerRequest['type'],
         via: TransportMode,
         apply: () => T,
-        startsZigbee = false
+        starts?: 'matter' | 'zigbee'
     ): T {
         this.refuseOffLocalLink(type, via)
         this.requireActiveMembership()
-        if (via === 'relay' && startsZigbee) {
-            this.relayCommissioningAudit.push({ protocol: 'zigbee' })
+        if (via === 'relay' && starts) {
+            this.relayCommissioningAudit.push({ protocol: starts })
         }
         this.commissioningRequests.push({ type, via })
         return apply()
@@ -586,7 +624,12 @@ export class FakeController {
         }
         const release = structuredClone(this.releaseStatus)
         if (this.reportsUpdates) return release
-        const { update: _update, lastUpdateResult: _result, ...older } = release
+        const {
+            update: _update,
+            lastUpdateResult: _result,
+            os: _os,
+            ...older
+        } = release
         return older
     }
 
@@ -680,14 +723,140 @@ export class FakeController {
             throw new ApiError('network_error', 'Network Error')
         }
         const update = this.releaseStatus?.update
-        return update
-            ? {
-                  updating: true,
-                  kind: update.kind,
-                  step: update.step,
-                  stepProgress: { ...update.stepProgress },
-              }
-            : { updating: false, kind: null, step: null, stepProgress: null }
+        if (update) {
+            return {
+                updating: true,
+                kind: update.kind,
+                step: update.step,
+                stepProgress: { ...update.stepProgress },
+            }
+        }
+        const osUpdate = this.releaseStatus?.os?.update
+        return {
+            updating: false,
+            kind: null,
+            step: null,
+            stepProgress: null,
+            ...(osUpdate &&
+                osUpdate.step !== 'readyToRestart' && {
+                    osUpdate: {
+                        step: osUpdate.step,
+                        stepProgress: { ...osUpdate.stepProgress },
+                    },
+                }),
+        }
+    }
+
+    startOsReleaseInstall(via: TransportMode): ApplyUpdateResponse {
+        this.requireOwner()
+        if (this.osReleaseInstallRefusal) {
+            throw new ApiError(
+                this.osReleaseInstallRefusal,
+                `The Controller refused: ${this.osReleaseInstallRefusal}`,
+                409
+            )
+        }
+        this.osReleaseInstalls.push(via)
+        this.requireOs().lastUpdateResult = undefined
+        this.playOsUpdate(this.osUpdateEnding)
+        return { started: true }
+    }
+
+    beginOsUpdate(): void {
+        const os = this.requireOs()
+        if (os.osRelease.result !== 'available') {
+            throw new ApiError('no_os_release', 'No OS release', 409)
+        }
+        os.update = {
+            step: 'downloading',
+            stepProgress: { done: 0, total: 100 },
+            startedAt: new Date().toISOString(),
+            targetOsVersion: os.osRelease.osVersion,
+            previousOsVersion: os.osVersion,
+        }
+    }
+
+    advanceOsUpdate(
+        step: OsUpdateStep,
+        stepProgress: StepProgress = { done: 0, total: 0 }
+    ): void {
+        const { update } = this.requireOs()
+        if (!update) throw new Error('No OS update is running')
+        update.step = step
+        update.stepProgress = stepProgress
+    }
+
+    finishOsUpdate(ended: FakeOsUpdateEnded): void {
+        const os = this.requireOs()
+        if (!os.update) throw new Error('No OS update is running')
+        const { startedAt, targetOsVersion } = os.update
+        os.lastUpdateResult = {
+            ...ended,
+            startedAt,
+            finishedAt: new Date().toISOString(),
+            osVersion: targetOsVersion,
+        }
+        os.update = undefined
+        if (ended.outcome === 'installed' && targetOsVersion) {
+            os.osVersion = targetOsVersion
+            os.osRelease = { result: 'noneToInstall' }
+        }
+        this.updaterServing = true
+        this.finishRestart()
+    }
+
+    playOsUpdate(ending: FakeOsUpdateEnding): void {
+        const written = this.requireOs().update?.step === 'readyToRestart'
+        if (!written) this.beginOsUpdate()
+        const goQuiet = (step: OsUpdateStep) => () => {
+            this.advanceOsUpdate(step)
+            this.updaterServing = false
+            this.restart()
+        }
+        const updaterAnswers = () => {
+            this.updaterServing = true
+            this.advanceOsUpdate('checkingHealth', { done: 0, total: 60 })
+        }
+        const scene: [afterMs: number, happens: () => void][] = []
+        if (!written)
+            scene.push([10_000, () => this.advanceOsUpdate('writing')])
+        scene.push(
+            [10_000, () => this.advanceOsUpdate('stoppingServices')],
+            [10_000, goQuiet('restarting')]
+        )
+        if (ending === 'installed') {
+            scene.push(
+                [60_000, updaterAnswers],
+                [30_000, () => this.finishRestart()],
+                [30_000, () => this.finishOsUpdate({ outcome: 'installed' })]
+            )
+        }
+        if (ending === 'fellBack') {
+            scene.push(
+                [60_000, updaterAnswers],
+                [60_000, () => this.advanceOsUpdate('fallingBack')],
+                [10_000, goQuiet('fallingBack')],
+                [
+                    60_000,
+                    () =>
+                        this.finishOsUpdate({
+                            outcome: 'fellBack',
+                            reason: { kind: 'unhealthy', service: 'zigbee' },
+                        }),
+                ]
+            )
+        }
+        let at = 0
+        for (const [afterMs, happens] of scene) {
+            at += afterMs
+            setTimeout(happens, at)
+        }
+    }
+
+    private requireOs(): OsStatus {
+        const { os } = this.requireReleaseStatus()
+        if (!os) throw new ApiError('no_os_release', 'Not nemuOS', 409)
+        return os
     }
 
     requireCloud(): FakeCloud {
@@ -912,6 +1081,192 @@ export class FakeController {
         }
     }
 
+    useNemuOsNetwork(): void {
+        this.controllerNetwork = {
+            available: true,
+            connections: [
+                {
+                    kind: 'ethernet',
+                    interface: 'end0',
+                    connected: true,
+                    addresses: ['192.168.1.20'],
+                },
+                {
+                    kind: 'wifi',
+                    interface: 'wlan0',
+                    connected: false,
+                    addresses: [],
+                    ssid: null,
+                    signal: null,
+                },
+            ],
+            savedWifi: null,
+            change: null,
+            lastChange: null,
+        }
+        this.wifiInReach = [
+            {
+                ssid: 'Hearth',
+                signal: 82,
+                needsPassword: true,
+                password: 'warm-embers',
+            },
+            { ssid: 'Porch guest', signal: 41, needsPassword: false },
+        ]
+    }
+
+    requireControllerNetwork(): AvailableControllerNetwork {
+        if (!this.controllerNetwork.available) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.unavailable,
+                'Nemu only manages the network of a Controller on nemuOS.'
+            )
+        }
+        return this.controllerNetwork
+    }
+
+    unplugEthernet(): void {
+        const network = this.requireControllerNetwork()
+        for (const connection of network.connections) {
+            if (connection.kind !== 'ethernet') continue
+            connection.connected = false
+            connection.addresses = []
+        }
+        if (network.savedWifi) network.savedWifi.canForget = false
+    }
+
+    plugEthernetIn(): void {
+        const network = this.requireControllerNetwork()
+        for (const connection of network.connections) {
+            if (connection.kind !== 'ethernet') continue
+            connection.connected = true
+            connection.addresses = ['192.168.1.20']
+        }
+        if (network.savedWifi) network.savedWifi.canForget = true
+    }
+
+    startWifiChange({ ssid, password }: JoinControllerWifiRequest): void {
+        const network = this.requireControllerNetwork()
+        if (this.deviceBeingAdded) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.deviceBeingAdded,
+                'A Device is being added.'
+            )
+        }
+        if (network.change) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.changeRunning,
+                'The Controller is already joining a network.'
+            )
+        }
+        if (password !== undefined && password.length < 8) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.invalidPassword,
+                'A Wi-Fi password has at least 8 characters.'
+            )
+        }
+        this.wifiChanges += 1
+        this.wifiPassword = password
+        network.change = {
+            id: `wifi-change-${this.wifiChanges}`,
+            ssid,
+            step: 'joining',
+            secondsLeft: 90,
+        }
+        network.lastChange = null
+    }
+
+    finishWifiJoin(): void {
+        const change = this.requireWifiChange()
+        const found = this.wifiInReach.find(({ ssid }) => ssid === change.ssid)
+        if (!found) this.rollBackWifi('networkNotFound')
+        else if (found.password !== this.wifiPassword) {
+            this.rollBackWifi('wrongPassword')
+        } else {
+            change.step = 'awaitingConfirmation'
+            change.secondsLeft = 60
+        }
+    }
+
+    rollBackWifi(reason: WifiChangeFailure): void {
+        const { id, ssid } = this.requireWifiChange()
+        const network = this.requireControllerNetwork()
+        network.change = null
+        network.lastChange = { id, ssid, outcome: 'rolledBack', reason }
+    }
+
+    keepWifi(changeId: string): void {
+        const network = this.requireControllerNetwork()
+        const change = network.change
+        if (change?.id !== changeId) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.noSuchChange,
+                'That change has ended.'
+            )
+        }
+        if (change.step !== 'awaitingConfirmation') {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.notJoinedYet,
+                'The Controller hasn’t joined yet.'
+            )
+        }
+        this.wifiConfirmations.push(changeId)
+        const { id, ssid } = change
+        network.change = null
+        network.lastChange = { id, ssid, outcome: 'joined' }
+        network.savedWifi = {
+            ssid,
+            canForget: network.connections.some(
+                ({ kind, connected }) => kind === 'ethernet' && connected
+            ),
+        }
+        for (const connection of network.connections) {
+            if (connection.kind !== 'wifi') continue
+            connection.connected = true
+            connection.ssid = ssid
+            connection.addresses = ['192.168.1.57']
+            connection.signal =
+                this.wifiInReach.find((near) => near.ssid === ssid)?.signal ??
+                null
+        }
+    }
+
+    forgetWifi(): void {
+        const network = this.requireControllerNetwork()
+        if (network.change) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.changeRunning,
+                'The Controller is joining a network.'
+            )
+        }
+        if (!network.savedWifi) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.nothingSaved,
+                'No Wi-Fi network is saved.'
+            )
+        }
+        if (!network.savedWifi.canForget) {
+            throw new SignedRefusal(
+                controllerNetworkErrorCode.onlyConnection,
+                'It is the Controller’s only connection.'
+            )
+        }
+        network.savedWifi = null
+        for (const connection of network.connections) {
+            if (connection.kind !== 'wifi') continue
+            connection.connected = false
+            connection.ssid = null
+            connection.signal = null
+            connection.addresses = []
+        }
+    }
+
+    private requireWifiChange(): WifiChange {
+        const { change } = this.requireControllerNetwork()
+        if (!change) throw new Error('No Wi-Fi change is running')
+        return change
+    }
+
     takeServiceDown(service: string): void {
         this.changeService(service, {
             status: 'down',
@@ -1015,6 +1370,28 @@ export class FakeController {
         const device = this.requireDevice(deviceId)
         device.name = requireName(name)
         return structuredClone(device)
+    }
+
+    renameOutlet(deviceId: string, outletId: string, name: string): void {
+        const device = this.requireDevice(deviceId)
+        if (device.protocol !== 'matter') {
+            throw new ApiError(
+                'outlet_rename_unsupported',
+                'only Matter power-strip outlets can be renamed',
+                400
+            )
+        }
+        const outlets = z
+            .array(z.looseObject({ id: z.string() }))
+            .parse(device.state?.outlets)
+        device.state = {
+            ...device.state,
+            outlets: outlets.map((outlet) =>
+                outlet.id === outletId
+                    ? { ...outlet, name: requireName(name) }
+                    : outlet
+            ),
+        }
     }
 
     assignRoom({ deviceId, componentId, roomId }: AssignRoomRequest): Device {
@@ -1281,6 +1658,16 @@ export class FakeTransport implements ControllerTransport {
         return device
     }
 
+    async patchOutlet(
+        deviceId: string,
+        outletId: string,
+        { name }: PatchOutletRequest
+    ): Promise<void> {
+        this.setup('patchOutlet', () =>
+            this.controller.renameOutlet(deviceId, outletId, name)
+        )
+    }
+
     async createRoom(request: CreateRoomRequest): Promise<Room> {
         return this.setup('createRoom', () =>
             this.controller.createRoom(request)
@@ -1315,17 +1702,21 @@ export class FakeTransport implements ControllerTransport {
                 this.controller.zigbeeJoinOpenFor = seconds
                 return { ok: true, seconds }
             },
-            seconds > 0
+            seconds > 0 ? 'zigbee' : undefined
         )
     }
 
     async commissionMatter(
         request: CommissionRequest
     ): Promise<CommissionResponse> {
-        return this.commission('commissionMatter', () => {
-            this.controller.matterCommissioning = structuredClone(request)
-            return { ok: true }
-        })
+        return this.commission(
+            'commissionMatter',
+            () => {
+                this.controller.matterCommissioning = structuredClone(request)
+                return { ok: true }
+            },
+            'matter'
+        )
     }
 
     async cancelMatterCommission(): Promise<CommissionResponse> {
@@ -1536,6 +1927,74 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.cloudBackupStatus()
     }
 
+    async getUpdateWindow(): Promise<UpdateWindow> {
+        this.authorize()
+        this.controller.requireActiveMembership()
+        return { ...this.controller.updateWindow }
+    }
+
+    async setUpdateWindow(window: UpdateWindow): Promise<UpdateWindow> {
+        this.ownerRequest('setUpdateWindow')
+        const [start, end] = [window.start, window.end].map((time) => {
+            const parts = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time)
+            if (!parts) {
+                throw new SignedRefusal(
+                    updateWindowErrorCode.invalidTime,
+                    'The Update window starts and ends at HH:MM, 00:00 to 23:59.'
+                )
+            }
+            return Number(parts[1]) * 60 + Number(parts[2])
+        }) as [number, number]
+        if ((end - start + 24 * 60) % (24 * 60) < 60) {
+            throw new SignedRefusal(
+                updateWindowErrorCode.tooShort,
+                'The Update window must last at least 1 hour.'
+            )
+        }
+        this.controller.updateWindow = { ...window }
+        const os = this.controller.releaseStatus?.os
+        if (os) os.updateWindow = { ...os.updateWindow, ...window }
+        return { ...window }
+    }
+
+    async getControllerNetwork(): Promise<ControllerNetwork> {
+        this.authorize()
+        this.controller.requireActiveMembership()
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
+    async listControllerWifiNetworks(): Promise<ControllerWifiNetwork[]> {
+        this.ownerRequest('listControllerWifiNetworks')
+        this.controller.requireControllerNetwork()
+        return this.controller.wifiInReach.map(
+            ({ ssid, signal, needsPassword }) => ({
+                ssid,
+                signal,
+                needsPassword,
+            })
+        )
+    }
+
+    async joinControllerWifi(
+        request: JoinControllerWifiRequest
+    ): Promise<ControllerNetwork> {
+        this.ownerRequest('joinControllerWifi')
+        this.controller.startWifiChange(request)
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
+    async confirmControllerWifi(changeId: string): Promise<ControllerNetwork> {
+        this.ownerRequest('confirmControllerWifi')
+        this.controller.keepWifi(changeId)
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
+    async forgetControllerWifi(): Promise<ControllerNetwork> {
+        this.ownerRequest('forgetControllerWifi')
+        this.controller.forgetWifi()
+        return structuredClone(this.controller.controllerNetwork)
+    }
+
     async backUpNow(): Promise<CloudBackupStatus> {
         this.ownerRequest('backUpNow')
         const controller = this.controller
@@ -1630,7 +2089,6 @@ export class FakeTransport implements ControllerTransport {
 
     async getMatterWifi(): Promise<MatterWifiResponse> {
         this.authorize()
-        this.controller.refuseOffLocalLink('getMatterWifi', this.mode)
         this.controller.requireActiveMembership()
         return structuredClone(this.controller.matterWifi)
     }
@@ -1650,10 +2108,10 @@ export class FakeTransport implements ControllerTransport {
     private commission<T>(
         type: ControllerRequest['type'],
         apply: () => T,
-        startsZigbee = false
+        starts?: 'matter' | 'zigbee'
     ): T {
         this.authorize()
-        return this.controller.commission(type, this.mode, apply, startsZigbee)
+        return this.controller.commission(type, this.mode, apply, starts)
     }
 
     private setup<T>(type: string, apply: () => T): T {
@@ -1970,6 +2428,11 @@ export class FakeTransport implements ControllerTransport {
         })
     }
 
+    async installOsRelease(): Promise<ApplyUpdateResponse> {
+        this.authorize()
+        return this.controller.startOsReleaseInstall(this.mode)
+    }
+
     async switchReleaseChannel(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse> {
@@ -2064,6 +2527,7 @@ export function healthySystemStatus(): SystemStatus {
     return {
         identity: {
             platformVersion: '0.3.0',
+            osVersion: '0.2.0',
             releaseChannel: 'stable',
             coreUptime: ok(600, 'seconds'),
             hostUptime: ok(3600, 'seconds'),
@@ -2093,6 +2557,7 @@ export function healthySystemStatus(): SystemStatus {
             'matter',
             'relayLink',
         ].map((service) => fakeServiceReport({ service, since })),
+        zigbeeCoordinator: 'found',
         trustworthyTime: true,
         replaced: false,
     }

@@ -4,8 +4,9 @@ The following files in this repository are NOT covered by the
 Apache License 2.0:
 
 - packages/assets/**
+- apps/mobile/assets/images/**
 
-Copyright (c) 2026 Zed Softworks LLC
+Copyright (c) 2027 Zed Softworks LLC
 Created by [Blinky Blonk](https://blinkeyblonk.carrd.co/)
 
 Permission is granted to Zed Softworks LLC for commercial use of these

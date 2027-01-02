@@ -1,5 +1,7 @@
 import { Switch } from 'react-native'
 
+import { colors } from '~/constants/colors'
+
 export type NativeToggleProps = {
     label: string
     value: boolean
@@ -18,6 +20,7 @@ export function NativeToggle({
             accessibilityLabel={label}
             disabled={disabled}
             onValueChange={onValueChange}
+            trackColor={{ true: colors.primary }}
             value={value}
         />
     )

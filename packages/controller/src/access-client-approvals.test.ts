@@ -105,7 +105,7 @@ describe('What an approver is told when a decision fails', () => {
         )
         assert.equal(
             approvalDecisionError('nope'),
-            'Could not decide that request. Try again.'
+            'Couldn’t answer the request. Try again.'
         )
     })
 })

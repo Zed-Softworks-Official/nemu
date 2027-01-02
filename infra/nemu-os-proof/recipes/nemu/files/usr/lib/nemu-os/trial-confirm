@@ -1,0 +1,58 @@
+#!/bin/bash
+# Confirms a trial start once Docker runs and Core answers. Restarts the
+# Controller if they don't within CONFIRM_S seconds after the kernel started.
+# On any other start it only records when Core answered.
+set -euo pipefail
+. /usr/lib/nemu-os/trial.sh
+
+healthy() {
+  timeout 30 docker info >/dev/null 2>&1 &&
+    curl -fsS --max-time 10 http://127.0.0.1:6368/api/health >/dev/null 2>&1
+}
+
+# For `proof.sh cut confirm`. A confirm takes a fraction of a second, too short
+# to cut by hand, so this repeats the real one for the asked number of seconds.
+# In between it puts the boot loader's files back.
+stretch_confirm() {
+  local until config=/run/rugix/mounts/config saved=/run/nemu-proof file rounds=0
+  until=$(($(uptime_s) + $1))
+  mkdir -p "$saved"
+  for file in $BOOT_STATE_FILES; do
+    install -D "$config/$file" "$saved/$file"
+  done
+  touch "$saved/confirming"
+  while [ "$(uptime_s)" -lt "$until" ]; do
+    rugix-ctrl system commit
+    mount -o remount,rw "$config"
+    for file in $BOOT_STATE_FILES; do
+      cp "$saved/$file" "$config/$file.new"
+      sync "$config/$file.new"
+      mv "$config/$file.new" "$config/$file"
+    done
+    mount -o remount,ro "$config"
+    rounds=$((rounds + 1))
+  done
+  record "repeated the confirm $rounds times"
+}
+
+state=$(trial_state)
+until healthy; do
+  if [ "$state" = trial ] && [ "$(uptime_s)" -ge "$CONFIRM_S" ]; then
+    record "not healthy after ${CONFIRM_S}s, restarting the Controller"
+    systemctl reboot
+    exit 1
+  fi
+  sleep 5
+done
+record "healthy"
+[ "$state" = trial ] || exit 0
+
+if [ -s "$STATE/stretch-confirm" ]; then
+  seconds=$(cat "$STATE/stretch-confirm")
+  # Removed first, so the start after the cut does not repeat it.
+  rm "$STATE/stretch-confirm"
+  sync "$STATE"
+  stretch_confirm "$seconds"
+fi
+rugix-ctrl system commit
+record "confirmed"

@@ -64,7 +64,9 @@ describe('The Updating page', () => {
             screen.getByRole('progressbar', { name: 'Installing' })
         ).toHaveAttribute('aria-valuenow', '40')
         expect(screen.getByText('2 of 5 services')).toBeInTheDocument()
-        expect(screen.getByText('Platform 2026.12.0')).toBeInTheDocument()
+        expect(screen.getByText('2026.12.0').parentElement).toHaveTextContent(
+            /^Installing Release 2026\.12\.0$/
+        )
         expect(
             screen.getByText('Controls are paused until the update finishes.')
         ).toBeInTheDocument()
@@ -72,7 +74,7 @@ describe('The Updating page', () => {
         expect(screen.queryByRole('button')).not.toBeInTheDocument()
     })
 
-    it('shows a Member the same Update without the Platform version', async () => {
+    it('shows a Member the same Update without the Release version', async () => {
         const controller = home('member')
         controller.role = 'owner'
         controller.startReleaseUpdate({
@@ -225,5 +227,53 @@ describe('The Updating page', () => {
         await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
 
         expect(controller.releaseStatusRequests).toHaveLength(reads)
+    })
+})
+
+describe('During an automatic OS update', () => {
+    it('the app stays open when the Controller stops answering during the download, and says when it ends', async () => {
+        vi.useFakeTimers({
+            toFake: [
+                'setTimeout',
+                'clearTimeout',
+                'setInterval',
+                'clearInterval',
+            ],
+            shouldAdvanceTime: true,
+        })
+        const controller = home('owner')
+        controller.releaseStatus = {
+            platformVersion: '2026.11.0',
+            channel: 'stable',
+            newerReleaseAvailable: false,
+            maintenanceMode: false,
+            rollbackSnapshotAvailable: true,
+            rollbackStuck: false,
+            os: {
+                osVersion: '0.3.0',
+                board: 'pi5',
+                osRelease: {
+                    result: 'available',
+                    osVersion: '0.4.0',
+                    releaseNotes: null,
+                },
+                updateWindow: { start: '03:00', end: '05:00', timezone: 'UTC' },
+            },
+        }
+        controller.beginOsUpdate()
+        renderApp(controller)
+        expect(await screen.findByText('Home')).toBeInTheDocument()
+
+        controller.updaterServing = false
+        controller.restart()
+        await act(() => vi.advanceTimersByTimeAsync(2 * UPDATE_POLL_MS))
+        expect(screen.getByText('Home')).toBeInTheDocument()
+
+        controller.finishOsUpdate({ outcome: 'installed' })
+        await act(() => vi.advanceTimersByTimeAsync(2 * UPDATE_POLL_MS))
+        expect(screen.getByText('Home')).toBeInTheDocument()
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Your Controller is up to date'
+        )
     })
 })

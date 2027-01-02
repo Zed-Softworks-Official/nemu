@@ -15,7 +15,7 @@ import {
 describe('fieldLabel', () => {
     it('names the fields Devices commonly report in words', () => {
         assert.equal(fieldLabel('state'), 'On/off')
-        assert.equal(fieldLabel('color_temp'), 'Colour temperature')
+        assert.equal(fieldLabel('color_temp'), 'Color temperature')
         assert.equal(fieldLabel('brightness'), 'Brightness')
         assert.equal(fieldLabel('contact'), 'Contact')
     })
@@ -187,7 +187,7 @@ describe('Automation summaries', () => {
                 },
                 lookup
             ),
-            'Reading Lamp colour temperature is below 300'
+            'Reading Lamp color temperature is below 300'
         )
         assert.equal(
             actionText(

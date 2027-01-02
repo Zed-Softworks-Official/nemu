@@ -1,11 +1,14 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::VerifyingKey;
 
 use crate::HostBinary;
+use crate::files::{self, failed};
 use crate::manifest::{ManifestHost, ReleaseManifest, ServiceImage, SettingMigration};
+use crate::os_trial;
+use crate::os_update::{self, OsUpdateEnv};
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
     ReleaseChannel, StatusError, StoredRelease, read_stored_release, release_is_eligible,
@@ -14,6 +17,7 @@ use crate::{
 
 pub(crate) const MAINTENANCE_FILE: &str = "updater/maintenance";
 pub(crate) const SNAPSHOT_DIR: &str = "updater/rollback-snapshot";
+const UNFLUSHED_IMAGES_FILE: &str = "updater/unflushed-images";
 pub(crate) const GENERATION_FILE: &str = "updater/wrapper-generation";
 pub(crate) const BINARY_DIR: &str = "updater/bin";
 #[cfg(test)]
@@ -22,12 +26,13 @@ pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
 pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
-const UPDATE_HEADROOM_BYTES: u64 = GIB;
+pub(crate) const UPDATE_HEADROOM_BYTES: u64 = GIB;
+const ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES: u64 = 4 * GIB;
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 pub(crate) const MATTER_TRUST_ROOT_SCRIPT: &str = "fetch-matter-roots.sh";
 const MIGRATION_KEYS: [&str; 4] = ["mqtt", "homeassistant", "frontend", "availability"];
-const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
+pub(crate) const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
 
 pub(crate) const SNAPSHOT_TREES: &[(&str, &str)] = &[
     ("volumes/postgres", "postgres"),
@@ -35,6 +40,14 @@ pub(crate) const SNAPSHOT_TREES: &[(&str, &str)] = &[
     ("zigbee2mqtt", "adapters/zigbee2mqtt"),
     ("volumes/matter", "adapters/matter"),
     ("mosquitto/data", "adapters/mosquitto"),
+];
+
+pub(crate) const DATA_SERVICES: [&str; 5] = [
+    "postgres",
+    "mosquitto",
+    "zigbee2mqtt",
+    "nemu-matter",
+    "nemu-core",
 ];
 
 pub fn maintenance_mode(controller_dir: &Path) -> bool {
@@ -70,6 +83,12 @@ pub struct RunningService {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceContainer {
+    pub devices: Vec<(PathBuf, PathBuf)>,
+    pub started_at_nanos: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthView {
     pub answered: bool,
     pub postgres_ok: bool,
@@ -80,6 +99,7 @@ pub struct HealthView {
     pub convex_reachable: bool,
     pub devices_online: bool,
     pub log_reader_answers: bool,
+    pub commissioning: bool,
 }
 
 impl HealthView {
@@ -102,17 +122,21 @@ pub enum ImagePull {
 
 pub trait ContainerRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String>;
+    fn container(&self, service: &str) -> Result<Option<ServiceContainer>, String>;
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
     fn pull(&self, reference: &str) -> Result<(), String>;
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String>;
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String>;
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
+    fn host_unit_outdated(&self, binary: HostBinary) -> bool;
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
+    fn running(&self) -> Result<Vec<String>, String>;
+    fn host_binary_runs(&self, binary: HostBinary) -> bool;
     fn stop(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
@@ -139,6 +163,7 @@ pub struct InstallEnv<'a> {
     pub space: &'a dyn FreeSpace,
     pub clock: &'a dyn Clock,
     pub arch: UpdaterArch,
+    pub os: Option<OsUpdateEnv<'a>>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -159,8 +184,8 @@ pub enum InstallError {
     InMaintenance,
     #[error("a Release image could not be downloaded: {0}")]
     PullFailed(String),
-    #[error("the snapshot could not be taken")]
-    SnapshotFailed,
+    #[error("the snapshot could not be taken: {0}")]
+    SnapshotFailed(String),
     #[error("the health gate did not pass")]
     HealthGate,
     #[error("{0}")]
@@ -192,17 +217,39 @@ pub fn install(
     let host_binaries = decode_host_binaries(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
     let running = env.runtime.services().map_err(InstallError::Unavailable)?;
-    remove_superseded_images(controller_dir, &manifest, &running, env);
-    let space = env.space.report().map_err(InstallError::Unavailable)?;
+    let unflushed_images = unflushed_images(controller_dir);
+    let rollback_images: Vec<String> = crate::rollback::snapshot_digests(controller_dir)
+        .into_iter()
+        .filter(|digest| !unflushed_images.iter().flatten().any(|cut| cut == digest))
+        .collect();
     let snapshot_bytes = snapshot_size(controller_dir);
-    let available = space
-        .free_bytes
-        .saturating_add(tree_size(&controller_dir.join(SNAPSHOT_DIR)));
-    if available < snapshot_bytes.saturating_add(UPDATE_HEADROOM_BYTES) {
-        return Err(InstallError::InsufficientSpace);
+    let kept_snapshot_bytes = tree_size(&controller_dir.join(SNAPSHOT_DIR));
+    let free_bytes = || {
+        let space = env.space.report().map_err(InstallError::Unavailable)?;
+        Ok(space.free_bytes)
+    };
+    let has_room_for = |free: u64, headroom: u64| {
+        free.saturating_add(kept_snapshot_bytes) >= snapshot_bytes.saturating_add(headroom)
+    };
+    remove_superseded_images(controller_dir, &manifest, &running, &rollback_images, env);
+    let free = free_bytes()?;
+    if free < ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES
+        || !has_room_for(free, ROOM_TO_KEEP_ROLLBACK_IMAGES_BYTES)
+    {
+        remove_superseded_images(controller_dir, &manifest, &running, &[], env);
+        if !has_room_for(free_bytes()?, UPDATE_HEADROOM_BYTES) {
+            return Err(InstallError::InsufficientSpace);
+        }
     }
 
-    pull_changed_images(&manifest, &running, env)?;
+    download_changed_images(
+        controller_dir,
+        &manifest,
+        &running,
+        &rollback_images,
+        unflushed_images,
+        env,
+    )?;
 
     let before = env.health.before_install();
     let core_was_up = before.answered;
@@ -214,19 +261,30 @@ pub fn install(
         .flatten()
         .and_then(|stored| stored.platform_version);
 
-    set_maintenance(controller_dir, true)?;
-    let mut preparing = update::begin_install(
+    let begun = update::begin_install(
         controller_dir,
         &manifest.platform_version,
         previous,
         env.clock.now(),
         snapshot_bytes,
-    );
+    )
+    .and_then(|preparing| set_maintenance_flag(controller_dir, true).map(|()| preparing));
+    let mut preparing = match begun {
+        Ok(preparing) => preparing,
+        Err(error) => {
+            let _ = update::close(controller_dir);
+            return Err(InstallError::Unavailable(error));
+        }
+    };
+    let abandon = |error: InstallError| {
+        let _ = env.runtime.resume();
+        update::abandoned(controller_dir, Some(RollbackReason::SnapshotFailed));
+        update::close(controller_dir).map_err(InstallError::Unavailable)?;
+        mark_hourly_check(controller_dir, env.clock.now())?;
+        Err(error)
+    };
     if let Err(error) = env.runtime.quiesce() {
-        update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
-        set_maintenance(controller_dir, false)?;
-        update::close(controller_dir);
-        return Err(InstallError::Unavailable(error));
+        return abandon(InstallError::Unavailable(error));
     }
     if let Err(error) = write_snapshot(
         controller_dir,
@@ -235,19 +293,24 @@ pub fn install(
         matter_required,
         &mut preparing,
     ) {
-        let _ = env.runtime.resume();
-        clear_snapshot(controller_dir);
-        update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
-        set_maintenance(controller_dir, false)?;
-        update::close(controller_dir);
-        return Err(error);
+        let _ = clear_snapshot(controller_dir);
+        return abandon(InstallError::SnapshotFailed(error));
     }
     preparing.complete();
     let restore = |reason: RollbackReason, error: InstallError| {
-        let _ = crate::rollback::restore_after_failed_install(controller_dir, env, reason);
+        match crate::rollback::restore_after_failed_install(controller_dir, env, reason) {
+            Ok(()) => mark_hourly_check(controller_dir, env.clock.now())?,
+            Err(rollback) => eprintln!("updater: rollback failed: {rollback}"),
+        }
         Err(error)
     };
-    if let Err(error) = env.runtime.resume() {
+    let resumed = env.runtime.resume();
+    files::sync();
+    if let Err(error) = update::start_installing(controller_dir) {
+        let _ = clear_snapshot(controller_dir);
+        return abandon(InstallError::Unavailable(error));
+    }
+    if let Err(error) = resumed {
         return restore(
             RollbackReason::RecreateFailed,
             InstallError::Unavailable(error),
@@ -277,21 +340,22 @@ pub fn install(
     if let Err(error) = commit(controller_dir, &manifest, &binary, next_pin, env.arch) {
         return restore(RollbackReason::CommitFailed, error);
     }
+    files::sync();
     update::installed(controller_dir, &manifest.platform_version);
-    set_maintenance(controller_dir, false)?;
-    update::close(controller_dir);
-    Ok(())
+    update::close(controller_dir).map_err(InstallError::Unavailable)
 }
 
 fn remove_superseded_images(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
+    rollback_images: &[String],
     env: &InstallEnv<'_>,
 ) {
     let keep: Vec<&str> = running
         .iter()
         .map(|service| service.digest.as_str())
+        .chain(rollback_images.iter().map(String::as_str))
         .chain(
             manifest
                 .services
@@ -315,17 +379,87 @@ fn remove_superseded_images(
     }
 }
 
-fn pull_changed_images(
+fn unflushed_images(controller_dir: &Path) -> Option<Vec<String>> {
+    let mark = controller_dir.join(UNFLUSHED_IMAGES_FILE);
+    mark.is_file().then(|| {
+        std::fs::read_to_string(&mark)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+fn download_changed_images(
+    controller_dir: &Path,
     manifest: &ReleaseManifest,
     running: &[RunningService],
+    rollback_images: &[String],
+    unflushed_images: Option<Vec<String>>,
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
-    let changed = manifest.services.iter().filter(|service| {
-        !running
-            .iter()
-            .any(|running| running.service == service.service && running.digest == service.digest)
-    });
-    for service in changed {
+    let changed: Vec<&ServiceImage> = manifest
+        .services
+        .iter()
+        .filter(|service| {
+            !running.iter().any(|running| {
+                running.service == service.service && running.digest == service.digest
+            })
+        })
+        .collect();
+    let unflushed = controller_dir.join(UNFLUSHED_IMAGES_FILE);
+    let repairing = unflushed_images.is_some();
+    let mut marked = unflushed_images.unwrap_or_default();
+    marked.extend(changed.iter().map(|service| service.digest.clone()));
+    marked.sort();
+    marked.dedup();
+    files::write(&unflushed, marked.join("\n").as_bytes()).map_err(InstallError::Unavailable)?;
+    let repaired = if repairing {
+        let left = remove_damaged_images(manifest, &changed, running, rollback_images, env)?;
+        !left.iter().any(|digest| marked.contains(digest))
+    } else {
+        true
+    };
+    let pulled = pull_images(&changed, env);
+    files::sync();
+    if repaired {
+        std::fs::remove_file(&unflushed)
+            .map_err(failed("remove", &unflushed))
+            .map_err(InstallError::Unavailable)?;
+    }
+    pulled
+}
+
+fn remove_damaged_images(
+    manifest: &ReleaseManifest,
+    changed: &[&ServiceImage],
+    running: &[RunningService],
+    rollback_images: &[String],
+    env: &InstallEnv<'_>,
+) -> Result<Vec<String>, InstallError> {
+    pull_images(changed, env)?;
+    let already_flushed = rollback_images
+        .iter()
+        .map(String::as_str)
+        .filter(|digest| !changed.iter().any(|service| service.digest == *digest));
+    let keep: Vec<&str> = running
+        .iter()
+        .map(|service| service.digest.as_str())
+        .chain(already_flushed)
+        .collect();
+    let mut left = Vec::new();
+    for service in &manifest.services {
+        left.extend(
+            env.runtime
+                .remove_images_except(&service.image, &keep)
+                .map_err(InstallError::Unavailable)?,
+        );
+    }
+    Ok(left)
+}
+
+fn pull_images(images: &[&ServiceImage], env: &InstallEnv<'_>) -> Result<(), InstallError> {
+    for service in images {
         env.runtime
             .pull(&format!("{}@{}", service.image, service.digest))
             .map_err(InstallError::PullFailed)?;
@@ -342,8 +476,7 @@ fn commit(
 ) -> Result<(), InstallError> {
     commit_binary(controller_dir, binary)?;
     if let Some(next_pin) = next_pin {
-        crate::wrapper::commit_pin(controller_dir, &next_pin)
-            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+        crate::wrapper::commit_pin(controller_dir, &next_pin).map_err(InstallError::Unavailable)?;
     }
     record_installed(controller_dir, manifest, arch)
 }
@@ -387,11 +520,7 @@ pub(crate) fn install_missing_host_binaries(
         let started = env
             .runtime
             .enable_host_binary(binary)
-            .and_then(|()| {
-                binary
-                    .place(controller_dir, &bytes)
-                    .map_err(|error| error.to_string())
-            })
+            .and_then(|()| binary.place(controller_dir, &bytes))
             .and_then(|_| env.runtime.restart_host_binary(binary));
         if let Err(error) = started {
             let _ = std::fs::remove_file(controller_dir.join(binary.path()));
@@ -401,13 +530,41 @@ pub(crate) fn install_missing_host_binaries(
     Ok(())
 }
 
-pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
-    if crate::rollback::rollback_stuck(controller_dir) {
-        let _ = crate::rollback::rollback(controller_dir, env);
-        return Ok(false);
+pub(crate) fn renew_host_units(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<(), InstallError> {
+    let outdated = || {
+        HostBinary::ALL.into_iter().filter(|binary| {
+            controller_dir.join(binary.path()).is_file() && env.runtime.host_unit_outdated(*binary)
+        })
+    };
+    if outdated().next().is_none() {
+        return Ok(());
     }
-    if maintenance_mode(controller_dir) && crate::rollback::snapshot_consumed(controller_dir) {
-        let _ = crate::rollback::rollback(controller_dir, env);
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+    if maintenance_mode(controller_dir) {
+        return Ok(());
+    }
+    for binary in outdated() {
+        env.runtime
+            .restart_host_binary(binary)
+            .map_err(InstallError::Unavailable)?;
+    }
+    Ok(())
+}
+
+pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
+    os_trial::resume(controller_dir, env)
+        .map_err(|error| InstallError::Unavailable(format!("OS update: {error}")))?;
+    os_update::recover(controller_dir, env);
+    let recovered = crate::rollback::recover(controller_dir, env)
+        .map_err(|error| InstallError::Unavailable(format!("rollback failed: {error}")))?;
+    if recovered {
+        eprintln!("updater: finished an Update that was cut off");
+        mark_hourly_check(controller_dir, env.clock.now())?;
+        return Ok(false);
     }
     if maintenance_mode(controller_dir) {
         return Ok(false);
@@ -434,18 +591,14 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
         Err(InstallError::NotEligible) => {
             mark_hourly_check(controller_dir, now)?;
             install_missing_host_binaries(controller_dir, env)?;
+            os_update::prepare(controller_dir, env);
             Ok(false)
         }
         Err(error @ (InstallError::InsufficientSpace | InstallError::PullFailed(_))) => {
             mark_hourly_check(controller_dir, now)?;
             Err(error)
         }
-        Err(InstallError::HealthGate) => {
-            if !maintenance_mode(controller_dir) {
-                mark_hourly_check(controller_dir, now)?;
-            }
-            Ok(false)
-        }
+        Err(InstallError::HealthGate) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -589,9 +742,9 @@ fn apply_release(
     for (binary, bytes) in host_binaries {
         let replaced = binary
             .place(controller_dir, bytes)
-            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+            .map_err(InstallError::Unavailable)?;
         let silent = *binary == HostBinary::LogReader && !log_reader_answered;
-        if replaced || silent {
+        if replaced || silent || env.runtime.host_unit_outdated(*binary) {
             env.runtime
                 .restart_host_binary(*binary)
                 .map_err(InstallError::Unavailable)?;
@@ -697,13 +850,8 @@ pub(crate) fn write_stack_files(
         if !allowed_stack_path(&file.path) {
             continue;
         }
-        let path = controller_dir.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-        }
-        std::fs::write(path, &file.contents)
-            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+        files::write(&controller_dir.join(&file.path), &file.contents)
+            .map_err(InstallError::Unavailable)?;
     }
     Ok(())
 }
@@ -718,16 +866,13 @@ pub(crate) fn migrate_zigbee(
     let path = controller_dir.join(ZIGBEE_CONFIGURATION);
     let existing = if path.is_file() {
         std::fs::read_to_string(&path)
-            .map_err(|error| InstallError::Unavailable(error.to_string()))?
+            .map_err(failed("read", &path))
+            .map_err(InstallError::Unavailable)?
     } else {
         String::new()
     };
     let updated = apply_migrations(&existing, &manifest.migrations)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-    }
-    std::fs::write(path, updated).map_err(|error| InstallError::Unavailable(error.to_string()))
+    files::write(&path, updated).map_err(InstallError::Unavailable)
 }
 
 fn apply_migrations(
@@ -755,7 +900,7 @@ fn apply_migrations(
     Ok(text)
 }
 
-fn split_top_level(yaml: &str) -> Vec<(String, String)> {
+pub(crate) fn split_top_level(yaml: &str) -> Vec<(String, String)> {
     let mut blocks: Vec<(String, String)> = Vec::new();
     for line in yaml.split_inclusive('\n') {
         if is_top_level_key(line) {
@@ -839,12 +984,10 @@ fn write_snapshot(
     zigbee_required: bool,
     matter_required: bool,
     meter: &mut Meter<'_>,
-) -> Result<(), InstallError> {
+) -> Result<(), String> {
     let root = controller_dir.join(SNAPSHOT_DIR);
-    if root.exists() {
-        std::fs::remove_dir_all(&root).map_err(|_| InstallError::SnapshotFailed)?;
-    }
-    std::fs::create_dir_all(&root).map_err(|_| InstallError::SnapshotFailed)?;
+    clear_snapshot(controller_dir)?;
+    std::fs::create_dir_all(&root).map_err(failed("create", &root))?;
     for (source, dest) in SNAPSHOT_TREES {
         copy_tree(&controller_dir.join(source), &root.join(dest), meter)?;
     }
@@ -882,37 +1025,43 @@ fn write_snapshot(
         zigbee_required,
         matter_required,
         generation,
-    )?;
-    Ok(())
+    )
 }
 
-fn clear_snapshot(controller_dir: &Path) {
-    let _ = std::fs::remove_dir_all(controller_dir.join(SNAPSHOT_DIR));
+pub(crate) fn clear_snapshot(controller_dir: &Path) -> Result<(), String> {
+    let root = controller_dir.join(SNAPSHOT_DIR);
+    if !root.exists() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(&root).map_err(failed("remove", &root))
 }
 
-pub(crate) fn copy_tree(
-    source: &Path,
-    dest: &Path,
-    meter: &mut Meter<'_>,
-) -> Result<(), InstallError> {
+pub(crate) fn copy_tree(source: &Path, dest: &Path, meter: &mut Meter<'_>) -> Result<(), String> {
     if !source.exists() {
         return Ok(());
     }
-    if source.is_file() {
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| InstallError::SnapshotFailed)?;
-        }
-        let copied = std::fs::copy(source, dest).map_err(|_| InstallError::SnapshotFailed)?;
+    let copy_failed = |error: std::io::Error| {
+        format!(
+            "could not copy {} to {}: {error}",
+            source.display(),
+            dest.display()
+        )
+    };
+    let metadata = std::fs::metadata(source).map_err(copy_failed)?;
+    if metadata.is_file() {
+        files::create_parent(dest)?;
+        let copied = std::fs::copy(source, dest).map_err(copy_failed)?;
+        files::keep_metadata(dest, &metadata).map_err(copy_failed)?;
         meter.add(copied);
         return Ok(());
     }
-    std::fs::create_dir_all(dest).map_err(|_| InstallError::SnapshotFailed)?;
-    let entries = std::fs::read_dir(source).map_err(|_| InstallError::SnapshotFailed)?;
+    let entries = std::fs::read_dir(source).map_err(copy_failed)?;
+    std::fs::create_dir_all(dest).map_err(copy_failed)?;
     for entry in entries {
-        let entry = entry.map_err(|_| InstallError::SnapshotFailed)?;
+        let entry = entry.map_err(copy_failed)?;
         copy_tree(&entry.path(), &dest.join(entry.file_name()), meter)?;
     }
-    Ok(())
+    files::keep_metadata(dest, &metadata).map_err(copy_failed)
 }
 
 pub(crate) fn tree_size(path: &Path) -> u64 {
@@ -944,13 +1093,9 @@ pub(crate) fn current_generation(controller_dir: &Path) -> u64 {
 pub(crate) fn commit_binary(controller_dir: &Path, bytes: &[u8]) -> Result<(), InstallError> {
     let next = current_generation(controller_dir).saturating_add(1);
     let path = controller_dir.join(BINARY_DIR).join(next.to_string());
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-    }
-    std::fs::write(&path, bytes).map_err(|error| InstallError::Unavailable(error.to_string()))?;
-    std::fs::write(controller_dir.join(GENERATION_FILE), format!("{next}\n"))
-        .map_err(|error| InstallError::Unavailable(error.to_string()))
+    files::write_executable(&path, bytes)
+        .and_then(|()| files::write(&controller_dir.join(GENERATION_FILE), format!("{next}\n")))
+        .map_err(InstallError::Unavailable)
 }
 
 fn record_installed(
@@ -981,19 +1126,11 @@ fn mark_hourly_check(controller_dir: &Path, now: u64) -> Result<(), InstallError
 }
 
 pub fn set_maintenance_flag(controller_dir: &Path, held: bool) -> Result<(), String> {
-    set_maintenance(controller_dir, held).map_err(|error| error.to_string())
-}
-
-pub(crate) fn set_maintenance(controller_dir: &Path, held: bool) -> Result<(), InstallError> {
     let path = controller_dir.join(MAINTENANCE_FILE);
     if held {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-        }
-        std::fs::write(&path, b"1\n").map_err(|error| InstallError::Unavailable(error.to_string()))
+        files::write(&path, b"1\n")
     } else if path.exists() {
-        std::fs::remove_file(path).map_err(|error| InstallError::Unavailable(error.to_string()))
+        std::fs::remove_file(&path).map_err(failed("remove", &path))
     } else {
         Ok(())
     }
@@ -1801,6 +1938,68 @@ mod tests {
 
             assert_eq!(restarts(&world, binary), 0);
         }
+    }
+
+    #[test]
+    fn a_release_restarts_a_daemon_whose_unit_changed_and_whose_binary_did_not() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, AMD64_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            *world.outdated_units.lock().unwrap() = vec![binary];
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(restarts(&world, binary), 1);
+        }
+    }
+
+    #[test]
+    fn a_new_updater_restarts_each_daemon_whose_unit_it_writes_differently_once() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        seed_binary(home.path(), HostBinary::LogReader, AMD64_LOG_READER);
+        seed_binary(home.path(), HostBinary::Archiver, AMD64_HOST_BINARY);
+        let world = due_world(home.path());
+        *world.outdated_units.lock().unwrap() = vec![HostBinary::Archiver, HostBinary::Restarter];
+        let host = host_with_restarter();
+
+        renew_units(home.path(), &world, &host).unwrap();
+        renew_units(home.path(), &world, &host).unwrap();
+
+        assert_eq!(restarts(&world, HostBinary::LogReader), 0);
+        assert_eq!(restarts(&world, HostBinary::Archiver), 1);
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_unit_is_renewed_only_after_the_job_that_holds_the_host_lock_and_not_in_maintenance() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        seed_binary(home.path(), HostBinary::Archiver, AMD64_HOST_BINARY);
+        let world = due_world(home.path());
+        *world.outdated_units.lock().unwrap() = vec![HostBinary::Archiver];
+        let host = host_with_restarter();
+        let maintenance = home.path().join(MAINTENANCE_FILE);
+
+        fs::write(&maintenance, b"1\n").unwrap();
+        renew_units(home.path(), &world, &host).unwrap();
+        assert_eq!(restarts(&world, HostBinary::Archiver), 0);
+        fs::remove_file(&maintenance).unwrap();
+
+        let backup = crate::HostLock::acquire(home.path(), crate::HostJob::Backup).unwrap();
+        std::thread::scope(|scope| {
+            let renewal = scope.spawn(|| renew_units(home.path(), &world, &host));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(restarts(&world, HostBinary::Archiver), 0);
+            drop(backup);
+            renewal.join().unwrap().unwrap();
+        });
+        assert_eq!(restarts(&world, HostBinary::Archiver), 1);
     }
 
     #[test]
@@ -2728,7 +2927,12 @@ volumes:
         assert!(report.rollback_stuck);
         assert!(report.maintenance_mode);
 
-        assert!(!run_hourly(home.path(), &world, &host).unwrap());
+        assert_eq!(
+            run_hourly(home.path(), &world, &host),
+            Err(InstallError::Unavailable(
+                "rollback failed: the previous Release did not stay healthy".to_string()
+            ))
+        );
         assert_eq!(digest_count(&world, "nemu-matter", &digest(9)), applied);
         assert_eq!(generation(home.path()), "1");
         assert!(home.path().join(MAINTENANCE_FILE).is_file());
@@ -2754,7 +2958,10 @@ volumes:
         fs::remove_dir_all(home.path().join(SNAPSHOT_DIR)).unwrap();
 
         let error = run_rollback(home.path(), &world, &host).expect_err("missing snapshot");
-        assert_eq!(error, crate::rollback::RollbackError::RestoreFailed);
+        assert!(matches!(
+            error,
+            crate::rollback::RollbackError::RestoreFailed(_)
+        ));
         assert_eq!(generation(home.path()), "2");
         assert_eq!(
             fs::read(home.path().join(BINARY_DIR).join("2")).unwrap(),

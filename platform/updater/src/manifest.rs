@@ -2,6 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::ReleaseChannel;
 
@@ -79,6 +80,13 @@ pub struct SignedReleaseManifest {
     pub signature: String,
 }
 
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SignedBody<'a> {
+    #[serde(borrow)]
+    pub(crate) manifest: &'a RawValue,
+    pub(crate) signature: String,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ManifestError {
     #[error("the release manifest could not be read")]
@@ -91,9 +99,11 @@ pub enum ManifestError {
     Incomplete,
     #[error("the next wrapper pin is not a release-signing public key")]
     Pin,
+    #[error("the release manifest is for Platform version {0}")]
+    OtherVersion(String),
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum ManifestHostError {
     #[error("{0}")]
     Unavailable(String),
@@ -130,15 +140,10 @@ pub fn verify_manifest(
 ) -> Result<ReleaseManifest, ManifestError> {
     let signed: SignedReleaseManifest =
         serde_json::from_slice(bytes).map_err(|_| ManifestError::Unreadable)?;
-    let signature_bytes = BASE64
-        .decode(signed.signature.trim())
-        .map_err(|_| ManifestError::Signature)?;
-    let signature =
-        Signature::from_slice(&signature_bytes).map_err(|_| ManifestError::Signature)?;
     let message = manifest_signing_bytes(&signed.manifest);
-    release_key
-        .verify(&message, &signature)
-        .map_err(|_| ManifestError::Signature)?;
+    if !signature_verifies(&message, &signed.signature, release_key) {
+        return Err(ManifestError::Signature);
+    }
     if let Some(pin) = &signed.manifest.next_pin {
         parse_next_pin(pin)?;
     }
@@ -151,12 +156,58 @@ pub fn verify_manifest(
     Ok(signed.manifest)
 }
 
+pub(crate) fn signed_body<'a>(
+    bytes: &'a [u8],
+    release_key: &VerifyingKey,
+) -> Result<&'a str, ManifestError> {
+    let signed: SignedBody<'a> =
+        serde_json::from_slice(bytes).map_err(|_| ManifestError::Unreadable)?;
+    let body = signed.manifest.get();
+    if !signature_verifies(body.as_bytes(), &signed.signature, release_key) {
+        return Err(ManifestError::Signature);
+    }
+    Ok(body)
+}
+
+pub fn verified_release_body<'a>(
+    bytes: &'a [u8],
+    release_key: &VerifyingKey,
+    expected_version: Option<&str>,
+) -> Result<&'a str, ManifestError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OfAnyAge {
+        platform_version: String,
+    }
+
+    let body = signed_body(bytes, release_key)?;
+    let OfAnyAge { platform_version } =
+        serde_json::from_str(body).map_err(|_| ManifestError::Unreadable)?;
+    if expected_version.is_some_and(|expected| expected != platform_version) {
+        return Err(ManifestError::OtherVersion(platform_version));
+    }
+    Ok(body)
+}
+
+pub(crate) fn signature_verifies(
+    message: &[u8],
+    encoded_signature: &str,
+    release_key: &VerifyingKey,
+) -> bool {
+    BASE64
+        .decode(encoded_signature.trim())
+        .ok()
+        .and_then(|bytes| Signature::from_slice(&bytes).ok())
+        .is_some_and(|signature| release_key.verify(message, &signature).is_ok())
+}
+
 pub(crate) fn parse_next_pin(encoded: &str) -> Result<VerifyingKey, ManifestError> {
-    let decoded = BASE64
-        .decode(encoded.trim())
-        .map_err(|_| ManifestError::Pin)?;
-    let bytes: [u8; 32] = decoded.try_into().map_err(|_| ManifestError::Pin)?;
-    VerifyingKey::from_bytes(&bytes).map_err(|_| ManifestError::Pin)
+    public_key_from_base64(encoded).ok_or(ManifestError::Pin)
+}
+
+pub fn public_key_from_base64(encoded: &str) -> Option<VerifyingKey> {
+    let bytes = BASE64.decode(encoded.trim()).ok()?;
+    VerifyingKey::from_bytes(&bytes.try_into().ok()?).ok()
 }
 
 fn pins_every_service(manifest: &ReleaseManifest) -> bool {
@@ -202,4 +253,43 @@ fn image_is_repository(image: &str) -> bool {
 
 pub(crate) fn image_names_a_tag(image: &str) -> bool {
     image.rsplit('/').next().unwrap_or(image).contains(':')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{other_signing_key, release_signing_key};
+
+    fn signed(body: &str, key: &SigningKey) -> Vec<u8> {
+        let signature = BASE64.encode(key.sign(body.as_bytes()).to_bytes());
+        format!(r#"{{"manifest":{body},"signature":"{signature}"}}"#).into_bytes()
+    }
+
+    #[test]
+    fn a_release_of_any_age_is_read_only_when_its_signature_and_version_match() {
+        let key = release_signing_key().verifying_key();
+        let body = r#"{"platformVersion":"0.1.4","services":[],"later":true}"#;
+        let release = signed(body, &release_signing_key());
+
+        for expected in [None, Some("0.1.4")] {
+            assert_eq!(verified_release_body(&release, &key, expected), Ok(body));
+        }
+        assert_eq!(
+            verified_release_body(&release, &key, Some("0.1.5")),
+            Err(ManifestError::OtherVersion("0.1.4".to_string()))
+        );
+        let forged = signed(body, &other_signing_key());
+        assert_eq!(
+            verified_release_body(&forged, &key, None),
+            Err(ManifestError::Signature)
+        );
+        let os = signed(
+            r#"{"kind":"os","osVersion":"0.1.4"}"#,
+            &release_signing_key(),
+        );
+        assert_eq!(
+            verified_release_body(&os, &key, None),
+            Err(ManifestError::Unreadable)
+        );
+    }
 }

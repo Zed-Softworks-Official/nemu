@@ -1,0 +1,11 @@
+# One public key, for root. Nothing else is accepted.
+HostKey /run/nemu-support-access/host-key
+AuthorizedKeysFile /run/nemu-os/support-access
+AllowUsers root
+PermitRootLogin prohibit-password
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PidFile none
+Subsystem sftp internal-sftp

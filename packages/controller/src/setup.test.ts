@@ -67,6 +67,31 @@ for (const via of ['lan', 'relay'] as const) {
             ])
         })
 
+        it('renames an outlet of a strip', async () => {
+            const { home, connection } = await connected(via)
+            home.setDevices([
+                {
+                    ...lamp(),
+                    type: 'strip',
+                    protocol: 'matter',
+                    state: {
+                        outlets: [
+                            { id: '1', name: 'Kettle', state: 'OFF' },
+                            { id: '2', name: 'Toaster', state: 'OFF' },
+                        ],
+                    },
+                },
+            ])
+            await connection.patchOutlet('lamp', '1', { name: 'Radio' })
+            assert.deepEqual((await connection.getDevices())[0]?.state, {
+                outlets: [
+                    { id: '1', name: 'Radio', state: 'OFF' },
+                    { id: '2', name: 'Toaster', state: 'OFF' },
+                ],
+            })
+            assert.deepEqual(home.setupRequests, [{ type: 'patchOutlet', via }])
+        })
+
         it('assigns a Device, or a Component, to a Room', async () => {
             const { connection } = await connected(via)
             assert.equal(

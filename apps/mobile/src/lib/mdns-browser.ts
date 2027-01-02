@@ -10,9 +10,14 @@ export type MdnsService = {
     txt: Record<string, string>
 }
 
-export type LanBrowser = (options?: {
+export type LanBrowserOptions = {
     signal?: AbortSignal
-}) => Promise<LocalAddress[]>
+    controllerId?: string
+}
+
+export type LanBrowser = (
+    options?: LanBrowserOptions
+) => Promise<LocalAddress[]>
 
 const BROWSE_WINDOW_MS = 2_000
 
@@ -50,25 +55,36 @@ export const browseMdns: LanBrowser = async (options) => {
     const discovery = loadServiceDiscovery()
     if (!discovery || options?.signal?.aborted) return []
 
+    const { signal, controllerId } = options ?? {}
     const found: LocalAddress[] = []
+    let finish = () => {}
+    const finished = new Promise<void>((resolve) => {
+        finish = resolve
+    })
     const listener = discovery.addEventListener('serviceFound', (service) => {
-        for (const address of serviceAddresses(service)) {
+        const addresses = serviceAddresses(service)
+        for (const address of addresses) {
             if (!found.some((known) => known.host === address.host)) {
                 found.push(address)
             }
         }
+        if (
+            controllerId &&
+            addresses.some((address) => address.controllerId === controllerId)
+        ) {
+            finish()
+        }
     })
+    signal?.addEventListener('abort', finish)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
         await discovery.startSearch(NEMU_MDNS_SERVICE)
-        await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, BROWSE_WINDOW_MS)
-            options?.signal?.addEventListener('abort', () => {
-                clearTimeout(timer)
-                resolve()
-            })
-        })
+        timer = setTimeout(finish, BROWSE_WINDOW_MS)
+        await finished
     } catch {
     } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', finish)
         listener.remove()
         await discovery.stopSearch(NEMU_MDNS_SERVICE).catch(() => {})
     }

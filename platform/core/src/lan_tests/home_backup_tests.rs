@@ -19,6 +19,7 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::local_pairing::{RestoreKeyPayload, seal_restore_key_with_ikm};
 use nemu_home::relay_crypto::recovery_key::{RecoveryKey, wrap_to_recovery_key};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
+use nemu_home::test_support::host_time;
 use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
@@ -671,6 +672,7 @@ impl UpdaterControl for InstalledUpdater {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            os: None,
             canary_convex_site_url: None,
         })
     }
@@ -947,7 +949,7 @@ async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
 
 pub(super) async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     let home = Home::new().await;
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, host_time(Utc::now(), None))
         .await
         .unwrap();
     with_archiver(home)
@@ -1027,6 +1029,33 @@ async fn restore_a_home_on_new_hardware_during_the_claim_window() {
         body_of(outcome, "restoreOutcome")["restore"]["state"],
         "restored"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_controller_restart_makes_restore_a_home_reachable_again() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, _archiver) = with_archiver(Home::new().await);
+    online(&home);
+    let foreign = foreign_backup();
+    let key = || Some(RestoreKeyPayload::BackupKey(foreign.key));
+    let start_core = async |boot, now| {
+        claim::open_on_boot(
+            &home.state.db,
+            CONTROLLER_ID,
+            host_time(now, Some(uuid::Uuid::from_u128(boot))),
+        )
+        .await
+        .unwrap()
+    };
+    start_core(1, Utc::now() - chrono::Duration::hours(1)).await;
+    let refused = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(code(&refused), "claim_window_closed", "{refused}");
+
+    start_core(2, Utc::now()).await;
+
+    let started = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(started["state"], "started", "{started}");
 }
 
 #[tokio::test]

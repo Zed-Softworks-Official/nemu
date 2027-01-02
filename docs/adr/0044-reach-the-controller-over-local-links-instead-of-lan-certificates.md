@@ -1,6 +1,6 @@
 # Reach the Controller over Local links instead of LAN certificates
 
-Status: accepted; implemented in NEM-318.
+Status: accepted; implemented in NEM-318. Amended on 2027-01-01 to let Matter commissioning and Matter Wi-Fi setup run over the Relay (see "Actions that need a Local link").
 
 This supersedes the LAN TLS paragraph of ADR-0009. It amends ADR-0011 (Convex keeps no ACME records), ADR-0023 (one protocol, now one envelope format on every path), ADR-0034 (the LAN-only actions become a Local link rule), ADR-0039 (how Presence is proven), ADR-0042 (the Service log tail runs only on a Local link) and ADR-0043 (how clients read Update status while Core is down).
 
@@ -11,9 +11,28 @@ We drop LAN certificates entirely and reach the Controller over a **Local link**
 - **Browser.** A WebRTC data channel to Core. The browser and Core exchange offers through a short-lived Convex mailbox that signed-in Accounts can use before pairing. Core signs its offer, including its DTLS fingerprint, with its identity key. Only host addresses are offered, with no STUN or TURN, so a Local link is always a direct LAN path. Away from home the browser uses the Relay.
 - **Mobile app.** A plain WebSocket to Core, found over mDNS or a typed IP address, trusting only the Controller key it pinned at pairing. It needs no internet, so ADR-0003 still holds.
 - **One message format.** Every request from an Access Client, on every path, is a sealed, signed envelope. The action set becomes the only Access Client API. The HTTP API for Access Clients and Local sessions are retired. Core keeps plain HTTP only for health, identify and the WebSocket upgrade, and stops serving TLS.
-- **Presence.** Core tags each request with the path it arrived on. Presence checks (First-Owner claim, Local pairing, Recovery Key recovery, deleting a Home), the Matter and Wi-Fi actions, the Service log tail and opening an Updater link require a Local link.
+- **Presence.** Core tags each request with the path it arrived on. Some actions require a Local link. "Actions that need a Local link" below lists them.
 - **Updater.** While Core is up, the browser asks Core to set up a second WebRTC link to the Updater. Core passes the offer over the Unix socket and vouches for the Updater's answer in its own signed response, so the link stays open while Core is paused or restarting. The Updater accepts offers only from its socket. The app reads the ADR-0043 status body over plain HTTP on 6369. The LAN certificate file, CORS and private-network-access headers go.
 - **Convex.** It loses the LAN hostname, LAN IP, certificate and CSR fields, the ACME accounts, the DNS-01 flow, and the Vercel DNS credentials. It gains only short-lived connection offers, which are traffic metadata under privacy rule 3, and lists unclaimed Controllers by public IP only while their Claim window is open.
+
+## Actions that need a Local link
+
+Amended on 2027-01-01 (NEM-619). This ADR first kept every Matter and Wi-Fi action on Local links. That carried over ADR-0034's interim limit, which existed because Convex could read Relay envelopes. They are now sealed end to end (ADR-0001, NEM-63), so Convex can't read a pairing code or a Wi-Fi password, and the reason for the limit is gone.
+
+**Allowed over the Relay, for Owners and Members:** starting Matter commissioning, and reading or saving the Matter Wi-Fi network. Authorization is the same as on a Local link. Each commissioning started over the Relay writes the Audit log entry ADR-0034 describes, with no Device identifiers, pairing code or credentials. Reading Matter Wi-Fi returns whether a network is saved and its name, never the password, on either path.
+
+**Still only on a Local link:**
+
+- **Presence checks:** First-Owner claim, Local pairing (including accepting an Invitation), Recovery Key recovery and deleting a Home. Reaching the Controller over the Home network is the proof.
+- **Controller Wi-Fi:** scanning, joining, confirming and forgetting the network the Controller itself uses (ADR-0054). This is not Matter Wi-Fi. A wrong change can cut the Controller off, and the Owner must be there to confirm it.
+- **Recovery Key and Home files:** replacing the Recovery Key, saving or reading a local backup, and restoring a Home.
+- **Direct connections:** the Service log tail (ADR-0042) and opening an Updater link.
+
+Everything else works the same on both paths. A new action that needs a Local link is added to this list, with its reason.
+
+NEM-98 removed the limit on Matter from Core and the clients.
+
+We considered keeping the limit as defense in depth. Someone who records Relay envelopes and later gets the Controller's private key could open them and read a Wi-Fi password. We accept that: the same person could already open every other recorded request. Keeping the limit would leave a person whose phone fell back to the Relay unable to add a Device they are standing next to, which is the case ADR-0034 set out to fix.
 
 ## Considered options
 

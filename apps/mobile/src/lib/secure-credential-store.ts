@@ -134,6 +134,13 @@ export function createSecureLastHostStore(
 
 const UPDATE_MEMORY_WRITE_EVERY_MS = 60_000
 
+function sameButForHeardAt(a: LastSeenUpdate, b: LastSeenUpdate): boolean {
+    return (
+        JSON.stringify({ ...a, heardAt: 0 }) ===
+        JSON.stringify({ ...b, heardAt: 0 })
+    )
+}
+
 export function createSecureUpdateMemoryStore(
     accountId: string
 ): UpdateMemoryStore {
@@ -156,9 +163,7 @@ export function createSecureUpdateMemoryStore(
             const fresh =
                 update !== null &&
                 last != null &&
-                last.kind === update.kind &&
-                last.expectedUntil === update.expectedUntil &&
-                last.platformVersion === update.platformVersion &&
+                sameButForHeardAt(last, update) &&
                 update.heardAt - last.heardAt < UPDATE_MEMORY_WRITE_EVERY_MS
             if (fresh || (update === null && last === null)) return
             written.set(controllerId, update)
@@ -198,7 +203,20 @@ export function createSecureHomeListStore(accountId: string): HomeListStore {
 export function createSecureAttentionDismissalStore(
     accountId: string
 ): AttentionDismissalStore {
-    const key = accountKey(accountId, 'dismissed-automation-banners')
+    return secureDismissalStore(
+        accountKey(accountId, 'dismissed-automation-banners')
+    )
+}
+
+export function createSecureFallbackDismissalStore(
+    accountId: string
+): AttentionDismissalStore {
+    return secureDismissalStore(
+        accountKey(accountId, 'dismissed-update-fallbacks')
+    )
+}
+
+function secureDismissalStore(key: string): AttentionDismissalStore {
     return textAttentionDismissalStore(
         () => SecureStore.getItem(key),
         (text) => SecureStore.setItem(key, text)

@@ -85,7 +85,7 @@ export function attentionBannerText(
         case 'schedulesPaused':
             return {
                 title: 'Schedules are paused',
-                detail: `The Controller's clock isn't synchronized, so Automations won't run on their schedules until it is. Check that the Controller is online.${
+                detail: `The Controller’s clock isn’t synchronized, so Automations won’t run on their schedules until it is. Check that the Controller is online.${
                     item.since
                         ? ` Paused since ${instantText(item.since, timezone)}.`
                         : ''

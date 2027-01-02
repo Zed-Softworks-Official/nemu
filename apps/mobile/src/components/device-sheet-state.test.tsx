@@ -82,13 +82,52 @@ describe.each([
         ['cover', { state: 'OPEN', position: 60 }, ['Open', '60%']],
     ])('shows what a %s reports', async (type, state, texts) => {
         await show(home(type, state))
-        await screen.findByLabelText('Device name')
+        await screen.findByRole('button', { name: 'Rename' })
         for (const text of texts) {
             expect(screen.getAllByText(text).length).toBeGreaterThan(0)
         }
         expect(screen.queryByText(/100/)).toBeNull()
         expect(screen.queryByText(NOT_REPORTED)).toBeNull()
         expect(screen.queryByText(NOTHING_TO_SHOW)).toBeNull()
+    })
+
+    it('labels what an offline Device last reported', async () => {
+        const controller = home('sensor', { temperature: 21.4 })
+        controller.devices = controller.devices.map((device) => ({
+            ...device,
+            online: false,
+        }))
+        await show(controller)
+        await screen.findByText('21.4 °C (last known)')
+        expect(screen.getByText('Offline')).toBeTruthy()
+        expect(screen.getByText('This Device is offline')).toBeTruthy()
+        expect(screen.getByText('You see its last known values.')).toBeTruthy()
+    })
+
+    it('says what it does not know about a Device', async () => {
+        await show(home('sensor', { temperature: 21.4 }))
+        await screen.findByText('Details')
+        expect(screen.getByText('Model')).toBeTruthy()
+        expect(screen.getByText('Manufacturer')).toBeTruthy()
+        expect(screen.getAllByText('Unknown')).toHaveLength(2)
+    })
+
+    it('offers to load the Rooms again when they did not load', async () => {
+        const controller = home('sensor', { temperature: 21.4 })
+        controller.rooms = [{ id: 'den', name: 'Den', sortOrder: 1 }]
+        controller.roomsAvailable = false
+        await show(controller)
+        await screen.findByText('Couldn’t load the Rooms')
+        expect(
+            screen.getByText('The Room can’t be changed until they load.')
+        ).toBeTruthy()
+
+        controller.roomsAvailable = true
+        await act(async () => {
+            fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+        })
+        expect(await screen.findByLabelText('Den')).toBeTruthy()
+        expect(screen.queryByText('Couldn’t load the Rooms')).toBeNull()
     })
 
     it('controls each gang of a switch by its own endpoint', async () => {
@@ -99,6 +138,7 @@ describe.each([
         await show(controller)
         const right = await screen.findByLabelText('Thing Right')
         expect(screen.getByLabelText('Thing Left').props.value).toBe(true)
+        expect(screen.getByText('1 of 2 on')).toBeTruthy()
 
         await act(async () => {
             fireEvent(right, 'valueChange', true)
@@ -125,15 +165,15 @@ describe.each([
         controller.devicesAvailable = false
         await show(controller)
 
-        await screen.findByText('Devices couldn’t be loaded')
-        expect(screen.getByText('Relay command timed out')).toBeTruthy()
+        await screen.findByText('Couldn’t load the Devices')
+        expect(screen.getByText(/Relay command timed out/)).toBeTruthy()
 
         controller.devicesAvailable = true
         await act(async () => {
             fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
         })
         await screen.findByLabelText('Thing Power')
-        expect(screen.queryByText('Devices couldn’t be loaded')).toBeNull()
+        expect(screen.queryByText('Couldn’t load the Devices')).toBeNull()
     })
 
     it('keeps the last values and says a refresh failed', async () => {
@@ -147,16 +187,21 @@ describe.each([
                     <DevicesView />
                 </>
             )
-            await screen.findByLabelText('Device name')
+            await screen.findByRole('button', { name: 'Rename' })
             controller.devicesAvailable = false
             await act(async () => {
                 await jest.advanceTimersByTimeAsync(5_000)
             })
 
             expect(
-                screen.getAllByText('Devices couldn’t be refreshed')
+                screen.getAllByText('Couldn’t refresh the Devices')
             ).toHaveLength(2)
             expect(screen.getAllByLabelText('Thing Power')).toHaveLength(2)
+            expect(screen.getAllByText('Last known · On')).toHaveLength(2)
+            expect(screen.queryByText('On')).toBeNull()
+            for (const power of screen.getAllByLabelText('Thing Power')) {
+                expect(power.props.disabled).toBe(true)
+            }
         } finally {
             jest.useRealTimers()
         }

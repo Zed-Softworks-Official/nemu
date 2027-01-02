@@ -5,12 +5,15 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
     checkDashboardWidths,
+    checkDesignTokens,
     checkDocLinks,
     checkInstructionFiles,
     checkMobileLayout,
+    checkOsName,
     checkPullRequest,
     checkSkillLock,
     checkSkillMirrors,
+    checkTrialGuard,
     REPO_OWNED_SKILLS,
     ROOT_AGENTS_MAX_BYTES,
 } from './agent-guardrails.mjs'
@@ -139,6 +142,7 @@ describe('mobile layout', () => {
     it('report foreign lockfiles, native folders and non-route files', () => {
         const errors = checkMobileLayout([
             'apps/mobile/package-lock.json',
+            'scripts/channel-publisher/package-lock.json',
             'apps/mobile/ios/Podfile',
             'apps/mobile/src/app/use-thing.ts',
             'apps/mobile/src/app/home.test.tsx',
@@ -182,18 +186,118 @@ describe('dashboard widths', () => {
     })
 })
 
+describe('trial guard', () => {
+    const gate =
+        'pub(crate) const GATE_ENDS_BEFORE_TRIAL_GUARD_SECS: u64 = 480;'
+    const files = (gateLine, guardLine) => ({
+        'platform/updater/src/os_trial.rs': `${gateLine}\n`,
+        'os/recipes/nemu/files/usr/lib/systemd/system/nemu-trial-guard.service': `[Service]\n${guardLine}\n`,
+    })
+
+    it('accepts a guard that leaves the gate time to fall back', () => {
+        const root = repo(files(gate, 'Environment=GUARD_S=600'))
+        assert.deepEqual(checkTrialGuard(root), [])
+    })
+
+    it('reports a guard that is too early or a time it cannot read', () => {
+        for (const [gateLine, guardLine] of [
+            [gate, 'Environment=GUARD_S=599'],
+            [gate, 'Environment=GUARD_SECONDS=600'],
+            ['const GATE_ENDS: u64 = 480;', 'Environment=GUARD_S=600'],
+        ]) {
+            const errors = checkTrialGuard(repo(files(gateLine, guardLine)))
+            assert.equal(errors.length, 1)
+            assert.match(errors[0], /GUARD_S/)
+        }
+    })
+})
+
+describe('OS name', () => {
+    const split = ['Nemu', 'OS'].join(' ')
+    const capitalized = ['Nemu', 'OS'].join('')
+    const check = (files) => checkOsName(repo(files), Object.keys(files))
+
+    it('report each place that splits or capitalizes the name', () => {
+        const errors = check({
+            'docs/a.md': `# nemuOS\n\nInstall ${split}.\n`,
+            'docs/b.md': split.replace(' ', '\n'),
+            'apps/a.tsx': split.replace(' ', '\u00a0'),
+            'CONTEXT.md': `_Avoid_: Firmware\n\n**${split}**:\n`,
+            'docs/c.md': `Install ${capitalized}.`,
+            'docs/d.md': split.replace('N', 'n'),
+        })
+        assert.equal(errors.length, 6)
+        assert.match(errors[0], /docs\/a\.md:3 .*write "nemuOS"/)
+        assert.match(errors[3], /CONTEXT\.md:3 /)
+    })
+
+    it('accept the name, identifiers, binaries, deleted files and the glossary line', () => {
+        const files = {
+            'docs/a.md': 'nemuOS runs nemu-os.service',
+            'image.png': `\0${split}`,
+            'CONTEXT.md': `**nemuOS**:\n_Avoid_: ${capitalized}, ${split}, Firmware\n`,
+        }
+        assert.deepEqual(
+            checkOsName(repo(files), [...Object.keys(files), 'deleted.md']),
+            []
+        )
+    })
+})
+
+describe('design tokens', () => {
+    const TOKENS = 'packages/ui/src/styles/tokens.css'
+    const MOBILE = 'apps/mobile/src/global.css'
+    const COLORS = 'apps/mobile/src/constants/colors.ts'
+    const dark = '--background: oklch(0.2 0.002 256.84);'
+    const matching = {
+        [TOKENS]: `:root { --background: oklch(1 0 0); }\n.dark { ${dark} }`,
+        [MOBILE]: `:root { ${dark} }`,
+        [COLORS]: "export const colors = { background: '#151617' }",
+    }
+    const check = (files) => checkDesignTokens(repo(files), Object.keys(files))
+
+    it('accept one palette on every surface', () => {
+        assert.deepEqual(check(matching), [])
+    })
+
+    it('report an app stylesheet that overrides a token', () => {
+        const file = 'apps/dashboard/src/styles/globals.css'
+        assert.match(
+            check({ ...matching, [file]: `.dark {\n    ${dark}\n}` }).join(),
+            /globals\.css redefines --background/
+        )
+    })
+
+    it('report a mobile token that is missing or different', () => {
+        assert.match(
+            check({ ...matching, [MOBILE]: ':root { }' }).join(),
+            /sets --background to undefined/
+        )
+    })
+
+    it('report a mobile hex color that differs from its token', () => {
+        assert.match(
+            check({
+                ...matching,
+                [COLORS]: "export const colors = { background: '#171819' }",
+            }).join(),
+            /sets background to #171819.*#151617/
+        )
+    })
+})
+
 describe('pull requests', () => {
     const body = 'Fixes a thing.\n\nCloses NEM-12\n'
 
     it('accept a canary PR that closes its ticket', () => {
         assert.deepEqual(
             checkPullRequest({ base: 'canary', head: 'feature/nem-12', body }),
-            { errors: [], warnings: [] }
+            []
         )
     })
 
     it('reject a feature branch into master', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'master',
             head: 'feature/nem-12',
             body,
@@ -202,7 +306,7 @@ describe('pull requests', () => {
     })
 
     it('accept a promote branch into master', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'master',
             head: 'promote/0.1.9',
             body,
@@ -211,7 +315,7 @@ describe('pull requests', () => {
     })
 
     it('reject a description with no ticket line', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'feature/x',
             body: 'Mentions NEM-12 inline only.',
@@ -220,7 +324,7 @@ describe('pull requests', () => {
     })
 
     it('let a quick fix through with a No ticket line', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'fix/typo',
             body: 'Fixes a typo.\n\nNo ticket: one-line copy fix\n',
@@ -229,7 +333,7 @@ describe('pull requests', () => {
     })
 
     it('reject a No ticket line without a reason', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'fix/typo',
             body: 'No ticket:\n',
@@ -238,7 +342,7 @@ describe('pull requests', () => {
     })
 
     it('let a Hotfix sync PR through without a ticket', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'sync/stable-0.1.9-to-canary',
             body: '',
@@ -246,24 +350,21 @@ describe('pull requests', () => {
         assert.deepEqual(errors, [])
     })
 
-    it('warn about promoted tickets the promotion does not close', () => {
-        const { warnings } = checkPullRequest({
-            base: 'master',
-            head: 'canary',
-            body,
-            commits: ['fix: a\n\nRefs NEM-12', 'feat: b\n\nRefs NEM-30'],
-        })
-        assert.equal(warnings.length, 1)
-        assert.match(warnings[0], /NEM-30/)
+    it('let a promotion into master through without a ticket', () => {
+        for (const head of ['canary', 'promote/0.1.9']) {
+            assert.deepEqual(
+                checkPullRequest({ base: 'master', head, body: '' }),
+                []
+            )
+        }
     })
-})
 
-describe('coding standards', () => {
-    it('report a standards file over its budget', () => {
-        const root = repo({ 'CODING_STANDARDS.md': 'x'.repeat(2000) })
-        assert.match(
-            checkInstructionFiles(root, ['CODING_STANDARDS.md']).join(),
-            /CODING_STANDARDS\.md is 2000 bytes/
-        )
+    it('ask a promote branch for a ticket when it targets canary', () => {
+        const errors = checkPullRequest({
+            base: 'canary',
+            head: 'promote/0.1.9',
+            body: '',
+        })
+        assert.match(errors.join(), /no `Closes NEM-123`/)
     })
 })

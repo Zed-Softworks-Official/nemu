@@ -9,6 +9,7 @@ import {
     signLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
 import { ControllerConnection } from './connection.ts'
+import { UPDATE_SILENCE_LIMIT_MS } from './followed-update.ts'
 import {
     FakeLinkController,
     FakePeerConnection,
@@ -21,7 +22,6 @@ import { openUpdaterLink } from './transports/local-link-open.ts'
 import {
     createMemoryUpdateMemoryStore,
     UPDATE_POLL_MS,
-    UPDATE_SILENCE_LIMIT_MS,
     type UpdateMemoryStore,
 } from './update-follower.ts'
 

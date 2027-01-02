@@ -260,8 +260,8 @@ fn claim_window_closed() -> Error {
     Error::forbidden(
         "claim_window_closed",
         format!(
-            "This Controller's Claim window has closed. Reopen it on the Controller's host with `{}`.",
-            claim::OPEN_COMMAND
+            "This Controller's Claim window has closed. {}",
+            claim::REOPEN_BY_RESTARTING
         ),
     )
 }
@@ -303,7 +303,7 @@ impl From<PairingError> for Error {
 pub(crate) fn resolve_pairing_authority_on(
     conn: &mut diesel::PgConnection,
     account: &AccountIdentity,
-    now: chrono::DateTime<chrono::Utc>,
+    now: crate::host_time::HostTime,
 ) -> Result<PairingAuthority, PairingError> {
     use crate::db::schema::members;
     use diesel::prelude::*;

@@ -1,34 +1,44 @@
-import { useController } from '@nemu/controller'
+import {
+    capabilitiesForDevice,
+    controlsForDevice,
+    deviceDetails,
+    deviceNotFoundCopy,
+    deviceOfflineCopy,
+    failureTitle,
+    noReadingsText,
+    removeDeviceConfirmation,
+    stateReadingsForDevice,
+    useController,
+} from '@nemu/controller'
 import type { Device } from '@nemu/protocol'
+import { useRouter, useSegments } from 'expo-router'
+import { Lamp, Pencil, Trash2 } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
+import { Confirmation } from '~/components/confirmation'
 import {
-    availabilityLabel,
-    CapabilityReadings,
     ControlRow,
     LoadErrorBanner,
+    ReadingRow,
+    Readings,
+    useDeviceStatus,
+    useLastKnown,
 } from '~/components/control-surface'
-import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import {
     RoomChoice,
     SetupStatus,
-    SetupTextInput,
+    StatusLine,
     useSetupAction,
 } from '~/components/device-setup'
 import { useHomeControl } from '~/components/home-control'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
-import {
-    capabilitiesForDevice,
-    controlsForDevice,
-    stateReadingsForDevice,
-} from '~/lib/device-control'
+import { renameDeviceHref } from '~/lib/tab-routes'
 
 export function DeviceSheet({
     deviceId,
@@ -37,40 +47,19 @@ export function DeviceSheet({
     deviceId: string
     onClose: () => void
 }) {
-    const {
-        devices,
-        status,
-        stale,
-        loadFailed,
-        capabilities,
-        capabilitiesCurrent,
-        setSetupState,
-    } = useHomeControl()
+    const { devices, capabilities, capabilitiesCurrent, setSetupState } =
+        useHomeControl()
+    const lastKnown = useLastKnown()
+    const statusOf = useDeviceStatus()
     const device = devices?.find((candidate) => candidate.id === deviceId)
 
     useEffect(() => {
-        for (const subject of ['rename', 'device-room', 'remove']) {
+        for (const subject of ['device-room', 'remove']) {
             setSetupState(`${subject}:${deviceId}`, { phase: 'idle' })
         }
     }, [deviceId, setSetupState])
 
-    if (!device) {
-        return (
-            <ControllerSheet onClose={onClose} title="Device">
-                <LoadErrorBanner />
-                {loadFailed ? null : devices === undefined &&
-                  status.mode !== 'offline' ? (
-                    <ActivityIndicator color={colors.primary} />
-                ) : (
-                    <Text className="text-muted-foreground text-sm">
-                        {devices === undefined
-                            ? 'This Device can’t be shown until the Controller is reached.'
-                            : 'This Device is no longer in this Home.'}
-                    </Text>
-                )}
-            </ControllerSheet>
-        )
-    }
+    if (!device) return <MissingDeviceSheet onClose={onClose} />
 
     const controls = controlsForDevice(device)
     const measurements = capabilitiesForDevice(device, capabilities)
@@ -80,11 +69,17 @@ export function DeviceSheet({
 
     return (
         <ControllerSheet
-            detail={availabilityLabel(device, stale)}
+            detail={statusOf(device)}
             onClose={onClose}
             title={device.name}
         >
             <LoadErrorBanner />
+            {device.online || lastKnown ? null : (
+                <Notice
+                    {...deviceOfflineCopy(controls.length > 0)}
+                    tone="warning"
+                />
+            )}
             {controls.length > 0 ? (
                 <SheetSection title="Controls">
                     {controls.map((control) => (
@@ -98,25 +93,30 @@ export function DeviceSheet({
             ) : null}
             {measurements.length > 0 || readings.length > 0 ? (
                 <SheetSection title="Readings">
-                    <CapabilityReadings
-                        capabilities={readings}
-                        current={!stale}
+                    <Readings
+                        current={device.online && !lastKnown}
+                        readings={readings}
                     />
-                    <CapabilityReadings
-                        capabilities={measurements}
+                    <Readings
                         current={capabilitiesCurrent}
+                        readings={measurements}
                     />
                 </SheetSection>
             ) : null}
             {reports ? null : (
                 <Text className="text-muted-foreground text-sm leading-relaxed">
-                    {hasState(device)
-                        ? 'This Device reports nothing this app can show yet.'
-                        : 'This Device hasn’t reported its state to the Controller yet. It appears here as soon as it does.'}
+                    {noReadingsText(device)}
                 </Text>
             )}
+            <SheetSection title="Details">
+                {deviceDetails(device).map(({ label, value }) => (
+                    <ReadingRow current key={label} label={label}>
+                        {value}
+                    </ReadingRow>
+                ))}
+            </SheetSection>
             <SheetSection title="Edit">
-                <DeviceRename device={device} />
+                <RenameDevice device={device} />
                 <DeviceRoom device={device} />
                 <DeviceRemoval device={device} onRemoved={onClose} />
             </SheetSection>
@@ -124,54 +124,54 @@ export function DeviceSheet({
     )
 }
 
-function hasState(device: Device): boolean {
-    return Object.keys(device.state ?? {}).length > 0
+export function MissingDeviceSheet({ onClose }: { onClose: () => void }) {
+    const { devices, live, loadFailed } = useHomeControl()
+    return (
+        <ControllerSheet
+            missing={
+                devices === undefined
+                    ? 'The Device’s controls and readings'
+                    : undefined
+            }
+            onClose={onClose}
+            title="Device"
+        >
+            <LoadErrorBanner />
+            {devices ? (
+                <Empty
+                    description={deviceNotFoundCopy.description}
+                    icon={Lamp}
+                    title={deviceNotFoundCopy.title}
+                />
+            ) : live && !loadFailed ? (
+                <ActivityIndicator color={colors.primary} />
+            ) : null}
+        </ControllerSheet>
+    )
 }
 
-function DeviceRename({ device }: { device: Device }) {
-    const { renameDevice } = useController()
-    const { reachable } = useControllerSheet()
-    const { state, run, dismiss, busy } = useSetupAction(`rename:${device.id}`)
-    const [name, setName] = useState(device.name)
-    const trimmed = name.trim()
-    const enabled = reachable && !busy
-
+function RenameDevice({ device }: { device: Device }) {
+    const router = useRouter()
+    const segments = useSegments()
+    const { live } = useHomeControl()
     return (
-        <View className="gap-2">
-            <SetupTextInput
-                editable={enabled}
-                label="Device name"
-                onChangeText={setName}
-                value={name}
+        <View className="flex-row">
+            <Button
+                disabled={!live}
+                icon={Pencil}
+                onPress={() =>
+                    router.push(renameDeviceHref(segments, device.id))
+                }
+                title="Rename"
+                variant="outline"
             />
-            <View className="flex-row">
-                <Button
-                    disabled={
-                        !enabled || trimmed === '' || trimmed === device.name
-                    }
-                    onPress={() =>
-                        run(
-                            () =>
-                                renameDevice({
-                                    deviceId: device.id,
-                                    name: trimmed,
-                                }),
-                            `Renamed to ${trimmed}`
-                        )
-                    }
-                    title="Save name"
-                    variant="outline"
-                />
-            </View>
-            <SetupStatus onDismiss={dismiss} state={state} />
         </View>
     )
 }
 
 function DeviceRoom({ device }: { device: Device }) {
-    const { rooms } = useHomeControl()
+    const { live: reachable, rooms } = useHomeControl()
     const { assignRoom } = useController()
-    const { reachable } = useControllerSheet()
     const { state, run, dismiss, busy } = useSetupAction(
         `device-room:${device.id}`
     )
@@ -194,7 +194,12 @@ function DeviceRoom({ device }: { device: Device }) {
                 rooms={rooms}
                 selected={current}
             />
-            <SetupStatus onDismiss={dismiss} state={state} />
+            {busy ? <StatusLine>Saving…</StatusLine> : null}
+            <SetupStatus
+                failure={failureTitle.changeDeviceRoom}
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }
@@ -207,8 +212,7 @@ function DeviceRemoval({
     onRemoved: () => void
 }) {
     const { removeDevice } = useController()
-    const { showNotice } = useHomeControl()
-    const { reachable } = useControllerSheet()
+    const { live: reachable, showNotice } = useHomeControl()
     const { state, run, dismiss, busy } = useSetupAction(`remove:${device.id}`)
     const [confirming, setConfirming] = useState(false)
 
@@ -228,37 +232,29 @@ function DeviceRemoval({
     return (
         <View className="gap-3">
             {confirming ? (
-                <View className="gap-3">
-                    <Text className="text-foreground text-sm leading-relaxed">
-                        Remove {device.name} from this Home? It will need to be
-                        set up again before you can use it.
-                    </Text>
-                    <View className="flex-row gap-3">
-                        <Button
-                            disabled={!reachable || busy}
-                            onPress={remove}
-                            title={`Remove ${device.name}`}
-                            variant="destructive"
-                        />
-                        <Button
-                            disabled={busy}
-                            onPress={() => setConfirming(false)}
-                            title="Cancel"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
+                <Confirmation
+                    busy={busy}
+                    copy={removeDeviceConfirmation(device)}
+                    disabled={!reachable}
+                    onCancel={() => setConfirming(false)}
+                    onConfirm={() => void remove()}
+                />
             ) : (
                 <View className="flex-row">
                     <Button
                         disabled={!reachable || busy}
+                        icon={Trash2}
                         onPress={() => setConfirming(true)}
-                        title="Remove device"
+                        title="Remove Device"
                         variant="destructive"
                     />
                 </View>
             )}
-            <SetupStatus onDismiss={dismiss} state={state} />
+            <SetupStatus
+                failure={failureTitle.removeDevice}
+                onDismiss={dismiss}
+                state={state}
+            />
         </View>
     )
 }

@@ -88,6 +88,7 @@ fn refusal_of(answer: &Value) -> RestartRefusal {
     let error = &answer["error"];
     match error["code"].as_str().unwrap_or_default() {
         "updateRunning" => RestartRefusal::UpdateRunning,
+        "osUpdateRunning" => RestartRefusal::OsUpdateRunning,
         "backupRunning" => RestartRefusal::BackupRunning,
         "restoreRunning" => RestartRefusal::RestoreRunning,
         "inMaintenance" => RestartRefusal::InMaintenance,
@@ -435,6 +436,7 @@ mod tests {
         let (real, core) = RealRestarter::start("refuses");
         for (job, refusal) in [
             (HostJob::Update, RestartRefusal::UpdateRunning),
+            (HostJob::OsUpdate, RestartRefusal::OsUpdateRunning),
             (HostJob::Backup, RestartRefusal::BackupRunning),
             (HostJob::Restore, RestartRefusal::RestoreRunning),
         ] {

@@ -1,0 +1,333 @@
+#!/bin/bash
+# Sets the Home up with no input. nemu-first-start.service runs it again from
+# the top after a failure or a power cut, until everything is done once.
+#
+# Local recovery (NEM-589) may write "canary" to /run/nemu-os/channel before
+# this runs. Without that file a new Home is on Stable.
+set -euo pipefail
+
+BASE_URL=https://get.nemu.sh
+CONVEX_SITE_URL=https://veracious-goat-294.convex.site
+CLERK_ISSUER=https://clerk.nemu.sh
+
+# A drive sold as 32 GB, with room for the ones that are a little smaller.
+MIN_DRIVE_BYTES=$((28 * 1024 * 1024 * 1024))
+
+HOME_DIR=/opt/nemu
+CARRIED=/usr/share/nemu-os/first-start
+RUN=/run/nemu-os
+
+# On the data partition:
+#   release-unproven   Core has never answered, so a newer Release may replace
+#                      this one
+#   images-incomplete  the images may not be on the drive in full
+#   data-incomplete    PostgreSQL has not made its database. Core has never run
+#                      on this Home data, so nobody can have claimed it
+#   installed          only the announcement is left
+#   finished           first start never runs again
+MARKS=$HOME_DIR/.first-start
+
+# nemu-first-start.service doesn't run this again after this exit status.
+GIVE_UP=78
+
+work=$(mktemp -d)
+failure=''
+stopped() {
+  local status=$?
+  rm -rf "$work"
+  case "$status" in
+    0) ;;
+    "$GIVE_UP") say "$failure" ;;
+    *) say "${failure:-Setting up failed}, trying again" ;;
+  esac
+}
+trap stopped EXIT
+
+# The screen shows this line.
+say() {
+  [ "$(cat "$RUN/first-start" 2>/dev/null)" != "$1" ] || return 0
+  echo "$1"
+  echo "$1" >"$RUN/first-start.new"
+  mv "$RUN/first-start.new" "$RUN/first-start"
+}
+fail() { failure=$1; exit 1; }
+give_up() { failure=$1; exit "$GIVE_UP"; }
+
+mark() {
+  sync
+  touch "$MARKS/$1"
+  sync
+}
+# Without the last sync, a power cut could bring data-incomplete back after Core
+# has run.
+unmark() {
+  sync
+  rm -f "$MARKS/$1"
+  sync
+}
+
+# place MODE SOURCE FILE: FILE is never half written, whenever the power goes.
+place() {
+  mkdir -p "$(dirname "$3")"
+  install -m "$1" "$2" "$3.new"
+  sync "$3.new"
+  mv -T "$3.new" "$3"
+}
+
+# The whole drive that the Home's partition is on.
+drive_bytes() {
+  local partition drive
+  partition=$(findmnt --noheadings --nofsroot --output SOURCE --mountpoint "$HOME_DIR") &&
+    drive=$(lsblk --noheadings --raw --output PKNAME "$partition" | grep .) &&
+    lsblk --noheadings --raw --nodeps --bytes --output SIZE "/dev/$drive" | grep -xE '[0-9]+'
+}
+
+# Never stops a Home whose database was made, on whatever drive.
+check_drive() {
+  local bytes
+  [ -e "$MARKS/data-incomplete" ] || [ -z "$(ls -A volumes/postgres 2>/dev/null)" ] || return 0
+  bytes=$(drive_bytes) || { echo "Can't tell how large this Controller's drive is"; return 0; }
+  [ "$bytes" -ge "$MIN_DRIVE_BYTES" ] ||
+    give_up "This Controller's drive has $(((bytes + 500000000) / 1000000000)) GB. Nemu needs at least 32 GB"
+}
+
+release_channel() {
+  local installed=$HOME_DIR/updater/installed-release.json channel=stable
+  if [ -e "$installed" ]; then
+    channel=$(jq -r .channel "$installed")
+  elif [ -e "$RUN/channel" ]; then
+    channel=$(cat "$RUN/channel")
+  fi
+  case "$channel" in
+    stable | canary) echo "$channel" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Downloads the channel's manifest, for as long as it takes to get a network.
+download_manifest() {
+  local answer status
+  while true; do
+    status=0
+    answer=$(curl -sSL --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
+      -o "$work/manifest.json" -w '%{http_code}' "$BASE_URL/releases/$1.json" 2>/dev/null) || status=$?
+    case "$status/$answer" in
+      0/200) break ;;
+      0/404) say "The $1 channel has no Release yet" ;;
+      0/*) say "get.nemu.sh answered HTTP $answer" ;;
+      60/*) say "No secure connection to get.nemu.sh: waiting for the clock or the network" ;;
+      *) say "Waiting for network" ;;
+    esac
+    sleep 5
+  done
+  say "Setting up"
+}
+
+# The signature covers the bytes between `{"manifest":` and `,"signature":"…"}`.
+# The key has no dates, so this works with a wrong clock.
+verify_manifest() {
+  local manifest=$work/manifest.json signature end length
+  signature=$(jq -er .signature "$manifest" 2>/dev/null) || return 1
+  end=",\"signature\":\"$signature\"}"
+  length=$(($(stat -c %s "$manifest") - ${#end}))
+  [ "$(head -c 12 "$manifest")" = '{"manifest":' ] || return 1
+  [ "$(tail -c "${#end}" "$manifest")" = "$end" ] || return 1
+  head -c "$length" "$manifest" | tail -c +13 >"$work/release.json"
+  base64 -d <<<"$signature" >"$work/signature" 2>/dev/null || return 1
+  # What precedes the key in the DER form of an ed25519 public key.
+  printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' \
+    "$(cat "$HOME_DIR/updater/release-public-key")" >"$work/key.pem"
+  openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin \
+    -in "$work/release.json" -sigfile "$work/signature" >/dev/null 2>&1
+}
+
+# unpack FILTER FILE: decodes a program the Release carries.
+unpack() {
+  jq -jer "$1" "$work/release.json" | base64 -d >"$2" 2>/dev/null && [ -s "$2" ]
+}
+
+unpack_release() {
+  local daemon
+  unpack .updater.arm64 "$work/updater" || return 1
+  for daemon in log-reader archiver restarter; do
+    unpack ".stackFiles[] | select(.path == \"$daemon/arm64.base64\") | .contents" "$work/$daemon" || return 1
+  done
+}
+
+write_env() {
+  local key value
+  {
+    echo POSTGRES_USER=nemu
+    echo POSTGRES_DB=nemu
+    for key in POSTGRES_PASSWORD VALKEY_PASSWORD \
+      MQTT_CORE_PASSWORD MQTT_ZIGBEE2MQTT_PASSWORD MQTT_MATTER_PASSWORD; do
+      value=$(openssl rand -hex 24)
+      echo "$key=$value"
+    done
+    echo "NEMU_CONVEX_SITE_URL=$CONVEX_SITE_URL"
+    echo "NEMU_CLERK_ISSUER=$CLERK_ISSUER"
+    echo NEMU_CONTROLLER_NAME=Home
+    echo NEMU_ZIGBEE_DEVICE=
+    echo TZ=UTC
+  } >"$work/env"
+  place 0600 "$work/env" "$HOME_DIR/.env"
+}
+
+write_home_data() {
+  [ -e zigbee2mqtt/configuration.yaml ] ||
+    place 0644 "$CARRIED/zigbee2mqtt.yaml" "$HOME_DIR/zigbee2mqtt/configuration.yaml"
+  mkdir -p volumes/postgres volumes/matter mosquitto/data run
+  cp -R "$CARRIED/matter/." volumes/matter/
+  # The user of the Matter adapter's container.
+  chown -R 1000:1000 volumes/matter
+}
+
+core_answers() { curl -fsS --max-time 10 http://127.0.0.1:6368/api/health >/dev/null 2>&1; }
+# PostgreSQL listens on no address while it makes its database. If its container
+# dies before that is done, Docker starts it again and it never makes the rest.
+database_answers() {
+  local container restarts
+  ! docker compose exec -T postgres psql -h 127.0.0.1 -U nemu -d nemu -Atc 'select 1' >/dev/null 2>&1 || return 0
+  container=$(docker compose ps --all --quiet postgres)
+  restarts=$(docker inspect --format '{{.RestartCount}}' "$container" 2>/dev/null)
+  [ "${restarts:-0}" -eq 0 ] || fail "PostgreSQL could not make its database"
+  return 1
+}
+
+# By name, so a compose file that a bad Release left can't get in the way.
+take_down() {
+  (cd / && docker compose -p nemu down --remove-orphans "$@") || fail "Docker did not answer"
+}
+
+# The Updater installs nothing over a Release that is there. The channel stays.
+drop_unproven_release() {
+  local installed=updater/installed-release.json tries
+  [ -e "$MARKS/release-unproven" ] && [ -e "$installed" ] || return 0
+  [ "$(jq .platformVersion "$installed")" != "$(jq .platformVersion "$work/release.json")" ] || return 0
+  # After a power cut, a Core that works needs a while to start.
+  for ((tries = 0; tries < 24; tries++)); do
+    ! core_answers || { unmark release-unproven; return 0; }
+    sleep 5
+  done
+  # Docker keeps a running container when only a file it mounts has changed.
+  take_down
+  jq '{channel}' "$installed" >"$work/installed-release.json"
+  place 0644 "$work/installed-release.json" "$HOME_DIR/$installed"
+}
+
+# Docker calls an image complete before its files are on the drive, and never
+# looks at them again.
+download_images() {
+  local status=0
+  if [ -e "$MARKS/images-incomplete" ]; then
+    docker image prune --all --force || fail "Docker did not answer"
+  fi
+  mark images-incomplete
+  docker compose pull || status=$?
+  unmark images-incomplete
+  [ "$status" -eq 0 ] || fail "Could not download Nemu's services"
+}
+
+# start_until ANSWERS ARGUMENT...: Compose gives up when PostgreSQL is slow.
+start_until() {
+  local tries
+  for ((tries = 0; tries < 120; tries++)); do
+    docker compose up -d "${@:2}" || true
+    ! "$1" || return 0
+    sleep 5
+  done
+  fail "Nemu's services did not start"
+}
+
+start_home() {
+  download_images
+  [ -n "$(ls -A volumes/postgres)" ] || mark data-incomplete
+  if [ -e "$MARKS/data-incomplete" ]; then
+    start_until database_answers postgres
+    unmark data-incomplete
+  fi
+  start_until core_answers --remove-orphans
+  unmark release-unproven
+}
+
+install_home() {
+  local channel unit
+  check_drive
+  channel=$(release_channel) || fail "The setup file asks for an unknown Release channel"
+  [ -e updater/release-public-key ] ||
+    place 0644 "$CARRIED/release-public-key" "$HOME_DIR/updater/release-public-key"
+  download_manifest "$channel"
+  verify_manifest || fail "The $channel Release is not signed by Nemu"
+  unpack_release || fail "The $channel Release is incomplete"
+
+  # Keeps the Updater, Archiver and Restarter away until this is done.
+  exec {host_lock}<>updater/host.lock
+  flock "$host_lock"
+
+  if [ -e "$MARKS/data-incomplete" ]; then
+    take_down --volumes
+    rm -rf volumes zigbee2mqtt mosquitto/data
+  fi
+  [ -e .env ] || write_env
+  write_home_data
+  [ -n "$(ls -A volumes/postgres)" ] || mark release-unproven
+  drop_unproven_release
+
+  # The Updater downloads the manifest again, gives that 20 seconds, and then
+  # takes the last one it kept here.
+  place 0644 "$work/manifest.json" "$HOME_DIR/updater/manifests/$channel.json"
+  place 0755 "$work/updater" "$HOME_DIR/updater/wrapper"
+  NEMU_DIR=$HOME_DIR NEMU_RELEASE_BASE_URL=$BASE_URL updater/wrapper bootstrap --channel "$channel" ||
+    fail "The Updater could not install the $channel Release"
+  place 0755 "$work/log-reader" "$HOME_DIR/log-reader/nemu-logs"
+  place 0755 "$work/archiver" "$HOME_DIR/archiver/nemu-archiver"
+  place 0755 "$work/restarter" "$HOME_DIR/restarter/nemu-restarter"
+
+  start_home
+
+  for unit in "$CARRIED"/units/*; do
+    place 0644 "$unit" "/etc/systemd/system/${unit##*/}"
+  done
+  systemctl daemon-reload
+  systemctl enable --now nemu-logs nemu-archiver nemu-restarter nemu-updater ||
+    fail "Nemu's host services did not start"
+  mark installed
+  exec {host_lock}>&-
+}
+
+controller_id() {
+  curl -fsS --max-time 10 http://127.0.0.1:6368/api/identify 2>/dev/null |
+    jq -er '.controllerId | select(test("^[A-Za-z0-9_-]+$"))' 2>/dev/null
+}
+
+# Core has a Controller ID to show, and opens its Claim window, once it has
+# registered with Nemu.
+announce() {
+  local id
+  until id=$(controller_id); do
+    say "Waiting to register with Nemu"
+    sleep 5
+  done
+  cat >"$work/nemu.service" <<XML
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">Nemu on %h</name>
+  <service>
+    <type>_nemu._tcp</type>
+    <port>6368</port>
+    <txt-record>controllerId=$id</txt-record>
+  </service>
+</service-group>
+XML
+  place 0644 "$work/nemu.service" /etc/avahi/services/nemu.service
+}
+
+export COMPOSE_PROGRESS=quiet
+mkdir -p "$RUN" "$MARKS"
+cd "$HOME_DIR"
+say "Setting up"
+[ -e "$MARKS/installed" ] || install_home
+announce
+mark finished
+echo "First start is done"

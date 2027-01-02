@@ -24,6 +24,7 @@ WORKDIR /src
 # change to it alone cuts a Canary candidate (platform-paths.test.sh checks).
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 
+COPY patches patches
 COPY tooling/typescript-config tooling/typescript-config
 COPY tooling/biome-config tooling/biome-config
 COPY packages/protocol packages/protocol

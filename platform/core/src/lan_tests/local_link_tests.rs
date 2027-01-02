@@ -23,6 +23,7 @@ use nemu_home::relay_crypto::envelope::{
 };
 use nemu_home::relay_crypto::local_link_answer::{AnswerPeer, sign_answer};
 use nemu_home::relay_crypto::replay::ReplayWindow;
+use nemu_home::test_support::host_time;
 use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
@@ -33,7 +34,7 @@ use nemu_relay::link::LinkOffer;
 const WAIT: Duration = Duration::from_secs(15);
 
 const RELAY_REFUSAL: &str =
-    "\"getMatterWifi\" is not available over Relay. It needs this phone on the Home network.";
+    "Changing the Controller's Wi-Fi needs this device on the Home network.";
 
 struct Sent {
     sealed: SealedRequest,
@@ -109,7 +110,7 @@ async fn a_request_over_the_app_websocket_reaches_the_handler_as_a_local_link() 
     let listed = open(&client, &rooms, &next_message(&mut socket).await);
     assert!(listed.get("error").is_none(), "{listed}");
 
-    let wifi = seal(&client, 2, &json!({ "type": "getMatterWifi" }));
+    let wifi = seal(&client, 2, &json!({ "type": "listControllerWifiNetworks" }));
     socket
         .send(Message::text(
             String::from_utf8(request_message(&wifi)).unwrap(),
@@ -324,10 +325,14 @@ async fn an_unclaimed_controller_answers_anyone_only_while_its_claim_window_is_o
             .unwrap_err(),
         OfferRefused::NotForThisAccount
     ));
-    nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
-        .await
-        .unwrap()
-        .expect("the window opens");
+    nemu_home::pairing::claim::open_on_boot(
+        &home.state.db,
+        CONTROLLER_ID,
+        host_time(chrono::Utc::now(), None),
+    )
+    .await
+    .unwrap()
+    .expect("the window opens");
     links
         .answer_offer(&offer_from("stranger-1", &browser))
         .await
@@ -365,7 +370,7 @@ async fn a_browser_reaches_the_handler_as_a_local_link_with_a_signed_host_only_a
     }
 
     browser.accept_answer(&signed.answer).await;
-    let wifi = seal(&client, 1, &json!({ "type": "getMatterWifi" }));
+    let wifi = seal(&client, 1, &json!({ "type": "listControllerWifiNetworks" }));
     browser.send(&request_message(&wifi)).await;
     let reply = open(&client, &wifi, &browser.recv().await);
     assert_ne!(reply["error"]["message"], RELAY_REFUSAL, "{reply}");

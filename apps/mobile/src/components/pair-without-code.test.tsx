@@ -11,6 +11,7 @@ import {
 } from '@nemu/controller/testing'
 import { verifyGrant } from '@nemu/protocol/relay-crypto'
 import {
+    act,
     fireEvent,
     render,
     screen,
@@ -292,14 +293,12 @@ describe('Claiming a new Controller', () => {
                 '192.168.1.50 (typed): Nothing answered at this address'
             )
         ).toBeTruthy()
-        expect(
-            screen.getByRole('button', { name: 'Search again' })
-        ).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'Look again' })).toBeTruthy()
         await fireEvent.press(screen.getByRole('button', { name: 'Back' }))
         expect(screen.getByText('Choose a Home')).toBeTruthy()
     })
 
-    it('names the host command when the Claim window has closed', async () => {
+    it('says to restart the Controller when the Claim window has closed', async () => {
         const network = new FakeHomeNetwork()
         const garden = network.controller('Garden Room', [GARDEN], {
             pairOutcome: { refuse: 'claim_window_closed' },
@@ -314,8 +313,12 @@ describe('Claiming a new Controller', () => {
             screen.getByRole('button', { name: 'Set up Garden Room' })
         )
 
-        await screen.findByText('Pairing failed')
-        expect(screen.getByText(/nemu-core claim open/)).toBeTruthy()
+        await screen.findByText('Couldn’t pair this phone')
+        expect(
+            screen.getByText(
+                /Unplug the Controller, wait ten seconds, plug it in again/
+            )
+        ).toBeTruthy()
         expect(await keyStore.load(garden.controllerId)).toBeNull()
     })
 
@@ -389,7 +392,7 @@ describe('Joining by Invitation', () => {
         await fireEvent.press(
             screen.getByRole('button', { name: 'Join Lake House' })
         )
-        expect(screen.getByText(/Your invitation is all it needs/)).toBeTruthy()
+        expect(screen.getByText(/Your Invitation is all it needs/)).toBeTruthy()
         await fireEvent.press(
             screen.getByRole('button', { name: 'Join Lake House' })
         )
@@ -443,7 +446,7 @@ describe('A Member pairing a new phone', () => {
         ])
         await startPairing(tree, lake)
 
-        await screen.findByText('Pairing failed')
+        await screen.findByText('Couldn’t pair this phone')
         expect(screen.getByText(/Pair at home/)).toBeTruthy()
         expect(
             screen.getByText(`${STUDIO}: Another Home’s Controller answered`)
@@ -475,11 +478,34 @@ describe('A Member pairing a new phone', () => {
         const { tree } = setup(network, [])
         await startPairing(tree, lake)
 
-        await screen.findByText('Pairing failed')
+        await screen.findByText('Couldn’t pair this phone')
         expect(
             screen.getByText(/No Controller found on this network/)
         ).toBeTruthy()
         expect(screen.getByLabelText('Controller IP address')).toBeTruthy()
+    })
+
+    it('lists only what the latest try found', async () => {
+        const network = new FakeHomeNetwork()
+        const lake = network.controller('Lake House', [LAKE_AT])
+        const held = network.holdAnswers()
+        const browsed = [GARDEN]
+        const { tree } = setup(network, browsed)
+        await startPairing(tree, lake)
+        await waitFor(() => expect(held).toHaveLength(1))
+        await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+
+        browsed.length = 0
+        await fireEvent.press(
+            await screen.findByRole('button', { name: 'Try again' })
+        )
+        await screen.findByText('Couldn’t pair this phone')
+        await act(async () => held[0]?.())
+
+        expect(
+            screen.getByText(/No Controller found on this network/)
+        ).toBeTruthy()
+        expect(screen.queryByText(new RegExp(GARDEN))).toBeNull()
     })
 
     it('forgets a typed address', async () => {
@@ -513,9 +539,9 @@ describe('A Member pairing a new phone', () => {
 
         await screen.findByText('Waiting for approval')
         expect(
-            screen.getByText(/carries on by itself once it is approved/)
+            screen.getByText(/continues on its own once it is approved/)
         ).toBeTruthy()
-        expect(screen.getByText(/ask an Owner, and approve/)).toBeTruthy()
+        expect(screen.getByText(/, or ask an Owner\./)).toBeTruthy()
         expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
         expect(await keyStore.load(lake.controllerId)).toBeNull()
 
@@ -526,8 +552,8 @@ describe('A Member pairing a new phone', () => {
     })
 
     it.each([
-        ['denied', 'This device was denied.'],
-        ['expired', /Nobody approved this device within 5 minutes/],
+        ['denied', 'Someone in the Home denied this request.'],
+        ['expired', /Nobody approved this request within 5 minutes/],
     ] as const)('says when the request is %s', async (decision, message) => {
         const network = new FakeHomeNetwork()
         const lake = network.controller('Lake House', [LAKE_AT], {

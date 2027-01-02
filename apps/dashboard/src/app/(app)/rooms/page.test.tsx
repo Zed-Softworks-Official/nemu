@@ -79,17 +79,38 @@ describe('Rooms page', () => {
         expect(screen.getByText('Office')).toBeInTheDocument()
     })
 
-    it('shows a new Room once the Controller creates it', async () => {
-        const user = userEvent.setup()
+    it('links to a page for a new Room once the Controller is reached', async () => {
         await renderRooms(home())
 
-        await user.type(
-            await screen.findByRole('textbox', { name: 'New room name' }),
-            'Kitchen'
-        )
-        await user.click(screen.getByRole('button', { name: 'Create' }))
+        expect(
+            await screen.findByRole('link', { name: 'New Room' })
+        ).toHaveAttribute('href', '/rooms/new')
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    })
 
-        expect(await screen.findByText('Kitchen')).toBeInTheDocument()
+    it('turns New Room off while the Controller can’t be reached', async () => {
+        const controller = home({ lanReachable: false })
+        controller.goOffline()
+        await renderRooms(controller)
+
+        await screen.findByText('Can’t reach the Controller')
+        expect(screen.getByRole('button', { name: 'New Room' })).toBeDisabled()
+        expect(
+            screen.queryByRole('link', { name: 'New Room' })
+        ).not.toBeInTheDocument()
+    })
+
+    it('offers a new Room when there are none', async () => {
+        const controller = home()
+        controller.rooms = []
+        await renderRooms(controller)
+
+        const empty = (await screen.findByText('No Rooms yet')).closest(
+            '[data-slot="empty"]'
+        ) as HTMLElement
+        expect(
+            within(empty).getByRole('link', { name: 'New Room' })
+        ).toHaveAttribute('href', '/rooms/new')
     })
 
     it('shows a renamed Room', async () => {
@@ -101,10 +122,11 @@ describe('Rooms page', () => {
             name: 'Rename',
         })
         await user.click(officeRename as HTMLElement)
-        const input = screen.getByRole('textbox', { name: 'Rename Office' })
+        const input = screen.getByRole('textbox', { name: 'Room name' })
+        expect(input).toHaveValue('Office')
         await user.clear(input)
         await user.type(input, 'Study')
-        await user.click(screen.getByRole('button', { name: 'Save' }))
+        await user.click(screen.getByRole('button', { name: 'Save name' }))
 
         expect(await screen.findByText('Study')).toBeInTheDocument()
         expect(screen.queryByText('Office')).not.toBeInTheDocument()
@@ -120,9 +142,7 @@ describe('Rooms page', () => {
             within(dialog).getByText('No Devices are in this Room.')
         ).toBeInTheDocument()
         expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
-        await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
-        )
+        await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
         await vi.waitFor(() =>
             expect(screen.queryByText('Kitchen')).not.toBeInTheDocument()
@@ -166,9 +186,7 @@ describe('Rooms page', () => {
         expect(
             within(dialog).getByText('2 Devices will move to Office.')
         ).toBeInTheDocument()
-        await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
-        )
+        await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
         await vi.waitFor(() =>
             expect(screen.queryByText('Living Room')).not.toBeInTheDocument()
@@ -190,9 +208,7 @@ describe('Rooms page', () => {
         await renderRooms(controller)
 
         const dialog = await openDelete(user, 'Living Room')
-        await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
-        )
+        await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
         await vi.waitFor(() =>
             expect(screen.queryByText('Living Room')).not.toBeInTheDocument()
@@ -220,9 +236,7 @@ describe('Rooms page', () => {
             'Office'
         )
         controller.rooms = controller.rooms.filter((r) => r.id !== 'office')
-        await user.click(
-            within(dialog).getByRole('button', { name: 'Delete room' })
-        )
+        await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
         expect(
             await within(dialog).findByText(
@@ -236,12 +250,29 @@ describe('Rooms page', () => {
         expect(screen.getAllByText('Living Room').length).toBeGreaterThan(0)
     })
 
-    it('asks for a Home connection when only the Relay reaches the Controller', async () => {
-        await renderRooms(home({ lanReachable: false }))
+    it('lists, renames and deletes Rooms over Relay', async () => {
+        const user = userEvent.setup()
+        const controller = home({ lanReachable: false, withKitchen: true })
+        await renderRooms(controller)
 
-        expect(
-            await screen.findByText('Home connection required')
-        ).toBeInTheDocument()
-        expect(screen.queryByText('Living Room')).not.toBeInTheDocument()
+        await screen.findByText('Living Room')
+        const living = screen
+            .getByText('Living Room')
+            .closest('[data-room-row]') as HTMLElement
+        await user.click(within(living).getByRole('button', { name: 'Rename' }))
+        const input = screen.getByRole('textbox', { name: 'Room name' })
+        await user.clear(input)
+        await user.type(input, 'Lounge{Enter}')
+        expect(await screen.findByText('Lounge')).toBeInTheDocument()
+
+        const dialog = await openDelete(user, 'Kitchen')
+        await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+        await vi.waitFor(() =>
+            expect(screen.queryByText('Kitchen')).not.toBeInTheDocument()
+        )
+        expect(controller.setupRequests).toEqual([
+            { type: 'updateRoom', via: 'relay' },
+            { type: 'deleteRoom', via: 'relay' },
+        ])
     })
 })

@@ -1,0 +1,76 @@
+{
+    "debianSnapshot": "20261115T000000Z",
+    "bakery": "ghcr.io/rugix/rugix-bakery:v0.9.6@sha256:413c7325fbdd67a7892cd474dcc5bcd58380bd408a309426ca6231175792c8dc",
+    "packages": [
+        {
+            "group": "engine",
+            "name": "rugix-ctrl-musl",
+            "version": "1.5.1",
+            "url": "https://github.com/rugix/rugix/releases/download/v1.5.1/rugix-ctrl-musl_1.5.1_arm64.deb",
+            "sha256": "5458e99af614ac8f2418484f942c3f1319ef59f8a354836a9da9a5ea1c33596c"
+        },
+        {
+            "group": "pi5",
+            "name": "raspi-firmware",
+            "version": "1:1.20260915-1",
+            "url": "https://archive.raspberrypi.com/debian/pool/main/r/raspi-firmware/raspi-firmware_1.20260915-1_all.deb",
+            "sha256": "56b6f8792fb27bcc22f101a5a0d27af637e0d13e85dfc0fde5ff140abc929b0f"
+        },
+        {
+            "group": "pi5",
+            "name": "linux-base-6.18.65+rpt-rpi-2712",
+            "version": "1:6.18.65-1+rpt1",
+            "url": "https://archive.raspberrypi.com/debian/pool/main/l/linux/linux-base-6.18.65+rpt-rpi-2712_6.18.65-1+rpt1_arm64.deb",
+            "sha256": "8c868e6fffb6364b533c97ea6d3d0dcfa9cd1cfaab8850aa3a3a0899a9b5618b"
+        },
+        {
+            "group": "pi5",
+            "name": "linux-image-6.18.65+rpt-rpi-2712",
+            "version": "1:6.18.65-1+rpt1",
+            "url": "https://archive.raspberrypi.com/debian/pool/main/l/linux/linux-image-6.18.65+rpt-rpi-2712_6.18.65-1+rpt1_arm64.deb",
+            "sha256": "ed2d3625f97a94b038783e04c4cbca68668228fdac3bddf50ab456c519a58de8"
+        },
+        {
+            "group": "pi5",
+            "name": "firmware-brcm80211",
+            "version": "1:20260519-1~bpo13+1+rpt4",
+            "url": "https://archive.raspberrypi.com/debian/pool/main/f/firmware-nonfree/firmware-brcm80211_20260519-1~bpo13+1+rpt4_all.deb",
+            "sha256": "45fd359a0783d476eaeb863ffeed6ba4cc701d77a8aea9afeaab7517cc6f42f0"
+        },
+        {
+            "group": "pi5",
+            "name": "bluez-firmware",
+            "version": "1.2-13+rpt3",
+            "url": "https://archive.raspberrypi.com/debian/pool/main/b/bluez-firmware/bluez-firmware_1.2-13+rpt3_all.deb",
+            "sha256": "205e6a7a384128df1495c417c5db3ca92cd09f3a34b38acc6503267a65c3d23c"
+        },
+        {
+            "group": "docker",
+            "name": "containerd.io",
+            "version": "2.4.3-1~debian.13~trixie",
+            "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/containerd.io_2.4.3-1~debian.13~trixie_arm64.deb",
+            "sha256": "c39b255ba5f4852e412088a0d61eaf62faa1b9046409938ad2ba3a68ff36cac1"
+        },
+        {
+            "group": "docker",
+            "name": "docker-ce-cli",
+            "version": "5:29.10.2-1~debian.13~trixie",
+            "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-ce-cli_29.10.2-1~debian.13~trixie_arm64.deb",
+            "sha256": "3e06b164e51ed3cb233f21de5a875f99b9222cb872198c6a0cd70860d224bb1b"
+        },
+        {
+            "group": "docker",
+            "name": "docker-ce",
+            "version": "5:29.10.2-1~debian.13~trixie",
+            "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-ce_29.10.2-1~debian.13~trixie_arm64.deb",
+            "sha256": "a6b8b81a10a6cb8d0e1da9ba3de6b86a84749eccb73f31ed77466f389d7a8ec8"
+        },
+        {
+            "group": "docker",
+            "name": "docker-compose-plugin",
+            "version": "5.8.1-1~debian.13~trixie",
+            "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/arm64/docker-compose-plugin_5.8.1-1~debian.13~trixie_arm64.deb",
+            "sha256": "9a1f6fa6c63624a88f0e4eee40ed727e9e31de934e98462f4ece68b37ab4f016"
+        }
+    ]
+}

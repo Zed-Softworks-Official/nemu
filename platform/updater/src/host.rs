@@ -2,41 +2,70 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::VerifyingKey;
 
 use crate::HostBinary;
 use crate::ReleaseChannel;
+use crate::boot::KernelBoot;
+use crate::build_identity::sha256;
+use crate::command::run_within;
+use crate::files;
 use crate::install::{
-    Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, ImagePull, InstallEnv,
-    InstallError, RunningService, SpaceReport, UpdaterArch, install,
+    Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
+    InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
 };
-use crate::manifest::{ManifestHost, ManifestHostError};
+use crate::manifest::{ManifestHost, ManifestHostError, verify_manifest};
+use crate::manifest_download::{self, Answer, Fetched, KnownManifest, ManifestDownload};
+use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
+use crate::os_update::{Downloads, OsUpdateEnv};
+use crate::system_slot::RugixSlots;
 
 const MANIFEST_DIR: &str = "updater/manifests";
+const OS_FOLDER: &str = "os/";
 const LOG_READER_SOCKET: &str = "run/logs.sock";
 const UNIT_DIR: &str = "/etc/systemd/system";
+const LOOK_WITHIN: Duration = Duration::from_secs(20);
+const SWITCH_WITHIN: Duration = Duration::from_secs(90);
 
+#[derive(Clone)]
 pub struct DirectoryManifestHost {
     controller_dir: PathBuf,
+    folder: &'static str,
 }
 
 impl DirectoryManifestHost {
     pub fn new(controller_dir: impl Into<PathBuf>) -> Self {
         Self {
             controller_dir: controller_dir.into(),
+            folder: "",
         }
+    }
+
+    pub fn for_os_releases(self) -> Self {
+        Self {
+            folder: OS_FOLDER,
+            ..self
+        }
+    }
+
+    pub(crate) fn keep(&self, channel: ReleaseChannel, bytes: &[u8]) -> Result<(), String> {
+        files::write(&self.path(channel), bytes)
+    }
+
+    fn path(&self, channel: ReleaseChannel) -> PathBuf {
+        self.controller_dir
+            .join(MANIFEST_DIR)
+            .join(self.folder)
+            .join(format!("{}.json", channel.as_str()))
     }
 }
 
 impl ManifestHost for DirectoryManifestHost {
     fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
-        let path = self
-            .controller_dir
-            .join(MANIFEST_DIR)
-            .join(format!("{}.json", channel.as_str()));
+        let path = self.path(channel);
         if !path.is_file() {
             return Ok(None);
         }
@@ -47,82 +76,234 @@ impl ManifestHost for DirectoryManifestHost {
 }
 
 pub const DEFAULT_RELEASE_BASE_URL: &str = "https://get.nemu.sh";
-const MANIFEST_FETCH_SECS: &str = "20";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestCaller {
+    AsksAgain,
+    AsksOnce,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ManifestLimits {
+    answer_within: Duration,
+    connect_secs: u32,
+    stalled_after_secs: u32,
+    max_bytes: u64,
+}
+
+const MANIFEST_LIMITS: ManifestLimits = ManifestLimits {
+    answer_within: Duration::from_secs(20),
+    connect_secs: 15,
+    stalled_after_secs: 30,
+    max_bytes: 256 << 20,
+};
+
+#[derive(Clone)]
 pub struct RemoteManifestHost {
     base_url: String,
     cache: DirectoryManifestHost,
-    controller_dir: PathBuf,
+    keeps_a_copy: bool,
+    caller: ManifestCaller,
+    limits: ManifestLimits,
 }
 
 impl RemoteManifestHost {
-    pub fn new(controller_dir: impl Into<PathBuf>, base_url: impl Into<String>) -> Self {
-        let controller_dir = controller_dir.into();
+    pub fn new(
+        controller_dir: impl Into<PathBuf>,
+        base_url: impl Into<String>,
+        caller: ManifestCaller,
+    ) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            cache: DirectoryManifestHost::new(controller_dir.clone()),
-            controller_dir,
+            cache: DirectoryManifestHost::new(controller_dir),
+            keeps_a_copy: true,
+            caller,
+            limits: MANIFEST_LIMITS,
         }
     }
 
-    pub fn from_env(controller_dir: impl Into<PathBuf>) -> Self {
+    pub fn from_env(controller_dir: impl Into<PathBuf>, caller: ManifestCaller) -> Self {
         let base = std::env::var("NEMU_RELEASE_BASE_URL")
             .ok()
             .filter(|url| !url.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_RELEASE_BASE_URL.to_string());
-        Self::new(controller_dir, base)
+        Self::new(controller_dir, base, caller)
     }
 
-    fn cached_path(&self, channel: ReleaseChannel) -> PathBuf {
-        self.controller_dir
-            .join(MANIFEST_DIR)
-            .join(format!("{}.json", channel.as_str()))
+    pub fn for_os_releases(self) -> Self {
+        Self {
+            cache: self.cache.for_os_releases(),
+            keeps_a_copy: false,
+            ..self
+        }
+    }
+
+    fn kept(&self, channel: ReleaseChannel) -> Fetched {
+        if self.keeps_a_copy {
+            self.cache.fetch(channel)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn known(&self, channel: ReleaseChannel) -> Option<KnownManifest> {
+        if !self.keeps_a_copy {
+            return None;
+        }
+        let record = std::fs::read_to_string(self.etag_path(channel)).ok()?;
+        let (digest, etag) = record.split_once('\n')?;
+        let bytes = self.cache.fetch(channel).ok()??;
+        (sha256(&bytes) == digest && self.verifies(&bytes)).then(|| KnownManifest {
+            bytes,
+            etag: etag.to_string(),
+        })
+    }
+
+    fn keep(
+        &self,
+        channel: ReleaseChannel,
+        bytes: &[u8],
+        etag: Option<&str>,
+    ) -> Result<(), String> {
+        if !self.keeps_a_copy || !self.verifies(bytes) {
+            return Ok(());
+        }
+        let _keeping = files::lock(&self.cache.path(channel).with_extension("json.lock"))?;
+        self.cache.keep(channel, bytes)?;
+        match etag {
+            Some(etag) => files::write(
+                &self.etag_path(channel),
+                format!("{}\n{etag}", sha256(bytes)),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    fn verifies(&self, bytes: &[u8]) -> bool {
+        load_release_key(&self.cache.controller_dir)
+            .is_some_and(|key| verify_manifest(bytes, &key).is_ok())
+    }
+
+    fn etag_path(&self, channel: ReleaseChannel) -> PathBuf {
+        self.cache.path(channel).with_extension("json.etag")
+    }
+
+    fn download(&self, channel: ReleaseChannel) -> Fetched {
+        let url = format!(
+            "{}/releases/{}{}.json",
+            self.base_url,
+            self.cache.folder,
+            channel.as_str()
+        );
+        let ManifestLimits {
+            connect_secs,
+            stalled_after_secs,
+            max_bytes,
+            ..
+        } = self.limits;
+        match manifest_download::download(
+            &url,
+            connect_secs,
+            stalled_after_secs,
+            max_bytes,
+            self.known(channel),
+        ) {
+            Ok(Answer::Sent { bytes, etag }) => {
+                if let Err(error) = self.keep(channel, &bytes, etag.as_deref()) {
+                    eprintln!("updater: {error}");
+                }
+                Ok(Some(bytes))
+            }
+            Ok(Answer::Unchanged(kept)) => Ok(Some(kept)),
+            Ok(Answer::Missing) => Ok(None),
+            Err(error) => {
+                let failed = format!("could not fetch {url}: {error}");
+                let Some(kept) = self.kept(channel)? else {
+                    return Err(ManifestHostError::Unavailable(failed));
+                };
+                eprintln!("updater: {failed}; using the manifest it kept");
+                Ok(Some(kept))
+            }
+        }
     }
 }
 
 impl ManifestHost for RemoteManifestHost {
-    fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
-        let url = format!("{}/releases/{}.json", self.base_url, channel.as_str());
-        let cached = self.cached_path(channel);
-        let download = cached.with_extension("json.download");
-        if let Some(parent) = cached.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
+    fn fetch(&self, channel: ReleaseChannel) -> Fetched {
+        let host = self.clone();
+        let download = ManifestDownload::join_or_start(&self.cache.path(channel), move || {
+            host.download(channel)
+        });
+        if let Some(fetched) = download.wait_within(self.limits.answer_within) {
+            return fetched;
         }
-        let output = Command::new("curl")
-            .args(["-sS", "-L", "--max-time", MANIFEST_FETCH_SECS, "-o"])
-            .arg(&download)
-            .args(["-w", "%{http_code}"])
-            .arg(&url)
-            .output();
-        let code = match &output {
-            Ok(output) if output.status.success() => {
-                String::from_utf8_lossy(&output.stdout).trim().to_string()
-            }
-            _ => String::new(),
+        if let Some(kept) = self.kept(channel)? {
+            return Ok(Some(kept));
+        }
+        match self.caller {
+            ManifestCaller::AsksOnce => download.wait(),
+            ManifestCaller::AsksAgain => Err(ManifestHostError::Unavailable(
+                "the manifest is still downloading, try again in a few minutes".to_string(),
+            )),
+        }
+    }
+}
+
+const CONNECT_SECS: &str = "20";
+const STALLED_BYTES_PER_SEC: &str = "10240";
+
+struct CurlDownloads {
+    stalled_after_secs: u32,
+}
+
+impl CurlDownloads {
+    fn new() -> Self {
+        Self {
+            stalled_after_secs: 60,
+        }
+    }
+}
+
+impl Downloads for CurlDownloads {
+    fn open(&self, url: &str) -> Result<Box<dyn Read>, String> {
+        Command::new("curl")
+            .args(["-sS", "-L", "--fail", "--connect-timeout", CONNECT_SECS])
+            .args(["--speed-limit", STALLED_BYTES_PER_SEC])
+            .args(["--speed-time", &self.stalled_after_secs.to_string()])
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(|child| Box::new(CurlDownload(child)) as Box<dyn Read>)
+            .map_err(|error| format!("could not run curl: {error}"))
+    }
+}
+
+struct CurlDownload(Child);
+
+impl Read for CurlDownload {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let Self(curl) = self;
+        let read = match &mut curl.stdout {
+            Some(body) => body.read(buffer)?,
+            None => 0,
         };
-        match code.as_str() {
-            "200" => {
-                std::fs::rename(&download, &cached)
-                    .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
-                std::fs::read(&cached)
-                    .map(Some)
-                    .map_err(|error| ManifestHostError::Unavailable(error.to_string()))
-            }
-            "404" => {
-                let _ = std::fs::remove_file(&download);
-                Ok(None)
-            }
-            _ => {
-                let _ = std::fs::remove_file(&download);
-                match self.cache.fetch(channel)? {
-                    Some(bytes) => Ok(Some(bytes)),
-                    None => Err(ManifestHostError::Unavailable(format!(
-                        "could not fetch {url}"
-                    ))),
-                }
-            }
+        if read > 0 || curl.wait()?.success() {
+            return Ok(read);
         }
+        let mut error = String::new();
+        if let Some(stderr) = &mut curl.stderr {
+            stderr.read_to_string(&mut error)?;
+        }
+        Err(std::io::Error::other(error.trim().to_string()))
+    }
+}
+
+impl Drop for CurlDownload {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -143,12 +324,15 @@ pub fn run_install(controller_dir: &Path, confirmed: Option<&str>) -> Result<(),
 }
 
 pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
-    let manifests = RemoteManifestHost::from_env(controller_dir);
+    let manifests = RemoteManifestHost::from_env(controller_dir, ManifestCaller::AsksAgain);
     let release_key = load_release_key(controller_dir);
     let runtime = DockerComposeRuntime::new(controller_dir);
     let health = HttpCoreHealth::from_env(controller_dir);
     let space = PosixFreeSpace::new(controller_dir);
     let clock = SystemClock;
+    let os_manifests = manifests.clone().for_os_releases();
+    let slots = RugixSlots::new();
+    let downloads = CurlDownloads::new();
     use_env(&InstallEnv {
         manifests: &manifests,
         release_key: release_key.as_ref(),
@@ -157,6 +341,16 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
         space: &space,
         clock: &clock,
         arch: UpdaterArch::from_host(),
+        os: Some(OsUpdateEnv {
+            host: OsHost {
+                identity_file: Path::new(OS_IDENTITY_FILE),
+                support_access_file: Path::new(SUPPORT_ACCESS_FILE),
+                manifests: &os_manifests,
+            },
+            slots: &slots,
+            downloads: &downloads,
+            boot: &KernelBoot,
+        }),
     })
 }
 
@@ -261,6 +455,7 @@ fn unanswered() -> HealthView {
         convex_reachable: false,
         devices_online: false,
         log_reader_answers: false,
+        commissioning: false,
     }
 }
 
@@ -282,6 +477,7 @@ fn parse_health(body: &str) -> Option<HealthView> {
         convex_reachable: flag("convex"),
         devices_online: false,
         log_reader_answers: false,
+        commissioning: flag("commissioning"),
     })
 }
 
@@ -326,7 +522,7 @@ impl DockerComposeRuntime {
         Self { dir: dir.into() }
     }
 
-    fn compose(&self, args: &[&str]) -> Result<(), String> {
+    fn compose(&self, args: &[&str]) -> Result<String, String> {
         let output = Command::new("docker")
             .arg("compose")
             .args(args)
@@ -334,7 +530,7 @@ impl DockerComposeRuntime {
             .output()
             .map_err(|error| format!("container runtime is unavailable: {error}"))?;
         if output.status.success() {
-            Ok(())
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
             Err(format!(
                 "container runtime is unavailable: {}",
@@ -343,29 +539,50 @@ impl DockerComposeRuntime {
         }
     }
 
-    fn compose_ps(&self) -> Result<String, String> {
-        let output = Command::new("docker")
-            .args(["compose", "ps", "--all", "--format", "json"])
-            .current_dir(&self.dir)
-            .output()
-            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "container runtime is unavailable: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+    fn compose_within(&self, args: &[&str], within: Duration) -> Result<String, String> {
+        let mut command = Command::new("docker");
+        command.arg("compose").args(args).current_dir(&self.dir);
+        run_within(command, within)
+            .map_err(|error| format!("container runtime is unavailable: {error}"))
+    }
+
+    fn compose_on(&self, command: &str, services: &[&str]) -> Result<(), String> {
+        if services.is_empty() {
+            return Ok(());
         }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        let mut args = vec![command];
+        args.extend_from_slice(services);
+        self.compose(&args).map(|_| ())
+    }
+
+    fn switch(&self, command: &str, services: &[&str]) -> Result<(), String> {
+        if services.is_empty() {
+            return Ok(());
+        }
+        self.compose_within(&[&[command], services].concat(), SWITCH_WITHIN)
+            .map(|_| ())
+    }
+
+    fn data_services_that_are(&self, states: &[&str]) -> Result<Vec<&'static str>, String> {
+        let mut args = vec!["ps", "--services"];
+        for state in states {
+            args.extend(["--status", state]);
+        }
+        let listed = self.compose(&args)?;
+        Ok(DATA_SERVICES
+            .into_iter()
+            .filter(|service| listed.lines().any(|line| line.trim() == *service))
+            .collect())
     }
 }
 
-fn docker(args: &[&str]) -> Result<(), String> {
+fn docker(args: &[&str]) -> Result<String, String> {
     let output = Command::new("docker")
         .args(args)
         .output()
         .map_err(|error| format!("container runtime is unavailable: {error}"))?;
     if output.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(format!(
             "container runtime is unavailable: {}",
@@ -378,7 +595,7 @@ impl ContainerRuntime for DockerComposeRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String> {
         let compose =
             std::fs::read_to_string(self.dir.join("docker-compose.yml")).unwrap_or_default();
-        let text = self.compose_ps()?;
+        let text = self.compose(&["ps", "--all", "--format", "json"])?;
         let mut services = Vec::new();
         for row in compose_ps_rows(&text) {
             let Some(service) = row.get("Service").and_then(|value| value.as_str()) else {
@@ -407,26 +624,23 @@ impl ContainerRuntime for DockerComposeRuntime {
         Ok(services)
     }
 
+    fn container(&self, service: &str) -> Result<Option<ServiceContainer>, String> {
+        let listed = self.compose(&["ps", "--all", "--quiet", service])?;
+        let Some(id) = listed.split_whitespace().next() else {
+            return Ok(None);
+        };
+        parse_container(&docker(&["inspect", "--type", "container", id])?).map(Some)
+    }
+
     fn quiesce(&self) -> Result<(), String> {
-        self.compose(&[
+        self.compose_on(
             "pause",
-            "postgres",
-            "mosquitto",
-            "zigbee2mqtt",
-            "nemu-matter",
-            "nemu-core",
-        ])
+            &self.data_services_that_are(&["running", "restarting"])?,
+        )
     }
 
     fn resume(&self) -> Result<(), String> {
-        self.compose(&[
-            "unpause",
-            "postgres",
-            "mosquitto",
-            "zigbee2mqtt",
-            "nemu-matter",
-            "nemu-core",
-        ])
+        self.compose_on("unpause", &self.data_services_that_are(&["paused"])?)
     }
 
     fn pull(&self, reference: &str) -> Result<(), String> {
@@ -444,25 +658,34 @@ impl ContainerRuntime for DockerComposeRuntime {
         }
     }
 
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
-        let output = Command::new("docker")
-            .args(["images", "--digests", "--format", "{{.Digest}}", repository])
-            .output()
-            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "container runtime is unavailable: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String> {
+        let superseded = || -> Result<Vec<String>, String> {
+            let listing = docker(&image_digests_args(repository))?;
+            Ok(superseded_digests(&listing, keep)
+                .into_iter()
+                .map(str::to_string)
+                .collect())
+        };
+        let mut all_removed = true;
+        for digest in superseded()? {
+            if let Err(error) = docker(&["rmi", &format!("{repository}@{digest}")]) {
+                eprintln!("updater: could not remove an old image: {error}");
+                all_removed = false;
+            }
         }
-        for digest in superseded_digests(&String::from_utf8_lossy(&output.stdout), keep) {
-            let _ = docker(&["rmi", &format!("{repository}@{digest}")]);
+        if all_removed {
+            return Ok(Vec::new());
         }
-        Ok(())
+        superseded()
     }
 
     fn recreate(&self, service: &str, _digest: &str, pull: ImagePull) -> Result<(), String> {
-        self.compose(&recreate_args(service, pull))
+        let containers = self.compose(&["ps", "--all", "--quiet", service])?;
+        let earlier_recreate_was_cut_off = containers.lines().count() > 1;
+        if earlier_recreate_was_cut_off {
+            self.compose(&["rm", "--stop", "--force", service])?;
+        }
+        self.compose(&recreate_args(service, pull)).map(|_| ())
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
@@ -499,32 +722,42 @@ impl ContainerRuntime for DockerComposeRuntime {
     }
 
     fn pause(&self, service: &str) -> Result<(), String> {
-        self.compose(&["pause", service])
+        self.compose_on("pause", &[service])
     }
 
     fn unpause(&self, service: &str) -> Result<(), String> {
-        self.compose(&["unpause", service])
+        self.compose_on("unpause", &[service])
+    }
+
+    fn running(&self) -> Result<Vec<String>, String> {
+        let listed =
+            self.compose_within(&["ps", "--services", "--status", "running"], LOOK_WITHIN)?;
+        Ok(listed.lines().map(|name| name.trim().to_string()).collect())
+    }
+
+    fn host_binary_runs(&self, binary: HostBinary) -> bool {
+        let mut is_active = Command::new("systemctl");
+        is_active.args(["is-active", "--quiet", binary.unit_name()]);
+        run_within(is_active, LOOK_WITHIN).is_ok()
     }
 
     fn stop(&self, services: &[&str]) -> Result<(), String> {
-        let mut args = vec!["stop"];
-        args.extend_from_slice(services);
-        self.compose(&args)
+        self.switch("stop", services)
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
-        let mut args = vec!["start"];
-        args.extend_from_slice(services);
-        self.compose(&args)
+        self.switch("start", services)
+    }
+
+    fn host_unit_outdated(&self, binary: HostBinary) -> bool {
+        binary.unit_outdated(&Path::new(UNIT_DIR).join(binary.unit_name()), &self.dir)
     }
 
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
         let unit = Path::new(UNIT_DIR).join(binary.unit_name());
-        let written = binary
-            .install_unit(&unit, &self.dir)
-            .map_err(|error| failed(error.to_string()))?;
+        let written = binary.install_unit(&unit, &self.dir).map_err(failed)?;
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }
@@ -598,6 +831,52 @@ fn parse_config_hashes(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedContainer {
+    state: InspectedState,
+    host_config: InspectedHostConfig,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedState {
+    started_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedHostConfig {
+    devices: Option<Vec<InspectedDevice>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectedDevice {
+    path_on_host: PathBuf,
+    path_in_container: PathBuf,
+}
+
+fn parse_container(inspect: &str) -> Result<ServiceContainer, String> {
+    let [container]: [InspectedContainer; 1] = serde_json::from_str(inspect)
+        .map_err(|error| format!("unreadable docker inspect output: {error}"))?;
+    Ok(ServiceContainer {
+        devices: container
+            .host_config
+            .devices
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| (device.path_on_host, device.path_in_container))
+            .collect(),
+        started_at_nanos: container
+            .state
+            .started_at
+            .timestamp_nanos_opt()
+            .and_then(|nanos| u64::try_from(nanos).ok())
+            .unwrap_or(0),
+    })
+}
+
 fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
     let policy = match pull {
         ImagePull::Never => "never",
@@ -611,6 +890,17 @@ fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
         "--pull",
         policy,
         service,
+    ]
+}
+
+fn image_digests_args(repository: &str) -> [&str; 6] {
+    [
+        "images",
+        "--all",
+        "--digests",
+        "--format",
+        "{{.Digest}}",
+        repository,
     ]
 }
 
@@ -691,17 +981,137 @@ pub(crate) fn service_block(compose: &str, service: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "manifest_host_tests.rs"]
+mod manifest_host_tests;
+
+#[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
     use std::os::unix::net::UnixListener;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
-        parse_config_hashes, parse_health, recreate_args, superseded_digests,
+        CurlDownloads, config_hash_label, digest_from_reference, image_digests_args,
+        log_reader_answers, mounted_stack_files, parse_config_hashes, parse_container,
+        parse_health, recreate_args, superseded_digests,
     };
     use crate::HostBinary;
     use crate::install::ImagePull;
+    use crate::os_update::Downloads;
+
+    fn file_server(answer: impl Fn(&str) -> (String, Duration) + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut request = String::new();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                while reader.read_line(&mut request).unwrap() > 2 {}
+                let (response, open_for) = answer(request.split(' ').nth(1).unwrap());
+                let _ = socket.write_all(response.as_bytes());
+                std::thread::sleep(open_for);
+            }
+        });
+        url
+    }
+
+    fn downloaded(url: &str) -> Result<Vec<u8>, String> {
+        let downloads = CurlDownloads {
+            stalled_after_secs: 1,
+        };
+        let mut bytes = Vec::new();
+        downloads
+            .open(url)?
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_download_follows_redirects_to_the_file() {
+        let url = file_server(|path| {
+            let response = match path {
+                "/release" => {
+                    "HTTP/1.1 302 Found\r\nLocation: /moved\r\nContent-Length: 9\r\nConnection: close\r\n\r\nelsewhere"
+                }
+                "/moved" => {
+                    "HTTP/1.1 301 Moved\r\nLocation: /file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                }
+                _ => "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nbundle",
+            };
+            (response.to_string(), Duration::ZERO)
+        });
+
+        assert_eq!(
+            downloaded(&format!("{url}/release")),
+            Ok(b"bundle".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_missing_or_cut_off_file_is_a_failed_download() {
+        let url = file_server(|path| {
+            let status = if path == "/missing" {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
+            (
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: 60\r\nConnection: close\r\n\r\nonly this"
+                ),
+                Duration::ZERO,
+            )
+        });
+
+        let missing = downloaded(&format!("{url}/missing")).unwrap_err();
+        assert!(missing.contains("404"), "{missing}");
+        let cut_off = downloaded(&format!("{url}/cut-off")).unwrap_err();
+        assert!(cut_off.starts_with("curl: (18)"), "{cut_off}");
+        assert!(downloaded("http://127.0.0.1:1/file").is_err());
+    }
+
+    #[test]
+    fn a_download_that_stalls_gives_up() {
+        let url = file_server(|_| {
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 60\r\n\r\nonly this".to_string(),
+                Duration::from_secs(60),
+            )
+        });
+        let started = Instant::now();
+
+        let stalled = downloaded(&url).unwrap_err();
+
+        assert!(stalled.starts_with("curl: (28)"), "{stalled}");
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_container_reads_its_devices_and_when_it_last_started() {
+        let inspected = |started_at: &str, devices: &str| {
+            parse_container(&format!(
+                r#"[{{"State":{{"StartedAt":"{started_at}"}},"HostConfig":{{"Devices":{devices}}}}}]"#
+            ))
+            .unwrap()
+        };
+
+        let given = inspected(
+            "2026-12-28T09:14:03.51820733Z",
+            r#"[{"PathOnHost":"/dev/serial/by-id/usb-stick","PathInContainer":"/dev/ttyACM1","CgroupPermissions":"rwm"}]"#,
+        );
+        assert_eq!(
+            given.devices,
+            [("/dev/serial/by-id/usb-stick".into(), "/dev/ttyACM1".into())]
+        );
+        assert_eq!(given.started_at_nanos, 1_798_449_243_518_207_330);
+
+        let never_started = inspected("0001-01-01T00:00:00Z", "null");
+        assert!(never_started.devices.is_empty());
+        assert_eq!(never_started.started_at_nanos, 0);
+    }
 
     fn installer_unit(binary: HostBinary, controller_dir: &str) -> String {
         let (unit_file, bin) = match binary {
@@ -718,13 +1128,27 @@ mod tests {
         let body =
             &script[script.find(&start).expect("the installer writes the unit") + start.len()..];
         let body = &body[..body.find("\nUNIT\n").expect("the heredoc ends")];
+        let (_, shared) = script
+            .split_once("\nHOST_DAEMON_SANDBOX='")
+            .expect("the installer has the shared sandbox");
+        let (shared, _) = shared.split_once('\'').expect("the shared sandbox ends");
         format!("{body}\n")
+            .replace("${HOST_DAEMON_SANDBOX}", shared)
             .replace(bin, &format!("{controller_dir}/{}", binary.path()))
             .replace("${INSTALL_DIR}", controller_dir)
     }
 
+    fn nemu_os_unit(binary: HostBinary) -> String {
+        std::fs::read_to_string(format!(
+            "{}/../../os/recipes/nemu/files/usr/share/nemu-os/first-start/units/{}",
+            env!("CARGO_MANIFEST_DIR"),
+            binary.unit_name()
+        ))
+        .unwrap()
+    }
+
     #[test]
-    fn the_updater_writes_each_host_daemon_unit_the_installer_writes_once() {
+    fn the_updater_the_installer_and_first_start_write_the_same_host_daemon_units() {
         for binary in HostBinary::ALL {
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -734,12 +1158,17 @@ mod tests {
             let unit = dir.join("systemd").join(binary.unit_name());
             let home = dir.join("nemu");
 
+            assert!(binary.unit_outdated(&unit, &home));
             assert!(binary.install_unit(&unit, &home).unwrap());
             assert!(!binary.install_unit(&unit, &home).unwrap());
+            assert!(!binary.unit_outdated(&unit, &home));
 
+            let written = std::fs::read_to_string(&unit).unwrap();
+            let home = home.to_str().unwrap();
+            assert_eq!(written, installer_unit(binary, home), "{binary:?}");
             assert_eq!(
-                std::fs::read_to_string(&unit).unwrap(),
-                installer_unit(binary, home.to_str().unwrap()),
+                written,
+                nemu_os_unit(binary).replace("/opt/nemu", home),
                 "{binary:?}"
             );
             std::fs::remove_dir_all(&dir).unwrap();
@@ -796,6 +1225,11 @@ services:
         );
         assert!(mounted_stack_files(compose, "postgres").is_empty());
         assert!(mounted_stack_files(compose, "nemu-matter").is_empty());
+    }
+
+    #[test]
+    fn images_pulled_by_digest_are_listed_on_the_overlay2_store_too() {
+        assert!(image_digests_args("example/nemu-core").contains(&"--all"));
     }
 
     #[test]

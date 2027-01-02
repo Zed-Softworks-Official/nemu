@@ -505,7 +505,7 @@ pub(crate) fn retirement_confirmation_required() -> Error {
 }
 
 pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
-    if crate::pairing::claim::is_claimable(&home.db, Utc::now())
+    if crate::pairing::claim::is_claimable(&home.db, home.system.host_time())
         .await
         .map_err(Error::internal)?
     {
@@ -513,7 +513,10 @@ pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
     } else {
         Err(Error::forbidden(
             "claim_window_closed",
-            "Restore a Home works only on an unclaimed Controller while its Claim window is open.",
+            format!(
+                "Restore a Home works only on an unclaimed Controller while its Claim window is open. If nobody has claimed it yet: {}",
+                crate::pairing::claim::REOPEN_BY_RESTARTING
+            ),
         ))
     }
 }
@@ -715,7 +718,7 @@ pub(crate) async fn restore_from_download(
 }
 
 pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
-    let claimed = crate::pairing::claim::status(&home.db, Utc::now())
+    let claimed = crate::pairing::claim::status(&home.db, home.system.host_time())
         .await
         .map_err(Error::internal)?;
     if matches!(claimed, crate::pairing::claim::ClaimStatus::Claimed { .. }) {
@@ -1042,6 +1045,9 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
             "A backup, restore, Update or Service restart is already running.".to_string()
         }
         ArchiverError::UpdateRunning => "An Update is running. Try again after it.".to_string(),
+        ArchiverError::OsUpdateRunning => {
+            "An OS update is running. Try again after it.".to_string()
+        }
         ArchiverError::InMaintenance => "The Home is in Maintenance mode.".to_string(),
         ArchiverError::TooLarge => {
             "The backup is larger than 4 GiB. Lower the History budget, then try again.".to_string()
@@ -1061,9 +1067,10 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
         _ => None,
     };
     let error_kind = match error {
-        ArchiverError::Unavailable(_) | ArchiverError::Busy | ArchiverError::UpdateRunning => {
-            crate::error::ErrorKind::ServiceUnavailable
-        }
+        ArchiverError::Unavailable(_)
+        | ArchiverError::Busy
+        | ArchiverError::UpdateRunning
+        | ArchiverError::OsUpdateRunning => crate::error::ErrorKind::ServiceUnavailable,
         ArchiverError::Failed(_)
         | ArchiverError::RolledBack(_)
         | ArchiverError::RollbackFailed(_)

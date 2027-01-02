@@ -1,0 +1,13 @@
+[Unit]
+Description=nemuOS support access
+# Only local recovery starts this. Without an [Install] section, nothing can
+# enable it.
+ConditionPathExists=/run/nemu-os/support-access
+
+[Service]
+Type=notify
+RuntimeDirectory=sshd nemu-support-access
+ExecStartPre=/usr/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f /run/nemu-support-access/host-key
+ExecStart=/usr/sbin/sshd -D -e -f /usr/share/nemu-os/support-access/sshd_config
+Restart=on-failure
+RestartSec=5

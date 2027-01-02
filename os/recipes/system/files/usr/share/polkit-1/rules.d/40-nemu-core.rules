@@ -1,0 +1,12 @@
+// Core changes the Controller's network from its container. Nobody else may.
+polkit.addRule(function (action, subject) {
+  if (subject.user !== "nemu-core") return polkit.Result.NOT_HANDLED;
+  switch (action.id) {
+    case "org.freedesktop.NetworkManager.network-control":
+    case "org.freedesktop.NetworkManager.settings.modify.system":
+    case "org.freedesktop.NetworkManager.wifi.scan":
+    case "org.freedesktop.NetworkManager.checkpoint-rollback":
+      return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

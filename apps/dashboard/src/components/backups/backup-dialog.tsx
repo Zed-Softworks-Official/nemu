@@ -4,6 +4,7 @@ import {
     type RestoreKey,
 } from '@nemu/controller'
 import { Input } from '@nemu/ui/components/input'
+import { Notice } from '@nemu/ui/components/notice'
 import { formatWhen } from './backup-format'
 
 export type RestoreSource =
@@ -16,6 +17,7 @@ export type Pending =
           source: RestoreSource
           needsRetirement: boolean
           storedKey: RestoreKey | null
+          lookupFailed: boolean
           askKey: boolean
           keyRefusal: string | null
       }
@@ -69,7 +71,7 @@ export function describeDialog(pending: Pending): {
         case 'replaceRecoveryKey':
             return {
                 title: 'Replace the Recovery Key?',
-                body: `A new Recovery Key is made and shown once. The old one stops recovering Owner access. ${OLD_FILES_KEEP_OLD_KEY.replace('the old key', 'the old Recovery Key or an Owner device')}`,
+                body: `A new Recovery Key is made and shown once. The old one stops recovering Owner access. ${OLD_FILES_KEEP_OLD_KEY.replace('the old key', 'the old Recovery Key or an Owner’s phone or browser')}`,
                 action: 'Replace',
             }
     }
@@ -79,13 +81,24 @@ export function RecoveryKeyField(props: {
     value: string
     onChange: (value: string) => void
     refusal: string | null
+    lookupFailed: boolean
 }) {
     return (
         <div className="space-y-1 text-sm">
-            {props.refusal ? (
-                <p className="text-destructive text-xs" role="alert">
-                    {props.refusal}
-                </p>
+            {props.refusal || props.lookupFailed ? (
+                <Notice
+                    className="mb-3"
+                    description={
+                        props.refusal ??
+                        'Enter the Recovery Key, or choose the backup again.'
+                    }
+                    title={
+                        props.refusal
+                            ? 'This backup needs its key'
+                            : 'Couldn’t look up this browser’s key for the backup'
+                    }
+                    tone="destructive"
+                />
             ) : null}
             <label
                 className="block text-muted-foreground text-xs"
@@ -105,8 +118,13 @@ export function RecoveryKeyField(props: {
                 className="block text-muted-foreground text-xs"
                 id="restore-recovery-key-hint"
             >
-                This browser doesn’t hold the Backup key this backup was made
-                under{props.refusal ? ', and neither does the Controller' : ''}.
+                {props.lookupFailed
+                    ? null
+                    : `This browser doesn’t hold the Backup key this backup was made under${
+                          props.refusal
+                              ? ', and neither does the Controller'
+                              : ''
+                      }. `}
                 Use the Recovery Key from when it was made, or restore from the
                 Nemu app on an Owner’s phone that holds that key.
             </span>

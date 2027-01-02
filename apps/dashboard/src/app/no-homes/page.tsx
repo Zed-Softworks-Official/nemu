@@ -2,6 +2,7 @@
 
 import thisIsFine from '@nemu/assets/emotes/this-is-fine.png'
 import { Button } from '@nemu/ui/components/button'
+import { RefreshCwIcon } from 'lucide-react'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 
@@ -15,7 +16,7 @@ export default function NoHomesPage() {
         <main className="flex min-h-svh flex-col items-center justify-center bg-background p-6">
             <div className="flex w-full max-w-md flex-col items-center text-center">
                 <Image
-                    alt="Nemu sitting calmly while everything burns"
+                    alt="Nemu calmly drinking tea while flames rise behind it"
                     className="mb-8 h-auto w-56"
                     height={280}
                     priority
@@ -23,11 +24,11 @@ export default function NoHomesPage() {
                     width={280}
                 />
                 <h1 className="font-semibold text-2xl tracking-tight">
-                    Couldn&apos;t find any paired homes
+                    Couldn’t find any paired Homes
                 </h1>
-                <p className="mt-3 text-muted-foreground text-sm">
-                    We couldn&apos;t reach a controller on your network or
-                    through the cloud, and pairing couldn&apos;t be confirmed.
+                <p className="mt-3 text-muted-foreground text-sm leading-relaxed">
+                    Nemu couldn’t reach a Controller on your Home network or
+                    through the Relay, and couldn’t confirm pairing.
                 </p>
                 {DASHBOARD_CHANNEL === 'canary' && (
                     <div className="mt-3 space-y-1 text-muted-foreground text-sm">
@@ -40,6 +41,7 @@ export default function NoHomesPage() {
                 )}
                 <div className="mt-8 flex w-full flex-col gap-3 sm:flex-row sm:justify-center">
                     <Button onClick={() => router.replace('/')} type="button">
+                        <RefreshCwIcon data-icon="inline-start" />
                         Try again
                     </Button>
                     <Button
@@ -47,7 +49,7 @@ export default function NoHomesPage() {
                         type="button"
                         variant="outline"
                     >
-                        Set up a home
+                        Set up a Home
                     </Button>
                 </div>
             </div>

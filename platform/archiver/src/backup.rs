@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::path::Path;
 
 use updater::{HostJob, HostLock, HostLockError};
 
@@ -30,6 +31,8 @@ pub struct BackupSummary {
 pub enum BackupError {
     #[error("skipped: Update running")]
     UpdateRunning,
+    #[error("skipped: OS update running")]
+    OsUpdateRunning,
     #[error("another backup, restore or Service restart is running")]
     Busy,
     #[error("the Home is in Maintenance mode")]
@@ -62,6 +65,7 @@ pub fn backup(
         HostLock::try_acquire(host.controller_dir, HostJob::Backup).map_err(
             |error| match error {
                 HostLockError::Busy(Some(HostJob::Update)) => BackupError::UpdateRunning,
+                HostLockError::Busy(Some(HostJob::OsUpdate)) => BackupError::OsUpdateRunning,
                 HostLockError::Busy(_) => BackupError::Busy,
                 HostLockError::Unavailable(message) => BackupError::Failed(message),
             },
@@ -131,13 +135,12 @@ fn copy_paused<W: Write>(
     if let Some(adapter) = store.adapter {
         core.pausing_adapter(adapter).map_err(BackupError::Failed)?;
     }
-    let copied = record_pause(host.controller_dir, service)
-        .map_err(|error| BackupError::Failed(format!("could not record the pause: {error}")))
-        .and_then(|()| host.runtime.pause(service).map_err(BackupError::Failed))
+    let copied = hold(host, service)
+        .map_err(BackupError::Failed)
         .and_then(|()| {
             let copied = copy_store(payload, host.controller_dir, store).map_err(io_error);
-            let resumed = resume(host, service).map_err(BackupError::Failed);
-            copied.and(resumed)
+            let released = recover_interrupted_backup(host).map_err(BackupError::Failed);
+            copied.and(released)
         });
     if let Some(adapter) = store.adapter {
         let told = core.resumed_adapter(adapter).map_err(BackupError::Failed);
@@ -147,31 +150,51 @@ fn copy_paused<W: Write>(
     copied
 }
 
-const PAUSED: &str = "archiver/paused-service";
+const HELD: &str = "archiver/paused-service";
+const STOPPED: &str = "stopped ";
 
-fn record_pause(controller_dir: &std::path::Path, service: &str) -> std::io::Result<()> {
-    let path = controller_dir.join(PAUSED);
-    std::fs::create_dir_all(path.parent().expect("a parent"))?;
-    let mut file = std::fs::File::create(&path)?;
-    file.write_all(service.as_bytes())?;
-    file.sync_all()
+fn hold(host: &Host<'_>, service: &str) -> Result<(), String> {
+    record_hold(host.controller_dir, service)?;
+    if host.runtime.pause(service).is_ok() {
+        return Ok(());
+    }
+    record_hold(host.controller_dir, &format!("{STOPPED}{service}"))?;
+    host.runtime.stop(&[service]).inspect_err(|_| {
+        let _ = recover_interrupted_backup(host);
+    })
 }
 
-fn resume(host: &Host<'_>, service: &str) -> Result<(), String> {
-    host.runtime.unpause(service)?;
-    match std::fs::remove_file(host.controller_dir.join(PAUSED)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("could not forget the pause: {error}")),
+fn record_hold(controller_dir: &Path, held: &str) -> Result<(), String> {
+    let path = controller_dir.join(HELD);
+    let staged = path.with_extension("next");
+    std::fs::create_dir_all(path.parent().expect("a parent"))
+        .and_then(|()| std::fs::File::create(&staged))
+        .and_then(|mut file| {
+            file.write_all(held.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&staged, &path))
+        .map_err(|error| format!("could not record the pause: {error}"))
+}
+
+fn release(host: &Host<'_>, held: &str) -> Result<(), String> {
+    if let Some(service) = held.strip_prefix(STOPPED) {
+        return host.runtime.start(&[service]);
     }
+    host.runtime
+        .unpause(held)
+        .or_else(|error| host.runtime.start(&[held]).map_err(|_| error))
 }
 
 pub fn recover_interrupted_backup(host: &Host<'_>) -> Result<(), String> {
-    match std::fs::read_to_string(host.controller_dir.join(PAUSED)) {
-        Ok(service) => resume(host, service.trim()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
+    let path = host.controller_dir.join(HELD);
+    let held = match std::fs::read_to_string(&path) {
+        Ok(held) => held,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    release(host, held.trim())?;
+    std::fs::remove_file(&path).map_err(|error| format!("could not forget the pause: {error}"))
 }
 
 fn installed_release(controller_dir: &std::path::Path) -> Result<ArchiveRelease, BackupError> {
@@ -221,7 +244,7 @@ mod tests {
 
     use updater::fakes::{FakeClock, FakeHealth, FakeRuntime};
 
-    use super::{copy_paused, recover_interrupted_backup};
+    use super::{BackupError, copy_paused, record_hold, recover_interrupted_backup};
     use crate::database::Database;
     use crate::host::{CoreLink, Host};
     use crate::payload::PayloadWriter;
@@ -278,9 +301,8 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn an_adapter_left_paused_is_resumed_when_the_archiver_next_starts() {
-        let dir = controller_dir("left");
+    fn with_host(label: &str, check: impl FnOnce(&Host<'_>, &FakeRuntime)) {
+        let dir = controller_dir(label);
         let runtime = FakeRuntime::new();
         let (database, health, clock) = (NoDatabase, FakeHealth::healthy(), FakeClock::at(1));
         let host = Host {
@@ -290,28 +312,96 @@ mod tests {
             health: &health,
             clock: &clock,
         };
+        check(&host, &runtime);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn copy_zigbee(host: &Host<'_>) -> Result<Vec<u8>, BackupError> {
         let zigbee = STORES
             .iter()
             .find(|store| store.name == "zigbee2mqtt")
             .unwrap();
-        runtime.fail_next("unpause zigbee2mqtt");
-        let mut payload = PayloadWriter::new(Vec::new());
-        assert!(copy_paused(&host, &mut QuietCore, &mut payload, zigbee).is_err());
-        assert_eq!(runtime.paused(), ["zigbee2mqtt"]);
+        let mut copy = Vec::new();
+        copy_paused(
+            host,
+            &mut QuietCore,
+            &mut PayloadWriter::new(&mut copy),
+            zigbee,
+        )?;
+        Ok(copy)
+    }
 
-        recover_interrupted_backup(&host).expect("recover");
+    #[test]
+    fn an_adapter_left_paused_is_resumed_when_the_archiver_next_starts() {
+        with_host("left", |host, runtime| {
+            runtime.fail_next("unpause zigbee2mqtt");
+            assert!(copy_zigbee(host).is_err());
+            assert_eq!(runtime.paused(), ["zigbee2mqtt"]);
 
-        assert!(runtime.paused().is_empty(), "the adapter runs again");
-        recover_interrupted_backup(&host).expect("a second recovery");
-        assert_eq!(
-            runtime
-                .log()
-                .iter()
-                .filter(|call| call.starts_with("unpause"))
-                .count(),
-            2,
-            "nothing is left to resume after the first recovery"
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
+            recover_interrupted_backup(host).expect("recover");
+
+            assert!(runtime.paused().is_empty(), "the adapter runs again");
+            let calls = runtime.log().len();
+            recover_interrupted_backup(host).expect("a second recovery");
+            assert_eq!(runtime.log().len(), calls, "nothing is left to resume");
+        });
+    }
+
+    #[test]
+    fn an_adapter_that_keeps_restarting_is_stopped_for_the_copy_and_started_again() {
+        with_host("restarting", |host, runtime| {
+            runtime.fail_next("pause zigbee2mqtt");
+
+            let copy = copy_zigbee(host).expect("the copy");
+
+            assert!(copy.windows(7).any(|bytes| bytes == b"devices"));
+            assert_eq!(
+                runtime.log(),
+                ["pause zigbee2mqtt", "stop zigbee2mqtt", "start zigbee2mqtt"]
+            );
+            let calls = runtime.log().len();
+            recover_interrupted_backup(host).expect("a later recovery");
+            assert_eq!(runtime.log().len(), calls, "nothing is left to start");
+        });
+    }
+
+    #[test]
+    fn an_adapter_left_stopped_is_started_when_the_archiver_next_starts() {
+        with_host("stopped", |host, runtime| {
+            runtime.fail_next("pause zigbee2mqtt");
+            runtime.fail_next("start zigbee2mqtt");
+            assert!(copy_zigbee(host).is_err());
+            assert_eq!(runtime.stopped(), ["zigbee2mqtt"]);
+
+            recover_interrupted_backup(host).expect("recover");
+
+            assert!(runtime.stopped().is_empty(), "the adapter runs again");
+        });
+    }
+
+    #[test]
+    fn a_recorded_pause_that_never_happened_does_not_block_later_backups() {
+        with_host("never", |host, runtime| {
+            record_hold(host.controller_dir, "zigbee2mqtt").unwrap();
+
+            recover_interrupted_backup(host).expect("recover");
+            copy_zigbee(host).expect("the next backup");
+
+            assert!(runtime.paused().is_empty());
+        });
+    }
+
+    #[test]
+    fn an_adapter_that_can_be_neither_paused_nor_stopped_fails_the_backup_once() {
+        with_host("neither", |host, runtime| {
+            runtime.fail_next("pause zigbee2mqtt");
+            runtime.fail_next("stop zigbee2mqtt");
+
+            assert!(copy_zigbee(host).is_err());
+            copy_zigbee(host).expect("the next backup");
+
+            assert!(runtime.paused().is_empty());
+            assert!(runtime.stopped().is_empty());
+        });
     }
 }

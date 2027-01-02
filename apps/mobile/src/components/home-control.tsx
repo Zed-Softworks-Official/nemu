@@ -1,5 +1,15 @@
-import type { CapabilityView } from '@nemu/controller'
-import { useCapabilityState, useController, useDevices } from '@nemu/controller'
+import {
+    CONFIRMATION_WINDOW_MS,
+    commandRequest,
+    type DeviceChange,
+    type DeviceControl,
+    sortRooms,
+    type TrackedCommand,
+    useCommandTracker,
+    useController,
+    useDevices,
+    useKnownCapabilities,
+} from '@nemu/controller'
 import type {
     CapabilityCurrentState,
     ConnectionStatus,
@@ -14,20 +24,11 @@ import {
     useContext,
     useEffect,
     useMemo,
-    useRef,
     useState,
 } from 'react'
 import { AppState } from 'react-native'
 
-import {
-    CONFIRMATION_WINDOW_MS,
-    type TrackedCommand,
-    useCommandTracker,
-} from '~/components/use-command-tracker'
 import { errorMessage, isConnected } from '~/lib/connection'
-import type { DeviceControl } from '~/lib/device-control'
-
-const NO_CAPABILITIES: readonly CapabilityCurrentState[] = []
 
 type HomeControlValue = {
     status: ConnectionStatus
@@ -42,15 +43,11 @@ type HomeControlValue = {
     loadError: string | null
     reconnect: () => void
     commandFor: (
-        deviceId: string,
-        controlKey: string
-    ) => TrackedCommand | undefined
-    sendControl: (
-        deviceId: string,
-        control: DeviceControl,
-        desired: boolean | number
-    ) => void
-    dismissCommand: (deviceId: string, controlKey: string) => void
+        device: Device,
+        control: DeviceControl
+    ) => TrackedCommand<DeviceChange> | undefined
+    sendChange: (device: Device, change: DeviceChange) => void
+    dismissCommand: (device: Device, control: DeviceControl) => void
     refreshInventory: () => Promise<void>
     notice: string | null
     showNotice: (message: string) => void
@@ -78,7 +75,8 @@ export function HomeControlProvider({
 }) {
     const { connection, getRooms, reprobe, sendCommand } = useController()
     const { devices, error, refresh: refreshDevices, status } = useDevices()
-    const { view } = useCapabilityState()
+    const { capabilities, current: capabilitiesCurrent } =
+        useKnownCapabilities()
     const [rooms, setRooms] = useState<Room[] | undefined>(undefined)
     const [roomsFailed, setRoomsFailed] = useState(false)
     const [notice, setNotice] = useState<string | null>(null)
@@ -94,13 +92,9 @@ export function HomeControlProvider({
     }, [])
     const live = isConnected(status)
 
-    const lastView = useRef<CapabilityView | null>(view)
-    if (view) lastView.current = view
-    const shownView = view ?? lastView.current
-
     const refreshRooms = useCallback(async () => {
         try {
-            setRooms(await getRooms())
+            setRooms(sortRooms(await getRooms()))
             setRoomsFailed(false)
         } catch {
             setRoomsFailed(true)
@@ -137,9 +131,10 @@ export function HomeControlProvider({
         (cb: (event: DeviceEvent) => void) => connection.subscribeEvents(cb),
         [connection]
     )
-    const { commandFor, send, dismiss } = useCommandTracker({
+    const { commandFor, send, dismiss } = useCommandTracker<DeviceChange>({
         devices,
         live,
+        accessClient: 'phone',
         sendCommand,
         subscribeEvents,
         confirmationWindowMs,
@@ -149,23 +144,25 @@ export function HomeControlProvider({
         () => ({
             status,
             live,
-            stale: !live && (devices !== undefined || shownView !== null),
+            stale: !live && (devices !== undefined || capabilities.length > 0),
             devices,
             rooms,
             roomsFailed,
-            capabilities: shownView?.capabilities ?? NO_CAPABILITIES,
-            capabilitiesCurrent: live && view !== null,
+            capabilities,
+            capabilitiesCurrent: live && capabilitiesCurrent,
             loadFailed: live && devices === undefined && error !== null,
             loadError:
                 live && error
                     ? errorMessage(error, 'The Controller gave no reason.')
                     : null,
             reconnect,
-            commandFor,
-            sendControl: (deviceId, control, desired) => {
-                void send(deviceId, control, desired)
+            commandFor: (device, control) =>
+                commandFor(device.id, control.command),
+            sendChange: (device, change) => {
+                void send(commandRequest(device, change))
             },
-            dismissCommand: dismiss,
+            dismissCommand: (device, control) =>
+                dismiss(device.id, control.command),
             refreshInventory,
             notice,
             showNotice: setNotice,
@@ -179,8 +176,8 @@ export function HomeControlProvider({
             devices,
             rooms,
             roomsFailed,
-            shownView,
-            view,
+            capabilities,
+            capabilitiesCurrent,
             error,
             reconnect,
             commandFor,

@@ -69,34 +69,26 @@ describe('Commissioning over LAN', () => {
 })
 
 describe('Commissioning over Relay', () => {
-    it('never carries a Matter pairing code or Wi-Fi credentials', async () => {
-        const controller = home(false)
-        controller.matterWifi = { configured: true, networkName: 'home' }
-        const connection = await connectTo(controller)
-        assert.equal(connection.getStatus().mode, 'relay')
-        const transport = controller.createTransport('relay', 'client')
+    for (const role of ['owner', 'member'] as const) {
+        it(`commissions a Matter Device for the ${role} and audits it once`, async () => {
+            const controller = home(false)
+            controller.role = role
+            const connection = await connectTo(controller)
+            assert.equal(connection.getStatus().mode, 'relay')
 
-        for (const target of [connection, transport]) {
-            await assert.rejects(
-                target.commissionMatter({ code: '34970112332' }),
-                { code: 'unsupported_action' }
-            )
-            await assert.rejects(target.getMatterWifi(), {
-                code: 'unsupported_action',
-            })
-            await assert.rejects(
-                target.saveMatterWifi({ wifiSsid: 'lake', wifiPassword: 'pw' }),
-                { code: 'unsupported_action' }
-            )
-        }
-        assert.equal(controller.matterCommissioning, null)
-        assert.deepEqual(controller.matterWifi, {
-            configured: true,
-            networkName: 'home',
+            await connection.commissionMatter({ code: '34970112332' })
+            assert.equal(controller.matterCommissioning?.code, '34970112332')
+            await connection.cancelMatterCommission()
+
+            assert.deepEqual(controller.commissioningRequests, [
+                { type: 'commissionMatter', via: 'relay' },
+                { type: 'cancelMatterCommission', via: 'relay' },
+            ])
+            assert.deepEqual(controller.relayCommissioningAudit, [
+                { protocol: 'matter' },
+            ])
         })
-        assert.deepEqual(controller.commissioningRequests, [])
-        assert.deepEqual(controller.relayCommissioningAudit, [])
-    })
+    }
 
     it('can cancel Matter commissioning that LAN started', async () => {
         const controller = home(true)
@@ -125,21 +117,25 @@ describe('Commissioning over Relay', () => {
         ])
     })
 
-    it('reads and saves Matter Wi-Fi over LAN', async () => {
-        const controller = home(true)
-        const connection = await connectTo(controller)
+    it('reads and saves Matter Wi-Fi on either transport, and audits neither', async () => {
+        for (const lanReachable of [true, false]) {
+            const controller = home(lanReachable)
+            const connection = await connectTo(controller)
 
-        assert.deepEqual(await connection.getMatterWifi(), {
-            configured: false,
-        })
-        assert.deepEqual(
-            await connection.saveMatterWifi({
-                wifiSsid: 'home',
-                wifiPassword: 'pw',
-            }),
-            { configured: true, networkName: 'home' }
-        )
-        assert.deepEqual(controller.relayCommissioningAudit, [])
+            assert.deepEqual(await connection.getMatterWifi(), {
+                configured: false,
+            })
+            const saved = { configured: true, networkName: 'home' }
+            assert.deepEqual(
+                await connection.saveMatterWifi({
+                    wifiSsid: 'home',
+                    wifiPassword: 'pw',
+                }),
+                saved
+            )
+            assert.deepEqual(await connection.getMatterWifi(), saved)
+            assert.deepEqual(controller.relayCommissioningAudit, [])
+        }
     })
 
     it('is refused for an inactive Membership on either transport', async () => {
@@ -148,12 +144,10 @@ describe('Commissioning over Relay', () => {
             controller.membershipActive = false
             const connection = await connectTo(controller)
 
-            if (lanReachable) {
-                await assert.rejects(
-                    connection.commissionMatter({ code: '34970112332' }),
-                    { code: 'inactive_membership' }
-                )
-            }
+            await assert.rejects(
+                connection.commissionMatter({ code: '34970112332' }),
+                { code: 'inactive_membership' }
+            )
             await assert.rejects(connection.permitJoin(180), {
                 code: 'inactive_membership',
             })

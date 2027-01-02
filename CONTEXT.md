@@ -76,7 +76,7 @@ An Access Client receiving its Access grant from the Controller over a Local lin
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:
-The period after a new Controller first registers, or after an OS-level reset, during which an unclaimed Controller accepts a First-Owner claim.
+The period after a new Controller first registers, after an OS-level reset (on nemuOS, a Factory reset), or after an unclaimed Controller restarts, during which an unclaimed Controller accepts a First-Owner claim.
 
 **First-Owner claim**:
 A signed-in Account on the Home network taking ownership of an unclaimed Controller during its Claim window.
@@ -300,7 +300,7 @@ A bounded Controller-local record of raw protocol payloads used for troubleshoot
 The short-lived cloud path used when an Access Client cannot reach a Controller over a Local link. Relay envelopes are encrypted end to end and contain no durable home model or history.
 
 **Presence check**:
-An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Every other authorized operation works the same over the Relay, except that Matter pairing codes and Matter Wi-Fi credentials stay on Local links until NEM-98 lifts that limit.
+An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Most other authorized operations work the same over the Relay, including Commissioning and Matter Wi-Fi credentials. ADR-0044 lists the few that need a Local link for another reason, such as changing Controller Wi-Fi.
 
 **Release channel**:
 The stream of Releases assigned to a Home. Stable is the default; an Owner can move a Home to Canary, and the Home installs that channel's Release only when it is newer than the installed Release.
@@ -342,7 +342,7 @@ Secrets, protocol network state, and stored Home state that belong to the Home a
 _Avoid_: Volume, local config
 
 **Updater**:
-The part of a Controller installation that installs Releases for that Home.
+The part of a Controller installation that installs Releases for that Home. On nemuOS it also installs OS releases.
 _Avoid_: Watchtower, update service
 
 **Log reader**:
@@ -358,7 +358,7 @@ The part of a Controller installation that restarts Controller services that are
 _Avoid_: Watchdog, supervisor, service manager
 
 **Service restart**:
-One attempt to bring back a Controller service that is down. It is automatic when the service is running but has stopped answering, or manual when an Owner asks for it. It never interrupts an Update, a Home backup or a Home restore, and it changes no Release or Home data.
+One attempt to bring back a Controller service that is down. It is automatic when the service is running but has stopped answering, or manual when an Owner asks for it. It never interrupts an Update, an OS update, a Home backup or a Home restore, and it changes no Release or Home data.
 _Avoid_: Reboot, reset, redeploy
 
 **Updater wrapper**:
@@ -367,7 +367,7 @@ _Avoid_: Watchdog, launcher
 
 **Maintenance mode**:
 A short Controller state in which the Home stops admitting Commands and quiesces adapters, while an Update or a Home restore replaces its data. It lasts until the Home passes its health gate. Taking a Home backup does not need it.
-_Avoid_: Downtime, update window
+_Avoid_: Downtime, Update window
 
 **Rollback snapshot**:
 The restorable copy of Home data taken before the Release now installed. It remains until the next Release replaces it.
@@ -380,6 +380,50 @@ _Avoid_: Upgrade, deploy
 **Update result**:
 How the most recent Update ended: the Release was installed, the Home was rolled back (with a reason), or the rollback is stuck.
 _Avoid_: Update log, install status
+
+**nemuOS**:
+The operating system image Nemu builds for a Controller. It is the only supported way to run one.
+_Avoid_: NemuOS, Nemu OS, Firmware, Nemu image, Ubuntu install
+
+**OS release**:
+One publication of nemuOS on a Release channel, identified by an OS version. It ships separately from Releases, and a Home's Release channel covers both.
+_Avoid_: Firmware, image update
+
+**OS version**:
+The identity of one build of nemuOS, separate from the Platform version. Stable gets an OS release under the same OS version Canary ran, so there are no OS candidates.
+_Avoid_: Platform version, image tag, build number
+
+**System slot**:
+One of the two copies of nemuOS on a Controller's drive. One is active and the other is the spare.
+_Avoid_: Partition, A/B side, bank
+
+**OS update**:
+One run of the Updater that writes an OS release to the spare System slot, restarts the Controller into it, and confirms it or falls back to the previous slot. It is not an Update: it changes no Release and no Home data.
+_Avoid_: Update, upgrade, firmware update
+
+**Trial start**:
+The first start of a newly written System slot, before the Controller confirms it.
+_Avoid_: Test boot, tryboot
+
+**Update window**:
+The daily period, in the Home timezone, in which the Controller may restart for an automatic OS update. It doesn't limit when Releases install.
+_Avoid_: Maintenance window, Maintenance mode, schedule
+
+**Controller restart**:
+The whole Controller powering down and starting again. It is not a Service restart.
+_Avoid_: Reboot, Service restart
+
+**Controller Wi-Fi**:
+The Wi-Fi network the Controller itself joins on nemuOS. It is not Wi-Fi setup, which is for Devices, and not Matter Wi-Fi credentials.
+_Avoid_: Wi-Fi setup, Wi-Fi settings, Home Wi-Fi
+
+**Factory reset**:
+The OS-level reset on nemuOS, asked for from a USB stick at the Controller. It erases Home data and leaves an unclaimed Controller with a new Controller identity.
+_Avoid_: Wipe, reinstall, Controller restart
+
+**Support access**:
+An SSH server on nemuOS that accepts one public key, named in a file on a USB stick. It is on until the stick is removed and the Controller restarts.
+_Avoid_: Remote support, debug mode, backdoor
 
 **Product analytics**:
 Optional, cloud-bound usage and error reporting. Product analytics are disabled by default and require an explicit choice during setup.

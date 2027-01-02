@@ -1,46 +1,45 @@
 'use client'
 
-import {
-    type AccessClient,
-    type AccessClientApproval,
-    type AccessClientApprovalDecision,
-    type ApplyUpdateResponse,
-    type AssignRoomRequest,
-    type CapabilityView,
-    type CommandResult,
-    type CommissioningProgress,
-    type CommissionRequest,
-    type CommissionResponse,
-    type ConnectionStatus,
-    type ControllerFeature,
-    type CreateRoomRequest,
-    type Device,
-    type DeviceCommand,
-    type DeviceEvent,
-    type DeviceProtocol,
-    type HealthTrend,
-    type HistoryQuery,
-    type HistoryQueryRead,
-    type HomeMeterDesignation,
-    type HomeMeterDesignationSelection,
-    type HouseholdMember,
-    type MatterWifiResponse,
-    type PatchDeviceRequest,
-    type PatchOutletRequest,
-    type PatchRoomRequest,
-    type PermitJoinResponse,
-    type ReleaseChannel,
-    type RenameDeviceRequest,
-    type RenameRoomRequest,
-    type RestartServiceResponse,
-    type Room,
-    type SaveMatterWifiRequest,
-    type ServiceLogRequest,
-    type ServiceLogSnapshot,
-    type SessionResponse,
-    type SwitchReleaseChannelResponse,
-    type SystemStatus,
-    statusFromMode,
+import type {
+    AccessClient,
+    AccessClientApproval,
+    AccessClientApprovalDecision,
+    ApplyUpdateResponse,
+    AssignRoomRequest,
+    CapabilityView,
+    CommandResult,
+    CommissioningProgress,
+    CommissionRequest,
+    CommissionResponse,
+    ConnectionStatus,
+    ControllerFeature,
+    CreateRoomRequest,
+    Device,
+    DeviceCommand,
+    DeviceEvent,
+    DeviceProtocol,
+    HealthTrend,
+    HistoryQuery,
+    HistoryQueryRead,
+    HomeMeterDesignation,
+    HomeMeterDesignationSelection,
+    HouseholdMember,
+    MatterWifiResponse,
+    PatchDeviceRequest,
+    PatchOutletRequest,
+    PatchRoomRequest,
+    PermitJoinResponse,
+    ReleaseChannel,
+    RenameDeviceRequest,
+    RenameRoomRequest,
+    RestartServiceResponse,
+    Room,
+    SaveMatterWifiRequest,
+    ServiceLogRequest,
+    ServiceLogSnapshot,
+    SessionResponse,
+    SwitchReleaseChannelResponse,
+    SystemStatus,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import {
@@ -75,10 +74,11 @@ import {
     type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
+import type { FollowedUpdate } from './followed-update.ts'
 import { SharedSession } from './shared-session.ts'
 import type { LocalLinkSetupApi } from './transports/local-link-open.ts'
 import type { RelayApi } from './transports/relay.ts'
-import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
+import type { UpdateMemoryStore } from './update-follower.ts'
 
 type ControllerContextValue = {
     connection: ControllerConnection
@@ -138,6 +138,7 @@ type ControllerContextValue = {
     restartService: (service: string) => Promise<RestartServiceResponse>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
+    installOsRelease: () => Promise<ApplyUpdateResponse>
     followedUpdate: FollowedUpdate
     switchReleaseChannel: (
         channel: ReleaseChannel
@@ -228,9 +229,7 @@ export function ControllerProvider({
         ]
     )
 
-    const [status, setStatus] = useState<ConnectionStatus>(
-        statusFromMode('probing')
-    )
+    const [status, setStatus] = useState<ConnectionStatus>({ mode: 'probing' })
 
     const sharedSession = useMemo(
         () => new SharedSession(() => connection.getSession()),
@@ -419,6 +418,10 @@ export function ControllerProvider({
         () => connection.rollbackRelease(),
         [connection]
     )
+    const installOsRelease = useCallback(
+        () => connection.installOsRelease(),
+        [connection]
+    )
     const switchReleaseChannel = useCallback(
         (channel: ReleaseChannel) => connection.switchReleaseChannel(channel),
         [connection]
@@ -518,6 +521,7 @@ export function ControllerProvider({
             restartService,
             installRelease,
             rollbackRelease,
+            installOsRelease,
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
@@ -579,6 +583,7 @@ export function ControllerProvider({
             restartService,
             installRelease,
             rollbackRelease,
+            installOsRelease,
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
@@ -686,6 +691,7 @@ const APPROVALS_REFRESH_MS = 15_000
 
 export function useAccessClientApprovals(): {
     approvals: AccessClientApproval[]
+    loaded: boolean
     error: Error | null
     refresh: () => Promise<void>
     decide: (
@@ -695,6 +701,7 @@ export function useAccessClientApprovals(): {
 } {
     const { connection, status } = useController()
     const [approvals, setApprovals] = useState<AccessClientApproval[]>([])
+    const [loaded, setLoaded] = useState(false)
     const [error, setError] = useState<Error | null>(null)
     const connected = status.mode === 'lan' || status.mode === 'relay'
 
@@ -707,6 +714,7 @@ export function useAccessClientApprovals(): {
                     Date.now()
                 )
             )
+            setLoaded(true)
             setError(null)
         } catch (err) {
             setError(err instanceof Error ? err : new Error(String(err)))
@@ -716,6 +724,8 @@ export function useAccessClientApprovals(): {
     useEffect(() => {
         if (!connected) {
             setApprovals([])
+            setLoaded(false)
+            setError(null)
             return
         }
         let stopped = false
@@ -758,21 +768,33 @@ export function useAccessClientApprovals(): {
         [connection]
     )
 
-    return { approvals, error, refresh, decide }
+    return { approvals, loaded, error, refresh, decide }
 }
 
 export function useAccessClientApprovalDecisions(): {
     approvals: AccessClientApproval[]
+    loaded: boolean
     error: Error | null
+    refresh: () => Promise<void>
     busyApprovalId: string | null
+    busyDecision: AccessClientApprovalDecision | null
     decideError: string | null
     decide: (
         approval: AccessClientApproval,
         decision: AccessClientApprovalDecision
     ) => Promise<void>
 } {
-    const { approvals, error, decide: decideOne } = useAccessClientApprovals()
-    const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null)
+    const {
+        approvals,
+        loaded,
+        error,
+        refresh,
+        decide: decideOne,
+    } = useAccessClientApprovals()
+    const [busy, setBusy] = useState<{
+        approvalId: string
+        decision: AccessClientApprovalDecision
+    } | null>(null)
     const [decideError, setDecideError] = useState<string | null>(null)
 
     const decide = useCallback(
@@ -780,20 +802,29 @@ export function useAccessClientApprovalDecisions(): {
             approval: AccessClientApproval,
             decision: AccessClientApprovalDecision
         ) => {
-            setBusyApprovalId(approval.approvalId)
+            setBusy({ approvalId: approval.approvalId, decision })
             setDecideError(null)
             try {
                 await decideOne(approval.approvalId, decision)
             } catch (err) {
                 setDecideError(approvalDecisionError(err))
             } finally {
-                setBusyApprovalId(null)
+                setBusy(null)
             }
         },
         [decideOne]
     )
 
-    return { approvals, error, busyApprovalId, decideError, decide }
+    return {
+        approvals,
+        loaded,
+        error,
+        refresh,
+        busyApprovalId: busy?.approvalId ?? null,
+        busyDecision: busy?.decision ?? null,
+        decideError,
+        decide,
+    }
 }
 
 export function useCapabilityState(): {
@@ -840,7 +871,6 @@ export function useDevicePairing(): {
     error: Error | null
     secondsRemaining: number
     commissioningStep: CommissioningProgress | null
-    matterNeedsHomeNetwork: boolean
     savedWifi: MatterWifiResponse | null
     chooseMatter: () => void
     chooseZigbee: () => void
@@ -1059,7 +1089,7 @@ export function useDevicePairing(): {
                             void stopPairingRadios()
                             setError(
                                 new Error(
-                                    'The device connected but did not appear on the controller.'
+                                    'The Device joined but never appeared on the Controller. Put it back in pairing mode and try again.'
                                 )
                             )
                             setPhase('error')
@@ -1068,7 +1098,7 @@ export function useDevicePairing(): {
                         void stopPairingRadios()
                         setError(
                             new Error(
-                                'Pairing timed out. Put the device back in pairing mode and keep it near the controller.'
+                                'No Device joined in time. Put it back in pairing mode and keep it near the Controller.'
                             )
                         )
                         setPhase('error')
@@ -1076,7 +1106,11 @@ export function useDevicePairing(): {
                     return
                 }
                 void stopPairingRadios()
-                setError(new Error('The pairing window expired'))
+                setError(
+                    new Error(
+                        'No Device joined in time. Put it in pairing mode and try again.'
+                    )
+                )
                 setPhase('error')
             }
         }
@@ -1121,13 +1155,19 @@ export function useDevicePairing(): {
     }, [])
 
     useEffect(() => {
-        if (pairingKind !== 'matter' || status.mode !== 'lan') return
+        if (
+            pairingKind !== 'matter' ||
+            (status.mode !== 'lan' && status.mode !== 'relay')
+        ) {
+            return
+        }
         let current = true
-        getMatterWifi()
-            .catch(() => ({ configured: false }))
-            .then((wifi) => {
+        getMatterWifi().then(
+            (wifi) => {
                 if (current) setSavedWifi(wifi)
-            })
+            },
+            () => {}
+        )
         return () => {
             current = false
         }
@@ -1141,6 +1181,7 @@ export function useDevicePairing(): {
     }, [])
 
     const startDiscovery = useCallback(async () => {
+        const attempt = beginPairingAttempt()
         setProtocol('zigbee')
         setPairingKind('zigbee')
         setError(null)
@@ -1150,9 +1191,11 @@ export function useDevicePairing(): {
 
         try {
             const result = await permitJoin(180)
+            if (!isCurrentPairingAttempt(attempt)) return
             setExpiresAt(Date.now() + result.seconds * 1000)
             setSecondsRemaining(result.seconds)
         } catch (err) {
+            if (!isCurrentPairingAttempt(attempt)) return
             setError(toError(err))
             setPhase('error')
         }
@@ -1170,14 +1213,6 @@ export function useDevicePairing(): {
                 knownDeviceIds.current = new Set(
                     existing.map((device) => device.id)
                 )
-                const { mode } = connection.getStatus()
-                if (mode !== 'lan') {
-                    throw new Error(
-                        mode === 'relay'
-                            ? 'Matter pairing needs the Home network. Connect to it and try again.'
-                            : 'The Controller can’t be reached. Nothing was started.'
-                    )
-                }
             } catch (err) {
                 if (!isCurrentPairingAttempt(attempt)) return
                 setError(toError(err))
@@ -1206,13 +1241,7 @@ export function useDevicePairing(): {
                 setPhase('error')
             }
         },
-        [
-            absorbMatterJoins,
-            commissionMatter,
-            connection,
-            getDevices,
-            stopPairingRadios,
-        ]
+        [absorbMatterJoins, commissionMatter, getDevices, stopPairingRadios]
     )
 
     const selectDevice = useCallback(
@@ -1249,7 +1278,7 @@ export function useDevicePairing(): {
     const configureDevice = useCallback(
         async (input: PatchDeviceRequest) => {
             if (!selectedDevice) {
-                throw new Error('Select a device before configuring it')
+                throw new Error('Choose a Device before you set it up')
             }
 
             setError(null)
@@ -1283,7 +1312,6 @@ export function useDevicePairing(): {
         error,
         secondsRemaining,
         commissioningStep,
-        matterNeedsHomeNetwork: status.mode === 'relay',
         savedWifi,
         chooseMatter,
         chooseZigbee,

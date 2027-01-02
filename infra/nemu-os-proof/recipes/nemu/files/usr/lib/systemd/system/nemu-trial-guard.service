@@ -1,0 +1,11 @@
+[Unit]
+Description=nemuOS trial guard
+# Nothing it could wait for: it must run when everything else hangs.
+DefaultDependencies=no
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/nemu-os/trial-guard
+
+[Install]
+WantedBy=sysinit.target

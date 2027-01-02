@@ -4,11 +4,14 @@
 #
 # Two jobs:
 #
-# - checks runs on every PR and push that touches the adapter: type-checks,
-#   unit tests, the release-path test and the nemu-matter image build.
-# - harness runs the two MQTT scenarios. It is slow, so it runs only when a
-#   change lands on canary or master, or on demand: start it on a branch with
-#   `gh workflow run matter-harness.yml --ref <branch>`.
+# - checks type-checks and unit-tests the protocol package, the adapter and the
+#   harness, runs the release-path test and builds the nemu-matter image.
+# - harness runs the two MQTT scenarios.
+#
+# Both are part of the release tests (release-tests.yml), so they pass before a
+# Release candidate is built. They also run when a change to the adapter lands on
+# master. No pull request runs them: start them on a branch with
+# `gh workflow run matter-harness.yml --ref <branch>`.
 #
 # Mosquitto runs in Docker. The simulated Devices and the adapter share the
 # runner's network, so mDNS discovery works as on a Controller host.
@@ -21,18 +24,10 @@
 name: Matter harness
 
 on:
-  pull_request:
-    paths:
-      - platform/matter-adapter/**
-      - packages/protocol/**
-      - platform/matter-harness/**
-      - scripts/platform-paths*.sh
-      - scripts/release-*.sh
-      - .github/workflows/matter-harness.yml
-  # Branches with a PR are checked by pull_request; push covers what lands.
+  workflow_call:
+  workflow_dispatch:
   push:
     branches:
-      - canary
       - master
     paths:
       - platform/matter-adapter/**
@@ -41,7 +36,6 @@ on:
       - scripts/platform-paths*.sh
       - scripts/release-*.sh
       - .github/workflows/matter-harness.yml
-  workflow_dispatch:
 
 # A step ends after 1 s without messages rather than 3 s. The offline step
 # keeps its 90 s: matter.js needs the subscription interval plus two peer
@@ -49,8 +43,10 @@ on:
 env:
   MATTER_HARNESS_QUIET_MS: "1000"
 
+# github.workflow is the caller's name when another workflow calls this one, so a
+# run of its own can't cancel the one inside a release.
 concurrency:
-  group: matter-harness-${{ github.ref }}
+  group: matter-harness-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -77,6 +73,9 @@ jobs:
 
       - name: Install the adapter and the harness
         run: pnpm install --frozen-lockfile --filter @nemu/matter-adapter... --filter @nemu/matter-harness...
+
+      - name: Unit-test the protocol package
+        run: pnpm --filter @nemu/protocol test
 
       - name: Type-check and unit-test the adapter
         run: |
@@ -120,7 +119,6 @@ jobs:
 
   harness:
     needs: checks
-    if: github.event_name != 'pull_request'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:

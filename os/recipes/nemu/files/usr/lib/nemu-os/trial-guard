@@ -1,0 +1,21 @@
+#!/bin/bash
+# Restarts the Controller when a Trial start isn't confirmed in time. The boot
+# loader then starts the previous System slot.
+#
+# While Rugix Ctrl can't say which slot is the default one, what it said just
+# before systemd started counts (/etc/rugix/hooks/boot/post-init).
+set -euo pipefail
+
+while true; do
+  state=$(/usr/lib/nemu-os/start-state)
+  [ -n "$state" ] || [ "$(cat /run/nemu-os/requires-commit 2>/dev/null)" != true ] || state=trial
+  [ "$state" != confirmed ] || exit 0
+  [ "$state" != trial ] || [ "$(cut -d. -f1 /proc/uptime)" -lt "$GUARD_S" ] || break
+  sleep 5
+done
+
+echo "Trial start not confirmed after ${GUARD_S}s: restarting the Controller"
+timeout 10 journalctl --sync || true
+timeout 10 sync || true
+# Twice --force, so a unit that hangs can't hold up the restart.
+systemctl reboot --force --force || echo b >/proc/sysrq-trigger

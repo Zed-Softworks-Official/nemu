@@ -3,13 +3,17 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
+mod boot;
 mod bootstrap;
 mod build_identity;
 mod channel;
 mod clock_sync;
+mod command;
 mod daemon;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes;
+mod files;
+mod gate_service;
 mod home_env;
 mod host;
 mod host_binary;
@@ -18,31 +22,46 @@ mod install;
 mod lan_status;
 mod link;
 mod manifest;
+mod manifest_download;
+mod os_manifest;
+mod os_publish;
+mod os_release;
+mod os_test_source;
+mod os_trial;
+mod os_update;
 mod publish;
+#[cfg(test)]
+mod recovery_tests;
 mod rollback;
 mod supervise;
+mod system_slot;
 #[cfg(test)]
 mod test_browser;
 #[cfg(test)]
 mod test_support;
 mod update;
+mod update_window;
 mod version;
 mod wrapper;
+mod zigbee_coordinator;
 
 pub use bootstrap::{BootstrapError, BootstrapOutcome, bootstrap};
 pub use channel::{
     ChannelError, ChannelSwitch, canary_convex_site_url_of, save_channel, switch_channel,
 };
 pub use clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
+pub use command::run_within;
 pub use daemon::{
     DEFAULT_CLIENT_UID, EXIT_RESTART_FOR_BINARY, HostOps, Request, Response, SOCKET_PATH,
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
     serve as serve_control_socket,
 };
+pub use gate_service::GateService;
 pub use home_env::{MQTT_PASSWORDS, MQTT_SERVICES, renew_passwords};
 pub use host::{
     DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
-    RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback, with_host_env,
+    ManifestCaller, RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,
+    with_host_env,
 };
 pub use host_binary::HostBinary;
 pub use host_lock::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
@@ -54,12 +73,33 @@ pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
+pub use update_window::{UpdateWindow, UpdateWindowError};
 
 pub use manifest::{
     ManifestError, ManifestHost, ManifestHostError, MissingManifestHost, RELEASE_SERVICES,
     ReleaseManifest, ServiceImage, SettingMigration, SignedReleaseManifest, StackFile,
-    UpdaterBinaries, manifest_signing_bytes, sign_manifest, verify_manifest,
+    UpdaterBinaries, manifest_signing_bytes, public_key_from_base64, sign_manifest,
+    verified_release_body, verify_manifest,
 };
+
+pub use os_manifest::{
+    OsBoardFiles, OsBundle, OsChannelManifest, OsCutManifest, OsFile, OsManifest, OsManifestError,
+    OsVersion, sign_os_cut, sign_os_manifest, verify_os_channel_manifest, verify_os_cut,
+    verify_os_manifest,
+};
+pub use os_publish::{
+    OsAction, OsBuild, OsChannelMove, OsChannels, OsCut, OsDecision, OsFacts, OsInputs, OsPlan,
+    OsPlanRequest, OsPublishError, OsRequestKind, decide_os, describe_file, parse_slot_hash,
+    plan_os_publish,
+};
+pub use os_release::{OsIdentity, OsReleaseCheck, OsStatus};
+pub use os_test_source::{TestSourceError, test_os_manifests, test_release_manifest};
+pub use os_trial::{OsInstallRefusal, OsInstallRefusalReason};
+pub use os_update::{
+    FallBackReason, GateFailure, OsUpdate, OsUpdateOutcome, OsUpdateResult, OsUpdateStep,
+    TrialStart,
+};
+pub use system_slot::SystemSlot;
 
 pub use publish::{
     BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,
@@ -67,7 +107,8 @@ pub use publish::{
     ResolvedService, decide, plan_publish, signing_key_from_base64,
 };
 
-use version::PlatformVersion;
+pub use version::PlatformVersion;
+pub use zigbee_coordinator::{SERIAL_BY_ID, ZigbeeCoordinator, zigbee_coordinator};
 
 pub const INSTALLED_RELEASE_FILE: &str = "updater/installed-release.json";
 
@@ -110,6 +151,8 @@ pub struct ReleaseStatus {
     pub last_update_result: Option<UpdateResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_convex_site_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Box<OsStatus>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -174,7 +217,8 @@ pub(crate) fn read_stored_release(
     if !path.exists() {
         return Ok(None);
     }
-    let bytes = std::fs::read(&path).map_err(|error| StatusError::Read(error.to_string()))?;
+    let bytes = std::fs::read(&path)
+        .map_err(|error| StatusError::Read(files::failed("read", &path)(error)))?;
     serde_json::from_slice(&bytes).map_err(|error| StatusError::Read(error.to_string()))
 }
 
@@ -182,13 +226,9 @@ pub(crate) fn write_stored_release(
     controller_dir: &Path,
     stored: &StoredRelease,
 ) -> Result<(), StatusError> {
-    let path = installed_release_path(controller_dir);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| StatusError::Write(error.to_string()))?;
-    }
     let bytes =
         serde_json::to_vec_pretty(stored).map_err(|error| StatusError::Write(error.to_string()))?;
-    std::fs::write(path, bytes).map_err(|error| StatusError::Write(error.to_string()))
+    files::write(&installed_release_path(controller_dir), bytes).map_err(StatusError::Write)
 }
 
 pub fn status(
@@ -242,6 +282,7 @@ fn installed_status(controller_dir: &Path) -> Result<(StoredRelease, ReleaseStat
             .canary_convex_site_url
             .clone()
             .filter(|_| channel == ReleaseChannel::Canary),
+        os: None,
     };
     Ok((stored, report))
 }

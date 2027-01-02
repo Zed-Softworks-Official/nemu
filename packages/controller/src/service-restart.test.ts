@@ -175,6 +175,7 @@ describe('Confirming a restart', () => {
             title: 'Restart Zigbee?',
             body: 'Zigbee Devices stay unavailable until it’s back.',
             action: 'Restart',
+            busy: 'Restarting…',
         })
         const bodies = [
             'mqttBroker',
@@ -193,6 +194,7 @@ describe('Confirming a restart', () => {
             title: 'Restart Some new thing?',
             body: 'It stays unavailable until it’s back.',
             action: 'Restart',
+            busy: 'Restarting…',
         })
     })
 })
@@ -284,6 +286,7 @@ describe('Explaining a refused restart', () => {
             'service_not_restartable',
             'service_not_down',
             'update_running',
+            'os_update_running',
             'backup_running',
             'restore_running',
             'maintenance',

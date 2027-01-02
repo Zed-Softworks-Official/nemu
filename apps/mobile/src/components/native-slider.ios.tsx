@@ -9,6 +9,7 @@ import { useEffect, useRef } from 'react'
 import { View } from 'react-native'
 
 import type { NativeSliderProps } from '~/components/native-slider'
+import { colors } from '~/constants/colors'
 
 const SETTLE_MS = 50
 
@@ -58,7 +59,7 @@ export function NativeSlider({
                         accessibilityLabel(label),
                         accessibilityValue(valueText),
                         disabledModifier(disabled),
-                        ...(clearTrack ? [tint('transparent')] : []),
+                        tint(clearTrack ? 'transparent' : colors.primary),
                     ]}
                     onEditingChanged={(isEditing) => {
                         cancelSettling()

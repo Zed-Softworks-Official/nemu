@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+. /usr/lib/nemu-os/trial.sh
+# What the Raspberry Pi's boot loader says about the restart, as hex: whether it
+# was a trial, and the reset register, which tells a watchdog from the rest.
+word() { od -An -tx4 --endian=big "/proc/device-tree/chosen/bootloader/$1" 2>/dev/null | tr -d ' ' || true; }
+record "started state=$(trial_state) tryboot=$(word tryboot) rsts=$(word rsts)"

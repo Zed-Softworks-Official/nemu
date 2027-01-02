@@ -1,16 +1,10 @@
-import { ControllerProvider, type UpdateMemoryStore } from '@nemu/controller'
-import {
-    FakeController,
-    fakeAccessClientKeyStore,
-    fakeControllerConnectors,
-} from '@nemu/controller/testing'
+import { FakeController } from '@nemu/controller/testing'
 import type { SessionRole, UpdateStatusResponse } from '@nemu/protocol'
-import { Slot } from 'expo-router'
-import { act, renderRouter, screen } from 'expo-router/testing-library'
+import { screen } from 'expo-router/testing-library'
 import * as SecureStore from 'expo-secure-store'
-import { Text } from 'react-native'
 
 import { createSecureUpdateMemoryStore } from '~/lib/secure-credential-store'
+import { openApp, pass } from '~/test/updates-app'
 
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
@@ -29,6 +23,9 @@ jest.mock('~/components/home-session', () => ({
         activeHome: { controllerId: 'lake', name: 'Lake House' },
         clearPairing: () => {},
         switchHome: () => {},
+        localLinkSearch: { kind: 'none' },
+        typedAddress: null,
+        setTypedAddress: () => {},
     }),
 }))
 
@@ -41,44 +38,6 @@ const RELEASE: UpdateStatusResponse = {
     rollbackSnapshotAvailable: true,
     rollbackStuck: false,
 }
-
-const TABS = '../app/(app)/(tabs)/(home,devices,energy)'
-
-function routes(controller: FakeController, store: UpdateMemoryStore) {
-    const accessClientKeyStore = fakeAccessClientKeyStore({
-        [controller.controllerId]: 'phone-access-client',
-    })
-    const connectors = fakeControllerConnectors(controller)
-    return {
-        _layout: () => (
-            <ControllerProvider
-                accessClientKeyStore={accessClientKeyStore}
-                connectors={connectors}
-                controllerId={controller.controllerId}
-                updateMemoryStore={store}
-            >
-                <Slot />
-            </ControllerProvider>
-        ),
-        '(app)/_layout': require('../app/(app)/_layout'),
-        '(app)/(tabs)/_layout': require('../app/(app)/(tabs)/_layout'),
-        '(app)/(tabs)/(home,devices,energy)/_layout': require(
-            `${TABS}/_layout`
-        ),
-        '(app)/(tabs)/(home)/index': () => <Text>Home screen</Text>,
-        '(app)/(tabs)/(devices)/devices': () => null,
-        '(app)/(tabs)/(energy)/energy': () => null,
-        '(app)/(tabs)/(home,devices,energy)/settings': require(
-            `${TABS}/settings`
-        ),
-        '(app)/(tabs)/(home,devices,energy)/system': require(`${TABS}/system`),
-    }
-}
-
-const pass = (ms = 5_000) =>
-    act(async () => {
-        await jest.advanceTimersByTimeAsync(ms)
-    })
 
 beforeEach(() => {
     ;(SecureStore as unknown as { __reset: () => void }).__reset()
@@ -111,26 +70,13 @@ describe.each([
         return controller
     }
 
-    async function open(
-        controller: FakeController,
-        {
-            url = '/',
-            store = createSecureUpdateMemoryStore('account'),
-        }: { url?: string; store?: UpdateMemoryStore } = {}
-    ) {
-        const rendered = await renderRouter(routes(controller, store), {
-            initialUrl: url,
-        })
-        await pass(0)
-        return rendered
-    }
-
     it('replaces the app for an Owner with the step, bar and target Release', async () => {
         const controller = lake('owner')
-        await open(controller)
+        await openApp(controller)
 
-        expect(await screen.findByText('Updating Lake House')).toBeTruthy()
+        expect(await screen.findByText('Installing an update')).toBeTruthy()
         expect(screen.queryByText('Home screen')).toBeNull()
+        await pass()
         expect(screen.getByText('Installing Release 0.4.10')).toBeTruthy()
         expect(screen.getByText('Step 1 of 3: Preparing')).toBeTruthy()
         expect(
@@ -149,8 +95,8 @@ describe.each([
 
     it('hands back to the app with a short notice when the install ends', async () => {
         const controller = lake('owner')
-        await open(controller)
-        await screen.findByText('Updating Lake House')
+        await openApp(controller)
+        await screen.findByText('Installing an update')
 
         controller.finishReleaseUpdate('installed')
         await pass()
@@ -164,9 +110,9 @@ describe.each([
 
     it('shows a Member no Platform versions', async () => {
         const controller = lake('member')
-        await open(controller)
+        await openApp(controller)
 
-        expect(await screen.findByText('Updating Lake House')).toBeTruthy()
+        expect(await screen.findByText('Installing an update')).toBeTruthy()
         expect(screen.getByText('Step 1 of 3: Preparing')).toBeTruthy()
         expect(screen.queryByText(/0\.4\./)).toBeNull()
 
@@ -178,9 +124,12 @@ describe.each([
 
     it('tells a rollback apart from an install', async () => {
         const controller = lake('owner', 'rollback')
-        await open(controller)
+        await openApp(controller)
 
-        expect(await screen.findByText('Rolling back Lake House')).toBeTruthy()
+        expect(
+            await screen.findByText('Rolling back to the previous Release')
+        ).toBeTruthy()
+        await pass()
         expect(screen.getByText('Returning to Release 0.4.8')).toBeTruthy()
         expect(screen.getByText('Step 1 of 2: Rolling back')).toBeTruthy()
 
@@ -191,45 +140,45 @@ describe.each([
 
     it('says Restarting… instead of unreachable while the Controller is quiet', async () => {
         const controller = lake('owner')
-        await open(controller)
-        await screen.findByText('Updating Lake House')
+        await openApp(controller)
+        await screen.findByText('Installing an update')
 
         controller.updaterServing = false
         controller.restart()
         await pass(15_000)
         expect(screen.getByText('Restarting…')).toBeTruthy()
-        expect(screen.getByText('Updating Lake House')).toBeTruthy()
+        expect(screen.getByText('Installing an update')).toBeTruthy()
         expect(screen.queryByText(/unreachable/i)).toBeNull()
         expect(screen.queryByText('Home screen')).toBeNull()
     })
 
     it('hands back to the unreachable UI after 45 minutes without an answer', async () => {
         const controller = lake('owner')
-        await open(controller, { url: '/system' })
-        await screen.findByText('Updating Lake House')
+        await openApp(controller, '/system')
+        await screen.findByText('Installing an update')
 
         controller.updaterServing = false
         controller.restart()
         await pass(44 * 60_000)
         expect(screen.getByText('Restarting…')).toBeTruthy()
-        expect(screen.queryByText('Controller unreachable')).toBeNull()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
 
         await pass(2 * 60_000)
-        expect(screen.queryByText('Updating Lake House')).toBeNull()
-        expect(screen.getByText('Controller unreachable')).toBeTruthy()
+        expect(screen.queryByText('Installing an update')).toBeNull()
+        expect(screen.getByText('Can’t reach the Controller')).toBeTruthy()
     })
 
     it('says a stuck rollback is being retried, without a bar', async () => {
         const controller = lake('member', 'rollback')
-        await open(controller)
-        await screen.findByText('Rolling back Lake House')
+        await openApp(controller)
+        await screen.findByText('Rolling back to the previous Release')
 
         controller.finishReleaseUpdate('rollbackStuck')
         await pass()
-        expect(screen.getByText('A rollback is stuck')).toBeTruthy()
+        expect(screen.getByText('The rollback is stuck')).toBeTruthy()
         expect(
             screen.getByText(
-                'The rollback could not finish. The Controller keeps retrying it.'
+                'The Controller couldn’t finish rolling back and is retrying.'
             )
         ).toBeTruthy()
         expect(screen.queryByRole('progressbar')).toBeNull()
@@ -245,16 +194,14 @@ describe.each([
         controller.updaterServing = false
         controller.restart()
 
-        await open(controller, {
-            store: createSecureUpdateMemoryStore('account'),
-        })
+        await openApp(controller)
         expect(await screen.findByText('Restarting…')).toBeTruthy()
-        expect(screen.getByText('Updating Lake House')).toBeTruthy()
+        expect(screen.getByText('Installing an update')).toBeTruthy()
         expect(screen.queryByText('Home screen')).toBeNull()
     })
 })
 
-describe('the last Update result in Release settings', () => {
+describe('the last Release Update in Settings', () => {
     function lake(
         role: SessionRole,
         lastUpdateResult: UpdateStatusResponse['lastUpdateResult']
@@ -272,10 +219,7 @@ describe('the last Update result in Release settings', () => {
     }
 
     async function openSettings(controller: FakeController) {
-        await renderRouter(
-            routes(controller, createSecureUpdateMemoryStore('account')),
-            { initialUrl: '/settings' }
-        )
+        await openApp(controller, '/settings')
         await screen.findByText('0.4.9')
     }
 
@@ -287,7 +231,7 @@ describe('the last Update result in Release settings', () => {
             })
         )
         expect(
-            await screen.findByText('Last update: Rolled back.')
+            await screen.findByText('Last Release update: Rolled back.')
         ).toBeTruthy()
         expect(
             screen.getByText('The new Release didn’t pass its health check.')
@@ -299,25 +243,26 @@ describe('the last Update result in Release settings', () => {
             lake('owner', { outcome: 'installed', platformVersion: '0.4.9' })
         )
         expect(
-            await screen.findByText('Last update: Installed Release 0.4.9.')
+            await screen.findByText(
+                'Last Release update: Installed Release 0.4.9.'
+            )
         ).toBeTruthy()
     })
 
-    it('shows a Member the outcome only', async () => {
+    it('shows a Member nothing about it', async () => {
         await openSettings(
             lake('member', { outcome: 'rolledBack', reason: 'recreateFailed' })
         )
-        expect(
-            await screen.findByText('Last update: Rolled back.')
-        ).toBeTruthy()
-        expect(screen.queryByText(/because/)).toBeNull()
+        await pass()
+        expect(screen.getByText('An update is waiting')).toBeTruthy()
+        expect(screen.queryByText(/Last Release update/)).toBeNull()
     })
 
     it('says when the last rollback got stuck', async () => {
-        await openSettings(lake('member', { outcome: 'rollbackStuck' }))
+        await openSettings(lake('owner', { outcome: 'rollbackStuck' }))
         expect(
             await screen.findByText(
-                'Last update: The rollback could not finish.'
+                'Last Release update: The rollback could not finish.'
             )
         ).toBeTruthy()
     })

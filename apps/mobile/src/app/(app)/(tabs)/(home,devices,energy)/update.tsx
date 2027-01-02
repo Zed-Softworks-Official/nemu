@@ -1,16 +1,12 @@
-import { View } from 'react-native'
-
 import { MembershipRoleProvider } from '~/components/membership-role'
 import { UpdateSheet } from '~/components/update-sheet'
-import { useCloseSheet } from '~/components/use-close-sheet'
+import { useCloseRoute } from '~/components/use-close-route'
 
 export default function UpdateSheetRoute() {
-    const close = useCloseSheet()
+    const close = useCloseRoute()
     return (
         <MembershipRoleProvider>
-            <View className="flex-1 bg-background">
-                <UpdateSheet onClose={close} />
-            </View>
+            <UpdateSheet onClose={close} />
         </MembershipRoleProvider>
     )
 }

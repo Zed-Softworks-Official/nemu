@@ -1,3 +1,5 @@
+mod controller_network;
+
 use std::sync::Arc;
 
 use serde_json::{Value as JsonValue, json};
@@ -110,7 +112,7 @@ impl CommandPublisher for RecordingPublisher {
     }
 
     fn permit_join(&self, _seconds: u32) -> PublishFuture<'_, ()> {
-        Box::pin(async { not_configured(Protocol::Zigbee) })
+        Box::pin(async { Ok(()) })
     }
 
     fn rename_device<'a>(
@@ -337,6 +339,7 @@ pub struct HostScript {
     pub temperature: Option<nemu_system::Celsius>,
     pub cpu: Option<nemu_system::CpuTimes>,
     pub disk: Option<nemu_system::FilesystemUsage>,
+    pub boot_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Default)]
@@ -379,6 +382,44 @@ impl nemu_system::Host for FakeHost {
             .ok_or(nemu_system::Unavailable::Missing {
                 path: "fake".into(),
             })
+    }
+
+    fn boot_time(&self) -> Result<nemu_system::BootTime, nemu_system::Unavailable> {
+        let script = self.0.lock().unwrap();
+        script
+            .boot_id
+            .zip(script.host_uptime)
+            .map(|(boot_id, uptime)| nemu_system::BootTime { boot_id, uptime })
+            .ok_or(nemu_system::Unavailable::Missing {
+                path: "fake".into(),
+            })
+    }
+}
+
+pub fn host_time(
+    wall: chrono::DateTime<chrono::Utc>,
+    boot_id: Option<uuid::Uuid>,
+) -> crate::host_time::HostTime {
+    crate::host_time::HostTime {
+        wall,
+        boot: boot_id.map(|boot_id| nemu_system::BootTime {
+            boot_id,
+            uptime: std::time::Duration::from_secs(60),
+        }),
+    }
+}
+
+impl crate::host_time::HostTime {
+    pub fn after(mut self, passed: std::time::Duration) -> Self {
+        if let Some(boot) = &mut self.boot {
+            boot.uptime += passed;
+        }
+        self.with_clock_moved(chrono::Duration::from_std(passed).unwrap())
+    }
+
+    pub fn with_clock_moved(mut self, by: chrono::Duration) -> Self {
+        self.wall += by;
+        self
     }
 }
 
@@ -426,6 +467,8 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         updater: Arc::new(MissingUpdater),
         archiver: Arc::new(crate::archiver_control::MissingArchiver),
         restarter: Arc::new(crate::restarter_control::MissingRestarter),
+        controller_network: Arc::new(crate::controller_network::MissingControllerNetwork),
+        controller_wifi: Arc::default(),
         backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
@@ -445,6 +488,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
     }
 }
 
+pub use controller_network::FakeControllerNetwork;
 pub use nemu_db::{HOME_TABLES, test_pool, unreachable_pool};
 
 pub static COMMAND_LEDGER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -698,6 +742,17 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
         diesel::delete(home_timezone_periods::table).execute(conn)?;
         diesel::delete(home_location::table).execute(conn)?;
         Ok(())
+    })
+    .await;
+}
+
+pub async fn clear_update_window(pool: &DbPool) {
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(crate::db::schema::update_window::table)
+            .execute(conn)
+            .map(drop)
     })
     .await;
 }

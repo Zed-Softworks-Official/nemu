@@ -7,8 +7,8 @@
         "icon": "./assets/images/icon.png",
         "scheme": "nemu",
         "userInterfaceStyle": "dark",
+        "backgroundColor": "#151617",
         "ios": {
-            "icon": "./assets/expo.icon",
             "bundleIdentifier": "dev.zedsoftworks.nemu",
             "infoPlist": {
                 "NSLocalNetworkUsageDescription": "Nemu connects directly to your Home's Controller on this Wi-Fi network, so you can control your Home even when the internet is down.",
@@ -22,10 +22,8 @@
             "package": "dev.zedsoftworks.nemu",
             "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"],
             "adaptiveIcon": {
-                "backgroundColor": "#E6F4FE",
-                "foregroundImage": "./assets/images/android-icon-foreground.png",
-                "backgroundImage": "./assets/images/android-icon-background.png",
-                "monochromeImage": "./assets/images/android-icon-monochrome.png"
+                "backgroundColor": "#151617",
+                "foregroundImage": "./assets/images/android-icon-foreground.png"
             },
             "predictiveBackGestureEnabled": false
         },
@@ -39,9 +37,9 @@
             [
                 "expo-splash-screen",
                 {
-                    "backgroundColor": "#208AEF",
+                    "backgroundColor": "#151617",
                     "image": "./assets/images/splash-icon.png",
-                    "imageWidth": 76
+                    "imageWidth": 160
                 }
             ],
             "@clerk/expo",

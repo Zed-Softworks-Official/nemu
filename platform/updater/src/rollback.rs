@@ -1,15 +1,18 @@
 use std::path::Path;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::build_identity::decline_build;
+use crate::files::{self, failed};
 use crate::install::{
-    self, BINARY_DIR, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv, InstallError,
+    self, BINARY_DIR, DATA_SERVICES, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv,
     MATTER_TRUST_ROOT_SCRIPT, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES, STACK_FILES,
 };
-use crate::update::{self, Meter, RollbackReason, UpdateStep};
+use crate::update::{self, Meter, RollbackReason, UpdateKind, UpdateResult, UpdateStep};
 use crate::{
-    HostBinary, StoredRelease, installed_release_path, read_stored_release, write_stored_release,
+    HostBinary, HostJob, HostLock, StoredRelease, installed_release_path, read_stored_release,
+    write_stored_release,
 };
 
 const STUCK_FILE: &str = "updater/rollback-stuck";
@@ -26,8 +29,8 @@ pub enum RollbackError {
     AlreadyRolledBack,
     #[error("the home is already in maintenance")]
     InMaintenance,
-    #[error("the snapshot could not be restored")]
-    RestoreFailed,
+    #[error("the snapshot could not be restored: {0}")]
+    RestoreFailed(String),
     #[error("the previous Release did not stay healthy")]
     Unhealthy,
     #[error("{0}")]
@@ -54,50 +57,105 @@ pub fn rollback_stuck(controller_dir: &Path) -> bool {
     controller_dir.join(STUCK_FILE).is_file()
 }
 
-pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
-    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
-        .map_err(|error| RollbackError::Unavailable(error.to_string()))?;
-    if install::maintenance_mode(controller_dir)
-        && snapshot_consumed(controller_dir)
-        && !rollback_stuck(controller_dir)
-    {
-        update::rolled_back(controller_dir);
-        install::set_maintenance(controller_dir, false).map_err(unavailable)?;
-        update::close(controller_dir);
-        return Ok(());
+pub(crate) fn recover(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, RollbackError> {
+    if !rollback_stuck(controller_dir) && update::record(controller_dir).is_none() {
+        return Ok(false);
     }
+    let _host = lock(controller_dir)?;
+    finish_cut_off_update(controller_dir, env)
+}
+
+fn lock(controller_dir: &Path) -> Result<HostLock, RollbackError> {
+    HostLock::acquire(controller_dir, HostJob::Update)
+        .map_err(|error| RollbackError::Unavailable(error.to_string()))
+}
+
+fn finish_cut_off_update(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<bool, RollbackError> {
     if rollback_stuck(controller_dir) {
-        return finish_restore(controller_dir, env);
+        return finish_restore(controller_dir, env).map(|()| true);
+    }
+    let Some(left) = update::record(controller_dir) else {
+        return Ok(false);
+    };
+    if !install::maintenance_mode(controller_dir) {
+        update::close(controller_dir).map_err(RollbackError::Unavailable)?;
+        return Ok(false);
+    }
+    let installing = left.kind == UpdateKind::Install;
+    let committed = left
+        .target_platform_version
+        .filter(|target| installing && installed_version(controller_dir).as_ref() == Some(target));
+    match update::last_result(controller_dir) {
+        Some(UpdateResult::Installed { .. } | UpdateResult::RolledBack { .. }) => {}
+        _ if let Some(version) = &committed => update::installed(controller_dir, version),
+        _ if installing && left.step == UpdateStep::Preparing => {
+            env.runtime.resume().map_err(RollbackError::Unavailable)?;
+            install::clear_snapshot(controller_dir).map_err(RollbackError::Unavailable)?;
+            update::abandoned(controller_dir, None);
+        }
+        _ if snapshot_consumed(controller_dir) => update::rolled_back(controller_dir),
+        _ => {
+            if installing {
+                update::switch_to_rollback(controller_dir, None);
+            }
+            return finish_restore(controller_dir, env).map(|()| true);
+        }
+    }
+    update::close(controller_dir).map_err(RollbackError::Unavailable)?;
+    Ok(true)
+}
+
+pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
+    let _host = lock(controller_dir)?;
+    if finish_cut_off_update(controller_dir, env)? {
+        return Ok(());
     }
     if install::maintenance_mode(controller_dir) {
         return Err(RollbackError::InMaintenance);
     }
     if !install::snapshot_kept(controller_dir) {
-        return Err(RollbackError::RestoreFailed);
+        return Err(no_snapshot(controller_dir));
     }
     if snapshot_consumed(controller_dir) {
         return Err(RollbackError::AlreadyRolledBack);
     }
-    install::set_maintenance(controller_dir, true).map_err(unavailable)?;
-    begin_rollback(controller_dir, env);
+    begin_rollback(controller_dir, env)
+        .and_then(|()| install::set_maintenance_flag(controller_dir, true))
+        .map_err(|error| {
+            let _ = update::close(controller_dir);
+            RollbackError::Unavailable(error)
+        })?;
     finish_restore(controller_dir, env)
 }
 
-fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>) {
-    let target = snapshot_release(&controller_dir.join(SNAPSHOT_DIR))
-        .ok()
-        .and_then(|stored| stored.platform_version);
-    let previous = read_stored_release(controller_dir)
+fn no_snapshot(controller_dir: &Path) -> RollbackError {
+    RollbackError::RestoreFailed(format!(
+        "there is no snapshot at {}",
+        controller_dir.join(SNAPSHOT_DIR).display()
+    ))
+}
+
+fn installed_version(controller_dir: &Path) -> Option<String> {
+    read_stored_release(controller_dir)
         .ok()
         .flatten()
+        .and_then(|stored| stored.platform_version)
+}
+
+fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), String> {
+    let target = snapshot_release(&controller_dir.join(SNAPSHOT_DIR))
+        .ok()
         .and_then(|stored| stored.platform_version);
     update::begin_rollback(
         controller_dir,
         target,
-        previous,
+        installed_version(controller_dir),
         env.clock.now(),
         RollbackReason::OwnerRequested,
-    );
+    )
 }
 
 pub(crate) fn restore_after_failed_install(
@@ -105,9 +163,10 @@ pub(crate) fn restore_after_failed_install(
     env: &InstallEnv<'_>,
     reason: RollbackReason,
 ) -> Result<(), RollbackError> {
-    update::switch_to_rollback(controller_dir, reason);
+    update::switch_to_rollback(controller_dir, Some(reason));
     if snapshot_consumed(controller_dir) {
-        return enter_stuck(controller_dir, RollbackError::AlreadyRolledBack);
+        enter_stuck(controller_dir);
+        return Err(RollbackError::AlreadyRolledBack);
     }
     finish_restore(controller_dir, env)
 }
@@ -119,13 +178,11 @@ pub(crate) fn capture(
     zigbee_required: bool,
     matter_required: bool,
     generation: u64,
-) -> Result<(), InstallError> {
-    let release = installed_release_path(controller_dir);
-    if !release.is_file() {
-        return Err(InstallError::SnapshotFailed);
-    }
-    std::fs::copy(release, snapshot_root.join(RELEASE_COPY))
-        .map_err(|_| InstallError::SnapshotFailed)?;
+) -> Result<(), String> {
+    files::copy(
+        &installed_release_path(controller_dir),
+        &snapshot_root.join(RELEASE_COPY),
+    )?;
     let runtime = SnapshotRuntime {
         generation,
         zigbee_required,
@@ -138,94 +195,77 @@ pub(crate) fn capture(
             })
             .collect(),
     };
-    let bytes = serde_json::to_vec_pretty(&runtime).map_err(|_| InstallError::SnapshotFailed)?;
-    std::fs::write(snapshot_root.join(RUNTIME_FILE), bytes)
-        .map_err(|_| InstallError::SnapshotFailed)?;
-    Ok(())
+    let bytes = serde_json::to_vec_pretty(&runtime).map_err(|error| error.to_string())?;
+    files::write(&snapshot_root.join(RUNTIME_FILE), bytes)
 }
 
 fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
+    if let Err(error) = restore_previous(controller_dir, env) {
+        enter_stuck(controller_dir);
+        return Err(error);
+    }
+    clear_stuck(controller_dir).map_err(RollbackError::Unavailable)?;
+    update::rolled_back(controller_dir);
+    update::close(controller_dir).map_err(RollbackError::Unavailable)
+}
+
+fn restore_previous(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
     let root = controller_dir.join(SNAPSHOT_DIR);
     if !root.is_dir() {
-        return enter_stuck(controller_dir, RollbackError::RestoreFailed);
+        return Err(no_snapshot(controller_dir));
     }
-    let runtime = match read_runtime(&root) {
-        Ok(runtime) => runtime,
-        Err(error) => return enter_stuck(controller_dir, error),
-    };
-    let declined_build = match rolled_back_release(controller_dir, &root) {
-        Ok(stored) => stored.and_then(|stored| stored.build_identity),
-        Err(error) => return enter_stuck(controller_dir, error),
-    };
+    let runtime: SnapshotRuntime =
+        read_json(&root.join(RUNTIME_FILE)).map_err(RollbackError::RestoreFailed)?;
+    let previous = snapshot_release(&root).map_err(RollbackError::RestoreFailed)?;
     let restored_bytes = SNAPSHOT_TREES
         .iter()
         .map(|(_, snap_rel)| install::tree_size(&root.join(snap_rel)))
         .sum();
     let mut rolling_back = update::enter(controller_dir, UpdateStep::RollingBack, restored_bytes);
-    if let Err(error) = env.runtime.quiesce() {
-        return enter_stuck(controller_dir, RollbackError::Unavailable(error));
-    }
-    let replaced_binaries = match restore_files(
-        controller_dir,
-        &root,
-        &runtime,
-        declined_build.as_deref(),
-        &mut rolling_back,
-    ) {
-        Ok(replaced) => replaced,
-        Err(error) => {
-            let _ = env.runtime.resume();
-            return enter_stuck(controller_dir, error);
-        }
-    };
-    if let Err(error) = env.runtime.resume() {
-        return enter_stuck(controller_dir, RollbackError::Unavailable(error));
-    }
-    if let Err(error) = recreate_previous(env, &runtime) {
-        return enter_stuck(controller_dir, error);
-    }
+    env.runtime
+        .stop(&DATA_SERVICES)
+        .map_err(RollbackError::Unavailable)?;
+    let replaced_binaries =
+        restore_files(controller_dir, &root, &runtime, previous, &mut rolling_back).map_err(
+            |error| {
+                let _ = env.runtime.start(&DATA_SERVICES);
+                RollbackError::RestoreFailed(error)
+            },
+        )?;
+    recreate_previous(env, &runtime)?;
     for binary in replaced_binaries {
-        if let Err(error) = env.runtime.restart_host_binary(binary) {
-            return enter_stuck(controller_dir, RollbackError::Unavailable(error));
-        }
+        env.runtime
+            .restart_host_binary(binary)
+            .map_err(RollbackError::Unavailable)?;
     }
     let gate = GateRequirements {
         zigbee: runtime.zigbee_required,
         matter: runtime.matter_required,
         log_reader: false,
     };
-    if install::wait_for_health(controller_dir, env, gate).is_err() {
-        return enter_stuck(controller_dir, RollbackError::Unhealthy);
-    }
-    if let Err(error) = mark_consumed(&root) {
-        return enter_stuck(controller_dir, error);
-    }
-    clear_stuck(controller_dir)?;
-    update::rolled_back(controller_dir);
-    install::set_maintenance(controller_dir, false).map_err(unavailable)?;
-    update::close(controller_dir);
-    Ok(())
+    install::wait_for_health(controller_dir, env, gate).map_err(|_| RollbackError::Unhealthy)?;
+    files::sync();
+    files::write(&root.join(CONSUMED_FILE), b"1\n").map_err(RollbackError::RestoreFailed)
 }
 
 fn restore_files(
     controller_dir: &Path,
     snapshot_root: &Path,
     runtime: &SnapshotRuntime,
-    declined_build: Option<&str>,
+    previous: StoredRelease,
     meter: &mut Meter<'_>,
-) -> Result<Vec<HostBinary>, RollbackError> {
+) -> Result<Vec<HostBinary>, String> {
     for (live_rel, snap_rel) in SNAPSHOT_TREES {
-        let from = snapshot_root.join(snap_rel);
         let to = controller_dir.join(live_rel);
-        if to.exists() {
-            remove_path(&to)?;
+        if to.is_dir() {
+            std::fs::remove_dir_all(&to).map_err(failed("remove", &to))?;
+        } else if to.exists() {
+            std::fs::remove_file(&to).map_err(failed("remove", &to))?;
         }
-        if from.exists() {
-            install::copy_tree(&from, &to, meter).map_err(|_| RollbackError::RestoreFailed)?;
-        }
+        install::copy_tree(&snapshot_root.join(snap_rel), &to, meter)?;
     }
     restore_stack(controller_dir, snapshot_root)?;
-    restore_release_file(controller_dir, snapshot_root, declined_build)?;
+    restore_release_file(controller_dir, previous)?;
     restore_binary(controller_dir, snapshot_root, runtime.generation)?;
     let mut replaced = Vec::new();
     for binary in HostBinary::ALL {
@@ -240,85 +280,54 @@ fn restore_host_binary(
     controller_dir: &Path,
     snapshot_root: &Path,
     binary: HostBinary,
-) -> Result<bool, RollbackError> {
+) -> Result<bool, String> {
     let previous = snapshot_root.join(binary.previous());
     if !previous.is_file() {
         return Ok(false);
     }
-    let bytes = std::fs::read(&previous).map_err(|_| RollbackError::RestoreFailed)?;
-    binary
-        .place(controller_dir, &bytes)
-        .map_err(|_| RollbackError::RestoreFailed)
+    let bytes = std::fs::read(&previous).map_err(failed("read", &previous))?;
+    binary.place(controller_dir, &bytes)
 }
 
-fn restore_stack(controller_dir: &Path, snapshot_root: &Path) -> Result<(), RollbackError> {
-    let mut paths = STACK_FILES.to_vec();
-    paths.push(MATTER_TRUST_ROOT_SCRIPT);
-    for path in paths {
+fn restore_stack(controller_dir: &Path, snapshot_root: &Path) -> Result<(), String> {
+    for path in STACK_FILES.into_iter().chain([MATTER_TRUST_ROOT_SCRIPT]) {
         let from = snapshot_root.join(STACK_COPY).join(path);
         let to = controller_dir.join(path);
         if from.is_file() {
-            replace_file(&from, &to)?;
+            files::copy(&from, &to)?;
         } else if to.exists() {
-            std::fs::remove_file(&to).map_err(|_| RollbackError::RestoreFailed)?;
+            std::fs::remove_file(&to).map_err(failed("remove", &to))?;
         }
     }
     Ok(())
 }
 
-fn restore_release_file(
-    controller_dir: &Path,
-    snapshot_root: &Path,
-    declined_build: Option<&str>,
-) -> Result<(), RollbackError> {
-    let rolled_back = rolled_back_release(controller_dir, snapshot_root)?;
-    if let Some(version) = rolled_back.and_then(|stored| stored.platform_version) {
-        write_declined_version(controller_dir, &version)?;
-        if let Some(build) = declined_build {
-            decline_build(controller_dir, build).map_err(|_| RollbackError::RestoreFailed)?;
+fn restore_release_file(controller_dir: &Path, mut previous: StoredRelease) -> Result<(), String> {
+    let stored = read_stored_release(controller_dir).map_err(|error| error.to_string())?;
+    if let Some(rolled_back) =
+        stored.filter(|stored| stored.platform_version != previous.platform_version)
+        && let Some(version) = rolled_back
+            .platform_version
+            .filter(|version| !version.trim().is_empty())
+    {
+        files::write(&controller_dir.join(DECLINED_FILE), format!("{version}\n"))?;
+        if let Some(build) = rolled_back.build_identity {
+            decline_build(controller_dir, &build)?;
         }
     }
-    let to = installed_release_path(controller_dir);
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| RollbackError::RestoreFailed)?;
-    }
-    std::fs::copy(snapshot_root.join(RELEASE_COPY), &to)
-        .map_err(|_| RollbackError::RestoreFailed)?;
     if let Some(version) = read_declined_version(controller_dir) {
-        let mut stored = snapshot_release(snapshot_root)?;
-        stored.declined_platform_version = Some(version);
-        write_stored_release(controller_dir, &stored).map_err(unavailable)?;
+        previous.declined_platform_version = Some(version);
     }
-    Ok(())
+    write_stored_release(controller_dir, &previous).map_err(|error| error.to_string())
 }
 
-fn rolled_back_release(
-    controller_dir: &Path,
-    snapshot_root: &Path,
-) -> Result<Option<StoredRelease>, RollbackError> {
-    let previous = snapshot_release(snapshot_root)?;
-    let stored = read_stored_release(controller_dir).map_err(|_| RollbackError::RestoreFailed)?;
-    Ok(stored.filter(|stored| {
-        stored.platform_version != previous.platform_version
-            && stored
-                .platform_version
-                .as_deref()
-                .is_some_and(|version| !version.trim().is_empty())
-    }))
+fn snapshot_release(snapshot_root: &Path) -> Result<StoredRelease, String> {
+    read_json(&snapshot_root.join(RELEASE_COPY))
 }
 
-fn snapshot_release(snapshot_root: &Path) -> Result<StoredRelease, RollbackError> {
-    let bytes = std::fs::read(snapshot_root.join(RELEASE_COPY))
-        .map_err(|_| RollbackError::RestoreFailed)?;
-    serde_json::from_slice(&bytes).map_err(|_| RollbackError::RestoreFailed)
-}
-
-fn write_declined_version(controller_dir: &Path, version: &str) -> Result<(), RollbackError> {
-    let path = controller_dir.join(DECLINED_FILE);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| RollbackError::RestoreFailed)?;
-    }
-    std::fs::write(path, format!("{version}\n")).map_err(|_| RollbackError::RestoreFailed)
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let bytes = std::fs::read(path).map_err(failed("read", path))?;
+    serde_json::from_slice(&bytes).map_err(|error| failed("read", path)(error.into()))
 }
 
 fn read_declined_version(controller_dir: &Path) -> Option<String> {
@@ -335,26 +344,17 @@ fn restore_binary(
     controller_dir: &Path,
     snapshot_root: &Path,
     generation: u64,
-) -> Result<(), RollbackError> {
-    if generation == 0 {
-        return std::fs::write(controller_dir.join(GENERATION_FILE), "0\n")
-            .map_err(|_| RollbackError::RestoreFailed);
+) -> Result<(), String> {
+    if generation > 0 {
+        files::copy(
+            &snapshot_root.join(PREVIOUS_UPDATER),
+            &controller_dir.join(BINARY_DIR).join(generation.to_string()),
+        )?;
     }
-    let previous = snapshot_root.join(PREVIOUS_UPDATER);
-    if !previous.is_file() {
-        return Err(RollbackError::RestoreFailed);
-    }
-    let bytes = std::fs::read(&previous).map_err(|_| RollbackError::RestoreFailed)?;
-    let path = controller_dir.join(BINARY_DIR).join(generation.to_string());
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| RollbackError::RestoreFailed)?;
-    }
-    std::fs::write(&path, bytes).map_err(|_| RollbackError::RestoreFailed)?;
-    std::fs::write(
-        controller_dir.join(GENERATION_FILE),
+    files::write(
+        &controller_dir.join(GENERATION_FILE),
         format!("{generation}\n"),
     )
-    .map_err(|_| RollbackError::RestoreFailed)
 }
 
 fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<(), RollbackError> {
@@ -366,66 +366,30 @@ fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<
     Ok(())
 }
 
-fn read_runtime(snapshot_root: &Path) -> Result<SnapshotRuntime, RollbackError> {
-    let bytes = std::fs::read(snapshot_root.join(RUNTIME_FILE))
-        .map_err(|_| RollbackError::RestoreFailed)?;
-    serde_json::from_slice(&bytes).map_err(|_| RollbackError::RestoreFailed)
+pub(crate) fn snapshot_digests(controller_dir: &Path) -> Vec<String> {
+    read_json::<SnapshotRuntime>(&controller_dir.join(SNAPSHOT_DIR).join(RUNTIME_FILE))
+        .map(|runtime| runtime.services.into_iter().map(|service| service.digest))
+        .map(Iterator::collect)
+        .unwrap_or_default()
 }
 
-fn mark_consumed(snapshot_root: &Path) -> Result<(), RollbackError> {
-    std::fs::write(snapshot_root.join(CONSUMED_FILE), b"1\n")
-        .map_err(|_| RollbackError::RestoreFailed)
-}
-
-pub(crate) fn snapshot_consumed(controller_dir: &Path) -> bool {
+fn snapshot_consumed(controller_dir: &Path) -> bool {
     controller_dir
         .join(SNAPSHOT_DIR)
         .join(CONSUMED_FILE)
         .is_file()
 }
 
-fn enter_stuck(controller_dir: &Path, error: RollbackError) -> Result<(), RollbackError> {
-    let _ = install::set_maintenance(controller_dir, true);
-    let _ = mark_stuck(controller_dir);
+fn enter_stuck(controller_dir: &Path) {
+    let _ = install::set_maintenance_flag(controller_dir, true);
+    let _ = files::write(&controller_dir.join(STUCK_FILE), b"1\n");
     update::stuck(controller_dir);
-    Err(error)
 }
 
-fn mark_stuck(controller_dir: &Path) -> Result<(), RollbackError> {
-    let path = controller_dir.join(STUCK_FILE);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(unavailable)?;
-    }
-    std::fs::write(path, b"1\n").map_err(unavailable)
-}
-
-fn clear_stuck(controller_dir: &Path) -> Result<(), RollbackError> {
+fn clear_stuck(controller_dir: &Path) -> Result<(), String> {
     let path = controller_dir.join(STUCK_FILE);
     if path.exists() {
-        std::fs::remove_file(path).map_err(unavailable)?;
+        std::fs::remove_file(&path).map_err(failed("remove", &path))?;
     }
     Ok(())
-}
-
-fn replace_file(from: &Path, to: &Path) -> Result<(), RollbackError> {
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| RollbackError::RestoreFailed)?;
-    }
-    if to.exists() {
-        std::fs::remove_file(to).map_err(|_| RollbackError::RestoreFailed)?;
-    }
-    std::fs::copy(from, to).map_err(|_| RollbackError::RestoreFailed)?;
-    Ok(())
-}
-
-fn remove_path(path: &Path) -> Result<(), RollbackError> {
-    if path.is_dir() {
-        std::fs::remove_dir_all(path).map_err(|_| RollbackError::RestoreFailed)
-    } else {
-        std::fs::remove_file(path).map_err(|_| RollbackError::RestoreFailed)
-    }
-}
-
-fn unavailable(error: impl ToString) -> RollbackError {
-    RollbackError::Unavailable(error.to_string())
 }

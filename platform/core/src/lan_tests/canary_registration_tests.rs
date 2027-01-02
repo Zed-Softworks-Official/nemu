@@ -8,6 +8,7 @@ use serde_json::json;
 use super::fake_convex::{FakeConvex, eventually, hanging, loopback};
 use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, open, pair};
 use nemu_db::schema::settings;
+use nemu_home::test_support::host_time;
 use nemu_relay::link::{LinkOffer, LinkOffers};
 use nemu_relay::{
     CANARY_CONVEX_SITE_URL_SETTING, CanaryRegistration, RelayState, spawn_relay_loop,
@@ -391,11 +392,14 @@ async fn a_relay_request_on_the_production_subscription_is_answered_through_prod
 }
 
 async fn open_claim_window(home: &Home) -> serde_json::Value {
-    let closes_at =
-        nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
-            .await
-            .unwrap()
-            .expect("an unclaimed Home's first boot opens the window");
+    let closes_at = nemu_home::pairing::claim::open_on_boot(
+        &home.state.db,
+        CONTROLLER_ID,
+        host_time(chrono::Utc::now(), None),
+    )
+    .await
+    .unwrap()
+    .expect("an unclaimed Home's first boot opens the window");
     json!({ "open": true, "closesAt": closes_at.timestamp_millis() })
 }
 

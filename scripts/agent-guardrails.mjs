@@ -23,8 +23,13 @@ export const ROOT_AGENTS_MAX_BYTES = 4096
 export const NESTED_AGENTS_MAX_BYTES = 2048
 export const CODING_STANDARDS_MAX_BYTES = 1024
 
+const TRIAL_GATE = 'platform/updater/src/os_trial.rs'
+const TRIAL_GUARD =
+    'os/recipes/nemu/files/usr/lib/systemd/system/nemu-trial-guard.service'
+const TRIAL_GUARD_MARGIN_SECS = 120
 const SKILL_ROOTS = ['.', 'packages/cloud']
 const FOREIGN_LOCKFILES = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?)$/
+const PUBLISHER_LOCKFILE = 'scripts/channel-publisher/package-lock.json'
 
 function dirs(path) {
     if (!existsSync(path)) return []
@@ -158,6 +163,7 @@ export function agentFacingDocs(tracked) {
             f.endsWith('.md') &&
             (/(^|\/)(AGENTS|CLAUDE)\.md$/.test(f) ||
                 f === 'CODING_STANDARDS.md' ||
+                f === 'DESIGN.md' ||
                 f.startsWith('docs/agents/') ||
                 REPO_OWNED_SKILLS.some((s) =>
                     f.startsWith(`.agents/skills/${s}/`)
@@ -183,7 +189,7 @@ export function checkDocLinks(root, tracked) {
 export function checkMobileLayout(tracked) {
     const errors = []
     for (const file of tracked) {
-        if (FOREIGN_LOCKFILES.test(file)) {
+        if (FOREIGN_LOCKFILES.test(file) && file !== PUBLISHER_LOCKFILE) {
             errors.push(
                 `${file}: this repo installs with pnpm only; delete it and run \`pnpm install\``
             )
@@ -229,6 +235,124 @@ export function checkDashboardWidths(root, tracked) {
     return errors
 }
 
+const TOKENS = 'packages/ui/src/styles/tokens.css'
+const MOBILE_CSS = 'apps/mobile/src/global.css'
+const MOBILE_COLORS = 'apps/mobile/src/constants/colors.ts'
+
+function cssVars(text, selector) {
+    const start = text.indexOf(`${selector} {`)
+    if (start === -1) return {}
+    const block = text.slice(start, text.indexOf('}', start))
+    return Object.fromEntries(
+        [...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, k, v]) => [k, v])
+    )
+}
+
+export function oklchToHex(value) {
+    const [l, c, h] = value.match(/[\d.]+/g).map(Number)
+    const a = c * Math.cos((h * Math.PI) / 180)
+    const b = c * Math.sin((h * Math.PI) / 180)
+    const long = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    const medium = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    const short = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+    const channels = [
+        4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short,
+        -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short,
+        -0.0041960863 * long - 0.7034186147 * medium + 1.707614701 * short,
+    ].map((linear) => {
+        const x = Math.min(1, Math.max(0, linear))
+        const srgb = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055
+        return Math.round(srgb * 255)
+            .toString(16)
+            .padStart(2, '0')
+    })
+    return `#${channels.join('')}`
+}
+
+export function checkDesignTokens(root, tracked) {
+    if (!tracked.includes(TOKENS)) return []
+    const errors = []
+    const read = (file) => readFileSync(join(root, file), 'utf8')
+    const dark = cssVars(read(TOKENS), '.dark')
+    for (const file of tracked) {
+        if (!/^(apps|packages)\/.*\.css$/.test(file) || file === TOKENS)
+            continue
+        if (file === MOBILE_CSS || !existsSync(join(root, file))) continue
+        for (const [, name] of read(file).matchAll(/^\s*--([\w-]+):/gm)) {
+            if (name in dark) {
+                errors.push(
+                    `${file} redefines --${name}: change it in ${TOKENS}, so every surface keeps one palette`
+                )
+            }
+        }
+    }
+    if (tracked.includes(MOBILE_CSS)) {
+        const mobile = cssVars(read(MOBILE_CSS), ':root')
+        for (const [name, value] of Object.entries(dark)) {
+            if (mobile[name] !== value) {
+                errors.push(
+                    `${MOBILE_CSS} sets --${name} to ${mobile[name]}, but .dark in ${TOKENS} says ${value}: copy the value from ${TOKENS}`
+                )
+            }
+        }
+    }
+    if (tracked.includes(MOBILE_COLORS)) {
+        for (const [, key, hex] of read(MOBILE_COLORS).matchAll(
+            /(\w+): '(#[0-9a-f]+)'/gi
+        )) {
+            const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+            const want = dark[name] && oklchToHex(dark[name])
+            if (hex !== want) {
+                errors.push(
+                    `${MOBILE_COLORS} sets ${key} to ${hex}, but --${name} in ${TOKENS} is ${want ?? 'not defined'}: use that value`
+                )
+            }
+        }
+    }
+    return errors
+}
+
+export function checkTrialGuard(root) {
+    const gate = join(root, TRIAL_GATE)
+    const guard = join(root, TRIAL_GUARD)
+    if (!existsSync(gate) && !existsSync(guard)) return []
+    const seconds = (file, pattern) =>
+        Number(
+            existsSync(file) && readFileSync(file, 'utf8').match(pattern)?.[1]
+        )
+    const gateEnds = seconds(
+        gate,
+        /^pub\(crate\) const GATE_ENDS_BEFORE_TRIAL_GUARD_SECS: u64 = (\d+);$/m
+    )
+    const guardActs = seconds(guard, /^Environment=GUARD_S=(\d+)$/m)
+    if (gateEnds && guardActs >= gateEnds + TRIAL_GUARD_MARGIN_SECS) return []
+    return [
+        `${TRIAL_GUARD} restarts a Trial start after GUARD_S=${guardActs} seconds, but the health gate in ${TRIAL_GATE} ends at GATE_ENDS_BEFORE_TRIAL_GUARD_SECS=${gateEnds}: keep the guard at least ${TRIAL_GUARD_MARGIN_SECS} seconds later, so the Updater can still stop the services`,
+    ]
+}
+
+const WRONG_OS_NAME = /\b(?:Nemu(?:\s|&nbsp;)*|nemu(?:\s|&nbsp;)+)OS\b/g
+const AVOID_LINES = /^_Avoid_:.*$/gm
+
+export function checkOsName(root, tracked) {
+    const errors = []
+    for (const file of tracked) {
+        const path = join(root, file)
+        if (!existsSync(path) || !lstatSync(path).isFile()) continue
+        const bytes = readFileSync(path)
+        if (bytes.includes(0)) continue
+        let text = bytes.toString('utf8')
+        if (file === 'CONTEXT.md') text = text.replace(AVOID_LINES, '')
+        for (const { index } of text.matchAll(WRONG_OS_NAME)) {
+            const line = text.slice(0, index).split('\n').length
+            errors.push(
+                `${file}:${line} misspells the operating system's name: write "nemuOS"`
+            )
+        }
+    }
+    return errors
+}
+
 export function runAll(root) {
     const tracked = execFileSync(
         'git',
@@ -247,6 +371,9 @@ export function runAll(root) {
         ...checkDocLinks(root, tracked),
         ...checkMobileLayout(tracked),
         ...checkDashboardWidths(root, tracked),
+        ...checkDesignTokens(root, tracked),
+        ...checkTrialGuard(root),
+        ...checkOsName(root, tracked),
     ]
 }
 
@@ -255,20 +382,16 @@ const NO_TICKET_LINE = /^No ticket: \S.*$/m
 const PROMOTION_HEAD = /^(canary|promote\/.+)$/
 const NO_TICKET_HEAD = /^(sync\/|dependabot\/)/
 
-function tickets(text, verbs = 'Closes|Refs') {
-    const line = new RegExp(`^(?:${verbs}) (NEM-\\d+)\\s*$`, 'gm')
-    return new Set([...text.matchAll(line)].map(([, id]) => id))
-}
-
-export function checkPullRequest({ base, head, body, commits = [] }) {
+export function checkPullRequest({ base, head, body }) {
     const errors = []
-    const warnings = []
-    if (base === 'master' && !PROMOTION_HEAD.test(head)) {
+    const promotion = PROMOTION_HEAD.test(head)
+    if (base === 'master' && !promotion) {
         errors.push(
             `${head} -> master: only canary or a promote/* branch merges into master. Retarget this PR to canary.`
         )
     }
     if (
+        !(base === 'master' && promotion) &&
         !NO_TICKET_HEAD.test(head) &&
         !TICKET_LINE.test(body ?? '') &&
         !NO_TICKET_LINE.test(body ?? '')
@@ -277,41 +400,21 @@ export function checkPullRequest({ base, head, body, commits = [] }) {
             'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches, or a `No ticket: <reason>` line for a quick fix with no ticket.'
         )
     }
-    if (base === 'master') {
-        const closed = tickets(body ?? '', 'Closes')
-        const carried = new Set(commits.flatMap((m) => [...tickets(m)]))
-        for (const id of [...carried].filter((t) => !closed.has(t)).sort()) {
-            warnings.push(
-                `${id} is referenced by a promoted commit but not closed here: add \`Closes ${id}\` if its work is In Review.`
-            )
-        }
-    }
-    return { errors, warnings }
+    return errors
 }
 
-function pullRequestFromEvent(root) {
+function pullRequestFromEvent() {
     const event = JSON.parse(
         readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')
     )
     const { base, head, body } = event.pull_request
-    const commits =
-        base.ref === 'master'
-            ? execFileSync(
-                  'git',
-                  ['log', '--format=%B%x00', `${base.sha}..${head.sha}`],
-                  { cwd: root, encoding: 'utf8' }
-              ).split('\0')
-            : []
-    return { base: base.ref, head: head.ref, body, commits }
+    return { base: base.ref, head: head.ref, body }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
     if (process.argv.includes('--pr')) {
-        const { errors, warnings } = checkPullRequest(
-            pullRequestFromEvent(root)
-        )
-        for (const warning of warnings) console.log(`::warning::${warning}`)
+        const errors = checkPullRequest(pullRequestFromEvent())
         for (const error of errors) console.log(`::error::${error}`)
         process.exit(errors.length ? 1 : 0)
     }

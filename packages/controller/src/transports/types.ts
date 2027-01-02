@@ -20,6 +20,8 @@ import type {
     CommandResult,
     CommissionRequest,
     CommissionResponse,
+    ControllerNetwork,
+    ControllerWifiNetwork,
     CreateRoomRequest,
     Device,
     DeviceCommand,
@@ -33,6 +35,7 @@ import type {
     HomeMeterDesignationSelection,
     HomeTimezone,
     HouseholdMember,
+    JoinControllerWifiRequest,
     LocalBackupPiece,
     LocalReleaseStatus,
     MatterWifiResponse,
@@ -59,6 +62,7 @@ import type {
     SwitchReleaseChannelResponse,
     SystemStatus,
     UpdateStatusResponse,
+    UpdateWindow,
 } from '@nemu/protocol'
 
 export interface ControllerTransport {
@@ -123,6 +127,15 @@ export interface ControllerTransport {
         request: RestoreCloudBackupRequest
     ): Promise<CloudRestoreProgress | null>
     getCloudRestoreProgress?(): Promise<CloudRestoreProgress | null>
+    getUpdateWindow?(): Promise<UpdateWindow>
+    setUpdateWindow?(window: UpdateWindow): Promise<UpdateWindow>
+    getControllerNetwork?(): Promise<ControllerNetwork>
+    listControllerWifiNetworks?(): Promise<ControllerWifiNetwork[]>
+    joinControllerWifi?(
+        request: JoinControllerWifiRequest
+    ): Promise<ControllerNetwork>
+    confirmControllerWifi?(changeId: string): Promise<ControllerNetwork>
+    forgetControllerWifi?(): Promise<ControllerNetwork>
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
     listAccessClientApprovals?(): Promise<AccessClientApproval[]>
@@ -141,6 +154,7 @@ export interface ControllerTransport {
     getSession?(): Promise<SessionResponse>
     installRelease?(platformVersion?: string): Promise<ApplyUpdateResponse>
     rollbackRelease?(): Promise<ApplyUpdateResponse>
+    installOsRelease?(): Promise<ApplyUpdateResponse>
     switchReleaseChannel?(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse>

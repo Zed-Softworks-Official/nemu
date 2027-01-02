@@ -1,0 +1,3 @@
+description = "Everything both boards share: Debian 13, Docker, Rugix Ctrl and the proof's units."
+root = true
+recipes = ["debian", "docker", "system", "nemu"]

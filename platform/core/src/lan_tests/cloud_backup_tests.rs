@@ -384,8 +384,16 @@ async fn a_night_is_skipped_during_an_update_and_a_backup_over_4_gib_says_how_to
     assert_eq!(status["nightsWithoutSuccess"], 1);
     assert_eq!(cloud.run_at(berlin(5, 4, 30)).await, None);
 
-    cloud.fail_next([ArchiverError::TooLarge, ArchiverError::TooLarge]);
+    cloud.fail_next([ArchiverError::OsUpdateRunning]);
     cloud.run_at(berlin(6, 3, 30)).await.unwrap();
+    let status = cloud.status().await;
+    assert_eq!(status["lastBackup"]["state"], "skipped");
+    assert_eq!(status["lastBackup"]["code"], "os_update_running");
+    assert_eq!(status["lastBackup"]["reason"], "An OS update was running.");
+    assert_eq!(cloud.run_at(berlin(6, 4, 30)).await, None);
+
+    cloud.fail_next([ArchiverError::TooLarge, ArchiverError::TooLarge]);
+    cloud.run_at(berlin(7, 3, 30)).await.unwrap();
     let status = cloud.status().await;
     assert_eq!(status["lastBackup"]["state"], "failed");
     assert_eq!(status["lastBackup"]["code"], "backup_too_large");
@@ -744,7 +752,10 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
     let home = Home::new().await;
     let convex = FakeConvex::start(&home).await;
     let link = convex.link(&home);
-    link.sessions.register(&home.state.db).await.unwrap();
+    link.sessions
+        .register(&home.state.db, &home.state.system)
+        .await
+        .unwrap();
     let cloud = ConvexCloudBackups::new(&link.site_url, Arc::clone(&link.sessions));
 
     assert_eq!(cloud.upload_url().await, Err(CloudError::NotEntitled));

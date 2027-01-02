@@ -1,5 +1,7 @@
 import { useRef } from 'react'
 
+import { colors } from '~/constants/colors'
+
 export type NativeSliderProps = {
     label: string
     valueText: string
@@ -50,6 +52,7 @@ export function NativeSlider({
             style={{
                 width: '100%',
                 height: 44,
+                accentColor: colors.primary,
                 margin: 0,
                 ...(clearTrack
                     ? { appearance: 'none', background: 'transparent' }

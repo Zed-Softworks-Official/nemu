@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { View } from 'react-native'
 
+import { Field } from '~/components/field'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { colors } from '~/constants/colors'
 import {
     attemptText,
     type LinkAttempt,
@@ -17,31 +17,42 @@ export function TypedAddressField(props: {
     address: string | null
     onChange: (address: string | null) => void
 }) {
+    return props.address ? (
+        <TypedAddress
+            address={props.address}
+            onForget={() => props.onChange(null)}
+        />
+    ) : (
+        <AddressForm onUse={props.onChange} />
+    )
+}
+
+export function TypedAddress(props: { address: string; onForget: () => void }) {
+    return (
+        <View className="flex-row items-center justify-between gap-3">
+            <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
+                Also looking at {props.address}
+            </Text>
+            <Button
+                onPress={props.onForget}
+                size="sm"
+                title="Forget address"
+                variant="ghost"
+            />
+        </View>
+    )
+}
+
+export function AddressForm(props: { onUse: (address: string) => void }) {
     const [text, setText] = useState('')
     const [invalid, setInvalid] = useState(false)
-
-    if (props.address) {
-        return (
-            <View className="flex-row items-center justify-between gap-3">
-                <Text className="min-w-0 flex-1 text-muted-foreground text-sm">
-                    Also looking at {props.address}
-                </Text>
-                <Button
-                    onPress={() => props.onChange(null)}
-                    size="sm"
-                    title="Forget address"
-                    variant="ghost"
-                />
-            </View>
-        )
-    }
 
     const use = () => {
         const address = parseTypedAddress(text)
         setInvalid(address === null)
         if (address) {
             setText('')
-            props.onChange(address)
+            props.onUse(address)
         }
     }
 
@@ -51,25 +62,26 @@ export function TypedAddressField(props: {
                 Can’t be found? Enter the Controller’s IP address. It stays on
                 this phone.
             </Text>
-            <View className="flex-row items-center gap-2">
-                <TextInput
-                    accessibilityLabel={LABEL}
+            <View className="flex-row items-end gap-2">
+                <Field
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="h-11 min-w-0 flex-1 rounded-sm border border-border px-3 text-foreground"
+                    className="flex-1"
                     inputMode="decimal"
+                    invalid={invalid}
+                    label={LABEL}
                     onChangeText={(value) => {
                         setText(value)
                         setInvalid(false)
                     }}
                     onSubmitEditing={use}
                     placeholder="192.168.1.20"
-                    placeholderTextColor={colors.mutedForeground}
                     value={text}
                 />
                 <Button
                     disabled={text.trim() === ''}
                     onPress={use}
+                    size="lg"
                     title="Use address"
                     variant="outline"
                 />

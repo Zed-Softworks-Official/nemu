@@ -2,6 +2,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use crate::files;
 use crate::install::{UpdaterArch, decode_binary};
 use crate::manifest::{CANARY_CONVEX_STACK_PATH, ReleaseManifest};
 
@@ -32,7 +33,7 @@ pub(crate) fn build_identity(manifest: &ReleaseManifest, arch: UpdaterArch) -> O
     Some(sha256(&build))
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     let hex: String = Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -45,22 +46,17 @@ pub(crate) fn build_is_declined(controller_dir: &Path, build: &str) -> bool {
         .is_ok_and(|text| text.lines().any(|line| line.trim() == build))
 }
 
-pub(crate) fn decline_build(controller_dir: &Path, build: &str) -> std::io::Result<()> {
+pub(crate) fn decline_build(controller_dir: &Path, build: &str) -> Result<(), String> {
     if build_is_declined(controller_dir, build) {
         return Ok(());
     }
     let path = controller_dir.join(DECLINED_BUILDS_FILE);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let mut text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error),
+        Err(error) => return Err(files::failed("read", &path)(error)),
     };
     text.push_str(build);
     text.push('\n');
-    let staged = path.with_extension("new");
-    std::fs::write(&staged, text)?;
-    std::fs::rename(staged, path)
+    files::write(&path, text)
 }

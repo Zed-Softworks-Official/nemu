@@ -288,6 +288,12 @@ export function historyPointIsKnown(coverage: Coverage): boolean {
     return coverage.coveredNs > 0
 }
 
+export function incompleteCoverage(
+    summary: Pick<EnergySummary, 'coverageLabel'>
+): string {
+    return `Coverage ${summary.coverageLabel.toLowerCase()}. Missing periods stay unknown.`
+}
+
 export function coverageLabel(coverage: Coverage): string {
     if (coverage.elapsedNs <= 0) return 'Unknown'
     const percent = Math.round((coverage.coveredNs / coverage.elapsedNs) * 100)

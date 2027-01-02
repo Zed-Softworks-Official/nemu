@@ -1,0 +1,54 @@
+diff --git a/dist/commonjs/components/index.cjs b/dist/commonjs/components/index.cjs
+index 23af26cff9df498d6c7723abba2e5f7a9a219336..a1406fe3d53c87349202962979a6a65e8274baf0 100644
+--- a/dist/commonjs/components/index.cjs
++++ b/dist/commonjs/components/index.cjs
+@@ -6,6 +6,9 @@
+ /* eslint-disable @typescript-eslint/no-require-imports */
+ 
+ module.exports = {
++  get AssetRegistry() {
++    return require("react-native").AssetRegistry;
++  },
+   get ActivityIndicator() {
+     return require("./ActivityIndicator").ActivityIndicator;
+   },
+diff --git a/dist/commonjs/native/styles/functions/color-mix.js b/dist/commonjs/native/styles/functions/color-mix.js
+index 7c099e6560d5805c7c159fa54c07d6e48b1ab549..76fd95ee273058ab562a9a0a2e49b7ed9556ecc5 100644
+--- a/dist/commonjs/native/styles/functions/color-mix.js
++++ b/dist/commonjs/native/styles/functions/color-mix.js
+@@ -13,7 +13,7 @@ const colorMix = (resolveValue, value) => {
+   if (!Array.isArray(resolved)) return;
+ 
+   // Resolved descriptors may be cached and shared by another styled component.
+-  const args = [...resolved];
++  const args = resolved.filter(arg => arg != null);
+   try {
+     const space = args.shift();
+     const leftValue = args.shift();
+diff --git a/dist/module/components/index.cjs b/dist/module/components/index.cjs
+index 23af26cff9df498d6c7723abba2e5f7a9a219336..a1406fe3d53c87349202962979a6a65e8274baf0 100644
+--- a/dist/module/components/index.cjs
++++ b/dist/module/components/index.cjs
+@@ -6,6 +6,9 @@
+ /* eslint-disable @typescript-eslint/no-require-imports */
+ 
+ module.exports = {
++  get AssetRegistry() {
++    return require("react-native").AssetRegistry;
++  },
+   get ActivityIndicator() {
+     return require("./ActivityIndicator").ActivityIndicator;
+   },
+diff --git a/dist/module/native/styles/functions/color-mix.js b/dist/module/native/styles/functions/color-mix.js
+index 4cdd49dc3d602ea98b70e6079d111b9cc5d5ed37..ed0164bf720f57c2862527605276346b498c4626 100644
+--- a/dist/module/native/styles/functions/color-mix.js
++++ b/dist/module/native/styles/functions/color-mix.js
+@@ -9,7 +9,7 @@ export const colorMix = (resolveValue, value) => {
+   if (!Array.isArray(resolved)) return;
+ 
+   // Resolved descriptors may be cached and shared by another styled component.
+-  const args = [...resolved];
++  const args = resolved.filter(arg => arg != null);
+   try {
+     const space = args.shift();
+     const leftValue = args.shift();

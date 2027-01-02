@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::os_update::{self, OsUpdateStep};
 use crate::update::{self, StepProgress, UpdateKind, UpdateStep};
 
 pub const LAN_STATUS_PORT: u16 = 6369;
@@ -139,6 +140,26 @@ pub struct LanStatus {
     pub kind: Option<UpdateKind>,
     pub step: Option<UpdateStep>,
     pub step_progress: Option<StepProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_update: Option<LanOsUpdate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanOsUpdate {
+    pub step: LanOsUpdateStep,
+    pub step_progress: StepProgress,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanOsUpdateStep {
+    Downloading,
+    Writing,
+    StoppingServices,
+    Restarting,
+    CheckingHealth,
+    FallingBack,
 }
 
 pub fn lan_status(controller_dir: &Path) -> LanStatus {
@@ -149,15 +170,43 @@ pub fn lan_status(controller_dir: &Path) -> LanStatus {
         step: update.as_ref().map(|update| update.step),
         step_progress: update
             .map(|update| progress_without_data_size(update.step, update.step_progress)),
+        os_update: lan_os_update(controller_dir),
+    }
+}
+
+fn lan_os_update(controller_dir: &Path) -> Option<LanOsUpdate> {
+    let update = os_update::record(controller_dir)?;
+    let step = match update.step {
+        OsUpdateStep::ReadyToRestart { .. } => return None,
+        OsUpdateStep::Downloading => LanOsUpdateStep::Downloading,
+        OsUpdateStep::Writing => LanOsUpdateStep::Writing,
+        OsUpdateStep::StoppingServices(_) => LanOsUpdateStep::StoppingServices,
+        OsUpdateStep::Restarting { .. } => LanOsUpdateStep::Restarting,
+        OsUpdateStep::CheckingHealth(_) => LanOsUpdateStep::CheckingHealth,
+        OsUpdateStep::FallingBack { .. } => LanOsUpdateStep::FallingBack,
+    };
+    let step_progress = match step {
+        LanOsUpdateStep::Downloading => percentage(update.step_progress),
+        _ => update.step_progress,
+    };
+    Some(LanOsUpdate {
+        step,
+        step_progress,
+    })
+}
+
+fn percentage(progress: StepProgress) -> StepProgress {
+    StepProgress {
+        done: progress.done.saturating_mul(100) / progress.total.max(1),
+        total: 100,
     }
 }
 
 fn progress_without_data_size(step: UpdateStep, progress: StepProgress) -> StepProgress {
     match step {
-        UpdateStep::Preparing | UpdateStep::RollingBack if progress.total > 0 => StepProgress {
-            done: progress.done.saturating_mul(100) / progress.total,
-            total: 100,
-        },
+        UpdateStep::Preparing | UpdateStep::RollingBack if progress.total > 0 => {
+            percentage(progress)
+        }
         _ => progress,
     }
 }
@@ -283,6 +332,39 @@ mod tests {
                 "updating": false, "kind": null, "step": null, "stepProgress": null
             })
         );
+    }
+
+    #[test]
+    fn during_an_os_update_the_body_is_the_one_clients_read() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let bodies: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol/testdata/os-update/lan-status.json"
+        )))
+        .unwrap();
+        for (step, body) in bodies.as_object().unwrap() {
+            let record = serde_json::json!({
+                "targetOsVersion": "0.4.0",
+                "targetBuild": "build-of-0.4.0",
+                "previousOsVersion": "0.3.0",
+                "startedAt": 1_767_225_600,
+                "step": step,
+                "slot": "b",
+                "bootId": "boot",
+                "healthyBefore": ["core"],
+                "reason": { "kind": "unhealthy", "service": "zigbee" },
+                "stepStartedAt": 1_767_225_660,
+                "stepProgress": { "done": 12, "total": 60 },
+            });
+            os_update::clear(home.path()).unwrap();
+            if step != "idle" {
+                let update = serde_json::from_value(record).unwrap();
+                os_update::write_record(home.path(), &update).unwrap();
+            }
+
+            assert_eq!(&get(home.path()).json(), body, "{step}");
+        }
     }
 
     fn every_service_changes() -> FakeHost {

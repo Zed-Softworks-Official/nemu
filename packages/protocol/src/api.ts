@@ -1,8 +1,10 @@
 import { z } from 'zod'
+import { lanOsUpdateSchema, osStatusSchema } from './os-update.ts'
 import {
     sealedRecoveryTokenSchema,
     signedPairingStartSchema,
 } from './relay-crypto/local-pairing.ts'
+import { stepProgressSchema } from './step-progress.ts'
 
 export class ApiError extends Error {
     readonly code: string
@@ -235,12 +237,6 @@ export const updateStepSchema = z.enum([
 ])
 export type UpdateStep = z.infer<typeof updateStepSchema>
 
-export const stepProgressSchema = z.object({
-    done: z.number().int().nonnegative(),
-    total: z.number().int().nonnegative(),
-})
-export type StepProgress = z.infer<typeof stepProgressSchema>
-
 export const rollbackReasonSchema = z.enum([
     'healthCheckFailed',
     'recreateFailed',
@@ -285,6 +281,7 @@ export const releaseStatusSchema = z.object({
     rollbackStuck: z.boolean(),
     update: updateSchema.optional().catch(undefined),
     lastUpdateResult: updateResultSchema.optional().catch(undefined),
+    os: osStatusSchema.optional().catch(undefined),
 })
 
 export const localReleaseStatusSchema = releaseStatusSchema.omit({
@@ -299,12 +296,14 @@ export const lanUpdateStatusSchema = z.discriminatedUnion('updating', [
         kind: updateKindSchema,
         step: updateStepSchema,
         stepProgress: stepProgressSchema,
+        osUpdate: lanOsUpdateSchema.optional(),
     }),
     z.object({
         updating: z.literal(false),
         kind: z.null(),
         step: z.null(),
         stepProgress: z.null(),
+        osUpdate: lanOsUpdateSchema.optional(),
     }),
 ])
 export type LanUpdateStatus = z.infer<typeof lanUpdateStatusSchema>

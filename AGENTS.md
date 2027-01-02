@@ -12,6 +12,10 @@ Before you call a change done, run for each package you touched:
 
 Rules that a check can catch live in `scripts/agent-guardrails.mjs`, Biome, or a test, not here. Add new ones there.
 
+## Design
+
+Before you add or change UI or its copy in `apps/web`, `apps/dashboard`, `apps/mobile` or `packages/ui`, read [DESIGN.md](DESIGN.md). It wins over any design skill.
+
 ## Branches
 
 Branch from `origin/canary` and open PRs against `canary`; CI rejects other PRs into `master`. Work that spans several tickets lands on one integration branch, cut from `origin/canary` and named with the spec's `gitBranchName`: each ticket gets a local branch off it, merged back locally and never pushed, and only the integration branch gets a PR.

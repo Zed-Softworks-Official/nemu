@@ -1,0 +1,237 @@
+#!/bin/bash
+# Does what nemu-setup.json on a USB stick asks for: a Factory reset, support
+# access, or the Release channel of a new Home. It runs at every start, before
+# the Home, and uses nothing from a Release, so it works when the Home doesn't.
+# docs/deployment/usb-stick.md describes the file.
+set -euo pipefail
+
+RUN=/run/nemu-os
+STICK=$RUN/usb-stick
+SETUP_BYTES=16384
+# For a stick that the kernel has seen and that has no drive yet.
+SLOW_STICK_S=20
+USB=/sys/bus/usb/devices
+# Names the last reset that the stick asked for.
+MARK=nemu-reset-done.txt
+
+# The boot-selection partition, which a reset keeps.
+CONFIG=/run/rugix/mounts/config
+# One line:
+#   asked ID    the reset will be done, with or without the stick
+#   erased ID   Rugix erases the data partition at the next start, or has done so.
+#               The same ID never erases it again
+RECORD=$CONFIG/nemu-reset
+
+mkdir -p "$STICK"
+work=$(mktemp -d "$RUN/recovery.XXXXXX")
+stopped() {
+  ! mountpoint -q "$STICK" || umount "$STICK" || true
+  rm -rf "${work:?}"
+}
+trap stopped EXIT
+
+# The screen shows these lines.
+say() {
+  echo "$1"
+  echo "$1" >>"$RUN/local-recovery"
+}
+
+now_cs() {
+  local uptime
+  read -r uptime _ </proc/uptime
+  echo $((10#${uptime/./}))
+}
+
+# The drive this system started from, which may be a USB one too.
+system_drive() {
+  local config
+  config=$(findmnt --noheadings --output SOURCE "$CONFIG") &&
+    lsblk --noheadings --raw --output PKNAME "$config" | grep .
+}
+
+# stick_devices SYSTEM: the other removable USB drives and their partitions.
+# Without --tree, lsblk lists a partition beside its drive and not under it.
+stick_devices() {
+  lsblk --json --bytes --tree --output PATH,KNAME,TYPE,TRAN,RM,SIZE | jq -r --arg system "$1" '.blockdevices[]
+    | select(.type == "disk" and .tran == "usb" and .rm and .size > 0 and .kname != $system)
+    | .path, (.children // [])[].path'
+}
+
+# A USB drive that the kernel is still asking about itself.
+stick_on_its_way() {
+  local class
+  for class in "$USB"/*/bInterfaceClass; do
+    [ "$(cat "$class" 2>/dev/null)" = 08 ] || continue
+    compgen -G "${class%/*}/host*/target*/*/block/*" >/dev/null || return 0
+  done
+  return 1
+}
+
+# Mounts the stick that has the file at its top. Partitions show up a moment
+# after their drive, so it looks until the time is up.
+find_stick() {
+  local start waited system device tried=' '
+  start=$(now_cs)
+  system=$(system_drive) || { echo "Can't tell which drive this system started from"; return 1; }
+  while true; do
+    for device in $(stick_devices "$system"); do
+      [[ "$tried" != *" $device "* ]] || continue
+      tried+="$device "
+      mount -t vfat,exfat -o ro,noexec,nosuid,nodev "$device" "$STICK" 2>/dev/null || continue
+      [ ! -f "$STICK/nemu-setup.json" ] || return 0
+      umount "$STICK"
+    done
+    waited=$(($(now_cs) - start))
+    if [ "$waited" -ge $((WAIT_S * 100)) ]; then
+      [ "$waited" -lt $((SLOW_STICK_S * 100)) ] && stick_on_its_way || return 1
+    fi
+    sleep 0.25
+  done
+}
+
+# Checks the whole file before anything acts on it. What it asks for goes to
+# $work/asked. Prints why it is refused.
+read_setup() {
+  local file=$work/setup.json refusal
+  head -c $((SETUP_BYTES + 1)) "$STICK/nemu-setup.json" >"$file" 2>/dev/null || { echo "it can't be read"; return 1; }
+  [ "$(stat -c %s "$file")" -le "$SETUP_BYTES" ] || { echo "it is too large"; return 1; }
+  jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' "$file" >"$work/asked" 2>/dev/null ||
+    { echo "it is not one JSON object"; return 1; }
+  # jq keeps the last of two members with one name.
+  [ -z "$(jq -c --stream 'select(length == 2)[0]' "$file" | sort | uniq -d)" ] ||
+    { echo "it names something twice"; return 1; }
+  refusal=$(asked '
+    def text(pattern): type == "string" and test("\\A" + pattern + "\\z");
+    if .version != 1 then "its version is unknown to this nemuOS"
+    elif has("factoryReset") and (.factoryReset | type == "object" and (.id | text("[A-Za-z0-9._-]{1,64}")) | not)
+      then "a reset needs an ID of letters, digits, dots and dashes"
+    elif has("supportAccess") and (.supportAccess | type == "object" and (.publicKey | text(
+        "(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\\.com)" +
+        " [A-Za-z0-9+/]+={0,2}( [^\\x00-\\x1f]*)?")) | not)
+      then "support access needs exactly one public SSH key"
+    elif has("channel") and (.channel | . == "stable" or . == "canary" | not)
+      then "the Release channel is stable or canary"
+    else empty end') || { echo "it can't be read"; return 1; }
+  [ -z "$refusal" ] || { echo "$refusal"; return 1; }
+
+  # Without the comment, which is the only free text.
+  asked '.supportAccess.publicKey // empty | split(" ")[:2] | join(" ")' >"$work/public-key"
+  [ ! -s "$work/public-key" ] || ssh-keygen -l -f "$work/public-key" >/dev/null 2>&1 ||
+    { echo "its public SSH key is damaged"; return 1; }
+}
+asked() { jq -r "$1" "$work/asked"; }
+ask_nothing() {
+  echo '{}' >"$work/asked"
+  : >"$work/public-key"
+}
+
+# record LINE: an empty one removes it.
+record() {
+  local status=0
+  mount -o remount,rw "$CONFIG" || return 1
+  if [ -n "$1" ]; then
+    { echo "$1" >"$RECORD.new" && sync -f "$CONFIG" && mv -T "$RECORD.new" "$RECORD"; } || status=1
+  else
+    rm -f "${RECORD:?}" || status=1
+  fi
+  sync -f "$CONFIG" || status=1
+  mount -o remount,ro "$CONFIG" || true
+  return $status
+}
+
+# The one write to a stick, in two halves. The first proves that it can be
+# written before anything is erased.
+start_marking() {
+  { mount -o remount,rw,noexec,nosuid,nodev "$STICK" &&
+    echo "$1" >"$STICK/$MARK.new" && sync -f "$STICK"; } 2>/dev/null
+}
+finish_marking() {
+  { mv -T "$STICK/$MARK.new" "$STICK/$MARK" && sync -f "$STICK" && umount "$STICK"; } 2>/dev/null ||
+    echo "The USB stick is not marked. This Controller remembers the reset"
+}
+stop_marking() {
+  rm -f "${STICK:?}/${MARK:?}.new" 2>/dev/null || true
+}
+
+# reset ID: restarts the Controller, or says why it doesn't.
+reset() {
+  local marking=''
+  case "$(/usr/lib/nemu-os/start-state)" in
+    confirmed) ;;
+    trial) say "Reset refused while an OS update is being checked. Restart the Controller later"; return ;;
+    *) say "Reset refused: the running System slot is unknown"; return ;;
+  esac
+  if [ "$stick_id" = "$1" ]; then
+    if start_marking "$1"; then
+      marking=1
+    elif [ "$recorded" != "asked $1" ]; then
+      stop_marking
+      say "Reset refused: the USB stick can't be written"
+      return
+    fi
+  fi
+  if ! record "asked $1" || ! rugix-ctrl data wipe --yes --no-reboot || ! sync -f "$CONFIG"; then
+    record '' || true
+    stop_marking
+    say "Reset refused: the Controller's drive can't be written"
+    return
+  fi
+  record "erased $1" || true
+  [ -z "$marking" ] || finish_marking
+  say "Resetting"
+  # Long enough for the screen to show it.
+  sleep 6
+  systemctl reboot
+  sleep infinity
+}
+
+settle_reset() {
+  local marked=''
+  if [[ "$recorded" = "asked "* ]]; then
+    reset "${recorded#asked }"
+    return
+  fi
+  [ -n "$stick_id" ] || return 0
+  [ ! -f "$STICK/$MARK" ] || marked=$(head -n 1 "$STICK/$MARK" | head -c 64)
+  if [ "$recorded" = "erased $stick_id" ]; then
+    if [ "$marked" != "$stick_id" ] && start_marking "$stick_id"; then finish_marking; fi
+    say "Reset done, remove the USB stick"
+  elif [ "$marked" = "$stick_id" ]; then
+    say "Reset refused: the ID on the USB stick was used before"
+  else
+    reset "$stick_id"
+  fi
+}
+
+open_support_access() {
+  install -m 0600 "$work/public-key" "$RUN/support-access"
+  if systemctl start nemu-support-access.service; then
+    say "Support access is on"
+  else
+    rm -f "${RUN:?}/support-access"
+    say "Support access could not be started"
+  fi
+}
+
+# First start reads the file, and only while there is no Home.
+choose_channel() {
+  asked .channel >"$RUN/channel"
+  if [ -e /opt/nemu/updater/installed-release.json ]; then
+    echo "The Home keeps its Release channel"
+  else
+    say "A new Home will be on the $(cat "$RUN/channel") channel"
+  fi
+}
+
+: >"$RUN/local-recovery"
+recorded=''
+ask_nothing
+if find_stick && ! refusal=$(read_setup); then
+  say "nemu-setup.json refused: $refusal"
+  ask_nothing
+fi
+stick_id=$(asked '.factoryReset.id // empty')
+[ ! -f "$RECORD" ] || recorded=$(head -n 1 "$RECORD" | head -c 80)
+settle_reset
+[ ! -s "$work/public-key" ] || open_support_access
+[ "$(asked 'has("channel")')" = false ] || choose_channel

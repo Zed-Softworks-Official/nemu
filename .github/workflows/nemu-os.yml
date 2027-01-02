@@ -1,0 +1,64 @@
+# Builds the nemuOS images from os/lock.json, tests them, and starts vm, which
+# takes hours. Nothing here is signed or published.
+#
+# No pull request runs it. The weekly refresh starts it on the branch it opens,
+# and a maintainer starts it before an OS release. publish-os-release.yml tests
+# the scripts and the pi5 image again on every cut.
+name: nemuOS
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: nemu-os-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.board }}
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [pi5, vm]
+    # The packages are arm64, so the build runs on arm64. Only the virtual
+    # machine needs the bigger runner.
+    runs-on: ${{ matrix.board == 'vm' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-2vcpu-ubuntu-2404-arm' }}
+    # The virtual machine is emulated here.
+    timeout-minutes: ${{ matrix.board == 'vm' && 240 || 120 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Lint the scripts
+        run: os/lint.sh
+
+      - name: Test first start
+        run: os/first-start.test.sh
+
+      - name: Test local recovery
+        run: os/local-recovery.test.sh
+
+      - name: Test the trial guard
+        run: os/trial-guard.test.sh
+
+      - name: Build the image and the bundle
+        run: os/build.sh ${{ matrix.board }}
+
+      - name: Check them
+        run: os/check.sh ${{ matrix.board }}
+
+      - name: Start the image and test it
+        if: matrix.board == 'vm'
+        run: os/vm/test.sh
+
+      - name: Upload the package list
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemu-os-${{ matrix.board }}-packages
+          path: os/out/${{ matrix.board }}/nemu-os-${{ matrix.board }}.packages.tsv
+          if-no-files-found: error

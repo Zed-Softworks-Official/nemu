@@ -3,6 +3,7 @@
 import { ALL_WEEKDAYS } from '@nemu/controller/automation-draft'
 import { WEEKDAYS } from '@nemu/controller/automation-text'
 import type { Weekday } from '@nemu/protocol'
+import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
 import {
     Select,
@@ -13,6 +14,7 @@ import {
 } from '@nemu/ui/components/select'
 import { cn } from '@nemu/ui/lib/utils'
 import { type ComponentProps, type ReactNode, useId } from 'react'
+import { useCloseWithPaneKey } from '~/components/dashboard/settings-pane'
 
 export function LabeledField({
     label,
@@ -43,17 +45,22 @@ export function SelectField({
     onChange,
     options,
     placeholder,
+    disabled,
 }: {
     label: string
     value: string
     onChange: (value: string) => void
     options: { value: string; label: string; disabled?: boolean }[]
     placeholder?: string
+    disabled?: boolean
 }) {
+    const closeWithPane = useCloseWithPaneKey()
     return (
         <LabeledField label={label}>
             {(id) => (
                 <Select
+                    disabled={disabled}
+                    key={closeWithPane}
                     onValueChange={(next) => {
                         if (next !== '') onChange(next)
                     }}
@@ -117,7 +124,7 @@ export function WeekdayPicker({
                 return (
                     <label
                         className={cn(
-                            'flex h-9 min-w-12 cursor-pointer items-center justify-center rounded-sm border px-3 text-muted-foreground text-sm transition-colors hover:text-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50',
+                            'flex h-9 min-w-12 cursor-pointer items-center justify-center rounded-sm border px-3 text-muted-foreground text-sm transition-colors hover:text-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring',
                             checked &&
                                 'border-primary/40 bg-primary/15 text-foreground'
                         )}
@@ -166,13 +173,16 @@ export function PartFieldset({
                 {legend}
             </legend>
             {onRemove ? (
-                <button
-                    className="absolute top-4 right-4 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50"
+                <Button
+                    aria-label={removeLabel}
+                    className="absolute top-2.5 right-2.5"
                     onClick={onRemove}
+                    size="sm"
                     type="button"
+                    variant="ghost"
                 >
-                    {removeLabel}
-                </button>
+                    Remove
+                </Button>
             ) : null}
             <div className="clear-both space-y-3">{children}</div>
         </fieldset>

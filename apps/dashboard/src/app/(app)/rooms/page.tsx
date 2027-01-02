@@ -1,4 +1,5 @@
 import { auth } from '@clerk/nextjs/server'
+import { NewRoomButton } from '~/components/dashboard/new-room'
 import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
 import { RoomsManager } from '~/components/dashboard/rooms-manager'
@@ -9,7 +10,8 @@ export default async function RoomsPage() {
     return (
         <Page>
             <PageHeader
-                description="Create, rename, and remove rooms used to organize your devices."
+                actions={<NewRoomButton />}
+                description="Create, rename and delete the Rooms that group your Devices."
                 title="Rooms"
             />
             <RoomsManager />

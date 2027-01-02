@@ -40,6 +40,10 @@ jest.mock('@nemu/controller', () => ({
 jest.mock('~/components/home-switcher', () => ({
     HomeSwitcher: () => null,
 }))
+jest.mock('~/components/controller-network', () => ({
+    ControllerNetworkProvider: ({ children }: { children: React.ReactNode }) =>
+        children,
+}))
 jest.mock('~/components/updating-page', () => ({
     UpdatingGate: ({ children }: { children: React.ReactNode }) => children,
 }))

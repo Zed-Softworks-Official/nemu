@@ -9,8 +9,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
+use crate::host::ManifestCaller;
 use crate::link::{LinkAnswer, UpdaterLinks};
-use crate::{ReleaseChannel, ReleaseStatus};
+use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
+use crate::os_trial::{self, InstallNow, OsInstallRefusal, OsInstallRefusalReason};
+use crate::update_window::{restart_when_due, trusted_now};
+use crate::{
+    HostJob, HostLock, HostLockError, ReleaseChannel, ReleaseStatus, SERIAL_BY_ID, SystemClock,
+    UpdateWindow, ZigbeeCoordinator,
+};
 
 pub const SOCKET_PATH: &str = "run/updater.sock";
 pub const EXIT_RESTART_FOR_BINARY: i32 = 75;
@@ -29,6 +36,12 @@ pub enum Request {
         platform_version: Option<String>,
     },
     Rollback,
+    InstallOsRelease,
+    SetUpdateWindow {
+        start: String,
+        end: String,
+        timezone: String,
+    },
     SwitchChannel {
         channel: ReleaseChannel,
     },
@@ -40,6 +53,7 @@ pub enum Request {
         channel: ReleaseChannel,
     },
     ClockSync,
+    ZigbeeCoordinator,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,14 +86,26 @@ pub enum Response {
         ok: bool,
         link: LinkAnswer,
     },
+    UpdateWindow {
+        ok: bool,
+        #[serde(rename = "updateWindow")]
+        update_window: UpdateWindow,
+    },
     Error {
         ok: bool,
         error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<OsInstallRefusalReason>,
     },
     ClockSync {
         ok: bool,
         #[serde(rename = "clockSync")]
         clock_sync: ClockSync,
+    },
+    ZigbeeCoordinator {
+        ok: bool,
+        #[serde(rename = "zigbeeCoordinator", deserialize_with = "Option::deserialize")]
+        zigbee_coordinator: Option<ZigbeeCoordinator>,
     },
     CanaryConvex {
         ok: bool,
@@ -93,6 +119,17 @@ impl Response {
         Self::Error {
             ok: false,
             error: message.into(),
+            reason: None,
+        }
+    }
+}
+
+impl From<OsInstallRefusal> for Response {
+    fn from(OsInstallRefusal { reason, message }: OsInstallRefusal) -> Self {
+        Self::Error {
+            ok: false,
+            error: message,
+            reason,
         }
     }
 }
@@ -103,10 +140,13 @@ pub trait UpdaterOps: Send + Sync {
     fn maintenance_mode(&self) -> bool;
     fn start_install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn start_rollback(&self) -> Result<(), String>;
+    fn start_os_release_install(&self) -> Result<(), OsInstallRefusal>;
+    fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String>;
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String>;
     fn clock_sync(&self) -> ClockSync;
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator>;
 }
 
 pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
@@ -135,6 +175,27 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
             ok: true,
             started: true,
         }),
+        Request::InstallOsRelease => {
+            Ok(ops
+                .start_os_release_install()
+                .map_or_else(Response::from, |()| Response::Started {
+                    ok: true,
+                    started: true,
+                }))
+        }
+        Request::SetUpdateWindow {
+            start,
+            end,
+            timezone,
+        } => UpdateWindow::parse(&start, &end, &timezone)
+            .map_err(|error| error.to_string())
+            .and_then(|update_window| {
+                ops.set_update_window(&update_window)?;
+                Ok(Response::UpdateWindow {
+                    ok: true,
+                    update_window,
+                })
+            }),
         Request::SwitchChannel { channel } => ops
             .switch_channel(channel)
             .map(|switch| Response::Switched { ok: true, switch }),
@@ -151,6 +212,10 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
         Request::ClockSync => Ok(Response::ClockSync {
             ok: true,
             clock_sync: ops.clock_sync(),
+        }),
+        Request::ZigbeeCoordinator => Ok(Response::ZigbeeCoordinator {
+            ok: true,
+            zigbee_coordinator: ops.zigbee_coordinator(),
         }),
     };
     result.unwrap_or_else(Response::error)
@@ -216,6 +281,7 @@ fn answer(stream: UnixStream, ops: &dyn UpdaterOps) {
 pub struct HostOps {
     controller_dir: PathBuf,
     busy: Arc<AtomicBool>,
+    install_os_release_when_free: AtomicBool,
     links: Option<UpdaterLinks>,
 }
 
@@ -224,6 +290,7 @@ impl HostOps {
         Self {
             controller_dir: controller_dir.into(),
             busy: Arc::new(AtomicBool::new(false)),
+            install_os_release_when_free: AtomicBool::new(false),
             links: None,
         }
     }
@@ -235,13 +302,22 @@ impl HostOps {
         }
     }
 
+    fn already_running(&self) -> String {
+        match HostLock::look(&self.controller_dir) {
+            Err(error @ HostLockError::Busy(Some(HostJob::OsUpdate))) => error.to_string(),
+            _ => "another update operation is already running".to_string(),
+        }
+    }
+
     fn in_background(
         &self,
         name: &'static str,
         work: impl FnOnce(&Path) -> Result<bool, String> + Send + 'static,
     ) -> Result<(), String> {
-        if self.busy.swap(true, Ordering::SeqCst) {
-            return Err("another update operation is already running".to_string());
+        if crate::os_update::trial_start_underway(&self.controller_dir)
+            || self.busy.swap(true, Ordering::SeqCst)
+        {
+            return Err(self.already_running());
         }
         let busy = Arc::clone(&self.busy);
         let dir = self.controller_dir.clone();
@@ -257,15 +333,59 @@ impl HostOps {
         Ok(())
     }
 
+    fn start_or_remember(&self, install: InstallNow) {
+        let started = match install {
+            InstallNow::Start(accepted) => self
+                .in_background("OS update", move |dir| {
+                    crate::host::with_host_env(dir, |env| accepted.install(dir, env)).map(|()| true)
+                })
+                .is_ok(),
+            InstallNow::WhenFree => false,
+        };
+        if !started {
+            self.install_os_release_when_free
+                .store(true, Ordering::SeqCst);
+        }
+    }
+
     pub fn spawn_hourly(self: &Arc<Self>) {
         let ops = Arc::clone(self);
+        ops.busy.store(true, Ordering::SeqCst);
         std::thread::spawn(move || {
+            ops.resume_os_update();
+            ops.busy.store(false, Ordering::SeqCst);
             ops.install_missing_host_binaries();
             loop {
+                ops.follow_zigbee_coordinator();
                 ops.hourly_tick();
+                ops.renew_host_units();
+                ops.restart_for_os_release();
                 std::thread::sleep(Duration::from_secs(HOURLY_TICK_SECS));
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn installs_os_release_when_free(&self) -> bool {
+        self.install_os_release_when_free.load(Ordering::SeqCst)
+    }
+
+    fn resume_os_update(&self) {
+        let resumed = crate::host::with_host_env(&self.controller_dir, |env| {
+            os_trial::resume(&self.controller_dir, env)
+        });
+        if let Err(error) = resumed {
+            eprintln!("updater: could not finish an OS update yet: {error}");
+        }
+    }
+
+    fn renew_host_units(&self) {
+        let result = crate::host::with_host_env(&self.controller_dir, |env| {
+            crate::install::renew_host_units(&self.controller_dir, env)
+        });
+        if let Err(error) = result {
+            eprintln!("updater: could not renew a host daemon's unit: {error}");
+        }
     }
 
     fn install_missing_host_binaries(&self) {
@@ -274,6 +394,17 @@ impl HostOps {
         });
         if let Err(error) = result {
             eprintln!("updater: could not install a missing host daemon: {error}");
+        }
+    }
+
+    fn follow_zigbee_coordinator(&self) {
+        let followed = crate::zigbee_coordinator::follow_zigbee_coordinator(
+            &self.controller_dir,
+            Path::new(SERIAL_BY_ID),
+            &crate::DockerComposeRuntime::new(&self.controller_dir),
+        );
+        if let Err(error) = followed {
+            eprintln!("updater: could not follow the Zigbee coordinator: {error}");
         }
     }
 
@@ -293,6 +424,26 @@ impl HostOps {
         self.busy.store(false, Ordering::SeqCst);
         restart_if_binary_changed(&self.controller_dir, before);
     }
+
+    fn restart_for_os_release(&self) {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let asked = self
+            .install_os_release_when_free
+            .swap(false, Ordering::SeqCst);
+        let restarted = crate::host::with_host_env(&self.controller_dir, |env| {
+            if asked {
+                os_trial::install_remembered(&self.controller_dir, env)
+            } else {
+                restart_when_due(&self.controller_dir, env, &KernelClockSync)
+            }
+        });
+        if let Err(error) = restarted {
+            eprintln!("updater: could not restart for an OS update: {error}");
+        }
+        self.busy.store(false, Ordering::SeqCst);
+    }
 }
 
 fn restart_if_binary_changed(controller_dir: &Path, before: u64) {
@@ -304,19 +455,36 @@ fn restart_if_binary_changed(controller_dir: &Path, before: u64) {
 
 impl UpdaterOps for HostOps {
     fn status(&self) -> Result<ReleaseStatus, String> {
-        let manifests = crate::host::RemoteManifestHost::from_env(&self.controller_dir);
+        let manifests = crate::host::RemoteManifestHost::from_env(
+            &self.controller_dir,
+            ManifestCaller::AsksAgain,
+        );
         let key = crate::host::load_release_key(&self.controller_dir);
-        crate::status(
+        let os_manifests = manifests.clone().for_os_releases();
+        crate::os_release::status(
             &self.controller_dir,
             &manifests,
+            &OsHost {
+                identity_file: Path::new(OS_IDENTITY_FILE),
+                support_access_file: Path::new(SUPPORT_ACCESS_FILE),
+                manifests: &os_manifests,
+            },
             key.as_ref(),
             crate::UpdaterArch::from_host(),
+            trusted_now(&SystemClock, &KernelClockSync),
         )
         .map_err(|error| error.to_string())
     }
 
     fn local_status(&self) -> Result<ReleaseStatus, String> {
-        crate::local_status(&self.controller_dir).map_err(|error| error.to_string())
+        let now = trusted_now(&SystemClock, &KernelClockSync);
+        crate::os_release::local_status(
+            &self.controller_dir,
+            Path::new(OS_IDENTITY_FILE),
+            Path::new(SUPPORT_ACCESS_FILE),
+            now,
+        )
+        .map_err(|error| error.to_string())
     }
 
     fn maintenance_mode(&self) -> bool {
@@ -340,9 +508,21 @@ impl UpdaterOps for HostOps {
         })
     }
 
+    fn start_os_release_install(&self) -> Result<(), OsInstallRefusal> {
+        let accepted = crate::host::with_host_env(&self.controller_dir, |env| {
+            os_trial::accept_now(&self.controller_dir, env)
+        })?;
+        self.start_or_remember(accepted);
+        Ok(())
+    }
+
+    fn set_update_window(&self, window: &UpdateWindow) -> Result<(), String> {
+        window.store(&self.controller_dir)
+    }
+
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String> {
         if self.busy.load(Ordering::SeqCst) {
-            return Err("another update operation is already running".to_string());
+            return Err(self.already_running());
         }
         let saved = crate::host::with_host_env(&self.controller_dir, |env| {
             crate::channel::save_channel(&self.controller_dir, channel, env)
@@ -374,17 +554,25 @@ impl UpdaterOps for HostOps {
     fn clock_sync(&self) -> ClockSync {
         KernelClockSync.clock_sync()
     }
+
+    fn zigbee_coordinator(&self) -> Option<ZigbeeCoordinator> {
+        crate::zigbee_coordinator(&self.controller_dir, Path::new(SERIAL_BY_ID))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use super::{Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
+    use super::{HostOps, Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
     use crate::link::LinkAnswer;
-    use crate::{AvailableRelease, ReleaseChannel, ReleaseStatus};
+    use crate::os_trial::accept_now;
+    use crate::os_update::tests::Controller;
+    use crate::test_support::TempHome;
+    use crate::{AvailableRelease, HostJob, HostLock, ReleaseChannel, ReleaseStatus};
 
     #[derive(Default)]
     struct Fake {
@@ -406,6 +594,7 @@ mod tests {
             update: None,
             last_update_result: None,
             canary_convex_site_url: None,
+            os: None,
         }
     }
 
@@ -447,6 +636,16 @@ mod tests {
             Err("no Rollback snapshot".into())
         }
 
+        fn start_os_release_install(&self) -> Result<(), crate::OsInstallRefusal> {
+            self.calls.lock().unwrap().push("installOsRelease".into());
+            Ok(())
+        }
+
+        fn set_update_window(&self, _window: &crate::UpdateWindow) -> Result<(), String> {
+            self.calls.lock().unwrap().push("setUpdateWindow".into());
+            Ok(())
+        }
+
         fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String> {
             self.calls
                 .lock()
@@ -485,6 +684,52 @@ mod tests {
             self.calls.lock().unwrap().push("clockSync".into());
             crate::ClockSync::Synchronized
         }
+
+        fn zigbee_coordinator(&self) -> Option<crate::ZigbeeCoordinator> {
+            self.calls.lock().unwrap().push("zigbeeCoordinator".into());
+            Some(crate::ZigbeeCoordinator::Unclear)
+        }
+    }
+
+    #[test]
+    fn a_request_that_an_os_update_holds_up_says_so() {
+        let home = TempHome::new();
+        let ops = HostOps::new(home.path());
+        ops.busy.store(true, Ordering::SeqCst);
+        let refusals = || {
+            [
+                ops.start_install(None),
+                ops.start_rollback(),
+                ops.switch_channel(ReleaseChannel::Canary).map(|_| ()),
+            ]
+        };
+        let refused = |reason: &str| [(); 3].map(|()| Err(reason.to_string()));
+
+        let os_update = HostLock::acquire(home.path(), HostJob::OsUpdate).unwrap();
+        assert_eq!(
+            refusals(),
+            refused("an OS update is running, try again after it")
+        );
+
+        drop(os_update);
+        assert_eq!(
+            refusals(),
+            refused("another update operation is already running")
+        );
+    }
+
+    #[test]
+    fn an_os_release_asked_for_while_the_updater_is_busy_is_remembered() {
+        let controller = Controller::offering("0.4.0");
+        let dir = controller.home.path();
+        let ops = HostOps::new(dir);
+        ops.busy.store(true, Ordering::SeqCst);
+        let accepted = controller.daemon.with_env(|env| accept_now(dir, env));
+
+        ops.start_or_remember(accepted.unwrap());
+
+        assert!(ops.installs_os_release_when_free());
+        HostLock::try_acquire(dir, HostJob::Backup).expect("the host is free");
     }
 
     #[test]
@@ -512,6 +757,10 @@ mod tests {
             Response::Status {
                 ok: true,
                 status: status(),
+            },
+            Response::UpdateWindow {
+                ok: true,
+                update_window: crate::UpdateWindow::default(),
             },
             Response::Maintenance {
                 ok: true,
@@ -547,6 +796,14 @@ mod tests {
             Response::ClockSync {
                 ok: true,
                 clock_sync: crate::ClockSync::NotSynchronized,
+            },
+            Response::ZigbeeCoordinator {
+                ok: true,
+                zigbee_coordinator: Some(crate::ZigbeeCoordinator::NotFound),
+            },
+            Response::ZigbeeCoordinator {
+                ok: true,
+                zigbee_coordinator: None,
             },
         ];
         for answer in answers {
@@ -602,7 +859,15 @@ mod tests {
             handle_line(r#"{"op":"rollback"}"#, &fake),
             Response::Error {
                 ok: false,
-                error: "no Rollback snapshot".into()
+                error: "no Rollback snapshot".into(),
+                reason: None,
+            }
+        );
+        assert_eq!(
+            handle_line(r#"{"op":"installOsRelease"}"#, &fake),
+            Response::Started {
+                ok: true,
+                started: true
             }
         );
         assert_eq!(
@@ -644,6 +909,7 @@ mod tests {
                 "install",
                 "install:0.1.2",
                 "rollback",
+                "installOsRelease",
                 "switch:canary",
                 "openLink:access-client-1",
                 "clockSync"
@@ -731,6 +997,28 @@ mod tests {
             ] {
                 *daemon.world.clock_sync.lock().unwrap() = host;
                 assert_eq!(answer(), json!({"ok": true, "clockSync": wire}));
+            }
+        }
+
+        #[test]
+        fn the_zigbee_coordinator_request_answers_what_is_attached() {
+            let home = TempHome::new();
+            let daemon = FakeDaemon::reader(home.path());
+            let answer = || {
+                serde_json::to_value(handle_line(r#"{"op":"zigbeeCoordinator"}"#, &daemon)).unwrap()
+            };
+            let by_id = home.path().join("dev/serial/by-id");
+            std::fs::create_dir_all(&by_id).unwrap();
+
+            for (plugged_in, wire) in [
+                (None, "notFound"),
+                (Some("usb-stick"), "found"),
+                (Some("usb-console"), "unclear"),
+            ] {
+                if let Some(name) = plugged_in {
+                    std::fs::write(by_id.join(name), "").unwrap();
+                }
+                assert_eq!(answer(), json!({"ok": true, "zigbeeCoordinator": wire}));
             }
         }
     }
@@ -1020,7 +1308,16 @@ mod tests {
             let driven = Driven::new();
             let daemon = driven.daemon(every_service_changes());
             handle_line(r#"{"op":"install"}"#, &daemon);
+            let record = driven.home.path().join("updater/update.json");
+            let left = Arc::new(Mutex::new(None));
+            let keep = Arc::clone(&left);
+            let open = record.clone();
+            *driven.world.observer.lock().unwrap() = Some(Box::new(move || {
+                *keep.lock().unwrap() = std::fs::read(&open).ok();
+            }));
             handle_line(r#"{"op":"rollback"}"#, &daemon);
+            *driven.world.observer.lock().unwrap() = None;
+            std::fs::write(record, left.lock().unwrap().take().unwrap()).unwrap();
             std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
             std::fs::write(driven.home.path().join("updater/maintenance"), b"1\n").unwrap();
 
@@ -1029,7 +1326,10 @@ mod tests {
             let after = local_status(&daemon);
             assert_eq!(after["update"], Value::Null);
             assert_eq!(after["maintenanceMode"], false);
-            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "ownerRequested"})
+            );
         }
 
         #[test]

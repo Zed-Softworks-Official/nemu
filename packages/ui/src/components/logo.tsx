@@ -32,7 +32,6 @@ export function Logo({
             />
             <Image
                 alt="Nemu Logo"
-                aria-hidden
                 className={cn('h-auto w-auto dark:hidden', className)}
                 height={resolvedHeight}
                 src={logoLight}

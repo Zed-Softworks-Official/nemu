@@ -1,0 +1,6 @@
+description = "Debian 13 from one snapshot: main, updates and security."
+priority = 100
+
+[parameters.snapshot]
+description = "Snapshot timestamp. Empty uses DEBIAN_SNAPSHOT from pins.env."
+default = ""

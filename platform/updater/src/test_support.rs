@@ -1,13 +1,19 @@
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
+use std::io::{Cursor, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 
+use crate::boot::Boot;
+use crate::fakes::FakeSlots;
 use crate::install::{
     BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
@@ -17,6 +23,12 @@ use crate::manifest::{
     ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration, StackFile,
     UpdaterBinaries, sign_manifest,
 };
+use crate::os_manifest::{
+    OsBoardFiles, OsBundle, OsChannelManifest, OsFile, OsManifest, OsVersion, sign_os_manifest,
+};
+use crate::os_release::OsHost;
+use crate::os_update::{Downloads, OsUpdateEnv};
+use crate::version::PlatformVersion;
 use crate::{RELEASE_SERVICES, ReleaseChannel, installed_release_path};
 
 pub(crate) const PREVIOUS_UPDATER: &[u8] = b"previous-updater";
@@ -28,6 +40,7 @@ pub(crate) const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
 pub(crate) const PREVIOUS_HOST_BINARY: &[u8] = b"previous-host-binary";
 pub(crate) const AMD64_HOST_BINARY: &[u8] = b"amd64-host-binary-2";
 pub(crate) const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
+pub(crate) const MATTER_WRITTEN_BY: &str = "volumes/matter/written-by";
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
 pub(crate) struct TempHome(PathBuf);
@@ -73,6 +86,64 @@ impl ManifestHost for FakeHost {
 pub(crate) type DuringGateHook = Box<dyn Fn(u64) + Send>;
 pub(crate) type Observer = Box<dyn Fn() + Send>;
 
+struct Killed;
+
+thread_local! {
+    static SYNCS: Cell<u64> = const { Cell::new(0) };
+    static DIE_BEFORE_SYNC: Cell<bool> = const { Cell::new(false) };
+    static MOMENTS_LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub(crate) fn moment() {
+    match MOMENTS_LEFT.get() {
+        Some(0) => {
+            MOMENTS_LEFT.set(None);
+            resume_unwind(Box::new(Killed));
+        }
+        left => MOMENTS_LEFT.set(left.map(|left| left - 1)),
+    }
+}
+
+pub(crate) fn die_after(moments: Option<usize>) {
+    MOMENTS_LEFT.set(moments);
+}
+
+pub(crate) fn is_about_to_die() -> bool {
+    MOMENTS_LEFT.get().is_some()
+}
+
+pub(crate) fn lived<T>(run: impl FnOnce() -> T) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(value) => Some(value),
+        Err(cause) if cause.is::<Killed>() => None,
+        Err(cause) => resume_unwind(cause),
+    }
+}
+
+pub(crate) fn syncing() {
+    moment();
+    if DIE_BEFORE_SYNC.take() {
+        resume_unwind(Box::new(Killed));
+    }
+    SYNCS.set(SYNCS.get() + 1);
+}
+
+pub(crate) fn kill_before_sync<T>(run: impl FnOnce() -> T) {
+    DIE_BEFORE_SYNC.set(true);
+    let Err(cause) = catch_unwind(AssertUnwindSafe(run)) else {
+        panic!("the Updater never synced");
+    };
+    if !cause.is::<Killed>() {
+        resume_unwind(cause);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layers {
+    WrittenAfterSync(u64),
+    Damaged,
+}
+
 pub(crate) struct World {
     pub(crate) home: PathBuf,
     pub(crate) now: AtomicU64,
@@ -84,9 +155,11 @@ pub(crate) struct World {
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
+    pub(crate) unremovable_images: Mutex<Vec<String>>,
     pub(crate) binary_restart_failures: AtomicU64,
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) images: Mutex<Vec<(String, String, u64)>>,
+    layers: Mutex<HashMap<String, Layers>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
@@ -95,6 +168,14 @@ pub(crate) struct World {
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
     pub(crate) observer: Mutex<Option<Observer>>,
     pub(crate) clock_sync: Mutex<crate::ClockSync>,
+    pub(crate) clock_step: AtomicU64,
+    pub(crate) paused: AtomicBool,
+    pub(crate) stopped: Mutex<Vec<String>>,
+    pub(crate) docker_down: AtomicBool,
+    pub(crate) unstartable: Mutex<Vec<String>>,
+    pub(crate) host_binaries_down: Mutex<Vec<crate::HostBinary>>,
+    pub(crate) outdated_units: Mutex<Vec<crate::HostBinary>>,
+    kill_at: Mutex<Option<(String, usize)>>,
 }
 
 impl World {
@@ -110,9 +191,11 @@ impl World {
             resume_failures: AtomicU64::new(0),
             recreate_failures: AtomicU64::new(0),
             pull_failures: AtomicU64::new(0),
+            unremovable_images: Mutex::new(Vec::new()),
             binary_restart_failures: AtomicU64::new(0),
             missing_images: Mutex::new(Vec::new()),
             images: Mutex::new(Vec::new()),
+            layers: Mutex::new(HashMap::new()),
             reran_trust_roots: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
@@ -121,10 +204,109 @@ impl World {
             during_hook: Mutex::new(None),
             observer: Mutex::new(None),
             clock_sync: Mutex::new(crate::ClockSync::Synchronized),
+            clock_step: AtomicU64::new(1),
+            paused: AtomicBool::new(false),
+            stopped: Mutex::new(Vec::new()),
+            docker_down: AtomicBool::new(false),
+            unstartable: Mutex::new(Vec::new()),
+            host_binaries_down: Mutex::new(Vec::new()),
+            outdated_units: Mutex::new(Vec::new()),
+            kill_at: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn kill<T>(&self, phase: &str, nth: usize, run: impl FnOnce() -> T) {
+        *self.kill_at.lock().expect("kill") = Some((phase.to_string(), nth));
+        match catch_unwind(AssertUnwindSafe(run)) {
+            Ok(_) => panic!("the Updater never reached phase {nth} of {phase:?}"),
+            Err(cause) if cause.is::<Killed>() => {}
+            Err(cause) => resume_unwind(cause),
+        }
+    }
+
+    fn die_if_killed(&self, phase: &str) {
+        let mut kill_at = self.kill_at.lock().expect("kill");
+        let Some((prefix, left)) = kill_at.as_mut() else {
+            return;
+        };
+        if !phase.starts_with(prefix.as_str()) {
+            return;
+        }
+        *left -= 1;
+        if *left == 0 {
+            *kill_at = None;
+            drop(kill_at);
+            resume_unwind(Box::new(Killed));
+        }
+    }
+
+    pub(crate) fn power_cut(&self) {
+        for layers in self.layers.lock().expect("layers").values_mut() {
+            if *layers == Layers::WrittenAfterSync(SYNCS.get()) {
+                *layers = Layers::Damaged;
+            }
+        }
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    fn runs_a_damaged_image(&self) -> bool {
+        let layers = self.layers.lock().expect("layers");
+        self.services
+            .lock()
+            .expect("services")
+            .iter()
+            .any(|running| layers.get(&running.digest) == Some(&Layers::Damaged))
+    }
+
+    pub(crate) fn containers_run(&self) -> bool {
+        !self.paused.load(Ordering::SeqCst) && self.stopped.lock().expect("stopped").is_empty()
+    }
+
+    fn core_runs(&self) -> bool {
+        let unstartable = self.unstartable.lock().expect("unstartable");
+        let stopped = self.stopped.lock().expect("stopped");
+        !self.paused.load(Ordering::SeqCst) && stopped.iter().all(|name| unstartable.contains(name))
+    }
+
+    fn docker(&self) -> Result<(), String> {
+        if self.docker_down.load(Ordering::SeqCst) {
+            return Err("docker is down".to_string());
+        }
+        Ok(())
+    }
+
+    fn mark_started(&self, services: &[&str]) {
+        self.stopped
+            .lock()
+            .expect("stopped")
+            .retain(|name| !services.contains(&name.as_str()));
+    }
+
+    fn matter_writes_its_data(&self) {
+        let stopped = self.stopped.lock().expect("stopped");
+        if self.paused.load(Ordering::SeqCst) || stopped.iter().any(|name| name == "nemu-matter") {
+            return;
+        }
+        let services = self.services.lock().expect("services");
+        if let Some(matter) = services
+            .iter()
+            .find(|running| running.service == "nemu-matter")
+        {
+            let _ = fs::write(self.home.join(MATTER_WRITTEN_BY), &matter.digest);
         }
     }
 
     pub(crate) fn note(&self, phase: &str) {
+        self.write_log(phase);
+        if let Some(observer) = self.observer.lock().expect("observer").as_ref() {
+            observer();
+        }
+        self.matter_writes_its_data();
+        self.die_if_killed(phase);
+        moment();
+    }
+
+    fn write_log(&self, phase: &str) {
         let maintenance = self.home.join(MAINTENANCE_FILE).is_file();
         let snapshot = self.home.join(SNAPSHOT_DIR).is_dir();
         let generation = fs::read_to_string(self.home.join(GENERATION_FILE))
@@ -134,9 +316,6 @@ impl World {
         self.log.lock().expect("log").push(format!(
             "{phase} maintenance={maintenance} snapshot={snapshot} generation={generation}"
         ));
-        if let Some(observer) = self.observer.lock().expect("observer").as_ref() {
-            observer();
-        }
     }
 
     pub(crate) fn defined(&self, service: &str) -> Option<String> {
@@ -193,8 +372,18 @@ impl crate::install::ContainerRuntime for World {
         Ok(self.services.lock().expect("services").clone())
     }
 
+    fn container(
+        &self,
+        _service: &str,
+    ) -> Result<Option<crate::install::ServiceContainer>, String> {
+        Ok(None)
+    }
+
     fn quiesce(&self) -> Result<(), String> {
         self.note("quiesce");
+        if self.paused.swap(true, Ordering::SeqCst) {
+            return Err("already paused".to_string());
+        }
         Ok(())
     }
 
@@ -204,10 +393,18 @@ impl crate::install::ContainerRuntime for World {
             self.resume_failures.fetch_sub(1, Ordering::SeqCst);
             return Err("resume failed".to_string());
         }
+        self.paused.store(false, Ordering::SeqCst);
         Ok(())
     }
 
     fn pull(&self, reference: &str) -> Result<(), String> {
+        if let Some((_, digest)) = reference.split_once('@') {
+            self.layers
+                .lock()
+                .expect("layers")
+                .entry(digest.to_string())
+                .or_insert(Layers::WrittenAfterSync(SYNCS.get()));
+        }
         self.note(&format!("pull {reference}"));
         if self.pull_failures.load(Ordering::SeqCst) > 0 {
             self.pull_failures.fetch_sub(1, Ordering::SeqCst);
@@ -226,24 +423,32 @@ impl crate::install::ContainerRuntime for World {
                 images.push((repository.to_string(), digest.to_string(), 0));
             }
         }
+        self.note(&format!("downloaded {reference}"));
         Ok(())
     }
 
-    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<(), String> {
+    fn remove_images_except(&self, repository: &str, keep: &[&str]) -> Result<Vec<String>, String> {
         self.note(&format!("remove-images {repository}"));
         let mut freed = 0u64;
+        let mut left = Vec::new();
+        let unremovable = self.unremovable_images.lock().expect("unremovable images");
         self.images
             .lock()
             .expect("images")
             .retain(|(stored, digest, bytes)| {
-                let removed = stored == repository && !keep.contains(&digest.as_str());
+                let superseded = stored == repository && !keep.contains(&digest.as_str());
+                let removed = superseded && !unremovable.contains(digest);
+                if superseded && !removed {
+                    left.push(digest.clone());
+                }
                 if removed {
+                    self.layers.lock().expect("layers").remove(digest);
                     freed = freed.saturating_add(*bytes);
                 }
                 !removed
             });
         self.free.fetch_add(freed, Ordering::SeqCst);
-        Ok(())
+        Ok(left)
     }
 
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String> {
@@ -267,6 +472,7 @@ impl crate::install::ContainerRuntime for World {
             .lock()
             .expect("recreated")
             .push((service.to_string(), digest.to_string()));
+        self.mark_started(&[service]);
         let definition = self.defined(service);
         let mut services = self.services.lock().expect("services");
         match services
@@ -288,6 +494,8 @@ impl crate::install::ContainerRuntime for World {
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+        self.write_log("definitions");
+        self.die_if_killed("definitions");
         Ok(RELEASE_SERVICES
             .iter()
             .filter_map(|service| {
@@ -315,12 +523,51 @@ impl crate::install::ContainerRuntime for World {
 
     fn stop(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("stop {}", services.join(" ")));
+        self.docker()?;
+        self.paused.store(false, Ordering::SeqCst);
+        self.stopped
+            .lock()
+            .expect("stopped")
+            .extend(services.iter().map(|service| (*service).to_string()));
         Ok(())
+    }
+
+    fn running(&self) -> Result<Vec<String>, String> {
+        self.note("running");
+        self.docker()?;
+        let stopped = self.stopped.lock().expect("stopped");
+        let paused = self.paused.load(Ordering::SeqCst);
+        Ok(RELEASE_SERVICES
+            .iter()
+            .map(|service| (*service).to_string())
+            .filter(|service| !paused && !stopped.contains(service))
+            .collect())
+    }
+
+    fn host_binary_runs(&self, binary: crate::HostBinary) -> bool {
+        let down = self.host_binaries_down.lock().expect("host binaries");
+        !down.contains(&binary)
     }
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.note(&format!("start {}", services.join(" ")));
+        self.docker()?;
+        let unstartable = self.unstartable.lock().expect("unstartable");
+        if let Some(name) = services
+            .iter()
+            .find(|name| unstartable.iter().any(|service| service == *name))
+        {
+            return Err(format!("{name} does not start"));
+        }
+        self.mark_started(services);
         Ok(())
+    }
+
+    fn host_unit_outdated(&self, binary: crate::HostBinary) -> bool {
+        self.outdated_units
+            .lock()
+            .expect("outdated")
+            .contains(&binary)
     }
 
     fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
@@ -340,6 +587,10 @@ impl crate::install::ContainerRuntime for World {
             self.binary_restart_failures.fetch_sub(1, Ordering::SeqCst);
             return Err("restart failed".to_string());
         }
+        self.outdated_units
+            .lock()
+            .expect("outdated")
+            .retain(|outdated| *outdated != binary);
         Ok(())
     }
 }
@@ -353,6 +604,12 @@ impl crate::install::CoreHealth for World {
         self.note("health");
         if let Some(hook) = self.during_hook.lock().expect("hook").as_ref() {
             hook(at_seconds);
+        }
+        if !self.core_runs() || self.runs_a_damaged_image() {
+            return HealthView {
+                answered: false,
+                ..healthy()
+            };
         }
         let during = self.during.lock().expect("during");
         during
@@ -383,7 +640,8 @@ impl crate::install::Clock for World {
         if deadline > self.horizon.load(Ordering::SeqCst) {
             return false;
         }
-        self.now.store(deadline, Ordering::SeqCst);
+        let step = self.clock_step.load(Ordering::SeqCst);
+        self.now.store(deadline - 1 + step, Ordering::SeqCst);
         true
     }
 }
@@ -399,6 +657,7 @@ pub(crate) fn healthy() -> HealthView {
         convex_reachable: true,
         devices_online: true,
         log_reader_answers: true,
+        commissioning: false,
     }
 }
 
@@ -547,6 +806,42 @@ pub(crate) fn signed_with(manifest: &ReleaseManifest, key: &SigningKey) -> Vec<u
     sign_manifest(manifest, key)
 }
 
+pub(crate) fn os_manifest(version: &str) -> OsManifest {
+    let file = |name: &str| OsFile {
+        url: format!("https://example.com/{name}"),
+        sha256: "ab".repeat(32),
+        size: 1,
+    };
+    OsManifest {
+        channel: ReleaseChannel::Stable,
+        issued_at: 1,
+        os_version: OsVersion::parse(version).expect("OS version"),
+        build: "next-build".to_string(),
+        boards: [(
+            "pi5".to_string(),
+            OsBoardFiles {
+                bundle: OsBundle {
+                    file: file("bundle"),
+                    slot_hash: format!("sha512-256:{}", "cd".repeat(32)),
+                },
+                image: file("image"),
+            },
+        )]
+        .into(),
+        min_platform_version: PlatformVersion::parse("0.2.0").expect("Platform version"),
+        withdrawn: Vec::new(),
+        release_notes: Some("- Kernel fixes".to_string()),
+    }
+}
+
+pub(crate) fn signed_os(offer: &OsManifest, key: &SigningKey) -> Vec<u8> {
+    let manifest = OsChannelManifest {
+        offer: offer.clone(),
+        served: vec![offer.os_version],
+    };
+    sign_os_manifest(&manifest, key)
+}
+
 pub(crate) fn seed_home(home: &Path) {
     fs::write(home.join("docker-compose.yml"), "services: {}\n").unwrap();
     fs::create_dir_all(home.join("mosquitto/data")).unwrap();
@@ -632,6 +927,7 @@ pub(crate) fn run_install_confirming(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
         confirmed,
     )
@@ -654,6 +950,7 @@ pub(crate) fn run_hourly(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
     )
 }
@@ -675,6 +972,25 @@ pub(crate) fn install_missing(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
+        },
+    )
+}
+
+pub(crate) fn renew_units(home: &Path, world: &World, host: &FakeHost) -> Result<(), InstallError> {
+    let key = release_signing_key();
+    let public = key.verifying_key();
+    crate::install::renew_host_units(
+        home,
+        &InstallEnv {
+            manifests: host,
+            release_key: Some(&public),
+            runtime: world,
+            health: world,
+            space: world,
+            clock: world,
+            arch: UpdaterArch::Amd64,
+            os: None,
         },
     )
 }
@@ -706,8 +1022,117 @@ pub(crate) fn run_rollback(
             space: world,
             clock: world,
             arch: UpdaterArch::Amd64,
+            os: None,
         },
     )
+}
+
+type FetchHook = Box<dyn Fn() + Send + Sync>;
+
+pub(crate) struct FakeOs {
+    pub(crate) identity_file: PathBuf,
+    pub(crate) support_access_file: PathBuf,
+    pub(crate) served: Mutex<Result<Option<Vec<u8>>, ManifestHostError>>,
+    pub(crate) on_fetch: Mutex<Option<FetchHook>>,
+    pub(crate) slots: FakeSlots,
+    pub(crate) bundle: Mutex<Result<Vec<u8>, String>>,
+    pub(crate) boots: AtomicU64,
+    pub(crate) uptime_secs: AtomicU64,
+    pub(crate) restart_hangs: AtomicBool,
+    world: Arc<World>,
+}
+
+impl FakeOs {
+    pub(crate) fn new(home: &Path, world: &Arc<World>) -> Self {
+        let slots = FakeSlots::new();
+        let noted = Arc::clone(world);
+        slots.on_call(move |call| noted.note(&format!("slots {call}")));
+        Self {
+            identity_file: home.join("nemu-os-release.json"),
+            support_access_file: home.join("nemu-os-support-access"),
+            served: Mutex::new(Ok(None)),
+            on_fetch: Mutex::new(None),
+            slots,
+            bundle: Mutex::new(Err("no bundle is served".to_string())),
+            boots: AtomicU64::new(1),
+            uptime_secs: AtomicU64::new(90_000),
+            restart_hangs: AtomicBool::new(false),
+            world: Arc::clone(world),
+        }
+    }
+
+    pub(crate) fn host(&self) -> OsHost<'_> {
+        OsHost {
+            identity_file: &self.identity_file,
+            support_access_file: &self.support_access_file,
+            manifests: self,
+        }
+    }
+
+    fn env(&self) -> OsUpdateEnv<'_> {
+        OsUpdateEnv {
+            host: self.host(),
+            slots: &self.slots,
+            downloads: self,
+            boot: self,
+        }
+    }
+}
+
+const TRIAL_GUARD_SECS: u64 = 600;
+
+impl Boot for FakeOs {
+    fn id(&self) -> Result<String, String> {
+        Ok(format!("boot-{}", self.boots.load(Ordering::SeqCst)))
+    }
+
+    fn uptime(&self) -> Duration {
+        Duration::from_secs(self.uptime_secs.load(Ordering::SeqCst))
+    }
+
+    fn sleep(&self, duration: Duration) {
+        let (active, default) = self.slots.active_and_default();
+        let slept = duration.as_secs();
+        let uptime = self.uptime_secs.fetch_add(slept, Ordering::SeqCst) + slept;
+        self.world.now.fetch_add(slept, Ordering::SeqCst);
+        self.world.note("sleep");
+        let goes_down = self.slots.is_restarting() && !self.restart_hangs.load(Ordering::SeqCst);
+        if goes_down || (active != default && uptime >= TRIAL_GUARD_SECS) {
+            resume_unwind(Box::new(Killed));
+        }
+    }
+}
+
+impl ManifestHost for FakeOs {
+    fn fetch(&self, _channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
+        if let Some(hook) = self.on_fetch.lock().expect("hook").as_ref() {
+            hook();
+        }
+        self.served.lock().expect("served").clone()
+    }
+}
+
+impl Downloads for FakeOs {
+    fn open(&self, url: &str) -> Result<Box<dyn Read>, String> {
+        self.world.note(&format!("download {url}"));
+        let bundle = self.bundle.lock().expect("bundle").clone()?;
+        let (first, second) = bundle.split_at(bundle.len() / 2);
+        let halfway = Halfway(Arc::clone(&self.world));
+        Ok(Box::new(
+            Cursor::new(first.to_vec())
+                .chain(halfway)
+                .chain(Cursor::new(second.to_vec())),
+        ))
+    }
+}
+
+struct Halfway(Arc<World>);
+
+impl Read for Halfway {
+    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.0.note("downloaded half");
+        Ok(0)
+    }
 }
 
 #[derive(Clone)]
@@ -715,6 +1140,7 @@ pub(crate) struct FakeDaemon {
     pub(crate) home: PathBuf,
     pub(crate) world: Arc<World>,
     pub(crate) host: Arc<FakeHost>,
+    pub(crate) os: Option<Arc<FakeOs>>,
 }
 
 impl FakeDaemon {
@@ -723,6 +1149,7 @@ impl FakeDaemon {
             home: home.to_path_buf(),
             world,
             host: Arc::new(host),
+            os: None,
         }
     }
 
@@ -736,7 +1163,7 @@ impl FakeDaemon {
         )
     }
 
-    fn with_env<T>(&self, run: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
+    pub(crate) fn with_env<T>(&self, run: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
         let key = release_signing_key().verifying_key();
         run(&InstallEnv {
             manifests: self.host.as_ref(),
@@ -746,7 +1173,12 @@ impl FakeDaemon {
             space: self.world.as_ref(),
             clock: self.world.as_ref(),
             arch: UpdaterArch::Amd64,
+            os: self.os.as_ref().map(|os| os.env()),
         })
+    }
+
+    fn trusted_now(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        crate::update_window::trusted_now(self.world.as_ref(), self.world.as_ref())
     }
 
     pub(crate) fn hourly(&self) {
@@ -757,17 +1189,36 @@ impl FakeDaemon {
 impl crate::UpdaterOps for FakeDaemon {
     fn status(&self) -> Result<crate::ReleaseStatus, String> {
         let key = release_signing_key().verifying_key();
-        crate::status(
-            &self.home,
-            self.host.as_ref(),
-            Some(&key),
-            UpdaterArch::Amd64,
-        )
+        match &self.os {
+            Some(os) => crate::os_release::status(
+                &self.home,
+                self.host.as_ref(),
+                &os.host(),
+                Some(&key),
+                UpdaterArch::Amd64,
+                self.trusted_now(),
+            ),
+            None => crate::status(
+                &self.home,
+                self.host.as_ref(),
+                Some(&key),
+                UpdaterArch::Amd64,
+            ),
+        }
         .map_err(|error| error.to_string())
     }
 
     fn local_status(&self) -> Result<crate::ReleaseStatus, String> {
-        crate::local_status(&self.home).map_err(|error| error.to_string())
+        match &self.os {
+            Some(os) => crate::os_release::local_status(
+                &self.home,
+                &os.identity_file,
+                &os.support_access_file,
+                self.trusted_now(),
+            ),
+            None => crate::local_status(&self.home),
+        }
+        .map_err(|error| error.to_string())
     }
 
     fn maintenance_mode(&self) -> bool {
@@ -782,6 +1233,18 @@ impl crate::UpdaterOps for FakeDaemon {
     fn start_rollback(&self) -> Result<(), String> {
         let _ = self.with_env(|env| crate::rollback::rollback(&self.home, env));
         Ok(())
+    }
+
+    fn start_os_release_install(&self) -> Result<(), crate::OsInstallRefusal> {
+        let accepted = self.with_env(|env| crate::os_trial::accept_now(&self.home, env))?;
+        if let crate::os_trial::InstallNow::Start(accepted) = accepted {
+            let _ = self.with_env(|env| accepted.install(&self.home, env));
+        }
+        Ok(())
+    }
+
+    fn set_update_window(&self, window: &crate::UpdateWindow) -> Result<(), String> {
+        window.store(&self.home)
     }
 
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<crate::SwitchOutcome, String> {
@@ -800,6 +1263,10 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn clock_sync(&self) -> crate::ClockSync {
         crate::ClockSyncSource::clock_sync(self.world.as_ref())
+    }
+
+    fn zigbee_coordinator(&self) -> Option<crate::ZigbeeCoordinator> {
+        crate::zigbee_coordinator(&self.home, &self.home.join("dev/serial/by-id"))
     }
 
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {

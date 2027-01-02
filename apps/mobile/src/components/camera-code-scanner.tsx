@@ -4,6 +4,7 @@ import { Linking, View } from 'react-native'
 
 import type { CodeScanner } from '~/components/add-device'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
 import { Text } from '~/components/ui/text'
 
 const RESCAN_MS = 2_000
@@ -16,7 +17,7 @@ export const CameraCodeScanner: CodeScanner = ({ onCode }) => {
 
     if (!permission.granted) {
         return (
-            <View className="gap-3 rounded-sm border border-border p-4">
+            <Card className="gap-3">
                 <Text className="text-muted-foreground text-sm leading-relaxed">
                     Allow camera access to scan the Device’s Matter QR code. You
                     can also type its pairing code.
@@ -35,7 +36,7 @@ export const CameraCodeScanner: CodeScanner = ({ onCode }) => {
                         />
                     )}
                 </View>
-            </View>
+            </Card>
         )
     }
 

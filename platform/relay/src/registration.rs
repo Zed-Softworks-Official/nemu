@@ -240,19 +240,23 @@ impl ControllerSessions {
         }
     }
 
-    pub async fn register(&self, db: &DbPool) -> Result<(), String> {
+    pub async fn register(&self, db: &DbPool, system: &SystemMonitor) -> Result<(), String> {
         self.register_with_convex().await?;
-        self.record_accepted(db).await.map(|_| ())
+        self.record_accepted(db, system).await.map(|_| ())
     }
 
-    pub async fn record_accepted(&self, db: &DbPool) -> Result<bool, String> {
+    pub async fn record_accepted(
+        &self,
+        db: &DbPool,
+        system: &SystemMonitor,
+    ) -> Result<bool, String> {
         if !self.accepted.load(Ordering::Acquire) {
             return Ok(false);
         }
         if let Some(expires_at) = nemu_home::pairing::claim::record_registration(
             db,
             &self.identity.controller_id,
-            chrono::Utc::now(),
+            system.host_time(),
         )
         .await?
         {
@@ -528,7 +532,7 @@ mod tests {
     use nemu_home::identity::is_registered;
     use nemu_home::pairing::claim;
     use nemu_home::test_support::{
-        FakeHost, HOME_TABLES, clear_memberships, test_pool, unreachable_pool,
+        FakeHost, HOME_TABLES, HostScript, clear_memberships, test_pool, unreachable_pool,
     };
 
     #[derive(Default)]
@@ -657,6 +661,17 @@ mod tests {
         })
     }
 
+    fn system() -> Arc<SystemMonitor> {
+        Arc::new(SystemMonitor::new(
+            Arc::new(FakeHost::new(HostScript {
+                boot_id: Some(uuid::Uuid::from_u128(1)),
+                host_uptime: Some(Duration::from_secs(60)),
+                ..HostScript::default()
+            })),
+            nemu_home::test_support::test_file("health-trend.journal"),
+        ))
+    }
+
     fn sessions(fake: &Arc<FakeConvex>, keypair: ControllerKeypair) -> ControllerSessions {
         sessions_as(fake, id_of(&keypair), keypair)
     }
@@ -669,10 +684,7 @@ mod tests {
         ControllerSessions::new(
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
-            Some(Arc::new(SystemMonitor::new(
-                Arc::new(FakeHost::default()),
-                nemu_home::test_support::test_file("health-trend.journal"),
-            ))),
+            Some(system()),
         )
     }
 
@@ -794,14 +806,17 @@ mod tests {
         let core = sessions(&FakeConvex::with_ttl(60 * 60 * 1000), keypair.clone());
         assert!(!is_registered(&pool, &id_of(&keypair)).await.unwrap());
 
-        core.register(&pool).await.unwrap();
+        core.register(&pool, &system()).await.unwrap();
 
         assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
         assert!(
-            claim::is_claimable(&pool, chrono::Utc::now())
+            claim::is_claimable(&pool, system().host_time())
                 .await
                 .unwrap()
         );
+        let core_started_again =
+            claim::open_on_boot(&pool, &id_of(&keypair), system().host_time()).await;
+        assert_eq!(core_started_again, Ok(None));
     }
 
     #[tokio::test]
@@ -814,13 +829,13 @@ mod tests {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         let keypair = ControllerKeypair::generate();
         let core = sessions(&fake, keypair.clone());
-        assert!(core.register(&unreachable).await.is_err());
+        assert!(core.register(&unreachable, &system()).await.is_err());
 
-        assert!(core.record_accepted(&pool).await.unwrap());
+        assert!(core.record_accepted(&pool, &system()).await.unwrap());
 
         assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
         assert!(
-            claim::is_claimable(&pool, chrono::Utc::now())
+            claim::is_claimable(&pool, system().host_time())
                 .await
                 .unwrap()
         );
@@ -883,7 +898,7 @@ mod tests {
         );
         let unreachable = unreachable_pool();
 
-        assert!(!core.record_accepted(&unreachable).await.unwrap());
+        assert!(!core.record_accepted(&unreachable, &system()).await.unwrap());
     }
 
     #[test]

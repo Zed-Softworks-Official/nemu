@@ -56,7 +56,7 @@ describe('naming a Device and choosing its Room', () => {
             <DeviceNameAndRoom
                 device={device}
                 onSaved={onSaved}
-                saveTitle="Finish"
+                saveTitle="Save Device"
             />
         ) : null
     }
@@ -81,7 +81,7 @@ describe('naming a Device and choosing its Room', () => {
                 name: 'Living Room',
             })
         )
-        await press('Finish')
+        await press('Save Device')
 
         await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
         expect(controller.devices[0]).toMatchObject({

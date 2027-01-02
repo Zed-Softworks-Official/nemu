@@ -4,6 +4,7 @@ import { NOT_CONNECTED_ERROR_CODE } from '@nemu/protocol'
 import {
     ed25519PublicKey,
     type SealedRequest,
+    type SealedResponse,
 } from '@nemu/protocol/relay-crypto'
 import { ControllerConnection } from '../connection.ts'
 import { createMemoryRelayCounter } from '../relay-counter.ts'
@@ -20,7 +21,7 @@ import { RelayTransport } from './relay.ts'
 type Setup = FakeRelayMailboxOptions & {
     commandTimeoutMs?: number
     membershipRefreshMs?: number
-    enrollment?: { identityEpoch?: number }
+    enrollment?: { identityEpoch?: number; grant?: string }
     pair?: boolean
     counterStart?: number
     connectTimeoutMs?: number
@@ -555,6 +556,8 @@ describe('RelayTransport writes while disconnected', () => {
             assignRoom: (relay) =>
                 relay.assignRoom({ deviceId: 'lamp', roomId: null }),
             removeDevice: (relay) => relay.removeDevice('lamp'),
+            patchOutlet: (relay) =>
+                relay.patchOutlet('strip', '1', { name: 'Kettle' }),
             createRoom: (relay) => relay.createRoom({ name: 'Den' }),
             updateRoom: (relay) =>
                 relay.renameRoom({ roomId: 'den', name: 'Den' }),
@@ -563,6 +566,7 @@ describe('RelayTransport writes while disconnected', () => {
             cancelMatterCommission: (relay) => relay.cancelMatterCommission(),
             installRelease: (relay) => relay.installRelease('0.4.10'),
             rollbackRelease: (relay) => relay.rollbackRelease(),
+            installOsRelease: (relay) => relay.installOsRelease(),
             restartService: (relay) => relay.restartService('zigbee'),
             switchReleaseChannel: (relay) =>
                 relay.switchReleaseChannel('canary'),
@@ -672,62 +676,112 @@ describe('Channel handoff over Relay (ADR-0046)', () => {
     })
 })
 
-describe('Matter pairing codes and Wi-Fi credentials', () => {
-    it('never reach Convex: no request is sealed for them over Relay', async () => {
-        const { mailbox, relay } = await relayWith({
-            answer: answering({ type: 'commandResult', ok: true }),
-        })
-        for (const sent of [
-            relay.commissionMatter({ code: '34970112332' }),
-            relay.getMatterWifi(),
-            relay.saveMatterWifi({ wifiSsid: 'home', wifiPassword: 'pw' }),
-        ]) {
-            await assert.rejects(sent, { code: 'needs_local_link' })
+describe('Matter pairing codes and Wi-Fi credentials over Relay', () => {
+    const GRANT = 'grant-held-by-this-client'
+    const CODE = '34970112332'
+    const WIFI = {
+        wifiSsid: 'attic-network',
+        wifiPassword: 'hunter22-secret',
+    }
+
+    function everythingConvexCanRead(
+        envelope: SealedRequest | SealedResponse
+    ): string {
+        const opaque = [
+            'enc' in envelope ? envelope.enc : '',
+            envelope.ciphertext,
+            envelope.signature,
+        ]
+        return [
+            JSON.stringify(envelope),
+            ...opaque.map((field) =>
+                Buffer.from(field, 'base64url').toString('latin1')
+            ),
+        ].join('\n')
+    }
+
+    it('reach the Controller, and no envelope shows them or a bearer token', async () => {
+        const matterWifi = {
+            type: 'matterWifi',
+            configured: true,
+            networkName: WIFI.wifiSsid,
         }
-        const forced = relay as unknown as {
+        await withRelay(
+            {
+                enrollment: { grant: GRANT },
+                answer: (message) =>
+                    message.type === 'watchCapabilityChanges'
+                        ? { type: 'capabilityWatchAck' }
+                        : message.type === 'commissionMatter'
+                          ? { type: 'commissionMatter', ok: true }
+                          : matterWifi,
+            },
+            async ({ mailbox, relay }) => {
+                const replies: SealedResponse[] = []
+                mailbox.tamper = (sealed) => {
+                    replies.push(structuredClone(sealed))
+                    return sealed
+                }
+                const requestsBefore = mailbox.wire.length
+                const saved = {
+                    configured: true,
+                    networkName: WIFI.wifiSsid,
+                }
+
+                assert.deepEqual(
+                    await relay.commissionMatter({ code: CODE, ...WIFI }),
+                    { ok: true }
+                )
+                assert.deepEqual(await relay.saveMatterWifi(WIFI), saved)
+                assert.deepEqual(await relay.getMatterWifi(), saved)
+
+                assert.deepEqual(actions(mailbox), [
+                    { type: 'commissionMatter', code: CODE, ...WIFI },
+                    { type: 'saveMatterWifi', ...WIFI },
+                    { type: 'getMatterWifi' },
+                ])
+                const requests = mailbox.wire.slice(requestsBefore)
+                assert.equal(requests.length, 3)
+                assert.equal(replies.length, 3)
+                for (const envelope of [...requests, ...replies]) {
+                    const readable = everythingConvexCanRead(envelope)
+                    for (const secret of [
+                        CODE,
+                        WIFI.wifiSsid,
+                        WIFI.wifiPassword,
+                        GRANT,
+                        'Bearer',
+                        'Matter',
+                        'matter',
+                    ]) {
+                        assert.equal(readable.includes(secret), false, secret)
+                    }
+                }
+            }
+        )
+    })
+})
+
+describe('Actions that need a Local link', () => {
+    it('are never sealed for the Relay', async () => {
+        const { mailbox, relay } = await relayWith()
+        const sending = relay as unknown as {
             request(message: unknown): Promise<unknown>
         }
         for (const message of [
-            { type: 'commissionMatter', code: '34970112332' },
-            { type: 'getMatterWifi' },
-            { type: 'saveMatterWifi', wifiSsid: 'home', wifiPassword: 'pw' },
             { type: 'tailServiceLog', service: 'core' },
+            { type: 'openUpdaterLink', offer: 'v=0' },
+            { type: 'replaceRecoveryKey' },
+            { type: 'saveLocalBackup' },
+            { type: 'listControllerWifiNetworks' },
+            { type: 'joinControllerWifi', ssid: 'home', password: 'hunter22' },
+            { type: 'forgetControllerWifi' },
         ]) {
-            await assert.rejects(forced.request(message), {
+            await assert.rejects(sending.request(message), {
                 code: 'needs_local_link',
             })
         }
         assert.deepEqual(mailbox.wire, [])
-
-        const connection = new ControllerConnection({
-            reprobeIntervalMs: 60_000,
-            controllerId: FAKE_HOME_ID,
-            accessClientKeyStore: mailbox.keyStore,
-            connectors: {
-                createRelayTransport: () => relay,
-            },
-        })
-        await connection.start()
-        try {
-            assert.equal(connection.getStatus().mode, 'relay')
-            for (const operation of [
-                () => connection.commissionMatter({ code: '34970112332' }),
-                () => connection.getMatterWifi(),
-                () =>
-                    connection.saveMatterWifi({
-                        wifiSsid: 'home',
-                        wifiPassword: 'pw',
-                    }),
-            ]) {
-                await assert.rejects(operation, { code: 'unsupported_action' })
-            }
-        } finally {
-            connection.stop()
-        }
-        assert.deepEqual(
-            actions(mailbox).filter((m) => m.type !== 'getCapabilitySnapshot'),
-            []
-        )
     })
 })
 
@@ -1088,6 +1142,7 @@ describe('RelayTransport outcomes, as on LAN', () => {
                     }
                     if (
                         message.type === 'removeDevice' ||
+                        message.type === 'patchOutlet' ||
                         message.type === 'deleteRoom'
                     ) {
                         return { type: 'commandResult', ok: true }
@@ -1111,6 +1166,7 @@ describe('RelayTransport outcomes, as on LAN', () => {
                     roomId: null,
                 })
                 await relay.removeDevice('lamp')
+                await relay.patchOutlet('strip', '1', { name: 'Kettle' })
                 assert.deepEqual(await relay.createRoom({ name: 'Den' }), {
                     id: 'den',
                     name: 'Den',
@@ -1131,6 +1187,12 @@ describe('RelayTransport outcomes, as on LAN', () => {
                         roomId: null,
                     },
                     { type: 'removeDevice', deviceId: 'lamp' },
+                    {
+                        type: 'patchOutlet',
+                        deviceId: 'strip',
+                        outletId: '1',
+                        name: 'Kettle',
+                    },
                     { type: 'createRoom', name: 'Den' },
                     { type: 'updateRoom', roomId: 'den', name: 'Den' },
                     {
@@ -1990,4 +2052,28 @@ describe('Automation requests over Relay (NEM-412)', () => {
             )
         })
     }
+})
+
+describe('The Update window over the Relay', () => {
+    const window = { start: '23:30', end: '01:00' }
+    const answer = answering({ type: 'updateWindow', ...window })
+
+    it('is read and set in sealed requests', async () => {
+        await withRelay({ answer }, async ({ mailbox, relay }) => {
+            assert.deepEqual(await relay.getUpdateWindow(), window)
+            assert.deepEqual(await relay.setUpdateWindow(window), window)
+            assert.deepEqual(actions(mailbox), [
+                { type: 'getUpdateWindow' },
+                { type: 'setUpdateWindow', ...window },
+            ])
+        })
+    })
+
+    it('is not set while disconnected, so the change never runs late', async () => {
+        const { mailbox, relay } = await relayWith({ connected: false })
+        await assert.rejects(relay.setUpdateWindow(window), {
+            code: 'relay_disconnected',
+        })
+        assert.deepEqual(mailbox.wire, [])
+    })
 })

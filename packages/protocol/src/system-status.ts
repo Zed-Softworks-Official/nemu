@@ -44,9 +44,13 @@ export const serviceReportSchema = z.object({
 })
 export type ServiceReport = z.infer<typeof serviceReportSchema>
 
+export const zigbeeCoordinatorSchema = z.enum(['found', 'notFound', 'unclear'])
+export type ZigbeeCoordinator = z.infer<typeof zigbeeCoordinatorSchema>
+
 export const systemStatusSchema = z.object({
     identity: z.object({
         platformVersion: z.string().nullable(),
+        osVersion: z.string().nullable().default(null),
         releaseChannel: releaseChannelSchema.nullable(),
         coreUptime: readingSchema,
         hostUptime: readingSchema,
@@ -74,6 +78,7 @@ export const systemStatusSchema = z.object({
         freeSpaceFloor: readingSchema,
     }),
     services: z.array(serviceReportSchema),
+    zigbeeCoordinator: zigbeeCoordinatorSchema.nullable().default(null),
     trustworthyTime: z.boolean(),
     replaced: z.boolean(),
 })

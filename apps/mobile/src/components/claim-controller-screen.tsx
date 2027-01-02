@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react-native'
+import { ChevronRight, Server } from 'lucide-react-native'
 import { styled } from 'nativewind'
 import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
@@ -11,6 +11,8 @@ import {
 } from '~/components/home-session'
 import { LinkAttemptList, TypedAddressField } from '~/components/local-address'
 import { Button } from '~/components/ui/button'
+import { Card } from '~/components/ui/card'
+import { Empty } from '~/components/ui/empty'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 
@@ -21,6 +23,9 @@ type Search = { phase: 'searching' } | ({ phase: 'found' } & FoundControllers)
 type RegisteredController = Extract<LanController, { kind: 'registered' }>
 
 const CONNECTING_POLL_MS = 3_000
+
+const NOT_CLAIMABLE =
+    'Already set up, or its Claim window has closed. If nobody has set it up, unplug it, wait ten seconds, plug it in again, then look again.'
 
 export function ClaimControllerScreen(props: { onBack: () => void }) {
     const { findControllers, joinHome } = useHomeSession()
@@ -82,8 +87,12 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
     return (
         <View className="flex-1 bg-background">
             <StyledSafeAreaView className="flex-1 justify-between gap-6 p-8">
-                <View className="flex-1 gap-6">
-                    <View className="gap-1.5">
+                <ScrollView
+                    className="flex-1"
+                    contentContainerClassName="gap-6"
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <View className="gap-1">
                         <Text
                             accessibilityRole="header"
                             className="font-semibold text-3xl text-foreground"
@@ -91,20 +100,20 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
                             Set up a new Controller
                         </Text>
                         <Text className="text-muted-foreground text-sm leading-relaxed">
-                            Join the Wi-Fi network your new Controller is on.
-                            Its name is the one you gave it when you installed
-                            Nemu.
+                            Connect this phone to the Home network your new
+                            Controller is on. Its name is the one you gave it
+                            when you installed Nemu.
                         </Text>
                     </View>
                     <Results claim={claim} search={search} />
                     <TypedAddressField address={typed} onChange={changeTyped} />
-                </View>
+                </ScrollView>
                 <View className="gap-3">
                     {search.phase === 'found' ? (
                         <Button
                             onPress={searchAgain}
                             size="lg"
-                            title="Search again"
+                            title="Look again"
                             variant="outline"
                         />
                     ) : null}
@@ -131,31 +140,27 @@ function Results({
         return (
             <View className="flex-row items-center gap-3">
                 <ActivityIndicator color={colors.primary} />
-                <Text className="text-base text-muted-foreground">
-                    Looking for Controllers on this network…
+                <Text className="text-muted-foreground text-sm">
+                    Looking for Controllers on the Home network…
                 </Text>
             </View>
         )
     }
     if (search.controllers.length === 0) {
         return (
-            <View className="gap-2 rounded-sm border border-border p-4">
-                <Text className="font-medium text-foreground">
-                    No Controllers found
-                </Text>
-                <Text
-                    accessibilityLiveRegion="polite"
-                    className="text-muted-foreground text-sm leading-relaxed"
+            <View accessibilityLiveRegion="polite">
+                <Empty
+                    description="Check that the Controller has finished installing and that this phone is on the Home network, then look again."
+                    icon={Server}
+                    title="No Controllers found"
                 >
-                    Check that the Controller has finished installing and that
-                    this phone is on the same Wi-Fi network, then search again.
-                </Text>
-                <LinkAttemptList attempts={search.unanswered} />
+                    <LinkAttemptList attempts={search.unanswered} />
+                </Empty>
             </View>
         )
     }
     return (
-        <ScrollView contentContainerClassName="gap-3">
+        <View className="gap-3">
             {search.controllers.length > 1 ? (
                 <Text className="text-muted-foreground text-sm leading-relaxed">
                     More than one Controller answered. Choose yours by name.
@@ -163,13 +168,13 @@ function Results({
             ) : null}
             {search.controllers.map((controller) =>
                 controller.kind === 'connecting' ? (
-                    <View
-                        className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4"
+                    <Card
+                        className="flex-row items-center justify-between gap-4"
                         key={controller.host}
                     >
-                        <View className="min-w-0 flex-1 gap-0.5">
+                        <View className="min-w-0 flex-1 gap-1">
                             <Text
-                                className="font-medium text-foreground text-lg"
+                                className="font-medium text-base text-foreground"
                                 numberOfLines={1}
                             >
                                 {controller.name}
@@ -182,19 +187,23 @@ function Results({
                             </Text>
                         </View>
                         <ActivityIndicator color={colors.primary} />
-                    </View>
+                    </Card>
                 ) : (
                     <Pressable
                         accessibilityHint="Sets up this Controller as your Home"
-                        accessibilityLabel={controller.name}
+                        accessibilityLabel={
+                            controller.claimable
+                                ? controller.name
+                                : `${controller.name}. ${NOT_CLAIMABLE}`
+                        }
                         accessibilityRole="button"
-                        className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4 active:bg-muted"
+                        className="flex-row items-center justify-between gap-4 rounded-sm border border-border bg-card p-4 active:bg-muted"
                         key={controller.controllerId}
                         onPress={() => claim(controller)}
                     >
-                        <View className="min-w-0 flex-1 gap-0.5">
+                        <View className="min-w-0 flex-1 gap-1">
                             <Text
-                                className="font-medium text-foreground text-lg"
+                                className="font-medium text-base text-foreground"
                                 numberOfLines={1}
                             >
                                 {controller.name}
@@ -202,16 +211,16 @@ function Results({
                             <Text className="text-muted-foreground text-sm">
                                 {controller.claimable
                                     ? 'Ready to set up'
-                                    : 'Already set up, or its Claim window has closed'}
+                                    : NOT_CLAIMABLE}
                             </Text>
                         </View>
                         <ChevronRight
                             color={colors.mutedForeground}
-                            size={20}
+                            size={16}
                         />
                     </Pressable>
                 )
             )}
-        </ScrollView>
+        </View>
     )
 }

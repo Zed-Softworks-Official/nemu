@@ -1,22 +1,27 @@
 # Publishes one platform Release.
 #
-# Canary publishes Release candidates, 0.MINOR.PATCH-canary.N. A push to canary
-# cuts one when a path a Home installs from (scripts/platform-paths.sh:
-# platform/, infra/prod/, and what the nemu-matter image copies, such as
-# packages/protocol) differs from the newest candidate or promoted Release; a
-# dashboard-only push skips. An explicit run on canary
-# ignores that skip, for example for a third-party digest refresh, but a commit
-# carries one candidate: the run finishes an unfinished one and is refused on a
-# finished one. N counts up within the next patch target. The minor_bump checkbox, or a commit message
-# line `Bump-Platform-Minor: true`, starts the next minor target instead, once
-# per cycle. advance_version starts the next patch target.
+# Canary publishes Release candidates, 0.MINOR.PATCH-canary.N. Merging to canary
+# publishes nothing. nightly-release.yml starts this workflow once a night with
+# the nightly input, which cuts a candidate only when a path a Home installs
+# from (scripts/platform-paths.sh: platform/, infra/prod/, and what the
+# nemu-matter image copies, such as packages/protocol) differs from the newest
+# candidate or promoted Release. A run without that input ignores the skip, for
+# example for a third-party digest refresh, but a commit carries one candidate:
+# the run finishes an unfinished one and is refused on a finished one. N counts
+# up within the next patch target. The minor_bump checkbox, or a line
+# `Bump-Platform-Minor: true` in the message of a commit merged since the last
+# cut, starts the next minor target instead, once per cycle. advance_version
+# starts the next patch target.
+#
+# Every Canary build waits for the release tests (release-tests.yml). When one
+# fails, nothing is built or published.
 #
 # Stable publishes plain versions, 0.MINOR.PATCH, from master. Name the exact
 # candidate to promote: its unchanged build is published as the plain version,
 # on Stable and, unless Canary is already newer, on Canary. Nothing is rebuilt.
-# Or choose hotfix: master is built as the next plain patch, Stable only, and a
-# sync PR into canary is opened, or a warning links to it when Actions may not
-# open one. A Stable run that does neither is refused.
+# Or choose hotfix: master is built as the next plain patch, Stable only, without
+# the release tests, and a sync PR into canary is opened, or a warning links to
+# it when Actions may not open one. A Stable run that does neither is refused.
 #
 # The planner (platform/updater, publish-release) makes every decision. prepare
 # asks it before anything is built, and publish asks it again, so a refused
@@ -35,14 +40,12 @@
 # The signed channel manifest is written to the nemu-release-channels Vercel
 # Blob store with NEMU_RELEASE_CHANNELS_BLOB_TOKEN, and get.nemu.sh serves it
 # at /releases/<channel>.json. That host is not trusted: Homes verify the
-# signature against the pinned key.
+# signature against the pinned key, and so does this workflow before it reads a
+# manifest, from there or from a GitHub release.
 
 name: Publish Release
 
 on:
-  push:
-    branches:
-      - canary
   workflow_dispatch:
     inputs:
       channel:
@@ -53,6 +56,11 @@ on:
           - canary
           - stable
         default: canary
+      nightly:
+        description: "Canary: publish only if something changed. The nightly run sets this"
+        required: true
+        type: boolean
+        default: false
       minor_bump:
         description: "Canary: target the next minor version, unless this cycle already does"
         required: true
@@ -85,16 +93,16 @@ env:
   CORE_IMAGE: ghcr.io/zed-softworks-official/nemu-core
   MATTER_IMAGE: ghcr.io/zed-softworks-official/nemu-matter
   # What was asked for. Both jobs give these to scripts/release-facts.sh.
-  SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'canary' }}
+  SOURCE: ${{ inputs.channel }}
   BRANCH: ${{ github.ref_type == 'branch' && github.ref_name || '' }}
   COMMIT: ${{ github.sha }}
-  PUSH: ${{ github.event_name == 'push' }}
+  NIGHTLY: ${{ inputs.nightly }}
   # A re-run may find its own cut finished.
   RESUMING: ${{ github.run_attempt > 1 }}
-  MINOR_BUMP: ${{ inputs.minor_bump || false }}
-  ADVANCE_VERSION: ${{ inputs.advance_version || false }}
-  CANDIDATE: ${{ inputs.candidate || '' }}
-  HOTFIX: ${{ inputs.hotfix || false }}
+  MINOR_BUMP: ${{ inputs.minor_bump }}
+  ADVANCE_VERSION: ${{ inputs.advance_version }}
+  CANDIDATE: ${{ inputs.candidate }}
+  HOTFIX: ${{ inputs.hotfix }}
 
 jobs:
   prepare:
@@ -112,7 +120,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-10
         with:
           toolchain: 1.100.1
 
@@ -123,18 +131,32 @@ jobs:
         id: decide
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLANNER: platform/target/release/publish-release
         run: |
           set -euo pipefail
           ./scripts/release-facts.sh "$RUNNER_TEMP/facts" > "$RUNNER_TEMP/release.json"
-          ./platform/target/release/publish-release decide \
+          "$PLANNER" decide \
             < "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/decision.json"
           jq . "$RUNNER_TEMP/decision.json"
           jq -r '"action=\(.action)", "version=\(.platformVersion)", "commit=\(.commit)"' \
             "$RUNNER_TEMP/decision.json" >> "$GITHUB_OUTPUT"
 
-  build:
+  test:
     needs: prepare
-    if: needs.prepare.outputs.action == 'build'
+    if: needs.prepare.outputs.action == 'build' && inputs.channel == 'canary'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-tests.yml
+
+  build:
+    needs: [prepare, test]
+    # Only a Hotfix Release builds without the release tests.
+    if: >-
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.action == 'build' &&
+      (needs.test.result == 'success' ||
+        (needs.test.result == 'skipped' && inputs.channel == 'stable'))
     permissions:
       contents: read
       packages: write
@@ -187,7 +209,7 @@ jobs:
           tags: ${{ env.MATTER_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-10
         with:
           toolchain: 1.100.1
 
@@ -251,8 +273,9 @@ jobs:
           if-no-files-found: error
 
   merge-images:
-    needs: [prepare, build]
-    if: needs.prepare.outputs.action == 'build'
+    needs: build
+    # Without !cancelled(), GitHub skips this job whenever test was skipped.
+    if: "!cancelled() && needs.build.result == 'success'"
     permissions:
       packages: write
     runs-on: blacksmith
@@ -301,13 +324,15 @@ jobs:
           echo "matter=$matter" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: [prepare, build, merge-images]
+    needs: [prepare, merge-images]
+    # A build that the release tests stopped is skipped, not failed, so a decision
+    # to build needs its images.
     if: >-
-      always() &&
+      !cancelled() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.action != 'skip' &&
-      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
-      (needs.merge-images.result == 'success' || needs.merge-images.result == 'skipped')
+      (needs.prepare.outputs.action != 'build' || needs.merge-images.result == 'success')
+    environment: release-signing
     permissions:
       contents: write
       packages: write
@@ -321,7 +346,7 @@ jobs:
           persist-credentials: true
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -356,7 +381,7 @@ jobs:
           path: restarter-bins
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-10
         with:
           toolchain: 1.100.1
 
@@ -369,14 +394,13 @@ jobs:
           node-version: 22
 
       - name: Install the channel manifest publisher
-        run: |
-          mkdir -p "$RUNNER_TEMP/channel-publisher"
-          cp scripts/publish-channel-manifest.mjs "$RUNNER_TEMP/channel-publisher/"
-          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/channel-publisher" @vercel/blob@2.8.2
+        working-directory: scripts/channel-publisher
+        run: npm ci --ignore-scripts
 
       - name: Plan and publish the Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLANNER: platform/target/release/publish-release
           # prepare already accepted this request.
           RESUMING: "true"
           RELEASE_SIGNING_KEY: ${{ secrets.NEMU_RELEASE_SIGNING_KEY }}
@@ -410,9 +434,9 @@ jobs:
           # values to jq as files, never with --arg or --argjson.
           work="$RUNNER_TEMP/publish"
           mkdir -p "$work"
-          planner=./platform/target/release/publish-release
+          source scripts/release-public-key.sh
           ./scripts/release-facts.sh "$RUNNER_TEMP/facts" > "$work/release.json"
-          "$planner" decide < "$work/release.json" > "$work/decision.json"
+          "$PLANNER" decide < "$work/release.json" > "$work/decision.json"
           jq . "$work/decision.json"
           action=$(jq -r '.action' "$work/decision.json")
 
@@ -422,7 +446,8 @@ jobs:
             source_tag=$(jq -er '.sourceTag' "$work/decision.json")
             gh release download "$source_tag" --pattern release-manifest.json \
               --dir "$work/source" --clobber
-            jq -e '.manifest' "$work/source/release-manifest.json" > "$work/source.json"
+            "$PLANNER" verify "$RELEASE_PUBLIC_KEY" "${source_tag#v}" \
+              < "$work/source/release-manifest.json" > "$work/source.json"
           else
             resolve() {
               local out digest
@@ -436,6 +461,7 @@ jobs:
             }
             mosquitto=$(resolve eclipse-mosquitto:2)
             zigbee=$(resolve koenkk/zigbee2mqtt)
+            ./scripts/zigbee2mqtt-config.test.sh "koenkk/zigbee2mqtt@$zigbee"
             postgres=$(resolve postgres:16-alpine)
             valkey=$(resolve valkey/valkey:9-alpine)
             base64 -w0 updater-bins/updater-amd64/updater > "$work/amd64.b64"
@@ -515,12 +541,13 @@ jobs:
               canaryConvexSiteUrl: $canaryConvex
             }' > "$work/request.json"
           NEMU_RELEASE_SIGNING_KEY="$signing_key" \
-            "$planner" plan < "$work/request.json" > "$work/plan.json"
+            "$PLANNER" plan < "$work/request.json" > "$work/plan.json"
           unset signing_key
 
           jq -r '.signedManifest' "$work/plan.json" | base64 -d > "$RUNNER_TEMP/release-manifest.json"
-          jq -e '.manifest.platformVersion' "$RUNNER_TEMP/release-manifest.json" >/dev/null
           version=$(jq -er '.platformVersion' "$work/plan.json")
+          "$PLANNER" verify "$RELEASE_PUBLIC_KEY" "$version" \
+            < "$RUNNER_TEMP/release-manifest.json" > /dev/null
 
           tag_images() {
             jq -c ".$1[]" "$work/plan.json" | while IFS= read -r row; do
@@ -617,7 +644,7 @@ jobs:
             channel_manifest="$RUNNER_TEMP/channel-${channel}.json"
             jq -er --arg channel "$channel" '.channelManifests[$channel]' "$work/plan.json" |
               base64 -d > "$channel_manifest"
-            url=$(node "$RUNNER_TEMP/channel-publisher/publish-channel-manifest.mjs" \
+            url=$(node scripts/channel-publisher/publish-channel-manifest.mjs \
               "$channel" "$channel_manifest")
             echo "Published ${channel}.json to ${url}"
             # An overwrite may stay unreadable for the 60-second cache age, so the

@@ -1,0 +1,5 @@
+recipes = ["variant"]
+
+[parameters.variant]
+variant = "no-docker"
+version = "0.0.6"

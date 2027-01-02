@@ -1,4 +1,9 @@
-import { useController, useControllerFeature } from '@nemu/controller'
+import {
+    deleteAutomationConfirmation,
+    failureTitle,
+    STALE_CONTROLS,
+    useController,
+} from '@nemu/controller'
 import { mergeRuns } from '@nemu/controller/automation-draft'
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
@@ -7,10 +12,12 @@ import {
 } from '@nemu/controller/automation-pushes'
 import {
     actionText,
+    automationAuthorText,
+    automationCopy,
     commandOutcomeText,
     conditionText,
     instantText,
-    needsAttentionText,
+    needsAttentionReason,
     runResultText,
     startedByText,
     triggerText,
@@ -22,19 +29,30 @@ import {
     type Automation,
     type AutomationRun,
 } from '@nemu/protocol'
+import { cn } from '@nemu/ui/lib/utils'
+import { Pencil, Play, ServerOff, Trash2, Workflow } from 'lucide-react-native'
 import { useCallback, useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 
-import { AutomationEditor } from '~/components/automation-editor'
 import {
-    ControllerSheet,
-    SheetSection,
-    useControllerSheet,
-} from '~/components/controller-sheet'
+    AutomationEditor,
+    useAutomationEditorInputs,
+} from '~/components/automation-editor'
+import { Confirmation } from '~/components/confirmation'
+import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
+import { useHomeControl } from '~/components/home-control'
 import { NativeToggle } from '~/components/native-toggle'
+import { RetryButton } from '~/components/retry-button'
 import { Button } from '~/components/ui/button'
+import { Empty } from '~/components/ui/empty'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
+import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
+import { useAutomationsSupported } from '~/lib/use-automations-supported'
+import { useOnReconnect } from '~/lib/use-on-reconnect'
+
+const MISSING = 'The Automation and its runs'
 
 export function AutomationSheet({
     automationId,
@@ -43,32 +61,52 @@ export function AutomationSheet({
     automationId: string
     onClose: () => void
 }) {
-    const supported = useControllerFeature('automations')
-    if (supported === null) {
+    const supported = useAutomationsSupported()
+    if (supported) {
         return (
-            <ControllerSheet onClose={onClose} title="Automation">
-                {null}
-            </ControllerSheet>
+            <AutomationDetails automationId={automationId} onClose={onClose} />
         )
     }
-    if (!supported) {
+    return (
+        <ControllerSheet
+            missing={supported === null ? MISSING : undefined}
+            onClose={onClose}
+            title="Automation"
+        >
+            <AutomationsUnavailable supported={supported} />
+        </ControllerSheet>
+    )
+}
+
+export function AutomationsUnavailable({
+    supported,
+}: {
+    supported: false | null
+}) {
+    const { live } = useHomeControl()
+    if (supported === false) {
         return (
-            <ControllerSheet onClose={onClose} title="Automation">
-                <Text className="text-muted-foreground">
-                    This Controller doesn’t run Automations yet. Update it to
-                    use them.
-                </Text>
-            </ControllerSheet>
+            <Empty
+                description={automationCopy.unsupported.description}
+                icon={ServerOff}
+                title={automationCopy.unsupported.title}
+            />
         )
     }
-    return <AutomationDetails automationId={automationId} onClose={onClose} />
+    return live ? <Reading label="Checking for Automations…" /> : null
+}
+
+function Reading({ label }: { label: string }) {
+    return (
+        <ActivityIndicator accessibilityLabel={label} color={colors.primary} />
+    )
 }
 
 type Loaded =
     | { state: 'loading' }
     | { state: 'gone' }
     | { state: 'failed'; error: string }
-    | { state: 'loaded'; automation: Automation }
+    | { state: 'loaded'; automation: Automation; refreshError?: string }
 
 function useAutomation(automationId: string) {
     const { connection, getAutomation } = useController()
@@ -81,17 +119,18 @@ function useAutomation(automationId: string) {
                 automation: await getAutomation(automationId),
             })
         } catch (cause) {
-            setLoaded(
+            if (
                 cause instanceof ApiError &&
-                    cause.code === AUTOMATION_ERROR_CODES.notFound
-                    ? { state: 'gone' }
-                    : {
-                          state: 'failed',
-                          error: errorMessage(
-                              cause,
-                              'Could not read the Automation.'
-                          ),
-                      }
+                cause.code === AUTOMATION_ERROR_CODES.notFound
+            ) {
+                setLoaded({ state: 'gone' })
+                return
+            }
+            const error = errorMessage(cause, '')
+            setLoaded((was) =>
+                was.state === 'loaded'
+                    ? { ...was, refreshError: error }
+                    : { state: 'failed', error }
             )
         }
     }, [automationId, getAutomation])
@@ -109,7 +148,16 @@ function useAutomation(automationId: string) {
         })
     }, [automationId, connection, refresh])
 
-    return { loaded, setLoaded }
+    useOnReconnect(
+        useCallback(() => {
+            setLoaded((was) =>
+                was.state === 'failed' ? { state: 'loading' } : was
+            )
+            void refresh()
+        }, [refresh])
+    )
+
+    return { loaded, setLoaded, refresh }
 }
 
 function AutomationDetails({
@@ -119,14 +167,15 @@ function AutomationDetails({
     automationId: string
     onClose: () => void
 }) {
-    const { loaded, setLoaded } = useAutomation(automationId)
+    const { live } = useHomeControl()
+    const { loaded, setLoaded, refresh } = useAutomation(automationId)
     const [editing, setEditing] = useState(false)
     const [opened, setOpened] = useState<Automation | null>(null)
     const shown = loaded.state === 'loaded' ? loaded.automation : opened
 
     if (editing && shown) {
         return (
-            <AutomationEditor
+            <EditAutomationSheet
                 automation={shown}
                 onCancel={() => setEditing(false)}
                 onSaved={(saved) => {
@@ -138,23 +187,28 @@ function AutomationDetails({
     }
     if (loaded.state !== 'loaded') {
         return (
-            <ControllerSheet onClose={onClose} title="Automation">
+            <ControllerSheet
+                missing={loaded.state === 'gone' ? undefined : MISSING}
+                onClose={onClose}
+                title="Automation"
+            >
                 {loaded.state === 'gone' ? (
-                    <Text className="text-muted-foreground">
-                        This Automation was deleted.
-                    </Text>
-                ) : loaded.state === 'failed' ? (
-                    <Text
-                        accessibilityRole="alert"
-                        className="text-destructive"
+                    <Empty icon={Workflow} title={automationCopy.deleted} />
+                ) : !live ? null : loaded.state === 'failed' ? (
+                    <Empty
+                        description={loaded.error}
+                        failed
+                        title={failureTitle.loadAutomation}
                     >
-                        {loaded.error}
-                    </Text>
-                ) : null}
+                        <RetryButton onRetry={refresh} />
+                    </Empty>
+                ) : (
+                    <Reading label="Reading the Automation…" />
+                )}
             </ControllerSheet>
         )
     }
-    const { automation } = loaded
+    const { automation, refreshError } = loaded
     return (
         <ControllerSheet
             detail={automation.enabled ? 'On' : 'Off'}
@@ -171,9 +225,44 @@ function AutomationDetails({
                     setOpened(automation)
                     setEditing(true)
                 }}
+                onRefresh={refresh}
+                refreshError={refreshError}
             />
         </ControllerSheet>
     )
+}
+
+function EditAutomationSheet({
+    automation,
+    onCancel,
+    onSaved,
+}: {
+    automation: Automation
+    onCancel: () => void
+    onSaved: (automation: Automation) => void
+}) {
+    const inputs = useAutomationEditorInputs(automation)
+    return (
+        <ControllerSheet
+            missing={inputs.missing}
+            onClose={onCancel}
+            title={`Edit ${automation.name}`}
+        >
+            <AutomationEditor
+                automation={automation}
+                inputs={inputs}
+                onSaved={onSaved}
+            />
+        </ControllerSheet>
+    )
+}
+
+type Action = 'enable' | 'run' | 'delete'
+
+const FAILED: Record<Action, string> = {
+    enable: failureTitle.changeAutomation,
+    run: failureTitle.runAutomation,
+    delete: failureTitle.deleteAutomation,
 }
 
 function Overview({
@@ -181,56 +270,79 @@ function Overview({
     onChanged,
     onEdit,
     onClose,
+    onRefresh,
+    refreshError,
 }: {
     automation: Automation
     onChanged: (automation: Automation) => void
     onEdit: () => void
     onClose: () => void
+    onRefresh: () => Promise<void>
+    refreshError?: string
 }) {
     const { setAutomationEnabled, runAutomationNow, deleteAutomation } =
         useController()
-    const { reachable } = useControllerSheet()
+    const { live: reachable } = useHomeControl()
     const { loaded: home } = useHomeTimeAndPlace()
     const timezone = home?.timezone.timezone ?? null
-    const [busy, setBusy] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const [running, setRunning] = useState<Action | null>(null)
+    const [error, setError] = useState<{
+        action: Action
+        message: string
+    } | null>(null)
+    const busy = running !== null
+    const stale = refreshError !== undefined
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [ranNow, setRanNow] = useState(0)
     const fields = useStateFieldsIfAny()
 
-    async function run(work: () => Promise<void>) {
-        setBusy(true)
+    async function run(action: Action, work: () => Promise<void>) {
+        setRunning(action)
         setError(null)
         try {
             await work()
         } catch (cause) {
-            setError(errorMessage(cause, 'That did not work.'))
+            setError({ action, message: errorMessage(cause, '') })
         } finally {
-            setBusy(false)
+            setRunning(null)
         }
     }
 
-    const disabled = busy || !reachable
+    const disabled = busy || !reachable || stale
+    const valueClass = cn(
+        'text-sm',
+        reachable && !stale ? 'text-foreground' : 'text-muted-foreground'
+    )
 
     return (
         <>
-            {automation.needsAttention ? (
-                <View
-                    accessibilityRole="alert"
-                    className="gap-1 rounded-sm border border-destructive/40 bg-destructive/10 p-4"
+            {stale && reachable ? (
+                <Notice
+                    description={`${STALE_CONTROLS} ${refreshError}`.trim()}
+                    title={failureTitle.refreshAutomation}
+                    tone="destructive"
                 >
-                    <Text className="text-foreground text-sm">
-                        {needsAttentionText(automation.needsAttention)}
-                    </Text>
-                </View>
+                    <RetryButton onRetry={onRefresh} />
+                </Notice>
             ) : null}
-            <View className="min-h-11 flex-row items-center justify-between gap-3">
-                <Text className="text-foreground">Enabled</Text>
+            {automation.needsAttention ? (
+                <Notice
+                    description={needsAttentionReason(
+                        automation.needsAttention
+                    )}
+                    title={automationCopy.needsAttention}
+                    tone="warning"
+                />
+            ) : null}
+            <View className="min-h-12 flex-row items-center justify-between gap-3">
+                <Text className="text-foreground text-sm">
+                    {automationCopy.enabled}
+                </Text>
                 <NativeToggle
                     disabled={disabled}
-                    label="Enabled"
+                    label={automationCopy.enabled}
                     onValueChange={(enabled) =>
-                        void run(async () => {
+                        void run('enable', async () => {
                             onChanged(
                                 await setAutomationEnabled(
                                     automation.id,
@@ -242,75 +354,73 @@ function Overview({
                     value={automation.enabled}
                 />
             </View>
-            <View className="flex-row flex-wrap gap-3">
+            <View className="flex-row flex-wrap gap-2">
                 <Button
+                    busy={running === 'run'}
                     disabled={disabled}
+                    icon={Play}
                     onPress={() =>
-                        void run(async () => {
+                        void run('run', async () => {
                             await runAutomationNow(automation.id)
                             setRanNow((count) => count + 1)
                         })
                     }
-                    title="Run now"
+                    title={
+                        running === 'run'
+                            ? automationCopy.runNow.busy
+                            : automationCopy.runNow.action
+                    }
                 />
                 <Button
                     disabled={disabled}
+                    icon={Pencil}
                     onPress={onEdit}
                     title="Edit"
                     variant="outline"
                 />
-                <Button
-                    disabled={disabled}
-                    onPress={() => setConfirmDelete(true)}
-                    title="Delete automation"
-                    variant="destructive"
-                />
+                {confirmDelete ? null : (
+                    <Button
+                        disabled={disabled}
+                        icon={Trash2}
+                        onPress={() => setConfirmDelete(true)}
+                        title="Delete Automation"
+                        variant="destructive"
+                    />
+                )}
             </View>
             {confirmDelete ? (
-                <View className="gap-3 rounded-sm border border-border p-4">
-                    <Text className="font-medium text-foreground">
-                        Delete {automation.name}?
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
-                        Its run history goes too.
-                    </Text>
-                    <View className="flex-row gap-3">
-                        <Button
-                            disabled={disabled}
-                            onPress={() =>
-                                void run(async () => {
-                                    await deleteAutomation(automation.id)
-                                    onClose()
-                                })
-                            }
-                            title="Delete"
-                            variant="destructive"
-                        />
-                        <Button
-                            onPress={() => setConfirmDelete(false)}
-                            title="Cancel"
-                            variant="ghost"
-                        />
-                    </View>
-                </View>
+                <Confirmation
+                    busy={running === 'delete'}
+                    copy={deleteAutomationConfirmation(automation.name)}
+                    disabled={disabled}
+                    onCancel={() => setConfirmDelete(false)}
+                    onConfirm={() =>
+                        void run('delete', async () => {
+                            await deleteAutomation(automation.id)
+                            onClose()
+                        })
+                    }
+                />
             ) : null}
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error.message}
+                    title={FAILED[error.action]}
+                    tone="destructive"
+                />
             ) : null}
-            <SheetSection title="When">
+            <SheetSection title={automationCopy.triggers.title}>
                 {automation.triggers.map((trigger) => (
-                    <Text className="text-foreground" key={trigger.id}>
+                    <Text className={valueClass} key={trigger.id}>
                         {triggerText(trigger, { fields })}
                     </Text>
                 ))}
             </SheetSection>
             {automation.conditions.length > 0 ? (
-                <SheetSection title="Only if">
+                <SheetSection title={automationCopy.conditions.title}>
                     {automation.conditions.map((condition, index) => (
                         <Text
-                            className="text-foreground"
+                            className={valueClass}
                             key={`${condition.kind}-${index}`}
                         >
                             {conditionText(condition, { fields })}
@@ -318,10 +428,10 @@ function Overview({
                     ))}
                 </SheetSection>
             ) : null}
-            <SheetSection title="Then">
+            <SheetSection title={automationCopy.actions.title}>
                 {automation.actions.map((action, index) => (
                     <Text
-                        className="text-foreground"
+                        className={valueClass}
                         key={`${action.deviceId}-${index}`}
                     >
                         {actionText(action, { fields })}
@@ -329,12 +439,11 @@ function Overview({
                 ))}
             </SheetSection>
             <View className="gap-1">
-                <Text className="text-muted-foreground text-sm">
-                    Created by {automation.createdBy?.name ?? 'someone'}
-                </Text>
-                <Text className="text-muted-foreground text-sm">
-                    Last edited by {automation.lastEditedBy?.name ?? 'someone'}
-                </Text>
+                {automationAuthorText(automation).map((line) => (
+                    <Text className="text-muted-foreground text-sm" key={line}>
+                        {line}
+                    </Text>
+                ))}
                 {timezone ? (
                     <Text className="text-muted-foreground text-sm">
                         Times are in {timezone}.
@@ -363,7 +472,13 @@ function RunHistory({
 }) {
     const { connection, listAutomationRuns } = useController()
     const [loaded, setLoaded] = useState<Runs | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const [error, setError] = useState<{
+        title: string
+        message: string
+        retry: () => Promise<void>
+    } | null>(null)
+    const { live } = useHomeControl()
+    const [loadingOlder, setLoadingOlder] = useState(false)
     const automationId = automation.id
     const runs = loaded?.runs ?? null
     const cursor = loaded?.cursor ?? null
@@ -381,7 +496,11 @@ function RunHistory({
             )
             setError(null)
         } catch (cause) {
-            setError(errorMessage(cause, 'Could not read the run history.'))
+            setError({
+                title: failureTitle.loadRunHistory,
+                message: errorMessage(cause, ''),
+                retry: reload,
+            })
         }
     }, [automationId, listAutomationRuns])
 
@@ -397,48 +516,72 @@ function RunHistory({
         [automationId, connection, reload]
     )
 
+    useOnReconnect(
+        useCallback(() => {
+            setError(null)
+            void reload()
+        }, [reload])
+    )
+
     async function older() {
         if (cursor === null) return
+        setLoadingOlder(true)
         try {
             const page = await listAutomationRuns(automationId, { cursor })
             setLoaded((was) => ({
                 runs: mergeRuns(was?.runs ?? [], page.runs),
                 cursor: page.nextCursor,
             }))
+            setError(null)
         } catch (cause) {
-            setError(errorMessage(cause, 'Could not read older runs.'))
+            setError({
+                title: failureTitle.loadOlderRuns,
+                message: errorMessage(cause, ''),
+                retry: older,
+            })
+        } finally {
+            setLoadingOlder(false)
         }
     }
 
     return (
-        <SheetSection title="Run history">
-            {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+        <SheetSection
+            description={automationCopy.runHistory.description}
+            title={automationCopy.runHistory.title}
+        >
+            {!live ? null : error ? (
+                <Notice
+                    description={error.message}
+                    title={error.title}
+                    tone="destructive"
+                >
+                    <RetryButton onRetry={error.retry} />
+                </Notice>
+            ) : runs === null ? (
+                <Reading label="Reading the run history…" />
             ) : null}
             {runs?.length === 0 ? (
-                <Text className="text-muted-foreground">No runs yet.</Text>
+                <Text className="text-muted-foreground text-sm">
+                    {automationCopy.runHistory.empty}
+                </Text>
             ) : null}
             {(runs ?? []).map((run) => (
                 <View
                     className="gap-1 border-border border-b pb-3"
                     key={run.id}
                 >
-                    <View className="flex-row justify-between gap-3">
-                        <Text className="min-w-0 flex-1 text-foreground">
-                            {instantText(run.dueAt, timezone)}
-                        </Text>
-                        <Text className="text-foreground">
-                            {runResultText(run)}
-                        </Text>
-                    </View>
-                    <Text className="text-muted-foreground text-sm">
+                    <Text className="font-medium text-sm">
+                        {runResultText(run)}
+                    </Text>
+                    <Text className="text-muted-foreground text-xs">
+                        {instantText(run.ranAt ?? run.dueAt, timezone)}
+                    </Text>
+                    <Text className="text-muted-foreground text-xs">
                         {startedByText(run.startedBy, automation.triggers)}
                     </Text>
                     {run.actions.map((action) => (
                         <Text
-                            className="text-muted-foreground text-sm"
+                            className="text-muted-foreground text-xs"
                             key={action.position}
                         >
                             {action.deviceName}:{' '}
@@ -453,8 +596,14 @@ function RunHistory({
             {cursor !== null ? (
                 <View className="flex-row">
                     <Button
+                        busy={loadingOlder}
+                        disabled={loadingOlder || !live}
                         onPress={() => void older()}
-                        title="Show older runs"
+                        title={
+                            loadingOlder
+                                ? automationCopy.runHistory.older.busy
+                                : automationCopy.runHistory.older.action
+                        }
                         variant="outline"
                     />
                 </View>

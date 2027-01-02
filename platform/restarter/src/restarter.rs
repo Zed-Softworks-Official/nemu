@@ -78,6 +78,7 @@ pub enum Accepted {
 pub enum Refusal {
     NotManual,
     UpdateRunning,
+    OsUpdateRunning,
     BackupRunning,
     RestoreRunning,
     InMaintenance,
@@ -191,6 +192,7 @@ impl Restarter {
         let lock =
             HostLock::try_acquire(&self.dir, HostJob::Restart).map_err(|error| match error {
                 HostLockError::Busy(Some(HostJob::Update)) => Refusal::UpdateRunning,
+                HostLockError::Busy(Some(HostJob::OsUpdate)) => Refusal::OsUpdateRunning,
                 HostLockError::Busy(Some(HostJob::Backup)) => Refusal::BackupRunning,
                 HostLockError::Busy(Some(HostJob::Restore)) => Refusal::RestoreRunning,
                 HostLockError::Busy(Some(HostJob::Restart)) => Refusal::RestartRunning,

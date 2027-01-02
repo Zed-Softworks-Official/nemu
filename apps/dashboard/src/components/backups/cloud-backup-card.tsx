@@ -14,7 +14,9 @@ import {
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Switch } from '@nemu/ui/components/switch'
+import { cn } from '@nemu/ui/lib/utils'
 import { CloudIcon } from 'lucide-react'
+import { EditDialog } from '~/components/dashboard/edit-dialog'
 
 export function CloudBackupCard({
     status: status_,
@@ -22,10 +24,9 @@ export function CloudBackupCard({
     cloudError,
     keptCount,
     retention,
-    backupTime,
-    setBackupTime,
     busy,
-    restoring,
+    disabled,
+    stale,
     onTurnOn,
     onTurnOff,
     onSaveTime,
@@ -36,13 +37,12 @@ export function CloudBackupCard({
     cloudError: string | null
     keptCount: number | null
     retention: number | null
-    backupTime: string
-    setBackupTime: (time: string) => void
     busy: string | null
-    restoring: boolean
+    disabled: boolean
+    stale: boolean
     onTurnOn: () => void
     onTurnOff: () => void
-    onSaveTime: () => void
+    onSaveTime: (time: string) => Promise<void>
     onBackUpNow: () => void
 }) {
     const cloudOn = status_?.enabled ?? false
@@ -67,7 +67,7 @@ export function CloudBackupCard({
                         disabled={
                             !status_ ||
                             busy !== null ||
-                            restoring ||
+                            disabled ||
                             (!cloudOn && !canTurnOn)
                         }
                         id="cloud-backup"
@@ -92,7 +92,15 @@ export function CloudBackupCard({
                         listed: {cloudError}
                     </p>
                 ) : null}
-                <dl className="grid gap-3 sm:grid-cols-3">
+                {stale ? (
+                    <p className="text-muted-foreground text-xs">Last known</p>
+                ) : null}
+                <dl
+                    className={cn(
+                        'grid gap-3 sm:grid-cols-3',
+                        stale && 'text-muted-foreground'
+                    )}
+                >
                     <div>
                         <dt className="text-muted-foreground text-xs">
                             Last backup
@@ -113,35 +121,50 @@ export function CloudBackupCard({
                     </div>
                     <div>
                         <dt className="text-muted-foreground text-xs">
-                            <label htmlFor="backup-time">Backup time</label>
+                            Backup time
                         </dt>
-                        <dd className="mt-1 flex gap-2">
-                            <Input
-                                aria-label="Backup time"
-                                className="w-28"
-                                disabled={!status_ || restoring}
-                                id="backup-time"
-                                onChange={(event) =>
-                                    setBackupTime(event.target.value)
+                        <dd className="mt-1 flex flex-wrap items-center gap-2 tabular-nums">
+                            {status_?.backupTime ?? '—'}
+                            <EditDialog
+                                action="Save time"
+                                canSave={(time) => time !== ''}
+                                description={
+                                    status_?.timezone
+                                        ? `The nightly Cloud backup starts at this time in the Home timezone, ${status_.timezone}.`
+                                        : 'The nightly Cloud backup starts at this time in the Home timezone.'
                                 }
-                                type="time"
-                                value={backupTime}
-                            />
-                            <Button
-                                disabled={
-                                    !status_ ||
-                                    busy !== null ||
-                                    restoring ||
-                                    !backupTime ||
-                                    backupTime === status_.backupTime
+                                failed="Couldn’t save the backup time"
+                                onSave={onSaveTime}
+                                saved={status_?.backupTime ?? ''}
+                                title="Change backup time"
+                                trigger={
+                                    <Button
+                                        disabled={
+                                            !status_ ||
+                                            busy !== null ||
+                                            disabled
+                                        }
+                                        size="sm"
+                                        type="button"
+                                        variant="outline"
+                                    >
+                                        Change time
+                                    </Button>
                                 }
-                                onClick={onSaveTime}
-                                size="sm"
-                                type="button"
-                                variant="outline"
                             >
-                                Save time
-                            </Button>
+                                {(time, setTime, saving) => (
+                                    <Input
+                                        aria-label="Backup time"
+                                        className="w-32"
+                                        disabled={saving}
+                                        onChange={(event) =>
+                                            setTime(event.target.value)
+                                        }
+                                        type="time"
+                                        value={time}
+                                    />
+                                )}
+                            </EditDialog>
                         </dd>
                         {status_?.timezone ? (
                             <p className="mt-1 text-muted-foreground text-xs">
@@ -151,18 +174,19 @@ export function CloudBackupCard({
                     </div>
                 </dl>
                 <Button
+                    busy={status_?.running === true || busy === 'now'}
                     disabled={
                         !cloudOn ||
                         (planState !== null && planState.kind !== 'entitled') ||
                         busy !== null ||
-                        restoring ||
+                        disabled ||
                         status_?.running === true
                     }
                     onClick={onBackUpNow}
                     type="button"
                     variant="outline"
                 >
-                    <CloudIcon className="size-4" />
+                    <CloudIcon data-icon="inline-start" />
                     {status_?.running || busy === 'now'
                         ? 'Backing up…'
                         : 'Back up now'}

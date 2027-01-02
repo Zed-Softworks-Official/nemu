@@ -1,5 +1,12 @@
 import type { HomeLocation, HomeTimezone } from '@nemu/protocol'
-import { type Dispatch, type SetStateAction, useEffect, useState } from 'react'
+import {
+    type Dispatch,
+    type SetStateAction,
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+} from 'react'
 import {
     rereadsHomeLocation,
     rereadsHomeTimezone,
@@ -15,54 +22,69 @@ export type HomeTimeAndPlace = {
 export function useHomeTimeAndPlace(): {
     loaded: HomeTimeAndPlace | null
     error: unknown
+    reload: () => void
     setLoaded: Dispatch<SetStateAction<HomeTimeAndPlace | null>>
 } {
     const { connection, getHomeTimezone, getHomeLocation } = useController()
     const [loaded, setLoaded] = useState<HomeTimeAndPlace | null>(null)
     const [error, setError] = useState<unknown>(null)
+    const latestRead = useRef<object | null>(null)
+    const reload = useCallback(() => {
+        const read = {}
+        latestRead.current = read
+        setError(null)
+        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
+            ([timezone, location]) => {
+                if (latestRead.current === read) {
+                    setLoaded({ timezone, location })
+                }
+            },
+            (cause) => {
+                if (latestRead.current === read) {
+                    setError(cause ?? new Error('Read failed'))
+                }
+            }
+        )
+    }, [getHomeTimezone, getHomeLocation])
+
+    useEffect(() => {
+        reload()
+        return () => {
+            latestRead.current = null
+        }
+    }, [reload])
 
     useEffect(() => {
         let current = true
         const update = (change: Partial<HomeTimeAndPlace>) => {
             if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
         }
+        const fail = (cause: unknown) => {
+            if (current) setError(cause ?? new Error('Read failed'))
+        }
         const unsubscribe = connection.subscribeEvents((event) => {
             if (rereadsHomeTimezone(event)) {
-                getHomeTimezone().then(
-                    (timezone) => update({ timezone }),
-                    () => {}
-                )
+                getHomeTimezone().then((timezone) => update({ timezone }), fail)
             }
             if (rereadsHomeLocation(event)) {
-                getHomeLocation().then(
-                    (location) => update({ location }),
-                    () => {}
-                )
+                getHomeLocation().then((location) => update({ location }), fail)
             }
         })
-        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
-            ([timezone, location]) => {
-                if (current) setLoaded({ timezone, location })
-            },
-            (cause) => {
-                if (current) setError(cause ?? new Error('Read failed'))
-            }
-        )
         return () => {
             current = false
             unsubscribe()
         }
     }, [connection, getHomeTimezone, getHomeLocation])
 
-    return { loaded, error, setLoaded }
+    return { loaded, error, reload, setLoaded }
 }
 
-export function deviceTimezone(): string {
+export function localTimezone(): string {
     return currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
 }
 
 export function formTimezone(timezone: HomeTimezone): string {
-    return timezone.next?.timezone ?? timezone.timezone ?? deviceTimezone()
+    return timezone.next?.timezone ?? timezone.timezone ?? localTimezone()
 }
 
 export function effectiveDay(next: NonNullable<HomeTimezone['next']>): string {

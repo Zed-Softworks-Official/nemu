@@ -3,11 +3,13 @@ import {
     accessibilityLabel,
     disabled as disabledModifier,
     labelsHidden,
+    tint,
 } from '@expo/ui/swift-ui/modifiers'
 import { useState } from 'react'
 import { View } from 'react-native'
 
 import type { NativeToggleProps } from '~/components/native-toggle'
+import { colors } from '~/constants/colors'
 
 export function NativeToggle({
     label,
@@ -26,6 +28,7 @@ export function NativeToggle({
                         labelsHidden(),
                         accessibilityLabel(label),
                         disabledModifier(disabled),
+                        tint(colors.primary),
                     ]}
                     onIsOnChange={(next) => {
                         setGeneration((current) => current + 1)

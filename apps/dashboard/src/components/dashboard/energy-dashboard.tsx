@@ -1,19 +1,24 @@
 'use client'
 
-import { useUser } from '@clerk/nextjs'
-import { useCapabilityState, useController, useDevices } from '@nemu/controller'
+import {
+    deviceKindLabel,
+    failureTitle,
+    unreachableDetail,
+    useCapabilityState,
+    useController,
+    useDevices,
+} from '@nemu/controller'
 import {
     collectHistory,
+    incompleteCoverage,
     liveDesignatedPower,
     loadTodayEnergy,
+    type TodayEnergy,
 } from '@nemu/controller/energy'
 import type {
     CapabilityCurrentState,
-    HistoryQuery,
-    HistoryQueryRead,
     HomeMeterDesignation,
 } from '@nemu/protocol'
-import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -31,12 +36,12 @@ import {
 } from '@nemu/ui/components/chart'
 import {
     Empty,
-    EmptyContent,
     EmptyDescription,
     EmptyHeader,
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
+import { Notice } from '@nemu/ui/components/notice'
 import {
     Select,
     SelectContent,
@@ -45,18 +50,19 @@ import {
     SelectValue,
 } from '@nemu/ui/components/select'
 import { Skeleton } from '@nemu/ui/components/skeleton'
-import {
-    ArrowUpRightIcon,
-    GaugeIcon,
-    RefreshCwIcon,
-    ServerOffIcon,
-    ShieldCheckIcon,
-    TriangleAlertIcon,
-} from 'lucide-react'
+import { cn } from '@nemu/ui/lib/utils'
+import { ArrowUpRightIcon, GaugeIcon, ZapIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
-import { getCategoryLabel, presentDevice } from '~/lib/device-presentation'
+import {
+    EmptyState,
+    LoadFailed,
+    TryAgain,
+    UnreachableEmpty,
+    UnreachableNotice,
+} from '~/components/states'
+import { presentDevice } from '~/lib/device-presentation'
 import {
     buildMeterReadings,
     canDesignateHomeMeter,
@@ -79,6 +85,7 @@ import {
     presentHistorySeries,
     selectableMeterScopes,
 } from '~/lib/energy-presentation'
+import { useLastKnown, useLastKnownSession } from '~/lib/use-last-known'
 import { DeviceIcon } from './device-icon'
 import { Page } from './page'
 import { PageHeader } from './page-header'
@@ -92,22 +99,25 @@ const energyChartConfig = {
     exported: { label: 'Exported (kWh)', color: 'var(--chart-4)' },
 } satisfies ChartConfig
 
-type HouseholdRole = 'owner' | 'member' | 'unknown'
+const NO_FIGURE = 'No figure is shown rather than a guess.'
+const TODAY_REFRESH_MS = 60_000
+
+type SaveDesignation = (
+    selection: NonNullable<ReturnType<typeof designationSelection>>
+) => Promise<HomeMeterDesignation>
+
+function reasonOf(error: unknown, fallback = NO_FIGURE): string {
+    return error instanceof Error && error.message ? error.message : fallback
+}
 
 export function EnergyDashboard() {
     const { devices, error, refresh, status } = useDevices()
-    const { view } = useCapabilityState()
-    const {
-        reprobe,
-        queryHistory,
-        getHomeMeterDesignation,
-        designateHomeMeter,
-        getMembers,
-    } = useController()
-    const { user, isLoaded: userLoaded } = useUser()
-    const userId = user?.id
-    const userEmail = user?.primaryEmailAddress?.emailAddress
+    const capabilityView = useCapabilityState().view
+    const view = useLastKnown(capabilityView)
+    const { getHomeMeterDesignation, designateHomeMeter } = useController()
+    const role = useLastKnownSession()?.role
     const connected = status.mode === 'lan' || status.mode === 'relay'
+    const offline = status.mode === 'offline'
     const presentedDevices = useMemo(
         () =>
             devices?.map((device) =>
@@ -119,158 +129,116 @@ export function EnergyDashboard() {
         () => buildMeterReadings(presentedDevices),
         [presentedDevices]
     )
+    const scopes = useMemo(
+        () => selectableMeterScopes(view?.capabilities ?? [], presentedDevices),
+        [presentedDevices, view]
+    )
     const [designation, setDesignation] = useState<
         HomeMeterDesignation | null | undefined
     >(undefined)
     const [designationError, setDesignationError] = useState<string | null>(
         null
     )
-    const [role, setRole] = useState<HouseholdRole | undefined>(undefined)
-    const [roleError, setRoleError] = useState<string | null>(null)
-    const [roleAttempt, setRoleAttempt] = useState(0)
     const [designationAttempt, setDesignationAttempt] = useState(0)
 
     useEffect(() => {
-        if (!connected) {
-            setDesignation(undefined)
-            return
-        }
+        if (!connected) return
         let cancelled = false
-        setDesignation(undefined)
         setDesignationError(null)
         void getHomeMeterDesignation()
             .then((next) => {
                 if (!cancelled) setDesignation(next)
             })
             .catch((err: unknown) => {
-                if (cancelled) return
-                setDesignationError(
-                    err instanceof Error
-                        ? err.message
-                        : 'Unable to load the Home meter'
-                )
+                if (!cancelled) setDesignationError(reasonOf(err))
             })
         return () => {
             cancelled = true
         }
     }, [connected, designationAttempt, getHomeMeterDesignation])
 
-    useEffect(() => {
-        if (!connected || !userLoaded) {
-            setRole(undefined)
-            return
+    const retryDesignation = () =>
+        setDesignationAttempt((attempt) => attempt + 1)
+
+    if (!devices || designation === undefined) {
+        if (offline) {
+            return (
+                <EnergyPageFrame>
+                    <UnreachableEmpty what="Energy figures" />
+                </EnergyPageFrame>
+            )
         }
-        let cancelled = false
-        setRole(undefined)
-        setRoleError(null)
-        void getMembers()
-            .then((members) => {
-                if (cancelled) return
-                const email = userEmail?.toLowerCase()
-                const me = members.find(
-                    (member) =>
-                        member.userId === userId ||
-                        member.email.toLowerCase() === email
-                )
-                setRole(me?.role ?? 'unknown')
-            })
-            .catch((err: unknown) => {
-                if (cancelled) return
-                setRole('unknown')
-                setRoleError(
-                    err instanceof Error
-                        ? err.message
-                        : 'Unable to load household role'
-                )
-            })
-        return () => {
-            cancelled = true
+        if (!devices && error) {
+            return (
+                <EnergyPageFrame>
+                    <LoadFailed
+                        error={reasonOf(error)}
+                        onRetry={refresh}
+                        title={failureTitle.loadDevices}
+                    />
+                </EnergyPageFrame>
+            )
         }
-    }, [connected, getMembers, roleAttempt, userEmail, userId, userLoaded])
-
-    if (!devices && error) {
-        return (
-            <EnergyPageFrame>
-                <EnergyState
-                    action="Try again"
-                    description="Nemu could not load energy-capable devices from your controller."
-                    icon={TriangleAlertIcon}
-                    onAction={() => void refresh()}
-                    title="Unable to load energy data"
-                />
-            </EnergyPageFrame>
-        )
-    }
-
-    if (!devices && status.mode === 'offline') {
-        return (
-            <EnergyPageFrame>
-                <EnergyState
-                    action="Reconnect"
-                    description="Connect to your Nemu controller to read Home energy."
-                    icon={ServerOffIcon}
-                    onAction={() => void reprobe()}
-                    title="Controller offline"
-                />
-            </EnergyPageFrame>
-        )
-    }
-
-    if (
-        !devices ||
-        (connected && designation === undefined && !designationError)
-    ) {
+        if (devices && designationError) {
+            return (
+                <EnergyPageFrame>
+                    <LoadFailed
+                        error={designationError}
+                        onRetry={retryDesignation}
+                        title={failureTitle.loadHomeMeter}
+                    />
+                </EnergyPageFrame>
+            )
+        }
         return <EnergySkeleton />
     }
 
     return (
         <EnergyPageFrame>
-            {status.mode === 'offline' ? (
-                <StatusNotice
-                    action="Reconnect"
-                    description="The controller is offline, so live power and History cannot refresh."
-                    icon={ServerOffIcon}
-                    onAction={() => void reprobe()}
-                    title="Controller is offline"
-                />
-            ) : null}
-            {error ? (
-                <StatusNotice
-                    action="Retry"
-                    description="Some device readings may be out of date."
-                    icon={TriangleAlertIcon}
-                    onAction={() => void refresh()}
-                    title="Energy refresh failed"
-                    variant="error"
-                />
-            ) : null}
-            {designationError ? (
-                <StatusNotice
-                    action="Retry"
+            {offline ? (
+                <UnreachableNotice description={unreachableDetail.values} />
+            ) : designationError ? (
+                <Notice
+                    action={<TryAgain onClick={retryDesignation} />}
                     description={designationError}
-                    icon={TriangleAlertIcon}
-                    onAction={() =>
-                        setDesignationAttempt((attempt) => attempt + 1)
-                    }
-                    title="Home meter could not be loaded"
-                    variant="error"
+                    title="Couldn’t refresh the Home meter"
+                    tone="destructive"
+                />
+            ) : error ? (
+                <Notice
+                    action={<TryAgain onClick={refresh} />}
+                    description="Device readings may be out of date."
+                    title={failureTitle.refreshDevices}
+                    tone="destructive"
                 />
             ) : null}
             {designation ? (
-                <HomeEnergy
-                    capabilities={view?.capabilities}
-                    designation={designation}
-                    queryHistory={queryHistory}
-                />
-            ) : designationError || !connected ? null : (
+                <>
+                    <HomeEnergy
+                        capabilities={view?.capabilities}
+                        connected={connected}
+                        designation={designation}
+                        powerIsLive={connected && capabilityView !== null}
+                    />
+                    <HomeMeterCard
+                        connected={connected}
+                        designation={designation}
+                        isOwner={canDesignateHomeMeter(role ?? 'unknown')}
+                        key={designation.id}
+                        onSaved={setDesignation}
+                        saveDesignation={designateHomeMeter}
+                        scopes={scopes}
+                    />
+                </>
+            ) : (
                 <NoHomeMeter
-                    devices={presentedDevices}
-                    onRetryRole={() => setRoleAttempt((attempt) => attempt + 1)}
+                    connected={connected}
                     onSaved={setDesignation}
                     readings={meterReadings}
                     role={role}
-                    roleError={roleError}
                     saveDesignation={designateHomeMeter}
+                    scopes={scopes}
+                    stale={!connected || error !== null}
                 />
             )}
         </EnergyPageFrame>
@@ -280,12 +248,15 @@ export function EnergyDashboard() {
 function HomeEnergy({
     designation,
     capabilities,
-    queryHistory,
+    connected,
+    powerIsLive,
 }: {
     designation: HomeMeterDesignation
     capabilities: readonly CapabilityCurrentState[] | undefined
-    queryHistory: (query: HistoryQuery) => Promise<HistoryQueryRead>
+    connected: boolean
+    powerIsLive: boolean
 }) {
+    const { queryHistory } = useController()
     const quantities = {
         powerCapabilityId: designation.powerCapabilityId,
         importedEnergyCapabilityId: designation.importedEnergyCapabilityId,
@@ -300,57 +271,67 @@ function HomeEnergy({
     const mode = modes.includes(preferredMode)
         ? preferredMode
         : (modes[0] ?? 'energy')
-    const [today, setToday] = useState<{
-        designationId: string
-        imported: EnergySummary | null
-        exported: EnergySummary | null
-    } | null>(null)
+    const [today, setToday] = useState<
+        (TodayEnergy & { designationId: string; day: string }) | null
+    >(null)
     const [chart, setChart] = useState<{
         key: string
         series: PresentedHistorySeries[]
         contributors: PresentedContributorBreakdown[]
     } | null>(null)
-    const [historyError, setHistoryError] = useState<string | null>(null)
-    const [attempt, setAttempt] = useState(0)
+    const [todayError, setTodayError] = useState<string | null>(null)
+    const [chartError, setChartError] = useState<string | null>(null)
+    const [todayAttempt, setTodayAttempt] = useState(0)
+    const [chartAttempt, setChartAttempt] = useState(0)
     const chartKey = `${designation.id}:${range}:${mode}`
     const visibleChart = chart?.key === chartKey ? chart.series : null
     const visibleContributors =
         chart?.key === chartKey ? chart.contributors : []
-    const visibleToday = today?.designationId === designation.id ? today : null
+    const visibleToday =
+        today?.designationId === designation.id &&
+        today.day === new Date().toDateString()
+            ? today
+            : null
     const live = liveDesignatedPower(
         capabilities,
         designation.powerCapabilityId
     )
 
     useEffect(() => {
+        const timer = setInterval(
+            () => setTodayAttempt((value) => value + 1),
+            TODAY_REFRESH_MS
+        )
+        return () => clearInterval(timer)
+    }, [])
+
+    useEffect(() => {
+        if (!connected) return
         let cancelled = false
-        setHistoryError(null)
-        void (async () => {
-            try {
-                const { imported, exported } = await loadTodayEnergy({
-                    designation,
-                    queryHistory,
-                    now: new Date(),
+        const now = new Date()
+        void loadTodayEnergy({ designation, queryHistory, now }).then(
+            (next) => {
+                if (cancelled) return
+                setTodayError(null)
+                setToday({
+                    ...next,
+                    designationId: designation.id,
+                    day: now.toDateString(),
                 })
-                if (cancelled) return
-                setToday({ designationId: designation.id, imported, exported })
-            } catch (err) {
-                if (cancelled) return
-                setHistoryError(
-                    err instanceof Error
-                        ? err.message
-                        : 'Unable to load today’s energy'
-                )
+            },
+            (err: unknown) => {
+                if (!cancelled) setTodayError(reasonOf(err))
             }
-        })()
+        )
         return () => {
             cancelled = true
         }
-    }, [attempt, designation, queryHistory])
+    }, [todayAttempt, connected, designation, queryHistory])
 
     useEffect(() => {
-        if (modes.length === 0) return
+        if (modes.length === 0 || !connected) return
         let cancelled = false
+        setChartError(null)
         const queryWindow = historyQueryWindow(range, new Date())
         void (async () => {
             try {
@@ -393,23 +374,19 @@ function HomeEnergy({
                 }
                 if (!cancelled) {
                     setChart({ key: chartKey, series: loaded, contributors })
-                    setHistoryError(null)
                 }
             } catch (err) {
                 if (cancelled) return
-                setHistoryError(
-                    err instanceof Error
-                        ? err.message
-                        : 'Unable to load Energy History'
-                )
+                setChartError(reasonOf(err))
             }
         })()
         return () => {
             cancelled = true
         }
     }, [
-        attempt,
+        chartAttempt,
         chartKey,
+        connected,
         mode,
         plan.exported,
         plan.imported,
@@ -418,48 +395,52 @@ function HomeEnergy({
         range,
     ])
 
+    const todayIsStale = !connected || todayError !== null
+    const figures = [
+        ...(quantities.powerCapabilityId
+            ? [
+                  {
+                      label: 'Current Home power',
+                      value: live ? formatPower(live.watts) : 'Unknown',
+                      detail: !live
+                          ? 'No live reading'
+                          : powerIsLive
+                            ? livePowerFlowLabel(live.flow)
+                            : 'Last known',
+                      stale: !powerIsLive,
+                  },
+              ]
+            : []),
+        ...todayFigure('Imported today', visibleToday?.imported, todayIsStale),
+        ...todayFigure('Exported today', visibleToday?.exported, todayIsStale),
+    ]
+
     return (
         <>
-            <div className="grid gap-4 md:grid-cols-3">
-                {quantities.powerCapabilityId ? (
-                    <Card>
-                        <CardHeader>
-                            <CardDescription>Live power</CardDescription>
-                            <CardTitle>
-                                {live?.flow
-                                    ? livePowerFlowLabel(live.flow)
-                                    : 'Unavailable'}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <p className="font-heading font-semibold text-3xl tracking-tight">
-                                {live?.watts === undefined
-                                    ? 'Unknown'
-                                    : formatPower(live.watts)}
-                            </p>
-                            <p className="mt-2 text-muted-foreground text-sm">
-                                Positive power is importing. Negative power is
-                                exporting. A zero or near-zero reading is idle.
-                            </p>
-                        </CardContent>
-                    </Card>
-                ) : null}
-                <TodayCard summary={visibleToday?.imported ?? null} />
-                <TodayCard summary={visibleToday?.exported ?? null} />
-            </div>
-            {historyError ? (
-                <StatusNotice
-                    action="Retry"
-                    description={historyError}
-                    icon={TriangleAlertIcon}
-                    onAction={() => setAttempt((value) => value + 1)}
-                    title="History could not be loaded"
-                    variant="error"
+            {todayError && connected ? (
+                <Notice
+                    action={
+                        <TryAgain
+                            onClick={() => setTodayAttempt((was) => was + 1)}
+                        />
+                    }
+                    description={
+                        visibleToday
+                            ? 'These are the last known figures for today.'
+                            : todayError
+                    }
+                    title={
+                        visibleToday
+                            ? failureTitle.refreshEnergy
+                            : failureTitle.loadEnergy
+                    }
+                    tone="destructive"
                 />
             ) : null}
+            {figures.length > 0 ? <EnergyFigures figures={figures} /> : null}
             {modes.length === 0 ? null : (
                 <Card className="min-w-0">
-                    <CardHeader>
+                    <CardHeader className="max-sm:flex max-sm:flex-col">
                         <CardTitle>
                             {mode === 'power' ? 'Power' : 'Energy'}
                         </CardTitle>
@@ -468,17 +449,19 @@ function HomeEnergy({
                                 ? 'Home power from the designated meter.'
                                 : 'Imported and exported energy stay separate.'}
                         </CardDescription>
-                        <CardAction className="flex flex-wrap items-center gap-2">
+                        <CardAction className="flex flex-wrap items-center gap-2 max-sm:mt-2">
                             {modes.length > 1
                                 ? modes.map((item) => (
                                       <Button
+                                          aria-pressed={item === mode}
+                                          disabled={!connected}
                                           key={item}
                                           onClick={() => setPreferredMode(item)}
                                           size="sm"
                                           variant={
                                               item === mode
-                                                  ? 'default'
-                                                  : 'outline'
+                                                  ? 'secondary'
+                                                  : 'ghost'
                                           }
                                       >
                                           {item === 'power'
@@ -489,13 +472,15 @@ function HomeEnergy({
                                 : null}
                             {historyRangeOptions().map((item) => (
                                 <Button
+                                    aria-pressed={item.id === range}
+                                    disabled={!connected}
                                     key={item.id}
                                     onClick={() => setRange(item.id)}
                                     size="sm"
                                     variant={
                                         item.id === range
-                                            ? 'default'
-                                            : 'outline'
+                                            ? 'secondary'
+                                            : 'ghost'
                                     }
                                 >
                                     {item.label}
@@ -503,11 +488,49 @@ function HomeEnergy({
                             ))}
                         </CardAction>
                     </CardHeader>
-                    <CardContent className="space-y-5">
+                    <CardContent className="space-y-6">
                         {visibleChart === null ? (
-                            <Skeleton className="h-64" />
+                            chartError && connected ? (
+                                <LoadFailed
+                                    error={chartError}
+                                    onRetry={() =>
+                                        setChartAttempt((was) => was + 1)
+                                    }
+                                    title="Couldn’t load History"
+                                />
+                            ) : connected ? (
+                                <Skeleton className="h-64" />
+                            ) : (
+                                <ChartEmpty
+                                    description={unreachableDetail.nothingLoaded(
+                                        'Charts'
+                                    )}
+                                    title="No History loaded yet"
+                                />
+                            )
                         ) : (
                             <>
+                                {chartError && connected ? (
+                                    <Notice
+                                        action={
+                                            <TryAgain
+                                                onClick={() =>
+                                                    setChartAttempt(
+                                                        (was) => was + 1
+                                                    )
+                                                }
+                                            />
+                                        }
+                                        description={chartError}
+                                        title="Couldn’t refresh History"
+                                        tone="destructive"
+                                    />
+                                ) : null}
+                                {chartError || !connected ? (
+                                    <p className="text-muted-foreground text-xs">
+                                        Last known
+                                    </p>
+                                ) : null}
                                 <HistoryChart
                                     mode={mode}
                                     range={range}
@@ -528,27 +551,57 @@ function HomeEnergy({
     )
 }
 
-function TodayCard({ summary }: { summary: EnergySummary | null }) {
-    if (summary === null) return null
+type Figure = { label: string; value: string; detail: string; stale: boolean }
+
+function EnergyFigures({ figures }: { figures: Figure[] }) {
     return (
-        <Card>
-            <CardHeader>
-                <CardDescription>Today</CardDescription>
-                <CardTitle>{summary.label}</CardTitle>
-            </CardHeader>
-            <CardContent>
-                <p className="font-heading font-semibold text-3xl tracking-tight">
-                    {summary.unknown || summary.quantityKwh === null
-                        ? 'Unknown'
-                        : formatEnergy(summary.quantityKwh)}
-                </p>
-                <p className="mt-2 text-muted-foreground text-sm">
-                    Coverage {summary.coverageLabel}. Missing periods stay
-                    unknown.
-                </p>
-            </CardContent>
+        <Card className="py-0">
+            <dl className="grid divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                {figures.map(({ label, value, detail, stale }) => (
+                    <div className="px-6 py-5" key={label}>
+                        <dt className="text-muted-foreground text-xs">
+                            {label}
+                        </dt>
+                        <dd
+                            className={cn(
+                                'mt-2 font-heading font-medium text-2xl tabular-nums tracking-tight',
+                                stale && 'text-muted-foreground'
+                            )}
+                        >
+                            {value}
+                        </dd>
+                        <dd className="mt-1 text-muted-foreground text-xs">
+                            {detail}
+                        </dd>
+                    </div>
+                ))}
+            </dl>
         </Card>
     )
+}
+
+function todayFigure(
+    label: string,
+    summary: EnergySummary | null | undefined,
+    stale: boolean
+) {
+    if (!summary) return []
+    const kind = summary.kind === 'measured' ? 'Measured' : 'Estimated'
+    return [
+        {
+            label,
+            value:
+                summary.quantityKwh === null
+                    ? 'Unknown'
+                    : formatEnergy(summary.quantityKwh),
+            stale,
+            detail: stale
+                ? 'Last known'
+                : summary.coverageComplete
+                  ? `${kind} · Coverage ${summary.coverageLabel.toLowerCase()}`
+                  : `${kind} · ${incompleteCoverage(summary)}`,
+        },
+    ]
 }
 
 function HistoryChart({
@@ -573,7 +626,7 @@ function HistoryChart({
                   )
               )
     return (
-        <div className="space-y-5">
+        <div className="space-y-6">
             {series.map((item) => (
                 <SeriesFacts
                     item={item}
@@ -686,10 +739,10 @@ function ContributorBreakdownView({
                                 key={row.capabilityId}
                             >
                                 <span>
-                                    {row.rank === null ? '–' : row.rank}.{' '}
+                                    {row.rank === null ? '—' : `${row.rank}.`}{' '}
                                     {row.label}
                                 </span>
-                                <span>
+                                <span className="tabular-nums">
                                     {row.quantity}
                                     {row.percentage === null
                                         ? ''
@@ -721,16 +774,16 @@ function SeriesFacts({ item }: { item: PresentedHistorySeries }) {
         item.designationBoundaries.length > 0
     return (
         <div className="space-y-3 text-sm">
-            <div className="flex flex-wrap gap-2">
-                <Badge variant="outline">{item.provenanceLabel}</Badge>
-                <Badge variant="outline">{item.resolutionLabel}</Badge>
-                {item.sourceResolutionLabel !== item.resolutionLabel ? (
-                    <Badge variant="outline">
-                        Source {item.sourceResolutionLabel}
-                    </Badge>
-                ) : null}
-                <Badge variant="outline">Coverage {item.coverageLabel}</Badge>
-            </div>
+            <p className="text-muted-foreground tabular-nums">
+                {[
+                    item.provenanceLabel,
+                    item.resolutionLabel,
+                    ...(item.sourceResolutionLabel === item.resolutionLabel
+                        ? []
+                        : [`Source ${item.sourceResolutionLabel}`]),
+                    `Coverage ${item.coverageLabel}`,
+                ].join(' · ')}
+            </p>
             <p className="text-muted-foreground">
                 Recording since {formatInstant(item.recordingSince)}. Available
                 since{' '}
@@ -797,62 +850,121 @@ function IntervalList({
     )
 }
 
-function NoHomeMeter({
-    role,
-    roleError,
-    readings,
-    devices,
+function meterName(
+    designation: HomeMeterDesignation,
+    scopes: MeterScope[]
+): string | null {
+    const scope = scopeOf(designation, scopes)
+    if (!scope) return null
+    return scope.detail === 'Device'
+        ? scope.label
+        : `${scope.label} · ${scope.detail}`
+}
+
+function designatedIds(designation: HomeMeterDesignation): string[] {
+    return [
+        designation.powerCapabilityId,
+        designation.importedEnergyCapabilityId,
+        designation.exportedEnergyCapabilityId,
+    ].filter((id) => id !== null)
+}
+
+function scopeOf(
+    designation: HomeMeterDesignation,
+    scopes: MeterScope[]
+): MeterScope | undefined {
+    const ids = designatedIds(designation)
+    return scopes.find((scope) =>
+        scope.choices.some((choice) => ids.includes(choice.capabilityId))
+    )
+}
+
+function HomeMeterCard({
+    designation,
+    scopes,
+    isOwner,
+    connected,
     onSaved,
-    onRetryRole,
     saveDesignation,
 }: {
-    role: HouseholdRole | undefined
-    roleError: string | null
-    readings: ReturnType<typeof buildMeterReadings>
-    devices: ReturnType<typeof presentDevice>[]
+    designation: HomeMeterDesignation
+    scopes: MeterScope[]
+    isOwner: boolean
+    connected: boolean
     onSaved: (designation: HomeMeterDesignation) => void
-    onRetryRole: () => void
-    saveDesignation: (
-        selection: NonNullable<ReturnType<typeof designationSelection>>
-    ) => Promise<HomeMeterDesignation>
+    saveDesignation: SaveDesignation
 }) {
-    const { view } = useCapabilityState()
-    const scopes = useMemo(
-        () => selectableMeterScopes(view?.capabilities ?? [], devices),
-        [devices, view?.capabilities]
+    const [changing, setChanging] = useState(false)
+    if (changing) {
+        return (
+            <OwnerSetup
+                connected={connected}
+                current={designation}
+                onCancel={() => setChanging(false)}
+                onSaved={(saved) => {
+                    setChanging(false)
+                    onSaved(saved)
+                }}
+                saveDesignation={saveDesignation}
+                scopes={scopes}
+            />
+        )
+    }
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>Home meter</CardTitle>
+                <CardDescription>
+                    {meterName(designation, scopes) ?? 'Unknown meter'} measures
+                    this Home since {formatInstant(designation.effectiveFrom)}.
+                    {isOwner ? '' : ' An Owner can change it.'}
+                </CardDescription>
+                {isOwner ? (
+                    <CardAction>
+                        <Button
+                            disabled={!connected}
+                            onClick={() => setChanging(true)}
+                            size="sm"
+                            variant="outline"
+                        >
+                            Change Home meter
+                        </Button>
+                    </CardAction>
+                ) : null}
+            </CardHeader>
+        </Card>
     )
+}
+
+function NoHomeMeter({
+    role,
+    readings,
+    scopes,
+    connected,
+    stale,
+    onSaved,
+    saveDesignation,
+}: {
+    role: 'owner' | 'member' | undefined
+    readings: ReturnType<typeof buildMeterReadings>
+    scopes: MeterScope[]
+    connected: boolean
+    stale: boolean
+    onSaved: (designation: HomeMeterDesignation) => void
+    saveDesignation: SaveDesignation
+}) {
     return (
         <>
-            <Card className="border-dashed bg-muted/20 shadow-none">
-                <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                        <GaugeIcon className="size-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                        <p className="font-heading font-medium">
-                            No Home meter is designated
-                        </p>
-                        <p className="mt-1 text-muted-foreground text-sm leading-relaxed">
-                            Nemu is not showing a Home total. Device and
-                            Component readings stay separate.
-                        </p>
-                    </div>
-                </CardContent>
-            </Card>
-            {roleError ? (
-                <StatusNotice
-                    action="Retry"
-                    description={roleError}
-                    icon={TriangleAlertIcon}
-                    onAction={onRetryRole}
-                    title="Household role could not be loaded"
-                    variant="error"
-                />
-            ) : null}
+            <Notice
+                description="Nemu is not showing a Home total. Device and Component readings stay separate."
+                icon={GaugeIcon}
+                title="No Home meter is set"
+            />
             {role === undefined ? (
                 <Skeleton className="h-40" />
             ) : canDesignateHomeMeter(role) ? (
                 <OwnerSetup
+                    connected={connected}
                     onSaved={onSaved}
                     saveDesignation={saveDesignation}
                     scopes={scopes}
@@ -869,29 +981,18 @@ function NoHomeMeter({
                 </Card>
             )}
             {readings.length === 0 ? (
-                <Empty className="min-h-80 rounded-sm border">
-                    <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                            <GaugeIcon />
-                        </EmptyMedia>
-                        <EmptyTitle>No energy monitors reporting</EmptyTitle>
-                        <EmptyDescription>
-                            Add a Matter or Zigbee plug, outlet, or power strip
-                            that reports power or energy to see its individual
-                            readings here.
-                        </EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent>
+                <EmptyState
+                    action={
                         <Button asChild size="sm" variant="outline">
-                            <Link href="/devices">
-                                View devices
-                                <ArrowUpRightIcon data-icon="inline-end" />
-                            </Link>
+                            <Link href="/devices">View Devices</Link>
                         </Button>
-                    </EmptyContent>
-                </Empty>
+                    }
+                    description="Add a Matter or Zigbee plug, outlet, or power strip that reports power or energy to see its individual readings here."
+                    icon={GaugeIcon}
+                    title="No energy monitors reporting"
+                />
             ) : (
-                <MeterReadingsCard readings={readings} />
+                <MeterReadingsCard readings={readings} stale={stale} />
             )}
         </>
     )
@@ -899,36 +1000,57 @@ function NoHomeMeter({
 
 function OwnerSetup({
     scopes,
+    current,
+    connected,
+    onCancel,
     onSaved,
     saveDesignation,
 }: {
     scopes: MeterScope[]
+    current?: HomeMeterDesignation
+    connected: boolean
+    onCancel?: () => void
     onSaved: (designation: HomeMeterDesignation) => void
-    saveDesignation: (
-        selection: NonNullable<ReturnType<typeof designationSelection>>
-    ) => Promise<HomeMeterDesignation>
+    saveDesignation: SaveDesignation
 }) {
-    const [scopeKey, setScopeKey] = useState(scopes[0]?.key)
+    const currentScope = current && scopeOf(current, scopes)
+    const [scopeKey, setScopeKey] = useState((currentScope ?? scopes[0])?.key)
     const scope = scopes.find((item) => item.key === scopeKey) ?? scopes[0]
     const [selectedIds, setSelectedIds] = useState<string[]>(
-        scope?.choices.map((choice) => choice.capabilityId) ?? []
+        current && currentScope
+            ? designatedIds(current)
+            : (scope?.choices.map((choice) => choice.capabilityId) ?? [])
     )
     const [error, setError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
     const selection = scope
         ? designationSelection(scope.choices, selectedIds)
         : null
+    const unchanged =
+        current !== undefined &&
+        selection?.powerCapabilityId === current.powerCapabilityId &&
+        selection.importedEnergyCapabilityId ===
+            current.importedEnergyCapabilityId &&
+        selection.exportedEnergyCapabilityId ===
+            current.exportedEnergyCapabilityId
+    const title = current ? 'Change the Home meter' : 'Designate a Home meter'
+    const cancel = onCancel ? (
+        <Button disabled={saving} onClick={onCancel} size="sm" variant="ghost">
+            Cancel
+        </Button>
+    ) : null
 
     if (scopes.length === 0 || scope === undefined) {
         return (
             <Card>
                 <CardHeader>
-                    <CardTitle>Designate a Home meter</CardTitle>
+                    <CardTitle>{title}</CardTitle>
                     <CardDescription>
                         No power or energy Capability is available to designate
                         yet. Voltage and current are not Home-meter quantities.
                     </CardDescription>
                 </CardHeader>
+                {cancel ? <CardContent>{cancel}</CardContent> : null}
             </Card>
         )
     }
@@ -936,10 +1058,13 @@ function OwnerSetup({
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Designate a Home meter</CardTitle>
+                <CardTitle>{title}</CardTitle>
                 <CardDescription>
-                    Choose the meter that measures this Home. At least one of
-                    power, imported energy, or exported energy is required.
+                    Choose the meter that measures this Home, and at least one
+                    of power, imported energy, or exported energy.{' '}
+                    {current
+                        ? 'Home figures use it from the moment you save. Earlier History keeps the meter it was recorded with.'
+                        : 'You can change it later. Earlier History keeps the meter it was recorded with.'}
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -1000,31 +1125,43 @@ function OwnerSetup({
                     ))}
                 </fieldset>
                 {error ? (
-                    <p className="text-destructive text-sm" role="alert">
-                        {error}
-                    </p>
+                    <Notice
+                        description={error}
+                        title="Couldn’t save the Home meter"
+                        tone="destructive"
+                    />
                 ) : null}
-                <Button
-                    disabled={selection === null || saving}
-                    onClick={() => {
-                        if (selection === null) return
-                        setSaving(true)
-                        setError(null)
-                        void saveDesignation(selection)
-                            .then(onSaved)
-                            .catch((err: unknown) => {
-                                setError(
-                                    err instanceof Error
-                                        ? err.message
-                                        : 'The Home meter was not saved'
-                                )
-                            })
-                            .finally(() => setSaving(false))
-                    }}
-                    size="sm"
-                >
-                    {saving ? 'Saving…' : 'Save Home meter'}
-                </Button>
+                <div className="flex gap-2">
+                    <Button
+                        busy={saving}
+                        disabled={
+                            selection === null ||
+                            unchanged ||
+                            saving ||
+                            !connected
+                        }
+                        onClick={() => {
+                            if (selection === null) return
+                            setSaving(true)
+                            setError(null)
+                            void saveDesignation(selection)
+                                .then(onSaved)
+                                .catch((err: unknown) => {
+                                    setError(
+                                        reasonOf(
+                                            err,
+                                            'Your Controller didn’t accept it.'
+                                        )
+                                    )
+                                })
+                                .finally(() => setSaving(false))
+                        }}
+                        size="sm"
+                    >
+                        {saving ? 'Saving…' : 'Save Home meter'}
+                    </Button>
+                    {cancel}
+                </div>
             </CardContent>
         </Card>
     )
@@ -1048,6 +1185,7 @@ function QuantityChoices({
             <label className="flex items-center gap-2 text-sm">
                 <input
                     checked={checked}
+                    className="size-4 accent-primary"
                     onChange={() =>
                         onChange(
                             checked
@@ -1072,6 +1210,7 @@ function QuantityChoices({
                 >
                     <input
                         checked={selectedIds.includes(choice.capabilityId)}
+                        className="size-4 accent-primary"
                         name={choice.kind}
                         onChange={() =>
                             onChange([
@@ -1098,12 +1237,11 @@ function EnergyPageFrame({ children }: { children: React.ReactNode }) {
         <Page>
             <PageHeader
                 actions={
-                    <Badge variant="outline">
-                        <ShieldCheckIcon data-icon="inline-start" />
+                    <p className="text-muted-foreground text-xs">
                         Local-only data
-                    </Badge>
+                    </p>
                 }
-                description="Home energy stays on your controller. A designated meter supplies only the quantities it supports."
+                description="Home energy stays on your Controller. A designated meter supplies only the quantities it supports."
                 title="Energy"
             />
             {children}
@@ -1111,7 +1249,13 @@ function EnergyPageFrame({ children }: { children: React.ReactNode }) {
     )
 }
 
-function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
+function MeterReadingsCard({
+    readings,
+    stale,
+}: {
+    readings: MeterReading[]
+    stale: boolean
+}) {
     return (
         <Card>
             <CardHeader className="border-b">
@@ -1121,10 +1265,10 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                     together.
                 </CardDescription>
                 <CardAction>
-                    <Badge variant="outline">
+                    <p className="text-muted-foreground text-xs">
                         {readings.length}{' '}
                         {readings.length === 1 ? 'meter' : 'meters'}
-                    </Badge>
+                    </p>
                 </CardAction>
             </CardHeader>
             <CardContent className="divide-y p-0">
@@ -1148,7 +1292,7 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                                     <span
                                         aria-hidden="true"
                                         className={`size-1.5 shrink-0 rounded-full ${
-                                            reading.online
+                                            reading.online && !stale
                                                 ? 'bg-primary'
                                                 : 'bg-muted-foreground/40'
                                         }`}
@@ -1157,17 +1301,27 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                                 <p className="truncate text-muted-foreground text-xs">
                                     {reading.scope} ·{' '}
                                     {reading.scope === 'Device'
-                                        ? getCategoryLabel(
+                                        ? deviceKindLabel[
                                               reading.device.category
-                                          )
+                                          ]
                                         : reading.device.name}{' '}
-                                    · {reading.online ? 'Online' : 'Offline'}
+                                    ·{' '}
+                                    {stale
+                                        ? 'Last known'
+                                        : reading.online
+                                          ? 'Online'
+                                          : 'Offline'}
                                 </p>
                             </div>
                         </div>
                         <div className="grid grid-cols-2 gap-5 sm:w-64 sm:shrink-0">
                             <Reading
-                                label={reading.online ? 'Power' : 'Last power'}
+                                label={
+                                    reading.online && !stale
+                                        ? 'Power'
+                                        : 'Last known power'
+                                }
+                                stale={stale || !reading.online}
                                 value={
                                     reading.power === undefined
                                         ? '—'
@@ -1176,6 +1330,7 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                             />
                             <Reading
                                 label="Energy counter"
+                                stale={stale || !reading.online}
                                 value={
                                     reading.energy === undefined
                                         ? '—'
@@ -1183,7 +1338,7 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
                                 }
                             />
                         </div>
-                        <ArrowUpRightIcon className="group-hover:-translate-y-0.5 hidden size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 sm:block" />
+                        <ArrowUpRightIcon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
                     </Link>
                 ))}
             </CardContent>
@@ -1191,11 +1346,23 @@ function MeterReadingsCard({ readings }: { readings: MeterReading[] }) {
     )
 }
 
-function Reading({ label, value }: { label: string; value: string }) {
+function Reading({
+    label,
+    value,
+    stale,
+}: {
+    label: string
+    value: string
+    stale: boolean
+}) {
     return (
         <div className="min-w-0">
             <p className="text-muted-foreground text-xs">{label}</p>
-            <p className="mt-1 truncate font-medium text-sm tabular-nums">
+            <p
+                className={`mt-1 truncate font-medium text-sm tabular-nums ${
+                    stale ? 'text-muted-foreground' : ''
+                }`}
+            >
                 {value}
             </p>
         </div>
@@ -1210,100 +1377,24 @@ function ChartEmpty({
     description: string
 }) {
     return (
-        <div className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
-            <p className="font-heading font-medium">{title}</p>
-            <p className="mt-1 max-w-sm text-muted-foreground text-sm leading-relaxed">
-                {description}
-            </p>
-        </div>
-    )
-}
-
-function EnergyState({
-    title,
-    description,
-    action,
-    onAction,
-    icon: Icon,
-}: {
-    title: string
-    description: string
-    action: string
-    onAction: () => void
-    icon: typeof TriangleAlertIcon
-}) {
-    return (
-        <Empty className="min-h-80 rounded-sm border">
+        <Empty className="min-h-64 p-6">
             <EmptyHeader>
                 <EmptyMedia variant="icon">
-                    <Icon />
+                    <ZapIcon />
                 </EmptyMedia>
                 <EmptyTitle>{title}</EmptyTitle>
                 <EmptyDescription>{description}</EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
-                <Button onClick={onAction} size="sm" variant="outline">
-                    <RefreshCwIcon data-icon="inline-start" />
-                    {action}
-                </Button>
-            </EmptyContent>
         </Empty>
-    )
-}
-
-function StatusNotice({
-    title,
-    description,
-    action,
-    onAction,
-    icon: Icon,
-    variant = 'default',
-}: {
-    title: string
-    description: string
-    action: string
-    onAction: () => void
-    icon: typeof TriangleAlertIcon
-    variant?: 'default' | 'error'
-}) {
-    return (
-        <div
-            className={`flex flex-col gap-3 rounded-sm border p-4 sm:flex-row sm:items-center ${
-                variant === 'error'
-                    ? 'border-destructive/20 bg-destructive/5'
-                    : 'bg-muted/30'
-            }`}
-        >
-            <Icon
-                className={`size-5 shrink-0 ${
-                    variant === 'error'
-                        ? 'text-destructive'
-                        : 'text-muted-foreground'
-                }`}
-            />
-            <div className="min-w-0 flex-1">
-                <p className="font-medium text-sm">{title}</p>
-                <p className="text-muted-foreground text-sm">{description}</p>
-            </div>
-            <Button onClick={onAction} size="sm" variant="outline">
-                <RefreshCwIcon data-icon="inline-start" />
-                {action}
-            </Button>
-        </div>
     )
 }
 
 function EnergySkeleton() {
     return (
-        <Page>
-            <div className="space-y-3">
-                <Skeleton className="h-3 w-32" />
-                <Skeleton className="h-9 w-44" />
-                <Skeleton className="h-4 w-[34rem] max-w-full" />
-            </div>
-            <Skeleton className="h-24" />
+        <EnergyPageFrame>
+            <Skeleton className="h-28" />
             <Skeleton className="h-[26rem]" />
-        </Page>
+        </EnergyPageFrame>
     )
 }
 

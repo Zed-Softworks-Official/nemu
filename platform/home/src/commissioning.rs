@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -73,6 +75,7 @@ pub async fn commission_matter(
 ) -> Result<(), Error> {
     let member = authorize_caller(auth)?;
     state.backup_activity.device_management()?;
+    state.controller_wifi.refuse_while_changing()?;
     let code = request.code.trim().to_string();
     if code.is_empty() {
         return Err(Error::bad_request(
@@ -132,6 +135,7 @@ pub async fn cancel_matter_commission(
         .cancel_commission()
         .await
         .map_err(|error| Error::service_unavailable("cancel_failed", error))?;
+    state.health.adding.matter_ended();
     Ok(())
 }
 
@@ -184,6 +188,10 @@ pub async fn permit_zigbee_join(
         .permit_join(seconds)
         .await
         .map_err(|error| Error::service_unavailable("mqtt_error", error))?;
+    state
+        .health
+        .adding
+        .zigbee_join_is_open_for(Duration::from_secs(seconds.into()));
     Ok(seconds)
 }
 

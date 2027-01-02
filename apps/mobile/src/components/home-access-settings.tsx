@@ -1,48 +1,55 @@
-import { PAIR_AGAIN_ERROR_CODES, useController } from '@nemu/controller'
+import {
+    accessAlreadyRemoved,
+    alreadyRemovedNotice,
+    failureTitle,
+    lastOwnerDetail,
+    leaveHomeConfirmation,
+    leavingNeedsController,
+    removeThisAccessClientConfirmation,
+    thisAccessClientCopy,
+    useController,
+} from '@nemu/controller'
 import { ApiError } from '@nemu/protocol'
 import { useState } from 'react'
 import { View } from 'react-native'
 
+import { Confirmation } from '~/components/confirmation'
 import { useHomeSession } from '~/components/home-session'
 import { Button } from '~/components/ui/button'
+import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { errorMessage, isConnected } from '~/lib/connection'
 
-type Pending = 'remove' | 'leave'
+const THIS_PHONE = thisAccessClientCopy('phone')
+
+type Action = 'remove' | 'leave'
+
+type Asked = { action: Action; reachable: boolean }
+
+type Refusal = { action: Action; message: string }
 
 export function HomeAccessSettings() {
     const { activeHome, clearPairing, switchHome } = useHomeSession()
     const { status, revokeCurrentAccessClient, leaveHome } = useController()
-    const [confirming, setConfirming] = useState<Pending | null>(null)
+    const live = isConnected(status)
+    const [asked, setAsked] = useState<Asked | null>(null)
+    const [wasLive, setWasLive] = useState(live)
     const [busy, setBusy] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const [error, setError] = useState<Refusal | null>(null)
+
+    if (wasLive !== live) {
+        setWasLive(live)
+        if (!busy) setAsked(null)
+    }
 
     if (!activeHome) return null
     const home = activeHome.name
-    const live = isConnected(status)
 
-    if (status.mode === 'offline') {
-        return (
-            <View className="gap-3">
-                <Text accessibilityRole="alert" className="text-sm">
-                    This phone can’t reach {home} on the Home network or
-                    remotely. Removing it here only clears {home} from this
-                    phone.
-                    {` ${home}`} still trusts this phone until an Owner revokes
-                    it from the dashboard.
-                </Text>
-                <View className="flex-row">
-                    <Button
-                        onPress={() => clearPairing()}
-                        title="Remove this phone"
-                        variant="destructive"
-                    />
-                </View>
-            </View>
-        )
-    }
-
-    async function run(action: Pending) {
+    async function run({ action, reachable }: Asked) {
+        if (!reachable) {
+            clearPairing()
+            return
+        }
         setBusy(true)
         setError(null)
         try {
@@ -55,123 +62,91 @@ export function HomeAccessSettings() {
                 switchHome()
             }
         } catch (cause) {
-            if (credentialRejected(cause)) {
+            if (accessAlreadyRemoved(cause)) {
                 if (action === 'leave') {
                     await revokeCurrentAccessClient().catch(() => {})
                 }
-                clearPairing(`This phone was already removed from ${home}.`)
+                clearPairing(alreadyRemovedNotice('phone', home))
                 return
             }
-            setError(describeRefusal(cause, home))
+            setError({ action, message: describeRefusal(cause, home) })
             setBusy(false)
-            setConfirming(null)
+            setAsked(null)
         }
     }
 
-    if (confirming === 'remove') {
-        return (
-            <Confirmation
-                body={`Only this phone loses access to ${home}. Your other phones and browsers keep working.`}
-                busy={busy}
-                confirmTitle="Remove this phone"
-                onCancel={() => setConfirming(null)}
-                onConfirm={() => run('remove')}
-            />
-        )
-    }
-
-    if (confirming === 'leave') {
-        return (
-            <Confirmation
-                body={`Your Membership in ${home} ends. Every phone and browser you use with ${home} loses access, including this one.`}
-                busy={busy}
-                confirmTitle="Leave"
-                onCancel={() => setConfirming(null)}
-                onConfirm={() => run('leave')}
-            />
-        )
+    function ask(action: Action) {
+        setError(null)
+        setAsked({ action, reachable: live })
     }
 
     return (
         <View className="gap-3">
-            {live ? null : (
+            <View className="gap-1">
+                <Text
+                    accessibilityRole="header"
+                    className="font-medium text-lg"
+                >
+                    {THIS_PHONE.title}
+                </Text>
+                <Text className="text-muted-foreground text-sm leading-relaxed">
+                    {THIS_PHONE.description}
+                </Text>
+            </View>
+            {asked ? (
+                <Confirmation
+                    busy={busy}
+                    copy={
+                        asked.action === 'leave'
+                            ? leaveHomeConfirmation(home)
+                            : removeThisAccessClientConfirmation({
+                                  accessClient: 'phone',
+                                  home,
+                                  reachable: asked.reachable,
+                              })
+                    }
+                    onCancel={() => setAsked(null)}
+                    onConfirm={() => void run(asked)}
+                />
+            ) : (
+                <View className="flex-row flex-wrap gap-2">
+                    <Button
+                        disabled={status.mode === 'probing'}
+                        onPress={() => ask('remove')}
+                        title={THIS_PHONE.remove}
+                        variant="outline"
+                    />
+                    <Button
+                        disabled={!live}
+                        onPress={() => ask('leave')}
+                        title={`Leave ${home}`}
+                        variant="destructive"
+                    />
+                </View>
+            )}
+            {live || asked ? null : (
                 <Text className="text-muted-foreground text-sm">
-                    Connecting to {home}…
+                    {leavingNeedsController('phone')}
                 </Text>
             )}
-            <View className="flex-row">
-                <Button
-                    disabled={!live}
-                    onPress={() => setConfirming('remove')}
-                    title={`Remove this phone from ${home}`}
-                    variant="outline"
-                />
-            </View>
-            <View className="flex-row">
-                <Button
-                    disabled={!live}
-                    onPress={() => setConfirming('leave')}
-                    title={`Leave ${home}`}
-                    variant="destructive"
-                />
-            </View>
             {error ? (
-                <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
-                </Text>
+                <Notice
+                    description={error.message}
+                    title={
+                        error.action === 'leave'
+                            ? failureTitle.leaveHome(home)
+                            : failureTitle.removeThisAccessClient('phone')
+                    }
+                    tone="destructive"
+                />
             ) : null}
         </View>
     )
 }
 
-function Confirmation({
-    body,
-    busy,
-    confirmTitle,
-    onCancel,
-    onConfirm,
-}: {
-    body: string
-    busy: boolean
-    confirmTitle: string
-    onCancel: () => void
-    onConfirm: () => void
-}) {
-    return (
-        <View className="gap-3">
-            <Text className="text-sm">{body}</Text>
-            <View className="flex-row gap-3">
-                <Button
-                    disabled={busy}
-                    onPress={onConfirm}
-                    title={confirmTitle}
-                    variant="destructive"
-                />
-                <Button
-                    disabled={busy}
-                    onPress={onCancel}
-                    title="Cancel"
-                    variant="ghost"
-                />
-            </View>
-        </View>
-    )
-}
-
-const REMOVED_CODES = new Set<string>([
-    'unauthorized',
-    'not_found',
-    'inactive_membership',
-    ...PAIR_AGAIN_ERROR_CODES,
-])
-
-function credentialRejected(cause: unknown): boolean {
-    return cause instanceof ApiError && REMOVED_CODES.has(cause.code)
-}
-
 function describeRefusal(cause: unknown, home: string): string {
     if (cause instanceof ApiError && cause.code === 'last_owner') {
-        return `You are the only Owner of ${home}, so you can’t leave it. Manage this Home’s Members from the dashboard instead.`
+        return lastOwnerDetail(home)
     }
     return errorMessage(cause, 'The Controller did not accept the request.')
 }

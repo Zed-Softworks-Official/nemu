@@ -77,15 +77,18 @@ describe.each([
 
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
         expect(screen.getByLabelText('CPU temperature: 48.5 °C')).toBeTruthy()
-        expect(screen.getByLabelText('RAM: 2.0 GB of 8.0 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Disk: 8.0 GB of 32.0 GB')).toBeTruthy()
+        expect(screen.getByLabelText('Memory: 2.0 GB of 8.0 GB')).toBeTruthy()
+        expect(
+            screen.getByLabelText('Disk used: 8.0 GB of 32.0 GB')
+        ).toBeTruthy()
         expect(screen.getByLabelText('Disk free: 24.0 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Database: 256.0 MB')).toBeTruthy()
+        expect(screen.getByLabelText('Database size: 256.0 MB')).toBeTruthy()
         expect(
             screen.getByLabelText('History: 128.0 MB of 2.0 GB')
         ).toBeTruthy()
         expect(screen.getByLabelText('Free-space floor: 8.0 GB')).toBeTruthy()
         expect(screen.getByLabelText('Platform version: 0.3.0')).toBeTruthy()
+        expect(screen.getByLabelText('nemuOS version: 0.2.0')).toBeTruthy()
         expect(screen.getByLabelText('Release channel: Stable')).toBeTruthy()
         expect(screen.getByLabelText('Core uptime: 10 min')).toBeTruthy()
         expect(screen.getByLabelText('Host uptime: 1 h')).toBeTruthy()
@@ -161,15 +164,28 @@ describe('System screen readings', () => {
             await screen.findByLabelText('CPU temperature: 81 °C, critical')
         ).toBeTruthy()
         expect(
-            screen.getByLabelText('RAM: 7.0 GB of 8.0 GB, warning')
+            screen.getByLabelText('Memory: 7.0 GB of 8.0 GB, warning')
         ).toBeTruthy()
         expect(
             screen.getByLabelText('PostgreSQL: Down for 2 min, critical')
         ).toBeTruthy()
         expect(tone('CPU temperature')).toContain('text-destructive')
-        expect(tone('RAM')).toContain('text-warning')
+        expect(tone('Memory')).toContain('text-warning')
         expect(tone('PostgreSQL')).toContain('text-destructive')
         expect(tone('CPU')).toContain('text-foreground')
+    })
+
+    it.each([
+        ['notFound', /^No Zigbee coordinator found/],
+        ['found', /^The Zigbee coordinator is plugged in/],
+    ] as const)('says why Zigbee is down when its coordinator is %s', async (coordinator, note) => {
+        const controller = lake('member', { lanReachable: true })
+        controller.takeServiceDown('zigbee')
+        controller.systemStatus.zigbeeCoordinator = coordinator
+        await renderSystem(controller)
+
+        expect(await screen.findByText(note)).toBeTruthy()
+        expect(screen.getAllByText(/Zigbee coordinator/)).toHaveLength(1)
     })
 
     it('says a missing sensor is unavailable instead of showing 0', async () => {
@@ -182,10 +198,20 @@ describe('System screen readings', () => {
         await renderSystem(controller)
 
         expect(
-            await screen.findByLabelText('CPU temperature: Unavailable')
+            await screen.findByLabelText('CPU temperature: Unknown')
         ).toBeTruthy()
         expect(tone('CPU temperature')).toContain('text-muted-foreground')
         expect(screen.queryByText(/^0 °C$/)).toBeNull()
+    })
+
+    it('says the nemuOS version is unknown when the Controller sends none', async () => {
+        const controller = lake('member', { lanReachable: true })
+        controller.systemStatus.identity.osVersion = null
+        await renderSystem(controller)
+
+        expect(
+            await screen.findByLabelText('nemuOS version: Unknown')
+        ).toBeTruthy()
     })
 
     it('shows a service it does not know under its own name', async () => {
@@ -234,6 +260,7 @@ describe('System screen refresh', () => {
         }
 
         expect(await screen.findByLabelText('CPU: 95%, warning')).toBeTruthy()
+        expect(screen.getByText('95% · Warning')).toBeTruthy()
     })
 
     it('reads once per refresh interval on its own clock', async () => {
@@ -283,11 +310,13 @@ describe('System screen while the Controller is unreachable', () => {
         controller.goOffline()
         await fireEvent.press(screen.getByText('Reprobe'))
 
-        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
         expect(
-            screen.getByText('This phone reaches the Home network.')
+            await screen.findByText('Can’t reach the Controller')
         ).toBeTruthy()
-        expect(screen.getByText('This phone reaches the Relay.')).toBeTruthy()
+        expect(
+            screen.getByText(/This phone reaches the Home network\./)
+        ).toBeTruthy()
+        expect(screen.getByText(/This phone reaches the Relay\./)).toBeTruthy()
         expect(screen.getByText('Last updated 3 min ago')).toBeTruthy()
         expect(screen.getByLabelText('CPU: 12.5%, last known')).toBeTruthy()
         expect(tone('CPU')).toContain('text-muted-foreground')
@@ -312,7 +341,9 @@ describe('System screen while the Controller is unreachable', () => {
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
         controller.goOffline()
         await fireEvent.press(screen.getByText('Reprobe'))
-        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeTruthy()
 
         clock.now = new Date('2026-11-30T12:10:00Z')
 
@@ -333,18 +364,20 @@ describe('System screen while the Controller is unreachable', () => {
         controller.clientNetwork.relay = false
         await renderSystem(controller)
 
-        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
         expect(
-            screen.getByText('This phone is not on the Home network.')
+            await screen.findByText('Can’t reach the Controller')
         ).toBeTruthy()
         expect(
-            screen.getByText('This phone cannot reach the Relay.')
+            screen.getByText(/This phone is not on the Home network\./)
+        ).toBeTruthy()
+        expect(
+            screen.getByText(/This phone can’t reach the Relay\./)
         ).toBeTruthy()
         expect(screen.queryByLabelText(/^CPU:/)).toBeNull()
         expect(controller.systemStatusRequests).toEqual([])
     })
 
-    it("says when this phone can't tell whether it is on the Home network", async () => {
+    it('says when this phone can’t tell whether it is on the Home network', async () => {
         const controller = lake('member', {
             lanReachable: false,
             relayReachable: false,
@@ -352,13 +385,32 @@ describe('System screen while the Controller is unreachable', () => {
         controller.clientNetwork.homeNetworkSignal = false
         await renderSystem(controller)
 
-        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeTruthy()
         expect(
             screen.getByText(
-                'This phone can’t tell whether it is on the Home network.'
+                /This phone can’t tell whether it is on the Home network\./
             )
         ).toBeTruthy()
-        expect(screen.getByText('This phone reaches the Relay.')).toBeTruthy()
+        expect(screen.getByText(/This phone reaches the Relay\./)).toBeTruthy()
+    })
+
+    it('reaches for the Controller again on Try again', async () => {
+        const controller = lake('member', {
+            lanReachable: false,
+            relayReachable: false,
+        })
+        await renderSystem(controller)
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeTruthy()
+
+        controller.lanReachable = true
+        await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+
+        expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
+        expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
     })
 
     it('goes live again once the Controller answers', async () => {
@@ -367,13 +419,15 @@ describe('System screen while the Controller is unreachable', () => {
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
         controller.goOffline()
         await fireEvent.press(screen.getByText('Reprobe'))
-        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
+        expect(
+            await screen.findByText('Can’t reach the Controller')
+        ).toBeTruthy()
 
         controller.lanReachable = true
         await fireEvent.press(screen.getByText('Reprobe'))
 
         await waitFor(() =>
-            expect(screen.queryByText('Controller unreachable')).toBeNull()
+            expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
         )
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
     })
@@ -393,6 +447,24 @@ describe('System screen when the read fails', () => {
             await screen.findByText('The Controller did not answer')
         ).toBeTruthy()
         expect(screen.getByLabelText('CPU: 12.5%, last known')).toBeTruthy()
+    })
+
+    it('offers to try the first read again', async () => {
+        const controller = lake('member', { lanReachable: true })
+        const { readSystemStatus } = controller
+        controller.readSystemStatus = () => {
+            throw new Error('The Controller did not answer')
+        }
+        await renderSystem(controller)
+        expect(
+            await screen.findByText('Couldn’t load the System status')
+        ).toBeTruthy()
+
+        controller.readSystemStatus = readSystemStatus
+        await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+
+        expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
+        expect(screen.queryByText('Couldn’t load the System status')).toBeNull()
     })
 })
 
@@ -446,7 +518,7 @@ describe('Restarting a service', () => {
         controller.goOffline()
         await fireEvent.press(screen.getByText('Reprobe'))
 
-        await screen.findByText('Controller unreachable')
+        await screen.findByText('Can’t reach the Controller')
         expect(screen.getByLabelText(/^Zigbee: Down for/)).toBeTruthy()
         expect(screen.queryByRole('button', RESTART)).toBeNull()
     })
@@ -555,9 +627,12 @@ describe('Restarting a service', () => {
 
         await confirmRestart()
 
-        expect(await screen.findByRole('alert')).toHaveTextContent(
-            'The Restarter isn’t available. Restart it on the Controller, then try again.'
-        )
+        expect(
+            await screen.findByText(
+                'The Restarter isn’t available. Restart it on the Controller, then try again.'
+            )
+        ).toBeTruthy()
+        expect(screen.getByText('Couldn’t restart Zigbee')).toBeTruthy()
         expect(
             screen.getByText('sudo systemctl restart nemu-restarter')
         ).toBeTruthy()

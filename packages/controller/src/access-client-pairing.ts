@@ -90,22 +90,22 @@ const MESSAGES: Record<PairingFailureReason, string> = {
     controller_id_mismatch:
         'This isn’t your Home’s Controller. Something on this network is pretending to be it, so nothing was sent.',
     claim_window_closed:
-        'The Claim window for this Controller has closed. Run `nemu-core claim open` on the Controller’s host, then try again.',
+        'The Claim window for this Controller has closed. Unplug the Controller, wait ten seconds, plug it in again, then try again.',
     not_a_member:
         'This account is not a member of this Home. Ask an Owner to invite it, then try again.',
-    approval_denied: 'This device was denied.',
+    approval_denied: 'Someone in the Home denied this request.',
     approval_expired:
-        'Nobody approved this device within 5 minutes. Try again and approve it from another device.',
+        'Nobody approved this request within 5 minutes. Try again and approve it from a paired phone or browser.',
     too_many_pending_approvals:
-        'This account already has too many devices waiting for approval. Approve or deny them first.',
+        'This account already has too many approval requests waiting. Approve or deny them first.',
     wrong_home:
         'The Controller on this network belongs to a different Home. Join the Wi-Fi network of the Home you selected.',
     not_on_home_network:
         'Pair at home: join this Home’s Wi-Fi network and try again. Pairing, and accepting an invitation, need the Home network.',
     revoked:
-        'This Home no longer accepts this device. Ask an Owner to approve it again, at home.',
+        'This phone or browser was revoked from this Home. Pair it again at home.',
     unreachable:
-        'Could not reach this Home on the local network. Check that the Controller is on and try again.',
+        'Couldn’t reach this Home on the Home network. Check that the Controller is on and try again.',
     unknown: 'Pairing failed. Try again.',
 }
 
@@ -122,7 +122,7 @@ const REASONS: Partial<Record<string, PairingFailureReason>> = {
 }
 
 const CORE_REFUSAL_MESSAGES: Partial<Record<string, string>> = {
-    invalid_account_proof: 'Sign in again to pair this device.',
+    invalid_account_proof: 'Sign in again to pair.',
     account_proof_unavailable:
         'This Controller can’t check your account right now. Make sure it is online, then try again.',
     invalid_pair_proof:

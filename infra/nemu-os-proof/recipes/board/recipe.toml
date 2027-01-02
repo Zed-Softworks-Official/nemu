@@ -1,0 +1,5 @@
+description = "Everything that differs between the boards. The other half is `target` in rugix-bakery.toml."
+priority = 60
+
+[parameters.board]
+description = "pi5 or vm."

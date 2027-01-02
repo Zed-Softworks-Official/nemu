@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ApiError, NOT_CONNECTED_ERROR_CODE } from '@nemu/protocol'
+import { ApiError } from '@nemu/protocol'
 import { createMemoryRelayCounter } from '../relay-counter.ts'
 import { EnvelopeClient } from './envelope-client.ts'
 import { FakeLinkController } from './fake-local-link.ts'
@@ -195,7 +195,7 @@ describe('EnvelopeClient over a Local link', () => {
         }
     })
 
-    it('fails a request in flight at once when Core closes the link', async () => {
+    it('fails a request in flight at once, without claiming it was never sent, when Core closes the link', async () => {
         const { controller, core, client } = await overLocalLink()
         controller.answer = (message) =>
             message.type === 'watchCapabilityChanges'
@@ -214,8 +214,7 @@ describe('EnvelopeClient over a Local link', () => {
         await assert.rejects(
             pending,
             (error: unknown) =>
-                error instanceof ApiError &&
-                error.code === NOT_CONNECTED_ERROR_CODE
+                error instanceof ApiError && error.code === 'network_error'
         )
         assert.equal(closed, 1)
         client.disconnect()
@@ -233,7 +232,7 @@ describe('EnvelopeClient over a Local link', () => {
         }
     })
 
-    it('commissions Matter, which only a Local link may carry', async () => {
+    it('commissions Matter over a Local link', async () => {
         const { client } = await overLocalLink()
         await client.connect()
         try {
