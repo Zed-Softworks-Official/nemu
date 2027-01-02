@@ -65,11 +65,13 @@ pub(crate) fn download(
     url: &str,
     connect_secs: u32,
     stalled_after_secs: u32,
+    max_bytes: u64,
 ) -> Result<Option<Vec<u8>>, String> {
     let output = Command::new("curl")
         .args(["-sS", "-L", "--connect-timeout", &connect_secs.to_string()])
         .args(["--speed-limit", STALLED_BYTES_PER_SEC])
         .args(["--speed-time", &stalled_after_secs.to_string()])
+        .args(["--max-filesize", &max_bytes.to_string()])
         .args(["-w", "%{http_code}"])
         .arg(url)
         .stdin(Stdio::null())

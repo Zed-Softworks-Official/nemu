@@ -87,12 +87,14 @@ struct ManifestLimits {
     answer_within: Duration,
     connect_secs: u32,
     stalled_after_secs: u32,
+    max_bytes: u64,
 }
 
 const MANIFEST_LIMITS: ManifestLimits = ManifestLimits {
     answer_within: Duration::from_secs(20),
     connect_secs: 15,
     stalled_after_secs: 30,
+    max_bytes: 256 << 20,
 };
 
 #[derive(Clone)]
@@ -161,9 +163,10 @@ impl RemoteManifestHost {
         let ManifestLimits {
             connect_secs,
             stalled_after_secs,
+            max_bytes,
             ..
         } = self.limits;
-        match manifest_download::download(&url, connect_secs, stalled_after_secs) {
+        match manifest_download::download(&url, connect_secs, stalled_after_secs, max_bytes) {
             Ok(Some(bytes)) => {
                 if let Err(error) = self.keep(channel, &bytes) {
                     eprintln!("updater: {error}");

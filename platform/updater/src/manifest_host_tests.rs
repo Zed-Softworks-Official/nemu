@@ -12,6 +12,7 @@ use crate::{ReleaseChannel, files};
 const SLOW: Duration = Duration::from_secs(3);
 const BOUNDED: Duration = Duration::from_secs(6);
 const KEPT: &[u8] = b"kept";
+const MAX_BYTES: u64 = 100_000;
 
 fn asks_once(home: &TempHome, server: &Server) -> RemoteManifestHost {
     host(home, server, ManifestCaller::AsksOnce)
@@ -27,6 +28,7 @@ fn host(home: &TempHome, server: &Server, caller: ManifestCaller) -> RemoteManif
             answer_within: Duration::from_secs(1),
             connect_secs: 1,
             stalled_after_secs: 1,
+            max_bytes: MAX_BYTES,
         },
         ..RemoteManifestHost::new(home.path(), &server.url, caller)
     }
@@ -186,6 +188,33 @@ fn a_download_that_stalls_or_never_answers_falls_back_to_the_kept_manifest_in_ti
     });
 
     assert!(started.elapsed() < BOUNDED, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_download_that_never_ends_stops_at_the_size_limit() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&sent);
+    let server = Server::new(move |socket| {
+        write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")?;
+        loop {
+            socket.write_all(&[b'x'; 10_000])?;
+            counted.fetch_add(10_000, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let home = home_keeping_a_manifest();
+
+    let fetched = asks_once(&home, &server).fetch(ReleaseChannel::Stable);
+    std::thread::sleep(SLOW);
+    let sent_by_then = sent.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(1));
+
+    assert_eq!(fetched, Ok(Some(KEPT.to_vec())));
+    assert_eq!(
+        sent.load(Ordering::SeqCst),
+        sent_by_then,
+        "it still downloads"
+    );
 }
 
 #[test]
