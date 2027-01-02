@@ -151,6 +151,22 @@ os/local-recovery.test.sh    # in a container, with the drives, Rugix and system
 It cuts the power before every command of a Factory reset in turn, with the stick left in and
 pulled out. No USB stick has been plugged into a Raspberry Pi 5 to try any of this.
 
+## Trial guard
+
+[nemu-trial-guard.service](recipes/nemu/files/usr/lib/systemd/system/nemu-trial-guard.service)
+runs [trial-guard](recipes/nemu/files/usr/lib/nemu-os/trial-guard), which restarts the
+Controller when nothing has confirmed a Trial start in time. The boot loader then starts the
+previous System slot.
+
+Rugix says whether a start is a trial. When it can't, the guard goes by what Rugix told
+[its hook](recipes/nemu/files/etc/rugix/hooks/boot/post-init/10-nemu-requires-commit) just
+before systemd started, which is in `/run/nemu-os/requires-commit`. Without `true` there, the
+guard leaves the Controller alone. Rugix also says `true` when it can't read the default slot.
+
+```sh
+os/trial-guard.test.sh    # in a container, with Rugix, systemd and the clock replaced
+```
+
 ## Change the image
 
 | Where | What |
