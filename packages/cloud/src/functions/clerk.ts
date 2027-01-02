@@ -1,6 +1,7 @@
 import { v } from 'convex/values'
 import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
 import { reevaluate } from '../lib/cloudBackups'
+import { forgetAccountHealthPush } from '../lib/healthPush'
 import { json, jsonError } from '../lib/http'
 import { homesOwnedBy } from '../lib/plans'
 import { internal } from './_generated/api'
@@ -71,6 +72,7 @@ export const forgetAccountPlan = internalMutation({
     handler: async (ctx, { accountId, eventAt }) => {
         const row = await planRow(ctx, accountId)
         if (row) await ctx.db.delete(row._id)
+        await forgetAccountHealthPush(ctx, accountId)
         const deleted = await deletion(ctx, accountId)
         if (!deleted) {
             await ctx.db.insert('deletedAccounts', {

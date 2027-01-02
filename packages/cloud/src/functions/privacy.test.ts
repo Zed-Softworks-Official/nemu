@@ -90,9 +90,18 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'expiresAt',
         'usedAt',
     ],
+    healthPushTokens: [
+        'accountId',
+        'controllerId',
+        'accessClientId',
+        'expoPushToken',
+    ],
 }
 
-const NOT_CREDENTIALS = new Set(['cloudBackupGrants.tokenHash'])
+const NOT_CREDENTIALS = new Set([
+    'cloudBackupGrants.tokenHash',
+    'healthPushTokens.expoPushToken',
+])
 
 const KEY_NAME = /key|recovery|secret|seed|wrap/i
 

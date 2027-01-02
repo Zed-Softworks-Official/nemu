@@ -23,6 +23,7 @@ import {
     registerHttp,
     sessionHttp,
 } from './controllers'
+import { healthAlertHttp } from './healthPush'
 
 const http = httpRouter()
 
@@ -240,6 +241,12 @@ http.route({
     path: '/controllers/claim-window',
     method: 'POST',
     handler: claimWindowHttp,
+})
+
+http.route({
+    path: '/controllers/health-alert',
+    method: 'POST',
+    handler: healthAlertHttp,
 })
 
 http.route({
