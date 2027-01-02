@@ -170,12 +170,13 @@ export async function coveredHomes(
     const plan = await accountPlan(ctx, accountId)
     if (plan === 'community') return []
     const owned = await homesOwnedBy(ctx, accountId)
-    if (!rollout().enforceHomes) return owned
+    const limit = PLAN_CATALOG[plan].homes
+    if (!rollout().enforceHomes || owned.length <= limit) return owned
     const chosen = (await chosenHomes(ctx, accountId))
         .map((row) => row.controllerId)
         .filter((controllerId) => owned.includes(controllerId))
     const homes = new Set([...chosen, ...(await byRegistration(ctx, owned))])
-    return [...homes].slice(0, PLAN_CATALOG[plan].homes)
+    return [...homes].slice(0, limit)
 }
 
 export type Entitlement = {
@@ -208,4 +209,12 @@ export async function homeEntitlement(
         payer = null
     }
     return { plan, retention: PLAN_RETENTION[plan], source, payer }
+}
+
+export async function mayUseRelay(
+    ctx: QueryCtx,
+    controllerId: string
+): Promise<boolean> {
+    if (!rollout().enforceRelay) return true
+    return (await homeEntitlement(ctx, controllerId)).source !== null
 }

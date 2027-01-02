@@ -87,7 +87,9 @@ export const registerController = internalMutation({
         }
 
         if (existing) {
-            await ctx.db.patch(existing._id, { name: args.name })
+            if (existing.name !== args.name) {
+                await ctx.db.patch(existing._id, { name: args.name })
+            }
             return null
         }
 

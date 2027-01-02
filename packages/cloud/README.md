@@ -88,6 +88,31 @@ stores nothing.
 
 The apps read `plans:overview` (the Account) and `plans:home` (one Home).
 
+### Remote access through the Relay
+
+With `PLANS_ENFORCE_RELAY` on, `relay:send` refuses a request for a Home that
+isn't covered with the code `relay_plan_required`. It checks the Membership
+first, so nobody outside the Home learns about its Plan. The Relay never looks
+inside an envelope, and encryption is the same on every Plan.
+
+- A request the Relay accepted before is still delivered, answered, read and
+  acknowledged.
+- A push to a Home that isn't covered is dropped and answered with success, so
+  released Controllers don't try again.
+- Registration, claiming, Memberships, Invitations, Local link setup and
+  listing, downloading and restoring Cloud backups never check a Plan. Neither
+  does a Channel handoff over a Local link. Over the Relay, a handoff is a
+  request like any other.
+
+`homeEntitlement` runs on each request and push, so keep what it reads rarely
+written: a write to any of it makes a request running at the same time start
+over. That is why registering a Controller again under the same name writes
+nothing, and why `coveredHomes` reads `controllers` only when an Account owns
+more Homes than its Plan covers. Measured on a local backend on 2027-01-01, a
+send reads 14 documents (4.3 KB) instead of 8 (2.2 KB) for one Owner with one
+Home, and 51 (18.6 KB) for three Owners with ten Homes each. The median time
+was 63 ms and 69 ms, against 64 ms and 61 ms with the rule off.
+
 ### Plans from Clerk
 
 Clerk Billing holds each subscription, and its webhook at `/clerk/webhook` sets
@@ -167,7 +192,7 @@ value is exactly `true`.
 | `PLANS_TRIALS` | Owners can start Trials from this deployment. Turning it off doesn't end a running Trial |
 | `PLANS_ENFORCE_HOMES` | A Plan covers only as many Homes as it allows. Off, it covers every Home its Account owns |
 | `PLANS_ENFORCE_STORAGE` | Nothing yet (NEM-611) |
-| `PLANS_ENFORCE_RELAY` | Nothing but what `plans:home` reports as `relayAllowed`, until NEM-612 |
+| `PLANS_ENFORCE_RELAY` | The Relay takes new requests only for a Covered Home |
 
 | Variable | Development | Canary | Production |
 | --- | --- | --- | --- |
@@ -242,9 +267,21 @@ npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment pr
 2. **Trials.** `npx convex env set PLANS_TRIALS true --deployment $TARGET`.
    Start one on a test Home. On Canary, check that `npx convex data trials`
    shows the same dates on both deployments.
-3. **Enforcement**, once Owners have had time to choose their Homes:
+3. **Home limit**, once Owners have had time to choose their Homes:
    `npx convex env set PLANS_ENFORCE_HOMES true --deployment $TARGET`. Homes
    over the limit start their 30-day grace at the next hourly sweep.
+4. **Relay.** Keep this order on Canary and again on production:
+   1. Release the dashboard and the mobile app that know
+      `relay_plan_required`, and give people time to update. Older ones don't
+      back off. Measured, they sent 3 to 67 refused requests a minute, against
+      1 for the new ones. The mobile app talks only to production, so Canary
+      needs only the dashboard.
+   2. Check that `PLANS_TRIALS` is on, so that every new Home can still try
+      the Relay.
+   3. `npx convex env set PLANS_ENFORCE_RELAY true --deployment $TARGET`.
+   4. Open a Home without a Plan or a Trial away from its home network. It
+      should say that remote access needs a Plan, and still work on the home
+      network. Then open a Covered Home away from home.
 
 To undo a step, set its switch to `false`. Homes covered again leave the grace
 at the next sweep, with their Cloud backups, if it is within the 30 days.

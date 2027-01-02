@@ -1,3 +1,4 @@
+import { RELAY_PLAN_REQUIRED_ERROR_CODE } from '@nemu/protocol'
 import { signedMembershipProjectionSchema } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
 import { requireControllerIdentity } from '../lib/auth'
@@ -10,6 +11,7 @@ import {
     routesAccessClient,
     signedMembershipProjectionValidator,
 } from '../lib/membershipRoutes'
+import { mayUseRelay } from '../lib/plans'
 import {
     CLEANUP_BATCH_SIZE,
     checkSealedRequest,
@@ -88,7 +90,9 @@ async function writeToClient(ctx: MutationCtx, input: SealedToClient) {
     }
 
     const isPush = 'counter' in header
-    if (!isPush) {
+    if (isPush) {
+        if (!(await mayUseRelay(ctx, header.controllerId))) return null
+    } else {
         const answered = await ctx.db
             .query('relayMessages')
             .withIndex('by_request', (q) =>
@@ -169,6 +173,9 @@ export const send = authedMutation({
             !(await isRoutedTo(ctx, header.controllerId, header.accessClientId))
         ) {
             throw relayError('no_membership')
+        }
+        if (!(await mayUseRelay(ctx, header.controllerId))) {
+            throw relayError(RELAY_PLAN_REQUIRED_ERROR_CODE)
         }
 
         const now = Date.now()
@@ -316,7 +323,7 @@ export const respondAsController = mutation({
     args: {
         sealed: sealedToClientValidator,
     },
-    returns: v.id('relayMessages'),
+    returns: v.union(v.id('relayMessages'), v.null()),
     handler: async (ctx, args) => {
         const { controllerId } = await requireControllerIdentity(ctx)
         if (args.sealed.header.controllerId !== controllerId) {
@@ -331,7 +338,7 @@ export const respondInternal = internalMutation({
         controllerId: v.string(),
         sealed: sealedToClientValidator,
     },
-    returns: v.id('relayMessages'),
+    returns: v.union(v.id('relayMessages'), v.null()),
     handler: async (ctx, args) => {
         if (args.sealed.header.controllerId !== args.controllerId) {
             throw relayError('wrong_controller')
