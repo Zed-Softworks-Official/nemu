@@ -221,6 +221,59 @@ describe('An Owner without a Plan', () => {
     })
 })
 
+describe('Cloud backups kept by another deployment', () => {
+    const whale = (used: number) => ({
+        overview: fakePlanOverview('whale', { usedBytes: used }),
+        home: fakeHomePlan('whale', 'plan', {
+            backup: {
+                retention: 30,
+                usedBytes: used,
+                allowedBytes: 3_000_000_000,
+            },
+        }),
+    })
+    const showBoth = (stored: { overview?: unknown; home?: unknown }) => {
+        const backups = new FakePlansConvex(whale(0))
+        backups.show(stored)
+        renderWithController(
+            <PlansHost backups={backups} convex={new FakePlansConvex(whale(0))}>
+                <PlanPage />
+            </PlansHost>,
+            new FakeController({
+                controllerId: 'lake',
+                acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
+            })
+        )
+        return backups
+    }
+    const storage = async (heading: string) =>
+        (await facts(heading))['Cloud backup storage']
+
+    it('count towards the storage shown, and follow new backups', async () => {
+        const backups = showBoth(whale(2_500_000))
+        await waitFor(async () => {
+            expect(await storage('Your Plan')).toMatch(/^2\.5 MB of /)
+            expect(await storage('Lake House')).toBe('2.5 MB of 3 GB')
+        })
+
+        act(() => backups.show(whale(5_000_000)))
+        expect(await storage('Your Plan')).toMatch(/^5 MB of /)
+        expect(await storage('Lake House')).toBe('5 MB of 3 GB')
+    })
+
+    it('leave the storage out while it can’t be read', async () => {
+        showBoth({
+            overview: new Error('offline'),
+            home: new Error('offline'),
+        })
+        expect(await facts('Lake House')).toMatchObject({
+            'Cloud backups kept': 'Newest 30',
+        })
+        expect(await storage('Lake House')).toBeUndefined()
+        expect(await storage('Your Plan')).toBeUndefined()
+    })
+})
+
 describe('A Trial', () => {
     it('counts down without a warning while it has weeks left', async () => {
         show(

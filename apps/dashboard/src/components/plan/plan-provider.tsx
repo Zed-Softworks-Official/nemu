@@ -1,24 +1,33 @@
 'use client'
 
-import { api, useConvexAuth } from '@nemu/cloud'
+import { useConvexAuth } from '@nemu/cloud'
 import { getRememberedControllerId, useController } from '@nemu/controller'
 import { usePlansOf } from '@nemu/controller/plan-hooks'
-import type { PlansApi } from '@nemu/controller/plans'
-import type { ReactNode } from 'react'
+import { type ReactNode, useMemo } from 'react'
+import { plansApi } from './plans-api'
 import { PlansContext } from './plans-context'
-
-export const plansApi: PlansApi = {
-    overview: api.plans.overview,
-    home: api.plans.home,
-}
+import { useBackupStorage } from './use-backup-storage'
 
 export function PlanProvider({ children }: { children: ReactNode }) {
     const { isAuthenticated } = useConvexAuth()
-    const { controllerId } = useController().status
-    const plans = usePlansOf({
+    const { status } = useController()
+    const controllerId = status.controllerId ?? getRememberedControllerId()
+    const read = usePlansOf({
         api: plansApi,
-        controllerId: controllerId ?? getRememberedControllerId(),
+        controllerId,
         signedIn: isAuthenticated,
     })
+    const { inOverview, inHome } = useBackupStorage(controllerId)
+    const plans = useMemo(
+        () =>
+            read.state === 'loaded'
+                ? {
+                      ...read,
+                      overview: inOverview(read.overview),
+                      home: inHome(read.home),
+                  }
+                : read,
+        [inHome, inOverview, read]
+    )
     return <PlansContext value={plans}>{children}</PlansContext>
 }

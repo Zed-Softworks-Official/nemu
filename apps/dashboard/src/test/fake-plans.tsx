@@ -6,6 +6,7 @@ import {
 import type { HomePlan, PlanOverview } from '@nemu/controller/plans'
 import type { ReactNode } from 'react'
 import { PlanProvider } from '~/components/plan/plan-provider'
+import { CloudBackupConvexProvider } from '~/lib/cloud-backup-convex'
 import { useAuth } from './fake-clerk'
 
 const FUNCTION_NAME = Symbol.for('functionName')
@@ -103,17 +104,24 @@ export class FakePlansConvex {
 
 export function PlansHost({
     convex,
+    backups = convex,
     children,
 }: {
     convex: FakePlansConvex
+    backups?: FakePlansConvex
     children: ReactNode
 }) {
     return (
-        <ConvexProviderWithClerk
-            client={convex as unknown as ConvexReactClient}
-            useAuth={useAuth}
+        <CloudBackupConvexProvider
+            client={backups as unknown as ConvexReactClient}
+            main={convex as unknown as ConvexReactClient}
         >
-            <PlanProvider>{children}</PlanProvider>
-        </ConvexProviderWithClerk>
+            <ConvexProviderWithClerk
+                client={convex as unknown as ConvexReactClient}
+                useAuth={useAuth}
+            >
+                <PlanProvider>{children}</PlanProvider>
+            </ConvexProviderWithClerk>
+        </CloudBackupConvexProvider>
     )
 }
