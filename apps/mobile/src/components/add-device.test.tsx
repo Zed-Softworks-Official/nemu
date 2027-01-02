@@ -5,7 +5,7 @@ import {
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
 import type { Device, SessionRole } from '@nemu/protocol'
-import { Slot } from 'expo-router'
+import { router, Slot } from 'expo-router'
 import {
     act,
     fireEvent,
@@ -16,7 +16,7 @@ import {
 import { useEffect, useState } from 'react'
 
 import {
-    AddDeviceSheet,
+    AddDeviceScreen,
     type CodeScanner,
     DevicesTab,
 } from '~/components/add-device'
@@ -167,7 +167,7 @@ async function renderDevicesTab(
             '(app)/(tabs)/(energy)/energy': () => null,
             '(app)/(tabs)/(home,devices,energy)/add-device': camera
                 ? require('../app/(app)/(tabs)/(home,devices,energy)/add-device')
-                : () => <AddDeviceSheet onClose={() => {}} />,
+                : () => <AddDeviceScreen onClose={() => {}} />,
         },
         { initialUrl }
     )
@@ -622,8 +622,8 @@ describe('Adding a Device while the connection changes', () => {
     })
 })
 
-describe('The add-Device sheet', () => {
-    it('opens above the Devices tab and hands it back when closed', async () => {
+describe('The Add Device screen', () => {
+    it('opens as a screen on the Devices tab and goes back to it', async () => {
         const rendered = await renderDevicesTab(home(true))
         await startAdding()
 
@@ -639,9 +639,9 @@ describe('The add-Device sheet', () => {
             screen.container.queryAll(
                 (node) => node.props.stackPresentation === 'formSheet'
             )
-        ).toHaveLength(1)
+        ).toHaveLength(0)
 
-        await press('Done')
+        await press('Go back')
 
         expect(rendered.getSegments()).toEqual([
             '(app)',
@@ -652,7 +652,7 @@ describe('The add-Device sheet', () => {
         expect(button('Add Device')).toBeTruthy()
     })
 
-    it('stops commissioning on the Controller when closed', async () => {
+    it('stops commissioning on the Controller when left by going back', async () => {
         const controller = home(true)
         await renderDevicesTab(controller)
         await startAdding()
@@ -660,8 +660,20 @@ describe('The add-Device sheet', () => {
         await press('Start searching')
         await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(180))
 
-        await press('Done')
+        await press('Go back')
 
+        await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(0))
+    })
+
+    it('stops commissioning on the Controller when another tab is opened', async () => {
+        const controller = home(true)
+        await renderDevicesTab(controller)
+        await startAdding()
+        await press('Zigbee')
+        await press('Start searching')
+        await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(180))
+
+        await act(async () => router.navigate('/energy'))
         await waitFor(() => expect(controller.zigbeeJoinOpenFor).toBe(0))
     })
 

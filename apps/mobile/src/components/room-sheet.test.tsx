@@ -109,6 +109,10 @@ const press = (name: string | RegExp) =>
     })
 const isDisabled = (name: string | RegExp) =>
     Boolean(button(name).props.accessibilityState?.disabled)
+const sheetsOpen = () =>
+    screen.container.queryAll(
+        (node) => node.props.stackPresentation === 'formSheet'
+    ).length
 const type = (label: string, value: string) =>
     act(async () => {
         fireEvent.changeText(screen.getByLabelText(label), value)
@@ -199,7 +203,7 @@ describe.each([
         ).toBeTruthy()
     })
 
-    it('creates a Room from its own sheet, then closes it', async () => {
+    it('creates a Room on its own screen, then goes back', async () => {
         const controller = home()
         const rendered = await start(controller)
 
@@ -209,6 +213,7 @@ describe.each([
             'room',
             'new',
         ])
+        expect(sheetsOpen()).toBe(0)
         expect(isDisabled('Create Room')).toBe(true)
         await type('Room name', '  Kitchen ')
         await press('Create Room')
@@ -220,7 +225,7 @@ describe.each([
         expect(controller.setupRequests).toEqual([{ type: 'createRoom', via }])
     })
 
-    it('keeps the create sheet and its name when the Controller refuses', async () => {
+    it('keeps the New Room screen and its name when the Controller refuses', async () => {
         const controller = home()
         const rendered = await start(controller)
         await press('New Room')

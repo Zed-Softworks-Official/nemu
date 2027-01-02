@@ -58,8 +58,8 @@ import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
 import {
     addDeviceHref,
-    createRoomSheetHref,
     deviceSheetHref,
+    newRoomHref,
     roomSheetHref,
 } from '~/lib/tab-routes'
 
@@ -195,7 +195,7 @@ export function RoomsView() {
                 <Button
                     disabled={!live}
                     icon={Plus}
-                    onPress={() => router.push(createRoomSheetHref(segments))}
+                    onPress={() => router.push(newRoomHref(segments))}
                     title="New Room"
                     variant="outline"
                 />

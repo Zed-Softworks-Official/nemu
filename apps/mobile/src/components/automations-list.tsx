@@ -37,7 +37,7 @@ import { Notice } from '~/components/ui/notice'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
-import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
+import { automationSheetHref, newAutomationHref } from '~/lib/tab-routes'
 import { useAutomationsSupported } from '~/lib/use-automations-supported'
 import { useOnReconnect } from '~/lib/use-on-reconnect'
 
@@ -124,7 +124,7 @@ function AutomationList() {
         <Button
             disabled={!live}
             icon={Plus}
-            onPress={() => router.push(newAutomationSheetHref(segments))}
+            onPress={() => router.push(newAutomationHref(segments))}
             title={automationCopy.newAutomation}
         />
     )

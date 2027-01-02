@@ -1,10 +1,10 @@
 import { useLocalSearchParams } from 'expo-router'
 
 import { AutomationSheet } from '~/components/automation-sheet'
-import { useCloseSheet } from '~/components/use-close-sheet'
+import { useCloseRoute } from '~/components/use-close-route'
 
 export default function AutomationSheetRoute() {
     const { automationId } = useLocalSearchParams<{ automationId: string }>()
-    const close = useCloseSheet()
+    const close = useCloseRoute()
     return <AutomationSheet automationId={automationId} onClose={close} />
 }

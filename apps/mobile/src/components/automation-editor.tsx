@@ -53,7 +53,7 @@ import { Plus } from 'lucide-react-native'
 import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, View } from 'react-native'
 
-import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
+import { SheetSection } from '~/components/controller-sheet'
 import { Field } from '~/components/field'
 import { useHomeControl } from '~/components/home-control'
 import { NativePicker } from '~/components/native-picker'
@@ -76,15 +76,16 @@ const {
     timePoints: TIME_POINTS,
 } = automationCopy
 
-export function AutomationEditor({
-    automation,
-    onCancel,
-    onSaved,
-}: {
+export type AutomationEditorInputs = {
+    context: AutomationContext | null
+    missing: string | undefined
+    failed: { title: string; error: unknown } | null
+    reload: () => void
+}
+
+export function useAutomationEditorInputs(
     automation?: Automation
-    onCancel: () => void
-    onSaved: (automation: Automation) => void
-}) {
+): AutomationEditorInputs {
     const {
         loaded: home,
         error: homeError,
@@ -92,7 +93,7 @@ export function AutomationEditor({
     } = useHomeTimeAndPlace()
     const read = useStateFields()
     const { reload: readFields } = read
-    const { devices, live } = useHomeControl()
+    const { devices } = useHomeControl()
     const fields = useLastKnown(read.state === 'loaded' ? read.fields : null)
     const failed =
         read.state === 'failed'
@@ -105,44 +106,56 @@ export function AutomationEditor({
         readHome()
     }, [readFields, readHome])
     useOnReconnect(reload)
-    const ready = fields !== null && home !== null
+    const context =
+        fields !== null && home !== null
+            ? {
+                  timezone: home.timezone.timezone,
+                  hasLocation: home.location !== null,
+                  fields,
+                  ...deviceLookup(devices, automation),
+              }
+            : null
+    return {
+        context,
+        missing: context ? undefined : 'The Automation’s settings',
+        failed,
+        reload,
+    }
+}
 
-    return (
-        <ControllerSheet
-            missing={ready ? undefined : 'The Automation’s settings'}
-            onClose={onCancel}
-            title={
-                automation
-                    ? `Edit ${automation.name}`
-                    : automationCopy.newAutomation
-            }
+export function AutomationEditor({
+    automation,
+    inputs: { context, failed, reload },
+    onSaved,
+}: {
+    automation?: Automation
+    inputs: AutomationEditorInputs
+    onSaved: (automation: Automation) => void
+}) {
+    const { live } = useHomeControl()
+    if (context) {
+        return (
+            <EditorForm
+                automation={automation}
+                context={context}
+                onSaved={onSaved}
+            />
+        )
+    }
+    if (!live) return null
+    return failed ? (
+        <Empty
+            description={errorMessage(failed.error, '')}
+            failed
+            title={failed.title}
         >
-            {ready ? (
-                <EditorForm
-                    automation={automation}
-                    context={{
-                        timezone: home.timezone.timezone,
-                        hasLocation: home.location !== null,
-                        fields,
-                        ...deviceLookup(devices, automation),
-                    }}
-                    onSaved={onSaved}
-                />
-            ) : !live ? null : failed ? (
-                <Empty
-                    description={errorMessage(failed.error, '')}
-                    failed
-                    title={failed.title}
-                >
-                    <RetryButton onRetry={reload} />
-                </Empty>
-            ) : (
-                <ActivityIndicator
-                    accessibilityLabel="Reading what the Devices can do…"
-                    color={colors.primary}
-                />
-            )}
-        </ControllerSheet>
+            <RetryButton onRetry={reload} />
+        </Empty>
+    ) : (
+        <ActivityIndicator
+            accessibilityLabel="Reading what the Devices can do…"
+            color={colors.primary}
+        />
     )
 }
 

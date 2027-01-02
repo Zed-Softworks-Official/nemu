@@ -1,8 +1,8 @@
-import { AddDeviceSheet } from '~/components/add-device'
+import { AddDeviceScreen } from '~/components/add-device'
 import { CameraCodeScanner } from '~/components/camera-code-scanner'
-import { useCloseSheet } from '~/components/use-close-sheet'
+import { useCloseRoute } from '~/components/use-close-route'
 
-export default function AddDeviceSheetRoute() {
-    const close = useCloseSheet()
-    return <AddDeviceSheet onClose={close} Scanner={CameraCodeScanner} />
+export default function AddDeviceRoute() {
+    const close = useCloseRoute()
+    return <AddDeviceScreen onClose={close} Scanner={CameraCodeScanner} />
 }

@@ -31,10 +31,13 @@ import {
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
 import { Pencil, Play, ServerOff, Trash2, Workflow } from 'lucide-react-native'
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
-import { AutomationEditor } from '~/components/automation-editor'
+import {
+    AutomationEditor,
+    useAutomationEditorInputs,
+} from '~/components/automation-editor'
 import { Confirmation } from '~/components/confirmation'
 import { ControllerSheet, SheetSection } from '~/components/controller-sheet'
 import { useHomeControl } from '~/components/home-control'
@@ -58,60 +61,39 @@ export function AutomationSheet({
     automationId: string
     onClose: () => void
 }) {
+    const supported = useAutomationsSupported()
+    if (supported) {
+        return (
+            <AutomationDetails automationId={automationId} onClose={onClose} />
+        )
+    }
     return (
-        <AutomationSheetGate
-            missing={MISSING}
+        <ControllerSheet
+            missing={supported === null ? MISSING : undefined}
             onClose={onClose}
             title="Automation"
         >
-            <AutomationDetails automationId={automationId} onClose={onClose} />
-        </AutomationSheetGate>
-    )
-}
-
-export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
-    return (
-        <AutomationSheetGate
-            missing="Your Devices and their settings"
-            onClose={onClose}
-            title={automationCopy.newAutomation}
-        >
-            <AutomationEditor onCancel={onClose} onSaved={onClose} />
-        </AutomationSheetGate>
-    )
-}
-
-function AutomationSheetGate({
-    title,
-    missing,
-    onClose,
-    children,
-}: {
-    title: string
-    missing: string
-    onClose: () => void
-    children: ReactNode
-}) {
-    const { live } = useHomeControl()
-    const supported = useAutomationsSupported()
-    if (supported) return children
-    return (
-        <ControllerSheet
-            missing={supported === null ? missing : undefined}
-            onClose={onClose}
-            title={title}
-        >
-            {supported === false ? (
-                <Empty
-                    description={automationCopy.unsupported.description}
-                    icon={ServerOff}
-                    title={automationCopy.unsupported.title}
-                />
-            ) : live ? (
-                <Reading label="Checking for Automations…" />
-            ) : null}
+            <AutomationsUnavailable supported={supported} />
         </ControllerSheet>
     )
+}
+
+export function AutomationsUnavailable({
+    supported,
+}: {
+    supported: false | null
+}) {
+    const { live } = useHomeControl()
+    if (supported === false) {
+        return (
+            <Empty
+                description={automationCopy.unsupported.description}
+                icon={ServerOff}
+                title={automationCopy.unsupported.title}
+            />
+        )
+    }
+    return live ? <Reading label="Checking for Automations…" /> : null
 }
 
 function Reading({ label }: { label: string }) {
@@ -193,7 +175,7 @@ function AutomationDetails({
 
     if (editing && shown) {
         return (
-            <AutomationEditor
+            <EditAutomationSheet
                 automation={shown}
                 onCancel={() => setEditing(false)}
                 onSaved={(saved) => {
@@ -245,6 +227,31 @@ function AutomationDetails({
                 }}
                 onRefresh={refresh}
                 refreshError={refreshError}
+            />
+        </ControllerSheet>
+    )
+}
+
+function EditAutomationSheet({
+    automation,
+    onCancel,
+    onSaved,
+}: {
+    automation: Automation
+    onCancel: () => void
+    onSaved: (automation: Automation) => void
+}) {
+    const inputs = useAutomationEditorInputs(automation)
+    return (
+        <ControllerSheet
+            missing={inputs.missing}
+            onClose={onCancel}
+            title={`Edit ${automation.name}`}
+        >
+            <AutomationEditor
+                automation={automation}
+                inputs={inputs}
+                onSaved={onSaved}
             />
         </ControllerSheet>
     )

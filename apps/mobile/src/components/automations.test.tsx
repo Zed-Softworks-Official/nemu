@@ -852,6 +852,11 @@ describe.each([
             'automation',
             'new',
         ])
+        expect(
+            screen.container.queryAll(
+                (node) => node.props.stackPresentation === 'formSheet'
+            )
+        ).toHaveLength(0)
         expect(screen.getByText('Times are in Europe/London.')).toBeTruthy()
 
         await type('Name', 'Wake up')

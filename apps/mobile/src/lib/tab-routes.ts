@@ -28,7 +28,7 @@ export function roomSheetHref(segments: readonly string[], roomId: string) {
     } as const
 }
 
-export function createRoomSheetHref(segments: readonly string[]) {
+export function newRoomHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/room/new` as const
 }
 
@@ -42,7 +42,7 @@ export function automationSheetHref(
     } as const
 }
 
-export function newAutomationSheetHref(segments: readonly string[]) {
+export function newAutomationHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/automation/new` as const
 }
 

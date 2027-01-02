@@ -1,7 +1,7 @@
 import { useNavigation, useRouter } from 'expo-router'
 import { useCallback } from 'react'
 
-export function useCloseSheet(): () => void {
+export function useCloseRoute(): () => void {
     const navigation = useNavigation()
     const router = useRouter()
     return useCallback(() => {

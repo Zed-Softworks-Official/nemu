@@ -15,7 +15,7 @@ import {
     type CommissioningStep,
     type Device,
 } from '@nemu/protocol'
-import { useRouter, useSegments } from 'expo-router'
+import { useIsFocused, useRouter, useSegments } from 'expo-router'
 import {
     Circle,
     CircleCheck,
@@ -29,7 +29,7 @@ import { type ComponentType, type ReactNode, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 
 import { DevicesView } from '~/components/control-surface'
-import { ControllerSheet } from '~/components/controller-sheet'
+import { ControllerScreen } from '~/components/controller-screen'
 import { DeviceIconTile } from '~/components/device-icon'
 import { DeviceNameAndRoom } from '~/components/device-setup'
 import { Field } from '~/components/field'
@@ -68,17 +68,20 @@ export function DevicesTab() {
     )
 }
 
-export function AddDeviceSheet({
+export function AddDeviceScreen({
     Scanner,
     onClose,
 }: {
     Scanner?: CodeScanner
     onClose: () => void
 }) {
+    const onScreen = useIsFocused()
     return (
-        <ControllerSheet onClose={onClose} title="Add Device">
-            <AddDeviceSteps onClose={onClose} Scanner={Scanner} />
-        </ControllerSheet>
+        <ControllerScreen title="Add Device">
+            {onScreen ? (
+                <AddDeviceSteps onClose={onClose} Scanner={Scanner} />
+            ) : null}
+        </ControllerScreen>
     )
 }
 
