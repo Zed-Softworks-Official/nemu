@@ -1,10 +1,14 @@
 #!/bin/bash
 # Restarts the Controller when a Trial start isn't confirmed in time. The boot
 # loader then starts the previous System slot.
+#
+# While Rugix Ctrl can't say which slot is the default one, what it said just
+# before systemd started counts (/etc/rugix/hooks/boot/post-init).
 set -euo pipefail
 
 while true; do
   state=$(/usr/lib/nemu-os/start-state)
+  [ -n "$state" ] || [ "$(cat /run/nemu-os/requires-commit 2>/dev/null)" != true ] || state=trial
   [ "$state" != confirmed ] || exit 0
   [ "$state" != trial ] || [ "$(cut -d. -f1 /proc/uptime)" -lt "$GUARD_S" ] || break
   sleep 5

@@ -37,8 +37,9 @@ carried=/usr/share/nemu-os/first-start
 # debugfs can fail after printing the whole file.
 from_system() { debugfs -R "cat $1" system.img 2>/dev/null || true; }
 in_system() { debugfs -R "stat $1" system.img 2>&1 | grep -q '^Inode:'; }
-links_to_null() { debugfs -R "stat $1" system.img 2>&1 | grep -q 'Fast link dest: "/dev/null"'; }
-masked() { links_to_null "$units/$1"; }
+links_to() { debugfs -R "stat $1" system.img 2>&1 | grep -qF "Fast link dest: \"$2\""; }
+masked() { links_to "$units/$1" /dev/null; }
+can_run() { debugfs -R "stat $1" system.img 2>&1 | grep -qE 'Type: regular +Mode: +0755 '; }
 list() { debugfs -R "ls -p $1" system.img 2>/dev/null | cut -s -d/ -f6 | grep -vxE '\.{1,2}'; }
 names() { list "$1" | grep -xE "$2"; }
 empty() { [ -z "$(list "$1")" ]; }
@@ -86,9 +87,11 @@ check "a kernel panic restarts the Controller" grep -E 'panic=[1-9]' <(from_boot
 check "systemd feeds the hardware watchdog" holds /usr/lib/systemd/system.conf.d/nemu-os.conf 'RuntimeWatchdogSec=[1-9].*'
 check "the trial guard starts early" in_system $units/sysinit.target.wants/nemu-trial-guard.service
 check "the trial guard waits 10 minutes" holds $units/nemu-trial-guard.service Environment=GUARD_S=600
+check "Rugix can run the trial guard's hook" can_run /etc/rugix/hooks/boot/post-init/10-nemu-requires-commit
+check "the image carries no machine ID for D-Bus" links_to /var/lib/dbus/machine-id /etc/machine-id
 for unit in getty@.service serial-getty@.service console-getty.service; do check "$unit is masked" masked $unit; done
 for unit in ssh.service ssh.socket; do check "$unit is masked" masked $unit; done
-check "systemd starts no SSH server by itself" links_to_null /etc/systemd/system-generators/systemd-ssh-generator
+check "systemd starts no SSH server by itself" links_to /etc/systemd/system-generators/systemd-ssh-generator /dev/null
 check "the image has no SSH host key" not names /etc/ssh 'ssh_host_.*'
 check "only local recovery can start support access" not holds $units/nemu-support-access.service '\[Install\]'
 check "support access accepts nothing but a key" holds /usr/share/nemu-os/support-access/sshd_config 'AuthenticationMethods publickey'

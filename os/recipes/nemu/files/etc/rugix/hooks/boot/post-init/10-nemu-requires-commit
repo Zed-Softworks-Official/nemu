@@ -1,0 +1,8 @@
+#!/bin/bash
+# Keeps Rugix Ctrl's word on whether this start is a trial, for the trial guard.
+# Rugix Ctrl runs this just before systemd and waits for it, with "true" or
+# "false" in RUGIX_REQUIRES_COMMIT. It is "true" too when it can't read which
+# slot is the default one.
+set -euo pipefail
+mkdir -p /run/nemu-os
+echo "$RUGIX_REQUIRES_COMMIT" >/run/nemu-os/requires-commit

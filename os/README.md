@@ -71,7 +71,13 @@ makes the Home's secrets, starts the Home, installs the units of the host daemon
 announces the Home on the local network. It asks for nothing. It doesn't open the Claim
 window: Core does, once it has registered with Nemu. First start needs Ethernet.
 
-After a failure it runs again from the top, 30 seconds later. After a power cut it runs
+It also needs a drive sold as 32 GB or larger. Before it makes, downloads or erases anything,
+it compares the drive that the system runs from with `MIN_DRIVE_BYTES`, 28 GiB. On a smaller
+one it says so on the screen and stops. systemd doesn't run it again until the next start of
+the Controller. A Home that is already there is left alone, and a size that can't be read
+stops nothing. 64 GB or more is better, for longer History.
+
+After any other failure it runs again from the top, 30 seconds later. After a power cut it runs
 again at the next start. A new run:
 
 - downloads the images again if the power went before they were all on the drive.
@@ -150,6 +156,22 @@ os/local-recovery.test.sh    # in a container, with the drives, Rugix and system
 
 It cuts the power before every command of a Factory reset in turn, with the stick left in and
 pulled out. No USB stick has been plugged into a Raspberry Pi 5 to try any of this.
+
+## Trial guard
+
+[nemu-trial-guard.service](recipes/nemu/files/usr/lib/systemd/system/nemu-trial-guard.service)
+runs [trial-guard](recipes/nemu/files/usr/lib/nemu-os/trial-guard), which restarts the
+Controller when nothing has confirmed a Trial start in time. The boot loader then starts the
+previous System slot.
+
+Rugix says whether a start is a trial. When it can't, the guard goes by what Rugix told
+[its hook](recipes/nemu/files/etc/rugix/hooks/boot/post-init/10-nemu-requires-commit) just
+before systemd started, which is in `/run/nemu-os/requires-commit`. Without `true` there, the
+guard leaves the Controller alone. Rugix also says `true` when it can't read the default slot.
+
+```sh
+os/trial-guard.test.sh    # in a container, with Rugix, systemd and the clock replaced
+```
 
 ## Change the image
 
