@@ -18,7 +18,7 @@ import {
     useSidebar,
 } from '@nemu/ui/components/sidebar'
 import { Skeleton } from '@nemu/ui/components/skeleton'
-import { ChevronsUpDown, LogOutIcon, UserIcon } from 'lucide-react'
+import { ChevronsUpDown, CloudIcon, LogOutIcon, UserIcon } from 'lucide-react'
 import Link from 'next/link'
 
 export function NavUser() {
@@ -94,6 +94,12 @@ export function NavUser() {
                                 <Link href={'/account'}>
                                     <UserIcon className="mr-2 size-4" />
                                     Account
+                                </Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem asChild>
+                                <Link href={'/plan'}>
+                                    <CloudIcon className="mr-2 size-4" />
+                                    Plan
                                 </Link>
                             </DropdownMenuItem>
                         </DropdownMenuGroup>

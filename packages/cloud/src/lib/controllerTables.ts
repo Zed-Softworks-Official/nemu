@@ -7,6 +7,9 @@ export const CONTROLLER_TABLES = [
     'openClaimWindows',
     'cloudBackups',
     'cloudBackupHomes',
+    'hostedHomes',
+    'healthPushTokens',
+    'homeUsage',
     'controllers',
 ] as const
 

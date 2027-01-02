@@ -8,6 +8,7 @@ import thisIsFine from '@nemu/assets/emotes/this-is-fine.png'
 import icon from '@nemu/assets/icons/icon.png'
 import logoLight from '@nemu/assets/logos/logo-light.png'
 import logoType from '@nemu/assets/logos/logo-type.svg'
+import { PLAN_CATALOG, PLANS } from '@nemu/protocol/plans'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -28,14 +29,17 @@ import {
 } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
+import { Footer } from '~/components/footer'
 import { GitHubIcon } from '~/components/landing/github-icon'
 import { LandingHeading } from '~/components/landing/landing-heading'
 import { LandingSection } from '~/components/landing/landing-section'
 import { RevealOnMount } from '~/components/landing/motion'
 import { Navbar } from '~/components/navbar'
 import { WaitlistForm } from '~/components/waitlist-form'
+import { formatPrice } from '~/lib/format-price'
 
 const githubHref = 'https://github.com/Zed-Softworks-Official/nemu'
+const cloudPlan = PLAN_CATALOG.supporter
 
 export default function HomePage() {
     return (
@@ -48,6 +52,7 @@ export default function HomePage() {
                 <Features />
                 <Comparison />
                 <OpenSource />
+                <Pricing />
                 <Waitlist />
             </main>
             <Footer />
@@ -132,8 +137,8 @@ const pillars = [
     },
     {
         id: 'local',
-        title: 'Local-first, cloud when needed',
-        body: 'On your Home network, control stays local and keeps working if the internet drops. If that path is down, a paired app falls back to the end-to-end encrypted Relay, then returns to the Home network as soon as it can.',
+        title: 'Local-first, cloud if you want it',
+        body: `On your Home network, control needs no subscription and keeps working if the internet drops. A ${cloudPlan.name} Plan adds remote access through the end-to-end encrypted Relay.`,
         sticker: dizzy,
         stickerAlt: 'Nemu holding its head, with spirals for eyes',
     },
@@ -199,7 +204,7 @@ const steps = [
         id: 'apps',
         number: '03',
         title: 'Connect from your apps',
-        body: 'A phone or browser pairs on the Home network. Away from home, it falls back to the end-to-end encrypted Relay.',
+        body: `A phone or browser pairs on the Home network and talks to the Controller directly. To reach it away from home, add a ${cloudPlan.name} Plan.`,
         icon: Smartphone,
     },
 ] as const
@@ -278,7 +283,7 @@ const features = [
     {
         id: 'relay',
         title: 'Relay when you leave',
-        body: 'Away from the Home network, a paired app falls back to the end-to-end encrypted Relay, then returns as soon as it can.',
+        body: `With a ${cloudPlan.name} Plan, a paired app away from home uses the end-to-end encrypted Relay, then returns to the Home network as soon as it can.`,
         icon: Lock,
     },
 ] as const
@@ -318,7 +323,7 @@ const cloudPoints = [
 
 const nemuPoints = [
     'Control runs on hardware you own',
-    'Home network first, with an encrypted Relay when you leave',
+    'Local control with no subscription',
     'Open code you can inspect, fork, and self-host',
 ] as const
 
@@ -474,6 +479,56 @@ function OpenSource() {
     )
 }
 
+function Pricing() {
+    return (
+        <LandingSection id="pricing">
+            <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
+                <div>
+                    <LandingHeading
+                        first="Local is free."
+                        second="The cloud is optional."
+                    />
+                    <p className="mt-4 max-w-md text-muted-foreground leading-relaxed">
+                        Control at home needs no subscription. A Plan adds
+                        remote access, Cloud backups, and health alerts.
+                    </p>
+                    <div className="not-typeset mt-8">
+                        <Button asChild variant="outline">
+                            <Link href="/pricing">See pricing</Link>
+                        </Button>
+                    </div>
+                </div>
+
+                <Card>
+                    <CardContent>
+                        <dl className="grid gap-4">
+                            {PLANS.map((plan) => {
+                                const { monthlyCents, name } =
+                                    PLAN_CATALOG[plan]
+                                return (
+                                    <div
+                                        className="flex items-baseline justify-between gap-4"
+                                        key={plan}
+                                    >
+                                        <dt className="font-medium text-base text-foreground">
+                                            {name}
+                                        </dt>
+                                        <dd className="text-base text-muted-foreground tabular-nums">
+                                            {monthlyCents === 0
+                                                ? 'Free'
+                                                : `${formatPrice(monthlyCents)} a month`}
+                                        </dd>
+                                    </div>
+                                )
+                            })}
+                        </dl>
+                    </CardContent>
+                </Card>
+            </div>
+        </LandingSection>
+    )
+}
+
 function Waitlist() {
     return (
         <LandingSection id="waitlist">
@@ -502,46 +557,5 @@ function Waitlist() {
                 </div>
             </div>
         </LandingSection>
-    )
-}
-
-function Footer() {
-    return (
-        <footer className="border-border border-t">
-            <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
-                    <p className="text-muted-foreground text-sm">
-                        &copy; {new Date().getFullYear()}{' '}
-                        <Link
-                            href="https://zedsoftworks.dev"
-                            rel="noopener noreferrer"
-                            target="_blank"
-                        >
-                            Zed Softworks
-                        </Link>
-                        {'. '}
-                        Open source under Apache-2.0.
-                    </p>
-                </div>
-                <div className="not-typeset flex flex-wrap items-center gap-1">
-                    <Button asChild size="sm" variant="ghost">
-                        <Link
-                            href={githubHref}
-                            rel="noopener noreferrer"
-                            target="_blank"
-                        >
-                            <GitHubIcon
-                                className="size-4"
-                                data-icon="inline-start"
-                            />
-                            GitHub
-                        </Link>
-                    </Button>
-                    <Button asChild size="sm" variant="ghost">
-                        <Link href="#waitlist">Waitlist</Link>
-                    </Button>
-                </div>
-            </div>
-        </footer>
     )
 }

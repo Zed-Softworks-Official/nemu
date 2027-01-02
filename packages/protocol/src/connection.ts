@@ -4,6 +4,7 @@ export const connectionModeSchema = z.enum([
     'lan',
     'relay',
     'offline',
+    'planRequired',
     'probing',
 ])
 export type ConnectionMode = z.infer<typeof connectionModeSchema>

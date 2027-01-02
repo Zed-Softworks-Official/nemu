@@ -1,11 +1,21 @@
+import {
+    BACKUP_GRACE_DAYS,
+    MIN_BACKUPS_KEPT,
+    PLAN_CATALOG,
+} from '@nemu/protocol/plans'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
-import { type Entitlement, homeEntitlement } from './plans'
+import {
+    coveredHomes,
+    type Entitlement,
+    homeEntitlement,
+    homesOwnedBy,
+} from './plans'
 
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
-export const GRACE_MS = 30 * DAY
+export const GRACE_MS = BACKUP_GRACE_DAYS * DAY
 
 export const GRANT_TTL_MS = 10 * MINUTE
 
@@ -16,6 +26,7 @@ export type CloudBackupErrorCode =
     | 'no_current_backup'
     | 'grant_not_found'
     | 'wrong_controller'
+    | 'storage_limit'
 
 export async function backupHome(ctx: QueryCtx, controllerId: string) {
     return await ctx.db
@@ -59,6 +70,93 @@ export async function reevaluate(
         await ctx.db.patch(home._id, { lapsedAt: undefined })
     }
     return { ...entitlement, home: await ctx.db.get(home._id) }
+}
+
+export async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
+    for (const controllerId of await homesOwnedBy(ctx, accountId)) {
+        await reevaluate(ctx, controllerId)
+    }
+}
+
+const bytesOf = (backups: Array<Doc<'cloudBackups'>>) =>
+    backups.reduce((total, backup) => total + backup.bytes, 0)
+
+export async function backupBytes(
+    ctx: QueryCtx,
+    controllerId: string
+): Promise<number> {
+    return bytesOf(await backupsOf(ctx, controllerId))
+}
+
+export async function accountBackupBytes(
+    ctx: QueryCtx,
+    accountId: string
+): Promise<number> {
+    let total = 0
+    for (const controllerId of await coveredHomes(ctx, accountId)) {
+        const { payer } = await homeEntitlement(ctx, controllerId)
+        if (payer === accountId) total += await backupBytes(ctx, controllerId)
+    }
+    return total
+}
+
+export async function homeStorage(
+    ctx: QueryCtx,
+    controllerId: string,
+    { plan, payer }: Pick<Entitlement, 'plan' | 'payer'>
+): Promise<{ usedBytes: number; allowedBytes: number }> {
+    const { homeBytes, accountBytes } = PLAN_CATALOG[plan]
+    const usedBytes = await backupBytes(ctx, controllerId)
+    if (payer === null) return { usedBytes, allowedBytes: homeBytes }
+    const otherHomes = (await accountBackupBytes(ctx, payer)) - usedBytes
+    return {
+        usedBytes,
+        allowedBytes: Math.max(
+            0,
+            Math.min(homeBytes, accountBytes - otherHomes)
+        ),
+    }
+}
+
+const lastRecordedFirst = (backups: Array<Doc<'cloudBackups'>>) =>
+    [...backups].sort((a, b) => b._creationTime - a._creationTime)
+
+function keptBesideUpload(
+    keyGeneration: number,
+    backups: Array<Doc<'cloudBackups'>>
+): Array<Doc<'cloudBackups'>> {
+    return lastRecordedFirst(backups)
+        .filter((backup) => backup.keyGeneration >= keyGeneration)
+        .slice(0, MIN_BACKUPS_KEPT - 1)
+}
+
+export function largestUpload(
+    keyGeneration: number,
+    backups: Array<Doc<'cloudBackups'>>,
+    allowedBytes: number
+): number {
+    const kept = keptBesideUpload(keyGeneration, backups)
+    return Math.max(0, allowedBytes - bytesOf(kept))
+}
+
+export function replacedBy(
+    upload: Pick<Doc<'cloudBackups'>, 'bytes' | 'keyGeneration'>,
+    backups: Array<Doc<'cloudBackups'>>,
+    retention: number,
+    allowedBytes: number
+): Array<Doc<'cloudBackups'>> | null {
+    const newestFirst = lastRecordedFirst(backups)
+    const kept = newestFirst.slice(0, retention - 1)
+    const replaced = newestFirst.slice(retention - 1)
+    const safe = keptBesideUpload(upload.keyGeneration, kept)
+    let bytes = upload.bytes + bytesOf(kept)
+    for (const backup of kept.reverse()) {
+        if (bytes <= allowedBytes) break
+        if (safe.includes(backup)) continue
+        replaced.push(backup)
+        bytes -= backup.bytes
+    }
+    return bytes <= allowedBytes ? replaced : null
 }
 
 export async function deleteFile(

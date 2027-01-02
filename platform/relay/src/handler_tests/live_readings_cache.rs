@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nemu_home::cloud_backups::{
-    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload,
+    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload, UploadGrant,
 };
 
 use super::*;
@@ -198,11 +198,13 @@ impl CloudBackupLink for CountingCloud {
                 backups: 0,
                 lapsed_at: None,
                 delete_at: None,
+                used_bytes: None,
+                allowed_bytes: None,
             })
         })
     }
 
-    fn upload_url(&self) -> Pending<'_, Result<String, CloudError>> {
+    fn upload_url(&self, _generation: u32) -> Pending<'_, Result<UploadGrant, CloudError>> {
         Box::pin(async { Err(CloudError::Unavailable("not in this test".into())) })
     }
 

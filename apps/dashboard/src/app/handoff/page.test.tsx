@@ -66,6 +66,7 @@ vi.mock('~/lib/navigate-away', () => ({
 }))
 
 vi.mock('next/navigation', () => ({
+    usePathname: () => window.location.pathname,
     useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
 }))
 

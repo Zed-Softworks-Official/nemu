@@ -3,6 +3,7 @@
 import {
     deviceKindLabel,
     failureTitle,
+    isUnreachable,
     unreachableDetail,
     useCapabilityState,
     useController,
@@ -117,7 +118,7 @@ export function EnergyDashboard() {
     const { getHomeMeterDesignation, designateHomeMeter } = useController()
     const role = useLastKnownSession()?.role
     const connected = status.mode === 'lan' || status.mode === 'relay'
-    const offline = status.mode === 'offline'
+    const offline = isUnreachable(status)
     const presentedDevices = useMemo(
         () =>
             devices?.map((device) =>

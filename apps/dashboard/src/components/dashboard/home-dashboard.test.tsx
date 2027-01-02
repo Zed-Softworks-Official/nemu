@@ -120,3 +120,28 @@ it('shows Devices without their Rooms until the Rooms load', async () => {
         await screen.findByRole('heading', { name: 'Den' })
     ).toBeInTheDocument()
 })
+
+it('says what remote access needs, and that the Home still works at home', async () => {
+    renderWithController(
+        <HomeDashboard />,
+        new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
+            lanReachable: false,
+            relayCovered: false,
+        })
+    )
+    expect(
+        await screen.findByText('Remote access needs a Cloud Plan')
+    ).toBeInTheDocument()
+    expect(
+        screen.getByText(
+            'This Home still works on the Home network. Devices appear here once it can be reached.'
+        )
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See Plans' })).toHaveAttribute(
+        'href',
+        '/plan'
+    )
+    expect(screen.queryByText('Can’t reach the Controller')).toBeNull()
+})

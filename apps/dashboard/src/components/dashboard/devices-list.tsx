@@ -7,6 +7,7 @@ import {
     deviceKindLabel,
     deviceStatus,
     failureTitle,
+    isUnreachable,
     noDevicesCopy,
     useDevices,
     useKnownCapabilities,
@@ -36,14 +37,9 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useDeferredValue, useMemo, useState } from 'react'
-import { TryAgain } from '~/components/states'
+import { TryAgain, UnreachableEmpty } from '~/components/states'
 import { DeviceBattery, DeviceIcon } from './device-icon'
-import {
-    isConnected,
-    LastKnownNotice,
-    StateCard,
-    UnreachableCard,
-} from './device-states'
+import { isConnected, LastKnownNotice, StateCard } from './device-states'
 
 type StatusFilter = 'all' | 'online' | 'offline'
 type CategoryFilter = 'all' | DeviceKind
@@ -187,7 +183,7 @@ export function DevicesList() {
                 hasFilters,
                 hasLoaded: devices !== undefined,
                 isEmpty: devices?.length === 0,
-                isOffline: status.mode === 'offline',
+                isOffline: isUnreachable(status),
                 onClearFilters: clearFilters,
                 onRefresh: refresh,
                 stale,
@@ -220,7 +216,7 @@ function renderDeviceContent({
     stale: boolean
 }) {
     if (!hasLoaded && isOffline) {
-        return <UnreachableCard what="Devices" />
+        return <UnreachableEmpty what="Devices" />
     }
 
     if (!hasLoaded && error) {

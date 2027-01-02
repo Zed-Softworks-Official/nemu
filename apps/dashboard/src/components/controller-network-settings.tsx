@@ -1,6 +1,7 @@
 'use client'
 
 import {
+    isUnreachable,
     STALE_VALUES,
     unreachableDetail,
     useController,
@@ -127,7 +128,7 @@ export function ControllerNetworkSettings() {
                             ) : null}
                         </section>
                     </>
-                ) : mode === 'offline' ? (
+                ) : isUnreachable({ mode }) ? (
                     <Quiet>
                         {unreachableDetail.nothingLoaded(
                             controllerNetworkCopy.connections

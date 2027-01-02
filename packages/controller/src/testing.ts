@@ -58,6 +58,7 @@ import {
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RELAY_PLAN_REQUIRED_ERROR_CODE,
     RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
     type Reading,
     type ReleaseChannel,
@@ -110,6 +111,7 @@ import {
 import type { BackupKey } from './backup-key.ts'
 import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
+import { REMOTE_ACCESS_NEEDS_PLAN } from './copy.ts'
 import { FakeAutomations } from './fake-automations.ts'
 import type { FakeCloud } from './fake-cloud.ts'
 import type { FakePairingController } from './fake-pairing-controller.ts'
@@ -129,6 +131,7 @@ export type FakeControllerOptions = {
     baseUrl?: string
     lanReachable?: boolean
     relayReachable?: boolean
+    relayCovered?: boolean
     acceptedAccessClients?: string[]
     otherMembershipAccessClients?: string[]
     devices?: Device[]
@@ -170,6 +173,8 @@ export class FakeController {
     baseUrl: string
     lanReachable: boolean
     relayReachable: boolean
+    relayCovered: boolean
+    relayRefusals = 0
     readonly clientNetwork: FakeClientNetwork = {
         homeNetwork: true,
         homeNetworkSignal: true,
@@ -358,6 +363,7 @@ export class FakeController {
         this.baseUrl = options.baseUrl ?? 'http://nemu.local:6368'
         this.lanReachable = options.lanReachable ?? true
         this.relayReachable = options.relayReachable ?? true
+        this.relayCovered = options.relayCovered ?? true
         this.otherMembership = new Set(
             options.otherMembershipAccessClients ?? []
         )
@@ -1567,6 +1573,7 @@ export class FakeTransport implements ControllerTransport {
                 'Not connected to the Relay'
             )
         }
+        this.requireRelayCoverage()
         if (!this.reachable()) {
             throw new ApiError('network_error', 'Network Error')
         }
@@ -2457,7 +2464,17 @@ export class FakeTransport implements ControllerTransport {
             : clientNetwork.relay && this.controller.relayReachable
     }
 
+    private requireRelayCoverage(): void {
+        if (this.mode !== 'relay' || this.controller.relayCovered) return
+        this.controller.relayRefusals += 1
+        throw new ApiError(
+            RELAY_PLAN_REQUIRED_ERROR_CODE,
+            `${REMOTE_ACCESS_NEEDS_PLAN}.`
+        )
+    }
+
     private authorize(): void {
+        this.requireRelayCoverage()
         if (this.failed || !this.reachable()) {
             throw new ApiError('network_error', 'Network Error')
         }
@@ -2754,6 +2771,7 @@ export { FakeAutomations } from './fake-automations.ts'
 export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
+export { fakeHomePlan, fakePlanOverview } from './fake-plans.ts'
 
 export function fakeLocalLinkTo(
     pairing: FakePairingController

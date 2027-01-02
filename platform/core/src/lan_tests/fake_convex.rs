@@ -29,11 +29,15 @@ struct Deployment {
     mailbox: Vec<Value>,
     replies: Vec<Value>,
     claim_windows: Vec<Value>,
+    health_alerts: Vec<Value>,
+    refusing_health_alerts: bool,
     deregister_failures_left: usize,
     deregister_answers_to_lose: usize,
     live_connections: usize,
     answered_offers: Vec<String>,
     cloud_entitled: bool,
+    cloud_full: bool,
+    cloud_upload_requests: Vec<Value>,
     cloud_records: Vec<Value>,
     cloud_archive: Vec<u8>,
     retired: bool,
@@ -123,13 +127,40 @@ async fn handle(
             deployment.claim_windows.push(body);
             Json(json!({ "ok": true })).into_response()
         }
+        "/controllers/health-alert" if deployment.refusing_health_alerts => {
+            refuse(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+        }
+        "/controllers/health-alert" => {
+            deployment.health_alerts.push(body);
+            Json(json!({ "ok": true })).into_response()
+        }
         "/backups/upload-url" if !deployment.cloud_entitled => {
             refuse(StatusCode::FORBIDDEN, "not_entitled")
         }
-        "/backups/upload-url" => Json(json!({
-            "uploadUrl": format!("{}/api/storage/upload?token=t", fake.site_url),
-        }))
-        .into_response(),
+        "/backups/upload-url" => {
+            deployment.cloud_upload_requests.push(body);
+            let mut grant = json!({
+                "uploadUrl": format!("{}/api/storage/upload?token=t", fake.site_url),
+            });
+            if deployment.cloud_full {
+                grant["remainingBytes"] = json!(4000);
+            }
+            Json(grant).into_response()
+        }
+        "/backups/status" => {
+            let mut status = json!({
+                "optedIn": true, "plan": "supporter", "retention": 7, "backups": 3,
+                "lapsedAt": null, "deleteAt": null,
+            });
+            if deployment.cloud_full {
+                status["usedBytes"] = json!(999_996_000);
+                status["allowedBytes"] = json!(1_000_000_000);
+            }
+            Json(status).into_response()
+        }
+        "/backups/record" if deployment.cloud_full => {
+            refuse(StatusCode::PAYLOAD_TOO_LARGE, "storage_limit")
+        }
         "/backups/record" => {
             deployment.cloud_records.push(body);
             Json(json!({ "backupId": "backup-1", "deleted": 0 })).into_response()
@@ -218,6 +249,14 @@ impl FakeConvex {
         self.read(|deployment| deployment.calls.len())
     }
 
+    pub(super) fn health_alerts(&self) -> Vec<Value> {
+        self.read(|deployment| deployment.health_alerts.clone())
+    }
+
+    pub(super) fn refuse_health_alerts(&self, refuse: bool) {
+        self.deployment.lock().unwrap().refusing_health_alerts = refuse;
+    }
+
     pub(super) fn holds_membership(&self, membership_id: &str) -> bool {
         self.read(|deployment| deployment.memberships.iter().any(|id| id == membership_id))
     }
@@ -276,6 +315,14 @@ impl FakeConvex {
         let mut deployment = self.deployment.lock().unwrap();
         deployment.cloud_entitled = true;
         deployment.cloud_archive = archive;
+    }
+
+    pub(super) fn fill_cloud_storage(&self) {
+        self.deployment.lock().unwrap().cloud_full = true;
+    }
+
+    pub(super) fn cloud_upload_requests(&self) -> Vec<Value> {
+        self.read(|deployment| deployment.cloud_upload_requests.clone())
     }
 
     pub(super) fn cloud_records(&self) -> Vec<Value> {

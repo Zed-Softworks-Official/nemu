@@ -208,7 +208,7 @@ describe('A First-Owner claim over a Local link', () => {
         )
     })
 
-    it('says to finish install first when Nemu cloud does not know the Controller yet', async () => {
+    it('says to finish install first when Nemu’s servers do not know the Controller yet', async () => {
         const { pairing: controller } = home()
         const convex = {
             mutation: async () => {

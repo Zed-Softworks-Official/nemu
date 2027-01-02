@@ -46,6 +46,10 @@ impl UpdaterControl for ReportingUpdater {
     }
 }
 
+pub(super) fn idle_updater() -> Arc<dyn UpdaterControl> {
+    Arc::new(ReportingUpdater { status: idle() })
+}
+
 fn idle() -> ReleaseStatus {
     ReleaseStatus {
         platform_version: "0.4.10".to_string(),

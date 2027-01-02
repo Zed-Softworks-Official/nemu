@@ -4,7 +4,7 @@ Nemu’s controller runs as a Docker Compose stack on hardware you own, kept cur
 
 ## One-liner
 
-No env vars are required for Nemu cloud. The installer bakes the production Convex site URL. There is no shared secret: the Controller registers its own identity key with Convex and proves it holds the key by signing a Convex challenge, and Convex binds each Controller ID to the first key that registers it.
+No env vars are required for Nemu’s servers. The installer bakes the production Convex site URL. There is no shared secret: the Controller registers its own identity key with Convex and proves it holds the key by signing a Convex challenge, and Convex binds each Controller ID to the first key that registers it.
 
 ```bash
 curl -fsSL https://get.nemu.sh | sudo sh

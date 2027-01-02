@@ -1,12 +1,12 @@
 import {
-    CONTROLLER_UNREACHABLE,
     connectionCopy,
     STALE_CONTROLS,
     STALE_VALUES,
+    unreachableCopy,
     unreachableDetail,
     useController,
 } from '@nemu/controller'
-import { ServerOff } from 'lucide-react-native'
+import { CloudOff, ServerOff } from 'lucide-react-native'
 
 import { RetryButton } from '~/components/retry-button'
 import { Notice } from '~/components/ui/notice'
@@ -37,15 +37,15 @@ export function ConnectionNotice({
     }
     return (
         <Notice
-            description={
+            {...unreachableCopy(
+                status.mode,
                 missing
                     ? unreachableDetail.nothingLoaded(missing)
                     : readOnly
                       ? unreachableDetail.values
                       : unreachableDetail.controls
-            }
-            icon={ServerOff}
-            title={CONTROLLER_UNREACHABLE}
+            )}
+            icon={status.mode === 'planRequired' ? CloudOff : ServerOff}
             tone="warning"
         >
             <RetryButton onRetry={reprobe} />

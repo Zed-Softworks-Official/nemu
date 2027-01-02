@@ -65,6 +65,27 @@ const CONTROLLER_ROWS: Record<DeregisteredTable, Reader> = {
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
+    hostedHomes: (ctx, controllerId, limit) =>
+        ctx.db
+            .query('hostedHomes')
+            .withIndex('by_controller', (q) =>
+                q.eq('controllerId', controllerId)
+            )
+            .take(limit),
+    healthPushTokens: (ctx, controllerId, limit) =>
+        ctx.db
+            .query('healthPushTokens')
+            .withIndex('by_controller_and_access_client', (q) =>
+                q.eq('controllerId', controllerId)
+            )
+            .take(limit),
+    homeUsage: (ctx, controllerId, limit) =>
+        ctx.db
+            .query('homeUsage')
+            .withIndex('by_controller_and_month', (q) =>
+                q.eq('controllerId', controllerId)
+            )
+            .take(limit),
     controllers: (ctx, controllerId, limit) =>
         ctx.db
             .query('controllers')

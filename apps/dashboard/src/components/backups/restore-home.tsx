@@ -195,7 +195,7 @@ export function RestoreHome(props: RestoreHomeProps) {
                             onStarted,
                         })
                       : null
-            if (!result) throw new Error('Nemu cloud is not available')
+            if (!result) throw new Error('Nemu’s servers are not available')
             if (result.state === 'restored') {
                 props.onRestored(choice.homeControllerId)
                 return

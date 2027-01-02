@@ -1,7 +1,7 @@
 import type { ConvexReactClient } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 
-type RelayAcknowledgeArgs = { messageIds: string[] }
+type RelayAcknowledgeArgs = { messageIds: string[]; reads?: number }
 
 export type RelayAcknowledgeRef = FunctionReference<
     'mutation',
@@ -13,10 +13,9 @@ export type RelayAcknowledgeRef = FunctionReference<
 export function acknowledgeRelayResponses(
     convex: ConvexReactClient,
     acknowledge: RelayAcknowledgeRef,
-    messageIds: string[]
+    args: RelayAcknowledgeArgs
 ): void {
-    if (messageIds.length === 0) return
     void Promise.resolve()
-        .then(() => convex.mutation(acknowledge, { messageIds }))
+        .then(() => convex.mutation(acknowledge, args))
         .catch(() => {})
 }

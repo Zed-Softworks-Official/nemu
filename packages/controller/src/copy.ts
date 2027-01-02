@@ -2,6 +2,7 @@ import {
     type ConnectionMode,
     type Device,
     type PairAgainReason,
+    PLAN_CATALOG,
     roomDeletionSummary,
 } from '@nemu/protocol'
 
@@ -152,6 +153,10 @@ export function dismissAutomationNoticeConfirmation(
     }
 }
 
+export const REMOTE_ACCESS_NEEDS_PLAN = `Remote access needs a ${PLAN_CATALOG.supporter.name} Plan`
+
+const WORKS_AT_HOME = 'This Home still works on the Home network.'
+
 export const connectionCopy: Record<
     ConnectionMode,
     { label: string; detail: string }
@@ -172,9 +177,25 @@ export const connectionCopy: Record<
         label: 'Offline',
         detail: 'The Controller can’t be reached.',
     },
+    planRequired: {
+        label: REMOTE_ACCESS_NEEDS_PLAN,
+        detail: WORKS_AT_HOME,
+    },
 }
 
 export const CONTROLLER_UNREACHABLE = 'Can’t reach the Controller'
+
+export function unreachableCopy(
+    mode: ConnectionMode,
+    detail: string
+): { title: string; description: string } {
+    return mode === 'planRequired'
+        ? {
+              title: REMOTE_ACCESS_NEEDS_PLAN,
+              description: `${WORKS_AT_HOME} ${detail}`,
+          }
+        : { title: CONTROLLER_UNREACHABLE, description: detail }
+}
 
 export const STALE_VALUES = 'What you see may be out of date.'
 export const STALE_CONTROLS =
@@ -246,8 +267,26 @@ export const failureTitle = {
     signUp: 'Couldn’t sign up',
     startUpdate: 'Couldn’t start the update',
     takeCloudBackup: 'Couldn’t take a Cloud backup',
+    turnOffHealthAlerts: 'Couldn’t turn off health alerts',
+    turnOnHealthAlerts: 'Couldn’t turn on health alerts',
     findThisAccessClient: (accessClient: AccessClientWord) =>
         `Couldn’t use this ${accessClient}’s location`,
+} as const
+
+export const healthAlertsCopy = {
+    title: 'Controller health alerts',
+    description:
+        'Get a notification when your Controller needs attention, and another when it has recovered. Notifications never say what’s wrong or name your Home.',
+    toggle: 'Notify this phone',
+    needsInternet: 'Turning alerts on or off needs the Internet.',
+    needsPlan: `Alerts on a phone need a ${PLAN_CATALOG.supporter.name} Plan. Controller health is always on the System page.`,
+    checkInternet: 'Check that this phone is online.',
+    missingFromBuild: 'This version of Nemu can’t receive notifications.',
+    blocked: {
+        title: 'Notifications are off for Nemu',
+        description:
+            'Allow notifications in the phone’s settings to get health alerts.',
+    },
 } as const
 
 export const ROOMS_MISSING_DETAIL = 'Devices are shown without their Rooms.'

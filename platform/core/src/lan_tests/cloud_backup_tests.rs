@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use nemu_home::archiver_control::{ArchiverError, LastRestore, RestoreOutcome};
 use nemu_home::cloud_backups::{
-    self, Attempt, CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload,
+    self, Attempt, CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload, UploadGrant,
 };
 use nemu_home::relay_crypto::local_pairing::{RestoreKeyPayload, seal_restore_key_with_ikm};
 
@@ -41,6 +41,8 @@ struct CloudState {
     archive: Option<Vec<u8>>,
     downloads: Vec<String>,
     upload_urls: usize,
+    full: bool,
+    remaining: Option<u64>,
 }
 
 impl FakeCloud {
@@ -82,15 +84,17 @@ impl CloudBackupLink for FakeCloud {
                     "community"
                 }
                 .into(),
-                retention: if state.entitled { 2 } else { 0 },
+                retention: if state.entitled { 7 } else { 0 },
                 backups: u32::try_from(state.recorded.len()).unwrap(),
                 lapsed_at: None,
                 delete_at: None,
+                used_bytes: None,
+                allowed_bytes: None,
             })
         })
     }
 
-    fn upload_url(&self) -> Pending<'_, Result<String, CloudError>> {
+    fn upload_url(&self, _generation: u32) -> Pending<'_, Result<UploadGrant, CloudError>> {
         Box::pin(async move {
             let mut state = self.state.lock().unwrap();
             state.upload_urls += 1;
@@ -99,14 +103,21 @@ impl CloudBackupLink for FakeCloud {
             } else if !state.entitled {
                 Err(CloudError::NotEntitled)
             } else {
-                Ok(UPLOAD_URL.to_string())
+                Ok(UploadGrant {
+                    upload_url: UPLOAD_URL.to_string(),
+                    remaining_bytes: state.remaining,
+                })
             }
         })
     }
 
     fn record(&self, upload: RecordedUpload) -> Pending<'_, Result<(), CloudError>> {
         Box::pin(async move {
-            self.state.lock().unwrap().recorded.push(upload);
+            let mut state = self.state.lock().unwrap();
+            if state.full {
+                return Err(CloudError::StorageLimit);
+            }
+            state.recorded.push(upload);
             Ok(())
         })
     }
@@ -406,6 +417,95 @@ async fn a_night_is_skipped_during_an_update_and_a_backup_over_4_gib_says_how_to
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_refused_for_storage_waits_for_the_next_night_and_says_what_to_do() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let cloud = cloud_home(FakeCloud::entitled()).await;
+    cloud.switch_on().await;
+    cloud.cloud.state.lock().unwrap().full = true;
+
+    for night in 1..=3u32 {
+        let day = 4 + night;
+        let refused = cloud.run_at(berlin(day, 3, 30)).await.unwrap();
+        assert!(matches!(refused, Attempt::Failed { .. }), "{refused:?}");
+        for hour in 4..24 {
+            assert_eq!(cloud.run_at(berlin(day, hour, 30)).await, None);
+        }
+        assert_eq!(
+            cloud.archiver().uploads.lock().unwrap().len(),
+            night as usize
+        );
+        let status = cloud.status().await;
+        assert_eq!(status["lastBackup"]["state"], "failed");
+        assert_eq!(status["lastBackup"]["code"], "storage_limit");
+        let reason = status["lastBackup"]["reason"].as_str().unwrap();
+        assert!(reason.contains("local backup"), "{reason}");
+        assert!(!reason.contains("History budget"), "{reason}");
+        assert_eq!(status["nightsWithoutSuccess"], night);
+        assert_eq!(status["banner"], night >= 3, "night {night}");
+    }
+
+    cloud.cloud.state.lock().unwrap().full = false;
+    assert_eq!(
+        cloud.run_at(berlin(8, 3, 30)).await,
+        Some(Attempt::Succeeded)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_larger_than_the_remaining_storage_is_stopped_before_it_is_stored() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let cloud = cloud_home(FakeCloud::entitled()).await;
+    cloud.switch_on().await;
+    cloud.cloud.state.lock().unwrap().remaining = Some(100);
+
+    cloud.run_at(berlin(5, 3, 30)).await.unwrap();
+
+    assert!(cloud.archiver().uploads.lock().unwrap().is_empty());
+    assert!(cloud.cloud.recorded().is_empty());
+    assert_eq!(cloud.status().await["lastBackup"]["code"], "storage_limit");
+    assert_eq!(cloud.run_at(berlin(5, 4, 30)).await, None);
+
+    cloud.cloud.state.lock().unwrap().remaining = Some(1_000_000_000);
+    assert_eq!(
+        cloud.run_at(berlin(6, 3, 30)).await,
+        Some(Attempt::Succeeded)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_rotation_refused_for_storage_is_tried_again_a_day_later_not_every_hour() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let cloud = cloud_home(FakeCloud::entitled()).await;
+    cloud.switch_on().await;
+    assert_eq!(
+        cloud.run_at(berlin(5, 3, 30)).await,
+        Some(Attempt::Succeeded)
+    );
+    let after = rotate(&cloud).await;
+    cloud.cloud.state.lock().unwrap().full = true;
+
+    assert!(matches!(
+        cloud.run_at(berlin(5, 10, 0)).await,
+        Some(Attempt::Failed { .. })
+    ));
+    for hour in 11..24 {
+        assert_eq!(cloud.run_at(berlin(5, hour, 0)).await, None);
+    }
+    assert!(!cloud.cloud.state.lock().unwrap().cleanups.contains(&after));
+
+    cloud.cloud.state.lock().unwrap().full = false;
+    assert_eq!(
+        cloud.run_at(berlin(6, 3, 30)).await,
+        Some(Attempt::Succeeded)
+    );
+    assert!(cloud.cloud.state.lock().unwrap().cleanups.contains(&after));
+    assert_eq!(cloud.run_at(berlin(6, 10, 0)).await, None);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_lapsed_plan_skips_the_night_without_uploading() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let cloud = cloud_home(FakeCloud::entitled()).await;
@@ -417,7 +517,7 @@ async fn a_lapsed_plan_skips_the_night_without_uploading() {
         skipped,
         Attempt::Skipped {
             code: "cloud_backup_not_entitled".into(),
-            reason: "No Owner of this Home is on the Supporter Plan or above.".into(),
+            reason: "No Plan covers this Home.".into(),
         }
     );
     assert!(cloud.archiver().uploads.lock().unwrap().is_empty());
@@ -758,7 +858,7 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
         .unwrap();
     let cloud = ConvexCloudBackups::new(&link.site_url, Arc::clone(&link.sessions));
 
-    assert_eq!(cloud.upload_url().await, Err(CloudError::NotEntitled));
+    assert_eq!(cloud.upload_url(3).await, Err(CloudError::NotEntitled));
     assert_eq!(
         cloud.delete_older_generations(2).await,
         Err(CloudError::Refused("no_current_backup".into()))
@@ -766,22 +866,26 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
 
     let archive: Vec<u8> = (0..200_000u32).map(|i| (i % 253) as u8).collect();
     convex.entitle_cloud_backup(archive.clone());
-    let upload_url = cloud.upload_url().await.unwrap();
+    let grant = cloud.upload_url(3).await.unwrap();
     assert!(
-        upload_url.ends_with("/api/storage/upload?token=t"),
-        "{upload_url}"
+        grant.upload_url.ends_with("/api/storage/upload?token=t"),
+        "{grant:?}"
     );
-    cloud
-        .record(RecordedUpload {
-            storage_id: "kg2storage".into(),
-            sha256: "c2hhMjU2".into(),
-            created_at: 1_700_000_000_000,
-            bytes: 4096,
-            platform_version: "0.4.10".into(),
-            key_generation: 3,
-        })
-        .await
-        .unwrap();
+    assert_eq!(grant.remaining_bytes, None);
+    assert_eq!(
+        convex.cloud_upload_requests(),
+        [json!({ "keyGeneration": 3 })]
+    );
+    assert_eq!(cloud.status().await.unwrap().allowed_bytes, None);
+    let upload = RecordedUpload {
+        storage_id: "kg2storage".into(),
+        sha256: "c2hhMjU2".into(),
+        created_at: 1_700_000_000_000,
+        bytes: 4096,
+        platform_version: "0.4.10".into(),
+        key_generation: 3,
+    };
+    cloud.record(upload.clone()).await.unwrap();
     assert_eq!(
         convex.cloud_records(),
         [json!({
@@ -792,6 +896,18 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
             "platformVersion": "0.4.10",
             "keyGeneration": 3,
         })]
+    );
+
+    convex.fill_cloud_storage();
+    assert_eq!(
+        cloud.upload_url(3).await.unwrap().remaining_bytes,
+        Some(4000)
+    );
+    assert_eq!(cloud.record(upload).await, Err(CloudError::StorageLimit));
+    let full = cloud.status().await.unwrap();
+    assert_eq!(
+        (full.used_bytes, full.allowed_bytes),
+        (Some(999_996_000), Some(1_000_000_000))
     );
 
     let grant = format!("{}/backups/download?grant=g", link.site_url);

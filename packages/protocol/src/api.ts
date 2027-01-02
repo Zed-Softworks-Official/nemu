@@ -31,6 +31,8 @@ export const MAINTENANCE_ERROR_CODE = 'maintenance'
 
 export const RELAY_DISCONNECTED_ERROR_CODE = 'relay_disconnected'
 
+export const RELAY_PLAN_REQUIRED_ERROR_CODE = 'relay_plan_required'
+
 export const registeredIdentitySchema = z.object({
     registered: z.literal(true),
     controllerId: z.string(),

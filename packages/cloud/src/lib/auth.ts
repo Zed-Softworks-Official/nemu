@@ -28,7 +28,7 @@ function sessionIdentityEpoch(identity: UserIdentity): number {
 }
 
 export async function requireIdentity(
-    ctx: QueryCtx | MutationCtx
+    ctx: Pick<ActionCtx, 'auth'>
 ): Promise<Identity> {
     const identity = await ctx.auth.getUserIdentity()
     if (!identity) {

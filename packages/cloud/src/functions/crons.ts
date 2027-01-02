@@ -38,4 +38,18 @@ crons.interval(
     {}
 )
 
+crons.daily(
+    'measure usage',
+    { hourUTC: 0, minuteUTC: 10 },
+    internal.usage.measureDay,
+    {}
+)
+
+crons.daily(
+    'reconcile Plans with Polar',
+    { hourUTC: 1, minuteUTC: 20 },
+    internal.polar.reconcileDaily,
+    {}
+)
+
 export default crons

@@ -23,6 +23,9 @@ import {
     registerHttp,
     sessionHttp,
 } from './controllers'
+import { healthAlertHttp } from './healthPush'
+import { polarWebhookHttp } from './polar'
+import { claimHttp, recordHttp as trialRecordHttp } from './trials'
 
 const http = httpRouter()
 
@@ -243,6 +246,12 @@ http.route({
 })
 
 http.route({
+    path: '/controllers/health-alert',
+    method: 'POST',
+    handler: healthAlertHttp,
+})
+
+http.route({
     path: '/controllers/on-your-network',
     method: 'GET',
     handler: onYourNetworkHttp,
@@ -273,10 +282,23 @@ http.route({
     handler: downloadHttp,
 })
 
+for (const [path, handler] of [
+    ['/trials/claim', claimHttp],
+    ['/trials/record', trialRecordHttp],
+] as const) {
+    http.route({ path, method: 'POST', handler })
+}
+
 http.route({
     path: '/clerk/webhook',
     method: 'POST',
     handler: clerkWebhookHttp,
+})
+
+http.route({
+    path: '/polar/webhook',
+    method: 'POST',
+    handler: polarWebhookHttp,
 })
 
 export default http

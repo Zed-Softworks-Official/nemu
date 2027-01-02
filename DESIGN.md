@@ -110,7 +110,8 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | Retry or refresh, busy | `RefreshCw`, `LoaderCircle` |
 | Add, edit, delete, close | `Plus`, `Pencil`, `Trash2`, `X` |
 | Restart, log, backup | `RotateCw`, `Logs`, `Archive` |
-| Connection: Home network, Relay, connecting, offline | `House`, `Wifi`, `LoaderCircle`, `ServerOff` |
+| Connection: Home network, Relay, connecting, offline, needs a Plan | `House`, `Wifi`, `LoaderCircle`, `ServerOff`, `CloudOff` |
+| Plan, Trial | `Cloud` |
 | Access Client, person, people | `Laptop`, `User`, `Users` |
 | Recovery Key or Backup key, owners only | `KeyRound`, `Lock` |
 | Home meter, Device gone | `Gauge`, `CircleOff` |
@@ -119,6 +120,7 @@ Use Lucide everywhere, with the default stroke. The native tab bar is the except
 | Run or resume, pause, schedules paused | `Play`, `Pause`, `ClockAlert` |
 | Live tail off: left the Home network, idle, ended | `WifiOff`, `TimerOff`, `CircleStop` |
 | Download, copy, older lines left out | `Download`, `Copy`, `Scissors` |
+| Included in a Plan | `Check` |
 | Use current location, sign out | `LocateFixed`, `LogOut` |
 | Step: done, current, upcoming | `CircleCheck`, `CircleDot`, `Circle` |
 | Opens a page | `ArrowUpRight` on the dashboard, `ChevronRight` in a mobile row |
@@ -171,7 +173,7 @@ Rules:
 
 - Use sentence case. Terms defined in [CONTEXT.md](CONTEXT.md) keep their capitals and their exact meaning: Home, Room, Device, Controller, Automation. A phone or browser is an Access Client, not a Device.
 - Buttons start with a verb. Retrying is always "Try again", taking a Device out of a Home is always "Remove", and hiding something is "Dismiss", always the word on a `Button` and never an `X`: `ghost` beside another action, `outline` alone. A Device without a Room is in "No Room".
-- Failures read "Couldn’t save the Room." Say "Home network", not "LAN". The connection is "Home network", "Relay", "Connecting…" or "Offline" (`connectionCopy`).
+- Failures read "Couldn’t save the Room." Say "Home network", not "LAN". The connection is "Home network", "Relay", "Connecting…", "Offline" or "Remote access needs a Cloud Plan" (`connectionCopy`).
 - Use curly apostrophes, `…` for work in progress, and ` · ` between metadata. Titles and buttons have no period.
 - Put copy in `@nemu/controller` as soon as the concept belongs to both apps, even when you build one of them first. Confirmations, failure titles, and the unreachable, stale and connection words are in `copy.ts`. Automation words are in `automation-text.ts`.
 - Copy that names the Access Client takes `'phone'` or `'browser'`. Text that cannot know which says "phone or browser".

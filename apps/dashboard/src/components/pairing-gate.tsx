@@ -2,7 +2,7 @@
 
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import { getRememberedControllerId, useController } from '@nemu/controller'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
 import {
@@ -70,8 +70,13 @@ export function opensRememberedHome(homes: ListedHome[]): boolean {
     return nextStep(homes, true).kind === 'open'
 }
 
-export function PairingGate(props: { children: React.ReactNode }) {
+export function PairingGate(props: {
+    withoutHome?: Readonly<Record<string, React.ReactNode>>
+    children: React.ReactNode
+}) {
     const router = useRouter()
+    const withoutHome = props.withoutHome?.[usePathname()]
+    const needsHome = !withoutHome
     const { isAuthenticated, isLoading: authLoading } = useConvexAuth()
     const homes = useQuery(
         api.controllers.listMine,
@@ -103,9 +108,9 @@ export function PairingGate(props: { children: React.ReactNode }) {
     }, [])
 
     useEffect(() => {
-        if (!pairingLoss) return
+        if (!pairingLoss || !needsHome) return
         router.replace(`/setup?pairAgain=${pairingLoss.reason}`)
-    }, [pairingLoss, router])
+    }, [needsHome, pairingLoss, router])
 
     const step =
         isAuthenticated && hasKeys !== null && homes !== undefined
@@ -118,9 +123,9 @@ export function PairingGate(props: { children: React.ReactNode }) {
     const goTo = step?.kind === 'go' ? step.path : null
 
     useEffect(() => {
-        if (authLoading || pairingLoss || !goTo) return
+        if (authLoading || pairingLoss || !goTo || !needsHome) return
         router.replace(goTo)
-    }, [authLoading, pairingLoss, goTo, router])
+    }, [authLoading, pairingLoss, goTo, needsHome, router])
 
     useEffect(() => {
         if (!isUnresolved) return
@@ -146,6 +151,10 @@ export function PairingGate(props: { children: React.ReactNode }) {
                 Signing in…
             </div>
         )
+    }
+
+    if (withoutHome && (pairingLoss || step.kind !== 'open')) {
+        return withoutHome
     }
 
     if (homes && step?.kind === 'choose') {

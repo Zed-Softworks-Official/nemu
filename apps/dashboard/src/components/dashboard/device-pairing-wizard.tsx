@@ -3,9 +3,9 @@
 import {
     addDeviceCopy,
     COMMISSIONING_STEP_LABELS,
-    CONTROLLER_UNREACHABLE,
     connectionCopy,
     failureTitle,
+    isUnreachable,
     NO_ROOM,
     readMatterCode,
     roomChoiceMissing,
@@ -60,12 +60,11 @@ import {
     RadioTowerIcon,
     RefreshCwIcon,
     ScanLineIcon,
-    ServerOffIcon,
     TriangleAlertIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { TryAgain } from '~/components/states'
+import { TryAgain, UnreachableNotice } from '~/components/states'
 import { presentDevice } from '~/lib/device-presentation'
 import { DeviceIcon } from './device-icon'
 import { isConnected } from './device-states'
@@ -276,7 +275,7 @@ export function DevicePairingWizard() {
 }
 
 function NothingStartsNotice() {
-    const { reprobe, status } = useController()
+    const { status } = useController()
     if (status.mode === 'probing') {
         return (
             <Notice
@@ -286,15 +285,9 @@ function NothingStartsNotice() {
             />
         )
     }
-    if (status.mode !== 'offline') return null
+    if (!isUnreachable(status)) return null
     return (
-        <Notice
-            action={<TryAgain onClick={reprobe} />}
-            description="A Device can’t be added until it’s back."
-            icon={ServerOffIcon}
-            title={CONTROLLER_UNREACHABLE}
-            tone="warning"
-        />
+        <UnreachableNotice description="A Device can’t be added until the Controller is reached." />
     )
 }
 

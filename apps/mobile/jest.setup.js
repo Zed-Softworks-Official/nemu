@@ -12,6 +12,11 @@ jest.mock('expo-secure-store', () => {
     }
 })
 
+jest.mock('expo-notifications', () => ({
+    setNotificationHandler: () => {},
+    useLastNotificationResponse: () => null,
+}))
+
 jest.mock(
     'lucide-react-native',
     () =>
