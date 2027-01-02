@@ -14,6 +14,11 @@ import {
 import { useEffect, useMemo, useRef } from 'react'
 import { AttentionDismissalsContext } from '~/components/automation-banners'
 import {
+    type HealthAlertsCloud,
+    HealthAlertsProvider,
+    StopAlertsOnceUnpaired,
+} from '~/components/health-alerts'
+import {
     HomeSessionProvider,
     type HomeSessionServices,
     type MobileHome,
@@ -22,6 +27,7 @@ import { FallbackDismissalsContext } from '~/components/updating-page'
 import { env } from '~/env'
 import { clientLabel } from '~/lib/client-label'
 import { browseMdns } from '~/lib/mdns-browser'
+import { stopPhoneNotifications } from '~/lib/phone-notifications'
 import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
@@ -53,6 +59,12 @@ const cloudBackupApi: CloudBackupApi = {
     remove: api.cloudBackups.remove,
 }
 
+const registerHealthPush: HealthAlertsCloud['register'] = (phone) =>
+    convex.mutation(api.healthPush.register, phone)
+
+const unregisterHealthPush: HealthAlertsCloud['unregister'] = (phone) =>
+    convex.mutation(api.healthPush.unregister, phone)
+
 export function NemuProvider(props: { children: React.ReactNode }) {
     return (
         <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
@@ -63,6 +75,10 @@ export function NemuProvider(props: { children: React.ReactNode }) {
 
 function AccountHomeSession(props: { children: React.ReactNode }) {
     const { userId } = useAuth()
+    const signedOut = userId === null
+    useEffect(() => {
+        if (signedOut) stopPhoneNotifications().catch(() => {})
+    }, [signedOut])
     const accountId = userId ?? 'signed-out'
     return (
         <AccountHomes accountId={accountId} key={accountId}>
@@ -125,6 +141,18 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         }),
         [accountId]
     )
+    const registrations = useQuery(
+        api.healthPush.mine,
+        isAuthenticated ? {} : 'skip'
+    )
+    const healthAlerts = useMemo(
+        () => ({
+            registrations,
+            register: registerHealthPush,
+            unregister: unregisterHealthPush,
+        }),
+        [registrations]
+    )
     const dismissals = useMemo(
         () => createSecureAttentionDismissalStore(accountId),
         [accountId]
@@ -137,15 +165,21 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     return (
         <AttentionDismissalsContext.Provider value={dismissals}>
             <FallbackDismissalsContext.Provider value={fallbackDismissals}>
-                <HomeSessionProvider
-                    convex={convex}
-                    homes={homes}
-                    relayAllowed={isAuthenticated}
-                    relayApi={relayApi}
-                    services={services}
+                <HealthAlertsProvider
+                    accessClientKeyStore={services.accessClientKeyStore}
+                    cloud={healthAlerts}
                 >
-                    {props.children}
-                </HomeSessionProvider>
+                    <HomeSessionProvider
+                        convex={convex}
+                        homes={homes}
+                        relayAllowed={isAuthenticated}
+                        relayApi={relayApi}
+                        services={services}
+                    >
+                        <StopAlertsOnceUnpaired />
+                        {props.children}
+                    </HomeSessionProvider>
+                </HealthAlertsProvider>
             </FallbackDismissalsContext.Provider>
         </AttentionDismissalsContext.Provider>
     )

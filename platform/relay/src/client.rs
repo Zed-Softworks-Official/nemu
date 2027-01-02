@@ -62,6 +62,11 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
             &link.site_url,
             link.sessions.clone(),
         );
+        crate::health_alerts::spawn_health_alerts(
+            state.home.clone(),
+            &link.site_url,
+            link.sessions.clone(),
+        );
         spawn_publishers(&state, &link, ConvexDeployment::Production);
         run_link(state, link, ConvexDeployment::Production, offers).await;
     });

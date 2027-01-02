@@ -157,4 +157,17 @@ export default defineSchema({
         .index('by_token_hash', ['tokenHash'])
         .index('by_backup', ['backupId'])
         .index('by_expires_at', ['expiresAt']),
+
+    healthPushTokens: defineTable({
+        accountId: v.string(),
+        controllerId: v.string(),
+        accessClientId: v.string(),
+        expoPushToken: v.string(),
+    })
+        .index('by_controller_and_access_client', [
+            'controllerId',
+            'accessClientId',
+        ])
+        .index('by_account', ['accountId'])
+        .index('by_expo_push_token', ['expoPushToken']),
 })

@@ -29,6 +29,8 @@ struct Deployment {
     mailbox: Vec<Value>,
     replies: Vec<Value>,
     claim_windows: Vec<Value>,
+    health_alerts: Vec<Value>,
+    refusing_health_alerts: bool,
     deregister_failures_left: usize,
     deregister_answers_to_lose: usize,
     live_connections: usize,
@@ -121,6 +123,13 @@ async fn handle(
         }
         "/controllers/claim-window" => {
             deployment.claim_windows.push(body);
+            Json(json!({ "ok": true })).into_response()
+        }
+        "/controllers/health-alert" if deployment.refusing_health_alerts => {
+            refuse(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+        }
+        "/controllers/health-alert" => {
+            deployment.health_alerts.push(body);
             Json(json!({ "ok": true })).into_response()
         }
         "/backups/upload-url" if !deployment.cloud_entitled => {
@@ -216,6 +225,14 @@ impl FakeConvex {
 
     pub(super) fn all_calls(&self) -> usize {
         self.read(|deployment| deployment.calls.len())
+    }
+
+    pub(super) fn health_alerts(&self) -> Vec<Value> {
+        self.read(|deployment| deployment.health_alerts.clone())
+    }
+
+    pub(super) fn refuse_health_alerts(&self, refuse: bool) {
+        self.deployment.lock().unwrap().refusing_health_alerts = refuse;
     }
 
     pub(super) fn holds_membership(&self, membership_id: &str) -> bool {

@@ -13,3 +13,5 @@ Amended by ADR-0055 (NEM-609): Convex keeps one Trial record per Home, holding o
 Amended by ADR-0055 (NEM-609): with an Account's Plan, Convex also keeps when a canceled Plan stops, and the subscription's billing interval, whether its payment is past due and when it was canceled. Prices, payments and cards stay with Clerk and Stripe.
 
 Amended by ADR-0055 (NEM-610): Convex keeps which Homes an Account chose to cover with its Plan, as the Account, the Controller ID and the order. Those rows are deleted with the Home and with the Account.
+
+Amended by ADR-0029: Convex stores an Expo push token for each phone whose Owner turned on Controller health alerts, with its Account, Controller and Access Client. It receives the type of an alert from the Controller and doesn't store it in a table. The type stays in Convex's record of scheduled functions for a few days. Convex never receives a metric value, a service name or anything about a Device.

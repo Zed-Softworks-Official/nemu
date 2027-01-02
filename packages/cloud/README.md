@@ -288,6 +288,32 @@ for Canary and production. It is safe to run again. It prints:
   deletion time in milliseconds as `eventAt`.
 
 Canary and production each keep their own `accountPlans`, so run it on both.
+## Controller health alerts (ADR-0029, NEM-233)
+
+An Owner opts one phone in to health alerts for one Home. The opt-in is a
+row in `healthPushTokens`, which holds the Account, the Controller, the
+Access Client and the phone's Expo push token. Without a row, nothing is
+sent.
+
+The Controller reports `{ "alertType": … }` at `/controllers/health-alert`
+with its Controller session. The type is `health_warning`,
+`health_critical`, `restarter_exhausted` or `health_recovered`, and a body
+with anything else in it is refused. Each Controller may send 6 alerts at
+once and 12 an hour. Convex then sends one of two fixed texts through the
+Expo Push Service, so a notification never says which Home, service or
+metric it is about. Its only data is the ID of the row it was sent for.
+
+`healthAlertRecipients` in `src/lib/healthPush.ts` is the one place that
+picks who gets an alert. A rule about who may have them belongs there.
+
+A row is deleted when its Owner opts out, loses the Access Client, the
+Owner role or the Membership, when the Home deregisters, when Clerk deletes
+the Account, and when Expo reports `DeviceNotRegistered`. Convex checks
+Expo's receipts for that 15 minutes after each send.
+
+If enhanced push security is on in the Expo project, run
+`npx convex env set EXPO_ACCESS_TOKEN …`. Without it, sends carry no
+access token.
 
 ## A local Convex backend
 

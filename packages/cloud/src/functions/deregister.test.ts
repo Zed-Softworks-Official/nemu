@@ -94,6 +94,12 @@ async function seed(t: TestConvex, controllerId: string) {
             controllerId,
             rank: 0,
         })
+        await ctx.db.insert('healthPushTokens', {
+            accountId: 'user_2abc',
+            controllerId,
+            accessClientId: 'access-client-1',
+            expoPushToken: `ExponentPushToken[${controllerId}]`,
+        })
         const backupId = await ctx.db.insert('cloudBackups', {
             controllerId,
             createdAt: Date.now(),

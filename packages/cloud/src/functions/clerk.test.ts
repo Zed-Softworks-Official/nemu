@@ -350,6 +350,27 @@ describe('The Clerk webhook', () => {
         expect(left.map((row) => row.accountId)).toEqual(['user_other'])
     })
 
+    test('user.deleted forgets where to send the Account’s health alerts', async () => {
+        const t = setup()
+        for (const accountId of [OWNER, 'user_other']) {
+            await t.run(async (ctx) => {
+                await ctx.db.insert('healthPushTokens', {
+                    accountId,
+                    controllerId: 'nemu_0123456789abcdef',
+                    accessClientId: `phone-of-${accountId}`,
+                    expoPushToken: `ExponentPushToken[${accountId}]`,
+                })
+            })
+        }
+
+        await deliver(t, userDeleted())
+
+        const left = await t.run((ctx) =>
+            ctx.db.query('healthPushTokens').collect()
+        )
+        expect(left.map((row) => row.accountId)).toEqual(['user_other'])
+    })
+
     test('a Plan event older than the Account’s deletion does not bring its Plan back', async () => {
         const t = setup()
         const deletedAt = Date.now()

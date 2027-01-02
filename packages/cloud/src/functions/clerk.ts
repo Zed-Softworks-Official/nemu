@@ -6,6 +6,7 @@ import {
 } from '../lib/clerkApi'
 import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
 import { reevaluateHomesOf } from '../lib/cloudBackups'
+import { forgetAccountHealthPush } from '../lib/healthPush'
 import { json, jsonError } from '../lib/http'
 import {
     chosenHomes,
@@ -94,6 +95,7 @@ export const forgetAccountPlan = internalMutation({
         for (const chosen of await chosenHomes(ctx, accountId)) {
             await ctx.db.delete(chosen._id)
         }
+        await forgetAccountHealthPush(ctx, accountId)
         const deleted = await deletion(ctx, accountId)
         if (!deleted) {
             await ctx.db.insert('deletedAccounts', {

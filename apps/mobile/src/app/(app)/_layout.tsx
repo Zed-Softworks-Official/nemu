@@ -1,6 +1,7 @@
 import { Drawer } from 'expo-router/drawer'
 
 import { AppDrawerContent } from '~/components/app-drawer-content'
+import { HealthAlertTaps } from '~/components/health-alerts'
 import { HomeControlProvider } from '~/components/home-control'
 import { UpdatingGate } from '~/components/updating-page'
 
@@ -28,6 +29,7 @@ export default function AppDrawerLayout() {
                 >
                     <Drawer.Screen name="(tabs)" />
                 </Drawer>
+                <HealthAlertTaps />
             </UpdatingGate>
         </HomeControlProvider>
     )

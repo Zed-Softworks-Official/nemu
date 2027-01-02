@@ -1,7 +1,9 @@
+import { signedMembershipProjectionSchema } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
 import { requireControllerIdentity } from '../lib/auth'
 import { reevaluate } from '../lib/cloudBackups'
 import { authedMutation, authedQuery } from '../lib/customFunctions'
+import { dropLostHealthPush } from '../lib/healthPush'
 import {
     membershipFor,
     publishProjection,
@@ -144,7 +146,13 @@ export const publishMembershipInternal = internalMutation({
             args.signed,
             args.controllerId
         )
-        if (outcome === 'stored') await reevaluate(ctx, args.controllerId)
+        if (outcome === 'stored') {
+            const { accountId } = signedMembershipProjectionSchema.parse(
+                args.signed
+            ).projection
+            await dropLostHealthPush(ctx, args.controllerId, accountId)
+            await reevaluate(ctx, args.controllerId)
+        }
         return outcome
     },
 })

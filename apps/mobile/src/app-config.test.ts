@@ -9,6 +9,15 @@ const cleartext = require('../plugins/with-local-network-cleartext') as {
 
 const { expo } = appJson
 
+describe('The app config for Controller health alerts', () => {
+    it('puts Android notifications in the channel Convex sends to', () => {
+        expect(expo.plugins).toContainEqual([
+            'expo-notifications',
+            expect.objectContaining({ defaultChannel: 'controller-health' }),
+        ])
+    })
+})
+
 describe('The app config for Local links', () => {
     it('lets iOS reach local addresses, with one Local Network usage string', () => {
         const plist = expo.ios.infoPlist
