@@ -1,17 +1,21 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{DirectoryManifestHost, ManifestCaller, ManifestLimits, RemoteManifestHost};
-use crate::manifest::{ManifestHost, ManifestHostError};
-use crate::test_support::TempHome;
+use crate::build_identity::sha256;
+use crate::manifest::{ManifestHost, ManifestHostError, ReleaseManifest};
+use crate::test_support::{
+    TempHome, next_signing_key, pinned_services, place_first_wrapper, release_manifest,
+    release_signing_key, signed_with,
+};
 use crate::{ReleaseChannel, files};
 
 const SLOW: Duration = Duration::from_secs(3);
 const BOUNDED: Duration = Duration::from_secs(6);
-const KEPT: &[u8] = b"kept";
 const MAX_BYTES: u64 = 100_000;
 
 fn asks_once(home: &TempHome, server: &Server) -> RemoteManifestHost {
@@ -43,6 +47,12 @@ struct Server {
 
 impl Server {
     fn new(answer: impl Fn(&mut TcpStream) -> std::io::Result<()> + Send + Sync + 'static) -> Self {
+        Self::reading(move |_, socket| answer(socket))
+    }
+
+    fn reading(
+        answer: impl Fn(&str, &mut TcpStream) -> std::io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(AtomicUsize::new(0));
@@ -53,10 +63,10 @@ impl Server {
                 counted.fetch_add(1, Ordering::SeqCst);
                 let answer = Arc::clone(&answer);
                 std::thread::spawn(move || {
-                    let mut line = String::new();
+                    let mut request = String::new();
                     let mut reader = BufReader::new(socket.try_clone().unwrap());
-                    while reader.read_line(&mut line).unwrap_or(0) > 2 {}
-                    let _ = answer(&mut socket);
+                    while reader.read_line(&mut request).unwrap_or(0) > 2 {}
+                    let _ = answer(&request, &mut socket);
                 });
             }
         });
@@ -81,8 +91,72 @@ impl Server {
     }
 }
 
+struct Site {
+    server: Server,
+    answer: Arc<Mutex<(&'static str, Vec<u8>)>>,
+    bodies_sent: Arc<AtomicUsize>,
+}
+
+impl Site {
+    fn publishing(manifest: Vec<u8>) -> Self {
+        let answer = Arc::new(Mutex::new(("200 OK", manifest)));
+        let bodies_sent = Arc::new(AtomicUsize::new(0));
+        let (answers, counted) = (Arc::clone(&answer), Arc::clone(&bodies_sent));
+        let server = Server::reading(move |request, socket| {
+            let (status, body) = answers.lock().unwrap().clone();
+            let etag = format!("\"{}\"", sha256(&body));
+            if request.contains(&format!("If-None-Match: {etag}\r\n")) {
+                return write!(
+                    socket,
+                    "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nConnection: close\r\n\r\n"
+                );
+            }
+            counted.fetch_add(1, Ordering::SeqCst);
+            write!(
+                socket,
+                "HTTP/1.1 {status}\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )?;
+            socket.write_all(&body)
+        });
+        Self {
+            server,
+            answer,
+            bodies_sent,
+        }
+    }
+
+    fn now_answers(&self, status: &'static str, body: &[u8]) {
+        *self.answer.lock().unwrap() = (status, body.to_vec());
+    }
+
+    fn bodies_sent(&self) -> usize {
+        self.bodies_sent.load(Ordering::SeqCst)
+    }
+
+    fn fetch(&self, home: &TempHome) -> Vec<u8> {
+        asks_once(home, &self.server)
+            .fetch(ReleaseChannel::Stable)
+            .unwrap()
+            .unwrap()
+    }
+}
+
+fn release(version: &str) -> Vec<u8> {
+    let manifest = ReleaseManifest {
+        platform_version: version.to_string(),
+        release_notes: Some("notes ".repeat(2_000)),
+        ..release_manifest(pinned_services(2), false)
+    };
+    signed_with(&manifest, &release_signing_key())
+}
+
+fn kept() -> Vec<u8> {
+    release("0.4.10")
+}
+
 fn served() -> Vec<u8> {
-    b"served".repeat(2_000)
+    release("0.4.11")
 }
 
 fn head(socket: &mut TcpStream, length: usize) -> std::io::Result<()> {
@@ -92,11 +166,20 @@ fn head(socket: &mut TcpStream, length: usize) -> std::io::Result<()> {
     )
 }
 
-fn home_keeping_a_manifest() -> TempHome {
+fn pinned_home() -> TempHome {
     let home = TempHome::new();
-    let kept = home.path().join("updater/manifests/stable.json");
-    files::write(&kept, KEPT).unwrap();
+    place_first_wrapper(home.path(), &release_signing_key());
     home
+}
+
+fn home_keeping_a_manifest() -> TempHome {
+    let home = pinned_home();
+    files::write(&kept_file(&home), kept()).unwrap();
+    home
+}
+
+fn kept_file(home: &TempHome) -> PathBuf {
+    home.path().join("updater/manifests/stable.json")
 }
 
 fn fetch_until_served(manifests: &RemoteManifestHost) {
@@ -109,7 +192,7 @@ fn fetch_until_served(manifests: &RemoteManifestHost) {
 
 #[test]
 fn a_manifest_that_arrives_slowly_but_steadily_is_used() {
-    let home = TempHome::new();
+    let home = pinned_home();
     let server = Server::dripping();
 
     let fetched = asks_once(&home, &server).fetch(ReleaseChannel::Stable);
@@ -131,13 +214,13 @@ fn a_request_gets_the_kept_manifest_while_a_slow_one_arrives_for_the_next_reques
     let fetched = manifests.fetch(ReleaseChannel::Stable);
 
     assert!(started.elapsed() < SLOW, "it waited for the slow manifest");
-    assert_eq!(fetched, Ok(Some(KEPT.to_vec())));
+    assert_eq!(fetched, Ok(Some(kept())));
     fetch_until_served(&manifests);
 }
 
 #[test]
 fn a_channel_with_no_kept_manifest_can_be_used_once_its_slow_one_has_arrived() {
-    let home = TempHome::new();
+    let home = pinned_home();
     let server = Server::dripping();
     let manifests = asks_again(&home, &server);
     let started = Instant::now();
@@ -173,12 +256,12 @@ fn a_download_that_stalls_or_never_answers_falls_back_to_the_kept_manifest_in_ti
         {
             scope.spawn(move || {
                 let keeping = home_keeping_a_manifest();
-                let empty = TempHome::new();
+                let empty = pinned_home();
 
                 let fetched = host(&keeping, server).fetch(ReleaseChannel::Stable);
                 let nothing_kept = host(&empty, server).fetch(ReleaseChannel::Stable);
 
-                assert_eq!(fetched, Ok(Some(KEPT.to_vec())));
+                assert_eq!(fetched, Ok(Some(kept())));
                 assert!(matches!(
                     nothing_kept,
                     Err(ManifestHostError::Unavailable(_))
@@ -209,7 +292,7 @@ fn a_download_that_never_ends_stops_at_the_size_limit() {
     let sent_by_then = sent.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_secs(1));
 
-    assert_eq!(fetched, Ok(Some(KEPT.to_vec())));
+    assert_eq!(fetched, Ok(Some(kept())));
     assert_eq!(
         sent.load(Ordering::SeqCst),
         sent_by_then,
@@ -219,7 +302,7 @@ fn a_download_that_never_ends_stops_at_the_size_limit() {
 
 #[test]
 fn fetches_of_a_channel_at_the_same_time_share_one_download() {
-    let home = TempHome::new();
+    let home = pinned_home();
     let server = Server::dripping();
 
     std::thread::scope(|scope| {
@@ -235,4 +318,105 @@ fn fetches_of_a_channel_at_the_same_time_share_one_download() {
         .fetch(ReleaseChannel::Stable)
         .unwrap();
     assert_eq!(server.requests(), 2);
+}
+
+#[test]
+fn an_unchanged_manifest_is_not_sent_again() {
+    let home = pinned_home();
+    let site = Site::publishing(served());
+
+    let fetched = [(); 3].map(|()| site.fetch(&home));
+
+    assert!(fetched == [served(), served(), served()]);
+    assert_eq!(site.server.requests(), 3);
+    assert_eq!(site.bodies_sent(), 1);
+}
+
+#[test]
+fn a_changed_manifest_is_used_at_the_next_fetch_and_then_not_sent_again() {
+    let home = pinned_home();
+    let site = Site::publishing(kept());
+    site.fetch(&home);
+
+    site.now_answers("200 OK", &served());
+    let fetched = [(); 2].map(|()| site.fetch(&home));
+
+    assert!(fetched == [served(), served()]);
+    assert_eq!(site.bodies_sent(), 2);
+}
+
+#[test]
+fn an_answer_that_does_not_verify_is_returned_but_never_replaces_the_kept_manifest() {
+    let home = pinned_home();
+    let site = Site::publishing(served());
+    site.fetch(&home);
+    let login_page = b"<html>Sign in to this network</html>";
+
+    site.now_answers("200 OK", login_page);
+    let behind_the_login = site.fetch(&home);
+    site.now_answers("503 Service Unavailable", b"down");
+    let in_the_outage = site.fetch(&home);
+
+    assert_eq!(behind_the_login, login_page);
+    assert!(in_the_outage == served());
+}
+
+#[test]
+fn a_home_without_a_pin_keeps_no_manifest() {
+    let home = TempHome::new();
+    let site = Site::publishing(served());
+
+    let fetched = [(); 2].map(|()| site.fetch(&home));
+
+    assert!(fetched == [served(), served()]);
+    assert_eq!(site.bodies_sent(), 2);
+    assert!(!kept_file(&home).exists());
+}
+
+#[test]
+fn a_manifest_is_sent_again_when_the_kept_one_is_not_the_one_the_server_sent() {
+    let changes: [fn(&TempHome); 3] = [
+        |home| files::write(&kept_file(home), kept()).unwrap(),
+        |home| files::remove(&kept_file(home)).unwrap(),
+        |home| place_first_wrapper(home.path(), &next_signing_key()),
+    ];
+    for change in changes {
+        let home = pinned_home();
+        let site = Site::publishing(served());
+        site.fetch(&home);
+
+        change(&home);
+        let fetched = site.fetch(&home);
+
+        assert!(fetched == served());
+        assert_eq!(site.bodies_sent(), 2);
+    }
+}
+
+#[test]
+fn an_unchanged_manifest_is_the_one_asked_about_even_if_the_kept_one_changes_meanwhile() {
+    let home = pinned_home();
+    let file = kept_file(&home);
+    let server = Server::reading(move |request, socket| {
+        if request.contains("If-None-Match: \"served\"\r\n") {
+            files::write(&file, kept()).unwrap();
+            return write!(
+                socket,
+                "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n"
+            );
+        }
+        let body = served();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nETag: \"served\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )?;
+        socket.write_all(&body)
+    });
+    let manifests = asks_once(&home, &server);
+
+    let fetched = [(); 2].map(|()| manifests.fetch(ReleaseChannel::Stable).unwrap().unwrap());
+
+    assert!(fetched == [served(), served()]);
+    assert!(std::fs::read(kept_file(&home)).unwrap() == kept());
 }

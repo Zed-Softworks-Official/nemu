@@ -33,7 +33,7 @@ pub(crate) fn build_identity(manifest: &ReleaseManifest, arch: UpdaterArch) -> O
     Some(sha256(&build))
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     let hex: String = Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

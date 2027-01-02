@@ -10,14 +10,15 @@ use ed25519_dalek::VerifyingKey;
 use crate::HostBinary;
 use crate::ReleaseChannel;
 use crate::boot::KernelBoot;
+use crate::build_identity::sha256;
 use crate::command::run_within;
 use crate::files;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, DATA_SERVICES, FreeSpace, HealthView, ImagePull,
     InstallEnv, InstallError, RunningService, ServiceContainer, SpaceReport, UpdaterArch, install,
 };
-use crate::manifest::{ManifestHost, ManifestHostError};
-use crate::manifest_download::{self, Fetched, ManifestDownload};
+use crate::manifest::{ManifestHost, ManifestHostError, verify_manifest};
+use crate::manifest_download::{self, Answer, Fetched, KnownManifest, ManifestDownload};
 use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
 use crate::os_update::{Downloads, OsUpdateEnv};
 use crate::system_slot::RugixSlots;
@@ -145,12 +146,46 @@ impl RemoteManifestHost {
         }
     }
 
-    fn keep(&self, channel: ReleaseChannel, bytes: &[u8]) -> Result<(), String> {
+    fn known(&self, channel: ReleaseChannel) -> Option<KnownManifest> {
         if !self.keeps_a_copy {
+            return None;
+        }
+        let record = std::fs::read_to_string(self.etag_path(channel)).ok()?;
+        let (digest, etag) = record.split_once('\n')?;
+        let bytes = self.cache.fetch(channel).ok()??;
+        (sha256(&bytes) == digest && self.verifies(&bytes)).then(|| KnownManifest {
+            bytes,
+            etag: etag.to_string(),
+        })
+    }
+
+    fn keep(
+        &self,
+        channel: ReleaseChannel,
+        bytes: &[u8],
+        etag: Option<&str>,
+    ) -> Result<(), String> {
+        if !self.keeps_a_copy || !self.verifies(bytes) {
             return Ok(());
         }
         let _keeping = files::lock(&self.cache.path(channel).with_extension("json.lock"))?;
-        self.cache.keep(channel, bytes)
+        self.cache.keep(channel, bytes)?;
+        match etag {
+            Some(etag) => files::write(
+                &self.etag_path(channel),
+                format!("{}\n{etag}", sha256(bytes)),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    fn verifies(&self, bytes: &[u8]) -> bool {
+        load_release_key(&self.cache.controller_dir)
+            .is_some_and(|key| verify_manifest(bytes, &key).is_ok())
+    }
+
+    fn etag_path(&self, channel: ReleaseChannel) -> PathBuf {
+        self.cache.path(channel).with_extension("json.etag")
     }
 
     fn download(&self, channel: ReleaseChannel) -> Fetched {
@@ -166,14 +201,21 @@ impl RemoteManifestHost {
             max_bytes,
             ..
         } = self.limits;
-        match manifest_download::download(&url, connect_secs, stalled_after_secs, max_bytes) {
-            Ok(Some(bytes)) => {
-                if let Err(error) = self.keep(channel, &bytes) {
+        match manifest_download::download(
+            &url,
+            connect_secs,
+            stalled_after_secs,
+            max_bytes,
+            self.known(channel),
+        ) {
+            Ok(Answer::Sent { bytes, etag }) => {
+                if let Err(error) = self.keep(channel, &bytes, etag.as_deref()) {
                     eprintln!("updater: {error}");
                 }
                 Ok(Some(bytes))
             }
-            Ok(None) => Ok(None),
+            Ok(Answer::Unchanged(kept)) => Ok(Some(kept)),
+            Ok(Answer::Missing) => Ok(None),
             Err(error) => {
                 let failed = format!("could not fetch {url}: {error}");
                 let Some(kept) = self.kept(channel)? else {
