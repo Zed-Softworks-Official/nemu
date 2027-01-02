@@ -132,7 +132,7 @@ a Trial, and the hourly sweep starts any grace they missed.
 An item that gives a Plan under any other slug is refused with 503
 `unknown_plan`, so Svix retries it and the Account keeps its Plan. The log has
 the slug and the `svix-id`. Add a slug to `CLERK_PLAN_SLUGS`
-(`src/lib/plans.ts`) before using it in Clerk.
+(`src/lib/clerkPlans.ts`) before using it in Clerk.
 
 Svix may deliver an event late, after a newer one, so a Plan event older
 than the stored Plan is ignored. `user.deleted` forgets the Account's Plan

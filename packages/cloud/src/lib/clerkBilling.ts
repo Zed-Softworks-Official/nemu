@@ -1,9 +1,5 @@
-import {
-    type AccountSubscription,
-    type Plan,
-    planForSlug,
-    planRank,
-} from './plans'
+import { planForSlug } from './clerkPlans'
+import { type AccountSubscription, type Plan, planRank } from './plans'
 import { isCount, isRecord } from './values'
 
 export type PlanStanding = {
