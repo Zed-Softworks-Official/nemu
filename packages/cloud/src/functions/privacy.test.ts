@@ -16,6 +16,7 @@ import {
 import { convexTest } from 'convex-test'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import { standingFields } from '../lib/plans'
 import { SETUP_TTL_MS } from '../lib/setup'
 import { api, internal } from './_generated/api'
 import { RETIRED_CONTROLLER_FIELDS } from './migrations'
@@ -179,6 +180,16 @@ describe('Convex tables', () => {
                 [...allowed, ...(RETIRED_FIELDS[name] ?? [])].sort()
             )
         }
+    })
+
+    test('keep no payment details about a Plan, only what the Plan page shows', () => {
+        const { next, subscription } = standingFields
+        expect(Object.keys(next.fields).sort()).toEqual(['interval', 'plan'])
+        expect(Object.keys(subscription.fields).sort()).toEqual([
+            'interval',
+            'periodEnd',
+            'status',
+        ])
     })
 
     test('no function writes a LAN address, hostname, certificate or ACME record', () => {

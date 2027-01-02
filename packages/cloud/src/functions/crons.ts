@@ -45,4 +45,11 @@ crons.daily(
     {}
 )
 
+crons.daily(
+    'reconcile Plans with Polar',
+    { hourUTC: 1, minuteUTC: 20 },
+    internal.polar.reconcileDaily,
+    {}
+)
+
 export default crons

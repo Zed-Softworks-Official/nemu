@@ -111,7 +111,7 @@ const trials = async (t: TestConvex) =>
     )
 
 async function setPlan(t: TestConvex, plan: Plan, accountId = OWNER) {
-    await t.mutation(internal.clerk.setAccountPlan, {
+    await t.mutation(internal.plans.setAccountPlan, {
         accountId,
         plan,
         eventAt: Date.now(),

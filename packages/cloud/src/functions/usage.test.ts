@@ -70,7 +70,7 @@ async function addHome(t: TestConvex, controllerId = HOME, accountId = OWNER) {
 
 async function setPlan(t: TestConvex, plan: Plan, accountId = OWNER) {
     vi.advanceTimersByTime(1)
-    await t.mutation(internal.clerk.setAccountPlan, {
+    await t.mutation(internal.plans.setAccountPlan, {
         accountId,
         plan,
         eventAt: Date.now(),

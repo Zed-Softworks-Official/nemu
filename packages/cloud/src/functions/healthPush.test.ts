@@ -175,7 +175,7 @@ async function optIn(
 
 async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
     vi.advanceTimersByTime(1)
-    await t.mutation(internal.clerk.setAccountPlan, {
+    await t.mutation(internal.plans.setAccountPlan, {
         accountId,
         plan,
         eventAt: Date.now(),
