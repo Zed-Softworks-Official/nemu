@@ -127,7 +127,10 @@ export function SystemStatusView({
     }, [polling, read])
 
     const stale = !connected || failure !== null
-    const at = now()
+    const [at, setAt] = useState(now)
+    useEffect(() => {
+        setAt(now())
+    }, [now, stale, last, tick])
 
     return (
         <ScrollView contentContainerClassName="gap-6 pb-8">
