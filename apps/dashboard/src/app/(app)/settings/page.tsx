@@ -32,42 +32,37 @@ import {
     type HouseholdMember,
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import {
-    Card,
-    CardAction,
-    CardContent,
-    CardDescription,
-    CardFooter,
-    CardHeader,
-    CardTitle,
-} from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
-import { Separator } from '@nemu/ui/components/separator'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
-import {
-    CopyIcon,
-    KeyRoundIcon,
-    LaptopIcon,
-    type LucideIcon,
-    MailIcon,
-    RefreshCwIcon,
-    UserIcon,
-    UsersIcon,
-} from 'lucide-react'
+import { CopyIcon, KeyRoundIcon, MailIcon, RefreshCwIcon } from 'lucide-react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+    type ReactNode,
+    useCallback,
+    useEffect,
+    useMemo,
+    useState,
+} from 'react'
 import { ConfirmButton } from '~/components/confirm-button'
-import { ControllerNetworkCard } from '~/components/controller-network-card'
+import { ControllerNetworkSettings } from '~/components/controller-network-settings'
 import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
-import { Page, PageColumns } from '~/components/dashboard/page'
+import { Page } from '~/components/dashboard/page'
 import { PageHeader } from '~/components/dashboard/page-header'
-import { ConnectionBadge, ConnectionIcon } from '~/components/header/connection'
+import { SettingsSection } from '~/components/dashboard/settings-section'
+import { ConnectionIcon } from '~/components/header/connection'
 import { TryAgain, UnreachableNotice } from '~/components/states'
-import { UpdatesCard } from '~/components/updates/updates-card'
+import { UpdatesSettings } from '~/components/updates/updates-settings'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import {
+    SETTINGS_SECTIONS,
+    type SettingsSectionId,
+    settingsSectionHref,
+    useSettingsSection,
+} from '~/lib/settings-sections'
 import { setupNotice } from '~/lib/setup-notice'
 
 const THIS_BROWSER = thisAccessClientCopy('browser')
@@ -100,6 +95,9 @@ function leaveFailure(homeName: string, cause: unknown): Failure {
 
 export default function SettingsPage() {
     const router = useRouter()
+    const section = useSettingsSection()
+    const showsHousehold = section === 'people' || section === 'access-clients'
+    const approvalRequests = useAccessClientApprovalDecisions()
     const { user } = useUser()
     const {
         connection,
@@ -341,94 +339,220 @@ export default function SettingsPage() {
                 title="Settings"
             />
 
-            {offline ? (
-                <UnreachableNotice description={unreachableDetail.controls} />
-            ) : null}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-12">
+                <SettingsNav
+                    current={section}
+                    waiting={approvalRequests.approvals.length}
+                />
 
-            <PageColumns>
-                <div className="space-y-4">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Controller</CardTitle>
-                            <CardDescription>
-                                The Nemu Controller this dashboard connects to.
-                            </CardDescription>
-                            <CardAction>
-                                <ConnectionBadge />
-                            </CardAction>
-                        </CardHeader>
-                        <CardContent className="space-y-5">
-                            <div className="grid gap-2">
-                                <label
-                                    className="font-medium text-sm"
-                                    htmlFor="controller-name"
-                                >
-                                    Controller name
-                                </label>
-                                <Input
-                                    id="controller-name"
-                                    readOnly
-                                    value={controller?.name ?? 'Home'}
+                <div className="flex min-w-0 max-w-2xl flex-col gap-6">
+                    {offline ? (
+                        <UnreachableNotice
+                            description={unreachableDetail.controls}
+                        />
+                    ) : null}
+                    {showsHousehold && loadError && connected ? (
+                        <Notice
+                            action={
+                                <TryAgain
+                                    onClick={() => void loadHousehold()}
                                 />
-                                <p className="text-muted-foreground text-xs">
-                                    Shown when you pair a phone or browser.
-                                </p>
-                            </div>
-                            <Separator />
-                            <div>
-                                <p className="text-muted-foreground text-xs">
-                                    Controller ID
-                                </p>
-                                <p className="mt-1 break-all font-mono text-sm">
-                                    {controllerId ?? '—'}
-                                </p>
-                            </div>
-                        </CardContent>
-                    </Card>
+                            }
+                            description={loadError.message}
+                            title={
+                                household
+                                    ? 'Couldn’t refresh the people and Access Clients'
+                                    : 'Couldn’t load the people and Access Clients'
+                            }
+                            tone="destructive"
+                        />
+                    ) : null}
+                    {showsHousehold && isOwner && backupKeyRotated ? (
+                        <Notice
+                            description={BACKUP_KEY_CHANGED.description}
+                            icon={KeyRoundIcon}
+                            title={BACKUP_KEY_CHANGED.title}
+                        />
+                    ) : null}
 
-                    <UpdatesCard controllerId={controllerId} />
-
-                    <ControllerNetworkCard />
-
-                    {isOwner ? (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>
-                                    Invite someone to this Home
-                                </CardTitle>
-                                <CardDescription>
-                                    They sign in with Google using this email
-                                    and join from your Home network, on any
-                                    phone or browser.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-4">
-                                <div className="flex items-start gap-3">
-                                    <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                                        <UsersIcon className="size-4" />
-                                    </div>
-                                    <p className="text-muted-foreground text-sm">
-                                        Works from home or away. Invite the
-                                        Google account they will actually use.
+                    <Pane shown={section === 'general'}>
+                        <SettingsSection
+                            description="The Nemu Controller this dashboard connects to."
+                            title="Controller"
+                        >
+                            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-y-4">
+                                <dt className="text-muted-foreground">
+                                    Controller name
+                                </dt>
+                                <dd className="mb-3 space-y-1 sm:mb-0">
+                                    <p className="break-words">
+                                        {controller?.name ?? 'Home'}
                                     </p>
-                                </div>
-                                <div className="grid gap-2">
+                                    <p className="text-muted-foreground text-xs">
+                                        Shown when you pair a phone or browser.
+                                    </p>
+                                </dd>
+                                <dt className="text-muted-foreground">
+                                    Controller ID
+                                </dt>
+                                <dd className="break-all font-mono">
+                                    {controllerId ?? '—'}
+                                </dd>
+                            </dl>
+                        </SettingsSection>
+                        <HomeTimeAndPlace />
+                    </Pane>
+
+                    <Pane shown={section === 'updates'}>
+                        <UpdatesSettings controllerId={controllerId} />
+                    </Pane>
+
+                    <Pane shown={section === 'network'}>
+                        <SettingsSection
+                            action={
+                                offline ? null : (
+                                    <Button
+                                        onClick={() => void reprobe()}
+                                        size="sm"
+                                        variant="outline"
+                                    >
+                                        <RefreshCwIcon data-icon="inline-start" />
+                                        Test connection
+                                    </Button>
+                                )
+                            }
+                            description="Nemu connects over your Home network first, and through the Relay when you are away."
+                            title="Connection"
+                        >
+                            <div className="space-y-1">
+                                <p className="flex items-center gap-2 font-medium text-sm">
+                                    <ConnectionIcon mode={status.mode} />
+                                    {connectionCopy[status.mode].label}
+                                </p>
+                                <p className="text-muted-foreground text-sm">
+                                    {connectionCopy[status.mode].detail}
+                                </p>
+                            </div>
+                        </SettingsSection>
+                        <ControllerNetworkSettings />
+                    </Pane>
+
+                    <Pane shown={section === 'people'}>
+                        <SettingsSection
+                            description="Accounts that can sign in to this Home."
+                            title="People"
+                        >
+                            {household && stale ? <LastKnown /> : null}
+                            {members.length === 0 ? (
+                                <NoRows
+                                    empty="No people yet."
+                                    loading={
+                                        !household && !offline && !loadError
+                                    }
+                                    missing={
+                                        household
+                                            ? null
+                                            : unreachableDetail.nothingLoaded(
+                                                  'People'
+                                              )
+                                    }
+                                    offline={offline}
+                                />
+                            ) : (
+                                <ul className="divide-y">
+                                    {members.map((member) => (
+                                        <PersonRow
+                                            busy={
+                                                member.id === me?.id &&
+                                                busyRemoving === 'leave'
+                                                    ? 'remove'
+                                                    : busyPerson?.id ===
+                                                        member.id
+                                                      ? busyPerson.action
+                                                      : null
+                                            }
+                                            canChangeRole={
+                                                isOwner &&
+                                                member.status === 'active' &&
+                                                (member.role === 'member' ||
+                                                    ownerCount > 1)
+                                            }
+                                            canRemove={
+                                                isOwner || member.id === me?.id
+                                            }
+                                            disabled={
+                                                stale ||
+                                                busyPerson !== null ||
+                                                busyRemoving !== null
+                                            }
+                                            homeName={homeName}
+                                            isMe={member.id === me?.id}
+                                            key={member.id}
+                                            member={member}
+                                            onChangeRole={(role) =>
+                                                void handleSetRole(member, role)
+                                            }
+                                            onRemove={() =>
+                                                void (member.id === me?.id
+                                                    ? handleLeave(
+                                                          setPeopleError
+                                                      )
+                                                    : handleRemoveMember(
+                                                          member
+                                                      ))
+                                            }
+                                            stale={stale}
+                                        />
+                                    ))}
+                                </ul>
+                            )}
+                            <FailureNotice failed={peopleError} />
+                        </SettingsSection>
+                        {isOwner ? (
+                            <SettingsSection
+                                description="They sign in with Google using this email and join from your Home network, on any phone or browser."
+                                title="Invite someone to this Home"
+                            >
+                                <form
+                                    className="space-y-2"
+                                    noValidate
+                                    onSubmit={(event) => {
+                                        event.preventDefault()
+                                        void handleInvite()
+                                    }}
+                                >
                                     <label
-                                        className="font-medium text-sm"
+                                        className="block font-medium text-sm"
                                         htmlFor="invite-email"
                                     >
                                         Google account email
                                     </label>
-                                    <Input
-                                        id="invite-email"
-                                        onChange={(e) =>
-                                            setInviteEmail(e.target.value)
-                                        }
-                                        placeholder="family@gmail.com"
-                                        type="email"
-                                        value={inviteEmail}
-                                    />
-                                </div>
+                                    <div className="flex flex-col items-start gap-2 sm:flex-row">
+                                        <Input
+                                            id="invite-email"
+                                            onChange={(e) =>
+                                                setInviteEmail(e.target.value)
+                                            }
+                                            placeholder="family@gmail.com"
+                                            type="email"
+                                            value={inviteEmail}
+                                        />
+                                        <Button
+                                            busy={busyInvite}
+                                            disabled={
+                                                busyInvite ||
+                                                !connected ||
+                                                !inviteEmail.trim()
+                                            }
+                                            type="submit"
+                                            variant="outline"
+                                        >
+                                            {busyInvite
+                                                ? 'Inviting…'
+                                                : 'Send Invitation'}
+                                        </Button>
+                                    </div>
+                                </form>
                                 {inviteHint ? (
                                     <Notice
                                         action={
@@ -461,178 +585,20 @@ export default function SettingsPage() {
                                         tone="destructive"
                                     />
                                 ) : null}
-                            </CardContent>
-                            <CardFooter className="border-t">
-                                <Button
-                                    busy={busyInvite}
-                                    disabled={
-                                        busyInvite ||
-                                        !connected ||
-                                        !inviteEmail.trim()
-                                    }
-                                    onClick={() => void handleInvite()}
-                                    size="sm"
-                                    variant="outline"
-                                >
-                                    {busyInvite
-                                        ? 'Inviting…'
-                                        : 'Send Invitation'}
-                                </Button>
-                            </CardFooter>
-                        </Card>
-                    ) : null}
+                            </SettingsSection>
+                        ) : null}
+                    </Pane>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Connection</CardTitle>
-                            <CardDescription>
-                                Nemu connects over your Home network first, and
-                                through the Relay when you are away.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="flex items-start gap-3">
-                                <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                                    <ConnectionIcon mode={status.mode} />
-                                </div>
-                                <div>
-                                    <p className="font-medium text-sm">
-                                        {connectionCopy[status.mode].label}
-                                    </p>
-                                    <p className="text-muted-foreground text-xs">
-                                        {connectionCopy[status.mode].detail}
-                                    </p>
-                                </div>
-                            </div>
-                            {offline ? null : (
-                                <>
-                                    <Separator />
-                                    <Button
-                                        onClick={() => void reprobe()}
-                                        size="sm"
-                                        variant="outline"
-                                    >
-                                        <RefreshCwIcon data-icon="inline-start" />
-                                        Test connection
-                                    </Button>
-                                </>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    <HomeTimeAndPlace />
-                </div>
-
-                <div className="space-y-4">
-                    {loadError && connected ? (
-                        <Notice
-                            action={
-                                <TryAgain
-                                    onClick={() => void loadHousehold()}
-                                />
-                            }
-                            description={loadError.message}
-                            title={
-                                household
-                                    ? 'Couldn’t refresh the people and Access Clients'
-                                    : 'Couldn’t load the people and Access Clients'
-                            }
-                            tone="destructive"
+                    <Pane shown={section === 'access-clients'}>
+                        <ApprovalRequests
+                            connected={connected}
+                            members={members}
+                            requests={approvalRequests}
                         />
-                    ) : null}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>People</CardTitle>
-                            <CardDescription>
-                                Accounts that can sign in to this Home.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            {isOwner && backupKeyRotated ? (
-                                <Notice
-                                    description={BACKUP_KEY_CHANGED.description}
-                                    icon={KeyRoundIcon}
-                                    title={BACKUP_KEY_CHANGED.title}
-                                />
-                            ) : null}
-                            {household && stale ? <LastKnown /> : null}
-                            {members.length === 0 ? (
-                                <NoRows
-                                    empty="No people yet."
-                                    loading={
-                                        !household && !offline && !loadError
-                                    }
-                                    missing={
-                                        household
-                                            ? null
-                                            : unreachableDetail.nothingLoaded(
-                                                  'People'
-                                              )
-                                    }
-                                    offline={offline}
-                                />
-                            ) : (
-                                members.map((member, index) => (
-                                    <div key={member.id}>
-                                        {index > 0 ? (
-                                            <Separator className="mb-4" />
-                                        ) : null}
-                                        <PersonRow
-                                            busy={
-                                                member.id === me?.id &&
-                                                busyRemoving === 'leave'
-                                                    ? 'remove'
-                                                    : busyPerson?.id ===
-                                                        member.id
-                                                      ? busyPerson.action
-                                                      : null
-                                            }
-                                            canChangeRole={
-                                                isOwner &&
-                                                member.status === 'active' &&
-                                                (member.role === 'member' ||
-                                                    ownerCount > 1)
-                                            }
-                                            canRemove={
-                                                isOwner || member.id === me?.id
-                                            }
-                                            disabled={
-                                                stale ||
-                                                busyPerson !== null ||
-                                                busyRemoving !== null
-                                            }
-                                            homeName={homeName}
-                                            isMe={member.id === me?.id}
-                                            member={member}
-                                            onChangeRole={(role) =>
-                                                void handleSetRole(member, role)
-                                            }
-                                            onRemove={() =>
-                                                void (member.id === me?.id
-                                                    ? handleLeave(
-                                                          setPeopleError
-                                                      )
-                                                    : handleRemoveMember(
-                                                          member
-                                                      ))
-                                            }
-                                            stale={stale}
-                                        />
-                                    </div>
-                                ))
-                            )}
-                            <FailureNotice failed={peopleError} />
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Access Clients</CardTitle>
-                            <CardDescription>
-                                Phones and browsers that can open this Home.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
+                        <SettingsSection
+                            description="Phones and browsers that can open this Home."
+                            title="Access Clients"
+                        >
                             {household && stale ? <LastKnown /> : null}
                             {accessClients.length === 0 ? (
                                 <NoRows
@@ -650,11 +616,8 @@ export default function SettingsPage() {
                                     offline={offline}
                                 />
                             ) : (
-                                accessClients.map((client, index) => (
-                                    <div key={client.id}>
-                                        {index > 0 ? (
-                                            <Separator className="mb-4" />
-                                        ) : null}
+                                <ul className="divide-y">
+                                    {accessClients.map((client) => (
                                         <ClientRow
                                             busy={busyClient === client.id}
                                             detail={accessClientDetail(
@@ -665,69 +628,123 @@ export default function SettingsPage() {
                                                 stale || busyClient !== null
                                             }
                                             homeName={homeName}
+                                            key={client.id}
                                             name={client.label}
                                             onRevoke={() =>
                                                 void handleRevoke(client.id)
                                             }
                                             stale={stale}
                                         />
-                                    </div>
-                                ))
+                                    ))}
+                                </ul>
                             )}
                             <FailureNotice failed={clientError} />
-                        </CardContent>
-                    </Card>
-
-                    <ApprovalsCard connected={connected} members={members} />
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>{THIS_BROWSER.title}</CardTitle>
-                            <CardDescription>
-                                {THIS_BROWSER.description}
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="flex flex-col gap-2">
-                            <ConfirmButton
-                                busy={busyRemoving === 'browser'}
-                                confirmation={removeThisAccessClientConfirmation(
-                                    {
-                                        accessClient: 'browser',
-                                        home: homeName,
-                                        reachable: !offline,
+                        </SettingsSection>
+                        <SettingsSection
+                            description={THIS_BROWSER.description}
+                            title={THIS_BROWSER.title}
+                        >
+                            <div className="flex flex-wrap gap-2">
+                                <ConfirmButton
+                                    busy={busyRemoving === 'browser'}
+                                    confirmation={removeThisAccessClientConfirmation(
+                                        {
+                                            accessClient: 'browser',
+                                            home: homeName,
+                                            reachable: !offline,
+                                        }
+                                    )}
+                                    disabled={
+                                        busyRemoving !== null ||
+                                        status.mode === 'probing'
                                     }
-                                )}
-                                disabled={
-                                    busyRemoving !== null ||
-                                    status.mode === 'probing'
-                                }
-                                onConfirm={() => void handleRemoveThisBrowser()}
-                                variant="outline"
-                            >
-                                {THIS_BROWSER.remove}
-                            </ConfirmButton>
-                            <ConfirmButton
-                                busy={busyRemoving === 'leave'}
-                                confirmation={leaveHomeConfirmation(homeName)}
-                                disabled={busyRemoving !== null || !connected}
-                                onConfirm={() =>
-                                    void handleLeave(setBrowserError)
-                                }
-                                variant="destructive"
-                            >
-                                Leave {homeName}
-                            </ConfirmButton>
+                                    onConfirm={() =>
+                                        void handleRemoveThisBrowser()
+                                    }
+                                    variant="outline"
+                                >
+                                    {THIS_BROWSER.remove}
+                                </ConfirmButton>
+                                <ConfirmButton
+                                    busy={busyRemoving === 'leave'}
+                                    confirmation={leaveHomeConfirmation(
+                                        homeName
+                                    )}
+                                    disabled={
+                                        busyRemoving !== null || !connected
+                                    }
+                                    onConfirm={() =>
+                                        void handleLeave(setBrowserError)
+                                    }
+                                    variant="destructive"
+                                >
+                                    Leave {homeName}
+                                </ConfirmButton>
+                            </div>
                             {offline ? (
                                 <p className="text-muted-foreground text-xs">
                                     {leavingNeedsController('browser')}
                                 </p>
                             ) : null}
                             <FailureNotice failed={browserError} />
-                        </CardContent>
-                    </Card>
+                        </SettingsSection>
+                    </Pane>
                 </div>
-            </PageColumns>
+            </div>
         </Page>
+    )
+}
+
+function SettingsNav({
+    current,
+    waiting,
+}: {
+    current: SettingsSectionId | null
+    waiting: number
+}) {
+    return (
+        <nav
+            aria-label="Settings"
+            className="flex flex-wrap gap-1 lg:flex-col lg:self-start"
+        >
+            {SETTINGS_SECTIONS.map(({ id, label }) => (
+                <Link
+                    aria-current={id === current ? 'page' : undefined}
+                    className="flex h-9 items-center justify-between gap-2 rounded-sm px-3 text-muted-foreground text-sm outline-none transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+                    href={settingsSectionHref(id)}
+                    key={id}
+                    onNavigate={(event) => {
+                        event.preventDefault()
+                        if (id !== current) {
+                            window.history.pushState(
+                                null,
+                                '',
+                                settingsSectionHref(id)
+                            )
+                        }
+                    }}
+                    prefetch={false}
+                >
+                    {label}
+                    {id === 'access-clients' && waiting > 0 ? (
+                        <span className="text-foreground text-xs tabular-nums">
+                            {waiting} waiting
+                        </span>
+                    ) : null}
+                </Link>
+            ))}
+        </nav>
+    )
+}
+
+function Pane({ shown, children }: { shown: boolean; children: ReactNode }) {
+    return (
+        <div
+            className="divide-y *:py-8 *:first:pt-0 *:last:pb-0"
+            hidden={!shown}
+        >
+            {children}
+        </div>
     )
 }
 
@@ -776,38 +793,33 @@ function accessClientDetail(
 }
 
 function Row({
-    icon: Icon,
     title,
     detail,
     stale = false,
     children,
 }: {
-    icon: LucideIcon
     title: string
     detail: string
     stale?: boolean
-    children: React.ReactNode
+    children: ReactNode
 }) {
     return (
-        <div className="flex items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                <Icon className="size-4" />
-            </div>
-            <div className="min-w-0 flex-1">
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+            <div className="min-w-0 flex-1 basis-56">
                 <p
                     className={cn(
-                        'truncate font-medium text-sm',
+                        'break-words font-medium text-sm',
                         stale && 'text-muted-foreground'
                     )}
                 >
                     {title}
                 </p>
-                <p className="truncate text-muted-foreground text-xs">
+                <p className="break-words text-muted-foreground text-xs">
                     {detail}
                 </p>
             </div>
-            {children}
-        </div>
+            <div className="-ml-2.5 flex gap-2 empty:hidden">{children}</div>
+        </li>
     )
 }
 
@@ -847,7 +859,6 @@ function PersonRow({
             detail={`${member.email} · ${ROLE_LABELS[member.role]}${
                 member.status === 'pending' ? ' · Pending' : ''
             }`}
-            icon={UserIcon}
             stale={stale}
             title={name}
         >
@@ -908,7 +919,7 @@ function ClientRow({
     onRevoke: () => void
 }) {
     return (
-        <Row detail={detail} icon={LaptopIcon} stale={stale} title={name}>
+        <Row detail={detail} stale={stale} title={name}>
             <ConfirmButton
                 busy={busy}
                 confirmation={revokeAccessClientConfirmation({
@@ -925,12 +936,14 @@ function ClientRow({
     )
 }
 
-function ApprovalsCard({
+function ApprovalRequests({
     connected,
     members,
+    requests,
 }: {
     connected: boolean
     members: HouseholdMember[]
+    requests: ReturnType<typeof useAccessClientApprovalDecisions>
 }) {
     const {
         approvals,
@@ -941,7 +954,7 @@ function ApprovalsCard({
         busyDecision,
         decideError,
         decide,
-    } = useAccessClientApprovalDecisions()
+    } = requests
     const running = (
         approval: AccessClientApproval,
         decision: typeof busyDecision
@@ -955,75 +968,67 @@ function ApprovalsCard({
     }
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>{approvalsCopy.title}</CardTitle>
-                <CardDescription>{approvalsCopy.description}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                {approvals.length > 0 ? (
-                    approvals.map((approval, index) => (
-                        <div key={approval.approvalId}>
-                            {index > 0 ? <Separator className="mb-4" /> : null}
-                            <Row
-                                detail={`${owner(approval)} · requested ${formatRequestedAt(approval.createdAt)}`}
-                                icon={LaptopIcon}
-                                title={approval.label}
+        <SettingsSection
+            description={approvalsCopy.description}
+            title={approvalsCopy.title}
+        >
+            {approvals.length > 0 ? (
+                <ul className="divide-y">
+                    {approvals.map((approval) => (
+                        <Row
+                            detail={`${owner(approval)} · requested ${formatRequestedAt(approval.createdAt)}`}
+                            key={approval.approvalId}
+                            title={approval.label}
+                        >
+                            <Button
+                                busy={running(approval, 'deny')}
+                                disabled={busyApprovalId !== null}
+                                onClick={() => void decide(approval, 'deny')}
+                                size="sm"
+                                variant="ghost"
                             >
-                                <Button
-                                    busy={running(approval, 'deny')}
-                                    disabled={busyApprovalId !== null}
-                                    onClick={() =>
-                                        void decide(approval, 'deny')
-                                    }
-                                    size="sm"
-                                    variant="ghost"
-                                >
-                                    {running(approval, 'deny')
-                                        ? 'Denying…'
-                                        : 'Deny'}
-                                </Button>
-                                <Button
-                                    busy={running(approval, 'approve')}
-                                    disabled={busyApprovalId !== null}
-                                    onClick={() =>
-                                        void decide(approval, 'approve')
-                                    }
-                                    size="sm"
-                                    variant="outline"
-                                >
-                                    {running(approval, 'approve')
-                                        ? 'Approving…'
-                                        : 'Approve'}
-                                </Button>
-                            </Row>
-                        </div>
-                    ))
-                ) : error && connected ? null : connected && !loaded ? (
-                    <Skeleton className="h-9 w-full" />
-                ) : (
-                    <p className="text-muted-foreground text-sm">
-                        {connected
-                            ? approvalsCopy.empty
-                            : approvalsCopy.unreachable}
-                    </p>
-                )}
-                {error && connected ? (
-                    <Notice
-                        action={<TryAgain onClick={refresh} />}
-                        description={`${error.message} Nemu keeps trying.`}
-                        title={failureTitle.loadApprovals}
-                        tone="destructive"
-                    />
-                ) : null}
-                {decideError ? (
-                    <Notice
-                        description={decideError}
-                        title={failureTitle.answerApproval}
-                        tone="destructive"
-                    />
-                ) : null}
-            </CardContent>
-        </Card>
+                                {running(approval, 'deny')
+                                    ? 'Denying…'
+                                    : 'Deny'}
+                            </Button>
+                            <Button
+                                busy={running(approval, 'approve')}
+                                disabled={busyApprovalId !== null}
+                                onClick={() => void decide(approval, 'approve')}
+                                size="sm"
+                                variant="outline"
+                            >
+                                {running(approval, 'approve')
+                                    ? 'Approving…'
+                                    : 'Approve'}
+                            </Button>
+                        </Row>
+                    ))}
+                </ul>
+            ) : error && connected ? null : connected && !loaded ? (
+                <Skeleton className="h-9 w-full" />
+            ) : (
+                <p className="text-muted-foreground text-sm">
+                    {connected
+                        ? approvalsCopy.empty
+                        : approvalsCopy.unreachable}
+                </p>
+            )}
+            {error && connected ? (
+                <Notice
+                    action={<TryAgain onClick={refresh} />}
+                    description={`${error.message} Nemu keeps trying.`}
+                    title={failureTitle.loadApprovals}
+                    tone="destructive"
+                />
+            ) : null}
+            {decideError ? (
+                <Notice
+                    description={decideError}
+                    title={failureTitle.answerApproval}
+                    tone="destructive"
+                />
+            ) : null}
+        </SettingsSection>
     )
 }

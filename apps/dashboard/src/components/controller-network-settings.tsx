@@ -23,12 +23,6 @@ import { useUpdates } from '@nemu/controller/updates'
 import type { NetworkConnection } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
-import {
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
-} from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
@@ -40,11 +34,12 @@ import {
     SelectField,
 } from '~/components/automations/form-controls'
 import { ConfirmButton } from '~/components/confirm-button'
+import { SettingsSection } from '~/components/dashboard/settings-section'
 import { EmptyState, LoadFailed, TryAgain } from '~/components/states'
 import { useLastKnown, useLastKnownSession } from '~/lib/use-last-known'
 import { useConnected } from '~/lib/use-on-reconnect'
 
-export function ControllerNetworkCard() {
+export function ControllerNetworkSettings() {
     const { mode } = useController().status
     const connected = useConnected()
     const role = useLastKnownSession()?.role
@@ -63,12 +58,9 @@ export function ControllerNetworkCard() {
     const focusPanel = () => panel.current?.focus()
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>{controllerNetworkCopy.title}</CardTitle>
-            </CardHeader>
+        <SettingsSection title={controllerNetworkCopy.title}>
             <output className="sr-only">{spoken}</output>
-            <CardContent className="space-y-6">
+            <div className="space-y-6">
                 {supportAccess ? (
                     <Notice
                         description={controllerNetworkCopy.supportAccessDetail}
@@ -88,7 +80,7 @@ export function ControllerNetworkCard() {
                         ) : null}
                         <Connections network={network} stale={stale} />
                         <section
-                            aria-label={controllerNetworkCopy.title}
+                            aria-label={controllerNetworkCopy.wifi}
                             className="space-y-4 outline-none empty:hidden"
                             ref={panel}
                             tabIndex={-1}
@@ -160,8 +152,8 @@ export function ControllerNetworkCard() {
                         <Skeleton className="h-10 w-full" />
                     </div>
                 )}
-            </CardContent>
-        </Card>
+            </div>
+        </SettingsSection>
     )
 }
 
@@ -224,7 +216,7 @@ function Connections({
             {stale ? (
                 <p className="text-muted-foreground text-xs">Last known</p>
             ) : null}
-            <ul className="space-y-4">
+            <ul className="divide-y">
                 {connections.map((connection) => (
                     <Connection
                         connection={connection}
@@ -262,7 +254,7 @@ function Connection({
                   .join(' · ')
             : null
     return (
-        <li className="flex items-start justify-between gap-3">
+        <li className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
             <div className="min-w-0 space-y-1">
                 <p
                     className={cn(

@@ -10,7 +10,7 @@ import {
     renderWithController,
 } from '~/test/render-with-controller'
 import { optionNames } from '~/test/select-testing'
-import { ControllerNetworkCard } from './controller-network-card'
+import { ControllerNetworkSettings } from './controller-network-settings'
 
 const PASSWORD = 'warm-embers'
 const JOIN = 'Join a Wi-Fi network'
@@ -60,10 +60,10 @@ function turnSupportAccessOn(controller: FakeController): FakeController {
     return controller
 }
 
-function renderCard(controller: FakeController) {
+function renderNetwork(controller: FakeController) {
     return renderWithController(
         <UpdateGate>
-            <ControllerNetworkCard />
+            <ControllerNetworkSettings />
             <Reconnect />
         </UpdateGate>,
         controller
@@ -134,7 +134,7 @@ afterEach(() => {
 
 describe('Reading the connections', () => {
     it('shows each connection with its address, network name and signal', async () => {
-        renderCard(onWifi())
+        renderNetwork(onWifi())
 
         const [ethernet, wifi] = await rows()
         expect(ethernet).toHaveTextContent('Ethernet')
@@ -151,7 +151,7 @@ describe('Reading the connections', () => {
         const network = controller.requireControllerNetwork()
         network.savedWifi = { ssid: 'Hearth', canForget: true }
         for (const connection of network.connections) connection.addresses = []
-        renderCard(controller)
+        renderNetwork(controller)
 
         const [ethernet, wifi] = await rows()
         expect(ethernet).toHaveTextContent('No address yet')
@@ -166,7 +166,7 @@ describe('Reading the connections', () => {
     it('shows nothing on a Controller without NemuOS', async () => {
         const controller = home()
         controller.controllerNetwork = { available: false }
-        renderCard(controller)
+        renderNetwork(controller)
 
         expect(screen.getByText('Controller network')).toBeInTheDocument()
         await waitFor(() =>
@@ -180,7 +180,7 @@ describe('Reading the connections', () => {
         const read = vi
             .spyOn(FakeTransport.prototype, 'getControllerNetwork')
             .mockRejectedValue(new Error('raw socket text'))
-        renderCard(home())
+        renderNetwork(home())
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Couldn’t load the Controller network'
@@ -194,7 +194,7 @@ describe('Reading the connections', () => {
 
     it('keeps the last values when a later read fails, and says they are old', async () => {
         const controller = home()
-        renderCard(controller)
+        renderNetwork(controller)
         await screen.findByText('192.168.1.20')
 
         vi.spyOn(
@@ -216,7 +216,7 @@ describe('Reading the connections', () => {
 
     it('keeps the last values and turns the controls off while offline', async () => {
         const controller = onWifi()
-        renderCard(controller)
+        renderNetwork(controller)
         await enabled('Change Wi-Fi network')
         expect(screen.getByText(JOINED)).toBeInTheDocument()
 
@@ -234,7 +234,7 @@ describe('Reading the connections', () => {
     it('promises the connections later when it opens offline', async () => {
         const controller = home()
         controller.goOffline()
-        renderCard(controller)
+        renderNetwork(controller)
 
         expect(
             await screen.findByText(
@@ -248,7 +248,7 @@ describe('Reading the connections', () => {
 describe('Joining a Wi-Fi network', () => {
     it('counts down, confirms by itself and says the cable can go', async () => {
         const controller = home()
-        renderCard(controller)
+        renderNetwork(controller)
         await joinHearth()
 
         expect(screen.getByText(JOINING)).toBeInTheDocument()
@@ -269,7 +269,7 @@ describe('Joining a Wi-Fi network', () => {
 
     it('does not confirm before a fresh answer, and keeps counting meanwhile', async () => {
         const controller = home()
-        renderCard(controller)
+        renderNetwork(controller)
         await pick('Hearth')
         fireEvent.change(screen.getByLabelText('Password'), {
             target: { value: PASSWORD },
@@ -296,7 +296,7 @@ describe('Joining a Wi-Fi network', () => {
 
     it('keeps the countdown on screen while the connection is lost, then over the Relay', async () => {
         const controller = home()
-        renderCard(controller)
+        renderNetwork(controller)
         await joinHearth()
 
         act(() => controller.goOffline())
@@ -322,7 +322,7 @@ describe('Joining a Wi-Fi network', () => {
 
     it('announces the countdown when it turns a corner, not every second', async () => {
         const controller = home()
-        const { container } = renderCard(controller)
+        const { container } = renderNetwork(controller)
         await joinHearth()
         const spoken = container.querySelector('output')
         const first = spoken?.textContent
@@ -345,7 +345,7 @@ describe('Joining a Wi-Fi network', () => {
 
     it('says the Controller went back when nothing confirmed, until dismissed', async () => {
         const controller = home()
-        renderCard(controller)
+        renderNetwork(controller)
         await joinHearth()
         controller.rollBackWifi('notConfirmed')
         await pass(1_500)
@@ -363,7 +363,7 @@ describe('Joining a Wi-Fi network', () => {
 
     it('says the password is wrong without showing it', async () => {
         const controller = home()
-        renderCard(controller)
+        renderNetwork(controller)
         await joinHearth('not-the-one')
         controller.finishWifiJoin()
         await pass(1_500)
@@ -384,7 +384,7 @@ describe('Joining a Wi-Fi network', () => {
                         refuse = reject
                     })
             )
-        renderCard(home())
+        renderNetwork(home())
         await joinHearth()
 
         expect(join).toHaveBeenCalledWith({
@@ -403,7 +403,7 @@ describe('Joining a Wi-Fi network', () => {
     })
 
     it('keeps the password field away from password managers', async () => {
-        renderCard(home())
+        renderNetwork(home())
         await pick('Hearth')
 
         const field = screen.getByLabelText('Password')
@@ -416,7 +416,7 @@ describe('Joining a Wi-Fi network', () => {
     it('asks an open network for no password', async () => {
         const controller = home()
         const join = vi.spyOn(FakeTransport.prototype, 'joinControllerWifi')
-        renderCard(controller)
+        renderNetwork(controller)
         await pick('Porch guest')
 
         expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
@@ -428,7 +428,7 @@ describe('Joining a Wi-Fi network', () => {
     it('says why the Controller refuses while a Device is being added', async () => {
         const controller = home()
         controller.deviceBeingAdded = true
-        renderCard(controller)
+        renderNetwork(controller)
         await joinHearth()
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -440,7 +440,7 @@ describe('Joining a Wi-Fi network', () => {
         const controller = home()
         const inReach = controller.wifiInReach
         controller.wifiInReach = []
-        renderCard(controller)
+        renderNetwork(controller)
         fireEvent.click(await waitFor(() => enabled(JOIN)))
 
         expect(
@@ -462,7 +462,7 @@ describe('Joining a Wi-Fi network', () => {
             FakeTransport.prototype,
             'listControllerWifiNetworks'
         ).mockRejectedValueOnce(new Error('raw scan text'))
-        renderCard(home())
+        renderNetwork(home())
         fireEvent.click(await waitFor(() => enabled(JOIN)))
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -480,7 +480,7 @@ describe('A Controller without Wi-Fi', () => {
     it('offers no network to join', async () => {
         const controller = home()
         controller.requireControllerNetwork().connections.pop()
-        renderCard(controller)
+        renderNetwork(controller)
         await screen.findByText('192.168.1.20')
         await pass(100)
         expect(screen.queryByText(JOIN)).not.toBeInTheDocument()
@@ -490,7 +490,7 @@ describe('A Controller without Wi-Fi', () => {
 describe('Forgetting the network', () => {
     it('asks first, then forgets it', async () => {
         const controller = onWifi()
-        renderCard(controller)
+        renderNetwork(controller)
         fireEvent.click(await waitFor(() => enabled('Forget')))
         const dialog = screen.getByRole('alertdialog', {
             name: 'Forget Hearth?',
@@ -510,7 +510,7 @@ describe('Forgetting the network', () => {
     it('is not offered for the only connection, and says why', async () => {
         const controller = onWifi()
         controller.unplugEthernet()
-        renderCard(controller)
+        renderNetwork(controller)
 
         expect(
             await screen.findByText(
@@ -527,7 +527,7 @@ describe('Forgetting the network', () => {
 
     it('says why when the Controller refuses', async () => {
         const controller = onWifi()
-        renderCard(controller)
+        renderNetwork(controller)
         fireEvent.click(await waitFor(() => enabled('Forget')))
         controller.unplugEthernet()
         await act(async () =>
@@ -545,7 +545,7 @@ describe('Forgetting the network', () => {
 
 describe('Who can change it', () => {
     it('shows a Member the connections and no controls', async () => {
-        renderCard(onWifi({ role: 'member' }))
+        renderNetwork(onWifi({ role: 'member' }))
 
         expect(
             await screen.findByText('Only Owners can change Controller Wi-Fi.')
@@ -560,7 +560,7 @@ describe('Who can change it', () => {
         const controller = home({ role: 'member' })
         controller.startWifiChange({ ssid: 'Hearth', password: PASSWORD })
         controller.finishWifiJoin()
-        renderCard(controller)
+        renderNetwork(controller)
 
         expect(await screen.findByText(JOINING)).toBeInTheDocument()
         await pass(3_000)
@@ -568,7 +568,7 @@ describe('Who can change it', () => {
     })
 
     it('is read-only over the Relay and points to the Home network', async () => {
-        renderCard(onWifi({ lanReachable: false }))
+        renderNetwork(onWifi({ lanReachable: false }))
 
         expect(
             await screen.findByText(
@@ -587,14 +587,14 @@ describe('Support access', () => {
         'owner',
         'member',
     ] as const)('warns an %s while it is on', async (role) => {
-        renderCard(turnSupportAccessOn(home({ role })))
+        renderNetwork(turnSupportAccessOn(home({ role })))
         expect(
             await screen.findByText('Support access is on')
         ).toBeInTheDocument()
     })
 
     it('says nothing while it is off', async () => {
-        renderCard(home())
+        renderNetwork(home())
         await screen.findByText('192.168.1.20')
         expect(
             screen.queryByText('Support access is on')

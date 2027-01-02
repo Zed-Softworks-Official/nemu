@@ -7,15 +7,15 @@ import {
 } from '@nemu/controller/update-copy'
 import { type FellBack, useUpdates } from '@nemu/controller/updates'
 import { Notice } from '@nemu/ui/components/notice'
-import { usePathname } from 'next/navigation'
 import { ConfirmButton } from '~/components/confirm-button'
+import { useSettingsSection } from '~/lib/settings-sections'
 import { useLastKnownSession } from '~/lib/use-last-known'
 
 export function FallbackBanner() {
     const { fallback, dismissFallback } = useUpdates()
     const isOwner = useLastKnownSession()?.role === 'owner'
-    const pathname = usePathname()
-    if (!isOwner || !fallback || pathname === '/settings') return null
+    const section = useSettingsSection()
+    if (!isOwner || !fallback || section === 'updates') return null
     return <FallbackNotice onDismiss={dismissFallback} result={fallback} />
 }
 

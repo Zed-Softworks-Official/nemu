@@ -48,20 +48,13 @@ import {
     AlertDialogTrigger,
 } from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
-import {
-    Card,
-    CardAction,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@nemu/ui/components/card'
 import { Notice } from '@nemu/ui/components/notice'
 import { Separator } from '@nemu/ui/components/separator'
 import { RefreshCwIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { SelectField } from '~/components/automations/form-controls'
 import { ConfirmButton } from '~/components/confirm-button'
+import { SettingsSection } from '~/components/dashboard/settings-section'
 import { TryAgain } from '~/components/states'
 import { FallbackNotice } from '~/components/updates/fallback-notice'
 import { currentPath, handOffToOtherDashboard } from '~/lib/channel-handoff'
@@ -79,7 +72,11 @@ const CANARY_CONFIRMATION: Confirmation = {
     busy: 'Switching…',
 }
 
-export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
+export function UpdatesSettings({
+    controllerId,
+}: {
+    controllerId: string | null
+}) {
     const { status, followedUpdate } = useController()
     const { read, refresh, lastOsResult, fallback, dismissFallback } =
         useUpdates()
@@ -94,28 +91,25 @@ export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
         connected && (read.kind === 'reading' || read.kind === 'checking')
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>Updates</CardTitle>
-                <CardDescription>
-                    Your Controller installs updates by itself.
-                </CardDescription>
-                {isOwner && read.kind !== 'error' ? (
-                    <CardAction>
-                        <Button
-                            busy={checking}
-                            disabled={checking || !connected}
-                            onClick={() => void refresh()}
-                            size="sm"
-                            variant="outline"
-                        >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            {checking ? 'Checking…' : 'Check'}
-                        </Button>
-                    </CardAction>
-                ) : null}
-            </CardHeader>
-            <CardContent className="space-y-6">
+        <SettingsSection
+            action={
+                isOwner && read.kind !== 'error' ? (
+                    <Button
+                        busy={checking}
+                        disabled={checking || !connected}
+                        onClick={() => void refresh()}
+                        size="sm"
+                        variant="outline"
+                    >
+                        <RefreshCwIcon data-icon="inline-start" />
+                        {checking ? 'Checking…' : 'Check'}
+                    </Button>
+                ) : null
+            }
+            description="Your Controller installs updates by itself."
+            title="Updates"
+        >
+            <div className="space-y-6">
                 {!installed && status.mode === 'offline' ? (
                     <p className="text-muted-foreground text-sm">
                         {unreachableDetail.nothingLoaded('Updates')}
@@ -172,8 +166,8 @@ export function UpdatesCard({ controllerId }: { controllerId: string | null }) {
                         />
                     </>
                 ) : null}
-            </CardContent>
-        </Card>
+            </div>
+        </SettingsSection>
     )
 }
 

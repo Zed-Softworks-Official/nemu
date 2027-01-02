@@ -22,12 +22,13 @@ import {
 } from '~/test/render-with-controller'
 import { chooseOption } from '~/test/select-testing'
 import { FallbackBanner } from './fallback-notice'
-import { UpdatesCard } from './updates-card'
+import { UpdatesSettings } from './updates-settings'
 
 const site = vi.hoisted(() => ({
     channel: 'stable' as 'stable' | 'canary',
     leave: vi.fn<(url: string) => void>(),
     pathname: '/settings',
+    search: 'section=updates',
 }))
 
 vi.mock('~/lib/dashboard-channel', () => ({
@@ -47,6 +48,7 @@ vi.mock('~/lib/navigate-away', () => ({
 
 vi.mock('next/navigation', () => ({
     usePathname: () => site.pathname,
+    useSearchParams: () => new URLSearchParams(site.search),
 }))
 
 const MINUTE = 60_000
@@ -114,7 +116,7 @@ function renderApp(controller: FakeController) {
         <UpdateGate>
             <FallbackBanner />
             {site.pathname === '/settings' ? (
-                <UpdatesCard controllerId="lake" />
+                <UpdatesSettings controllerId="lake" />
             ) : (
                 <p>Rooms</p>
             )}
@@ -156,6 +158,7 @@ beforeEach(() => {
     localStorage.clear()
     site.channel = 'stable'
     site.pathname = '/settings'
+    site.search = 'section=updates'
     site.leave.mockReset()
     window.history.replaceState(null, '', '/settings')
 })
@@ -272,7 +275,7 @@ describe('Updates while the Controller can’t be reached', () => {
         renderWithController(
             <UpdateGate>
                 <Reconnect />
-                <UpdatesCard controllerId="lake" />
+                <UpdatesSettings controllerId="lake" />
             </UpdateGate>,
             controller
         )
@@ -992,7 +995,7 @@ describe('The Release channel, rollback and last Release update', () => {
         renderWithController(
             <UpdateGate>
                 <Reconnect />
-                <UpdatesCard controllerId="lake" />
+                <UpdatesSettings controllerId="lake" />
             </UpdateGate>,
             controller
         )
@@ -1032,7 +1035,7 @@ describe('The Release channel, rollback and last Release update', () => {
         release(controller).rollbackSnapshotAvailable = true
         renderWithController(
             <UpdatesProvider dismissals={createMemoryAttentionDismissalStore()}>
-                <UpdatesCard controllerId="lake" />
+                <UpdatesSettings controllerId="lake" />
             </UpdatesProvider>,
             controller
         )
