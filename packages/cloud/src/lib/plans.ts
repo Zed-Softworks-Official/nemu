@@ -1,9 +1,10 @@
-import { PLANS, type Plan } from '@nemu/protocol/plans'
+import { PLANS, type Plan, TRIAL_PLAN } from '@nemu/protocol/plans'
 import { type Infer, v } from 'convex/values'
 import { literals } from 'convex-helpers/validators'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { QueryCtx } from '../functions/_generated/server'
 import { currentEpoch } from './membershipRoutes'
+import { isTrialActive, trialOf } from './trials'
 
 export { PLANS, type Plan }
 
@@ -119,7 +120,11 @@ export async function homesOwnedBy(
     return [...homes]
 }
 
-export type Entitlement = { plan: Plan; retention: number }
+export type Entitlement = {
+    plan: Plan
+    retention: number
+    source: 'plan' | 'trial' | null
+}
 
 export async function homeEntitlement(
     ctx: QueryCtx,
@@ -131,5 +136,13 @@ export async function homeEntitlement(
         const ownerPlan = await accountPlan(ctx, owner)
         if (planRank(ownerPlan) > planRank(plan)) plan = ownerPlan
     }
-    return { plan, retention: PLAN_RETENTION[plan] }
+    let source: Entitlement['source'] = plan === 'community' ? null : 'plan'
+    if (
+        planRank(TRIAL_PLAN) > planRank(plan) &&
+        isTrialActive(await trialOf(ctx, controllerId))
+    ) {
+        plan = TRIAL_PLAN
+        source = 'trial'
+    }
+    return { plan, retention: PLAN_RETENTION[plan], source }
 }

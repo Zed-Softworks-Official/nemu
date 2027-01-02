@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
 import { planValidator, subscriptionValidator } from '../lib/plans'
+import { trialValidator } from '../lib/trials'
 
 export default defineSchema({
     controllers: defineTable({
@@ -114,6 +115,10 @@ export default defineSchema({
     })
         .index('by_account', ['accountId'])
         .index('by_deleted_at', ['deletedAt']),
+
+    trials: defineTable(trialValidator).index('by_controller', [
+        'controllerId',
+    ]),
 
     cloudBackupHomes: defineTable({
         controllerId: v.string(),

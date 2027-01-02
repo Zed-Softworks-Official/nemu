@@ -15,7 +15,8 @@ const TABLES = (Object.keys(schema.tables) as TableName[]).filter(
     (table) =>
         table !== 'accountPlans' &&
         table !== 'deletedAccounts' &&
-        table !== 'cloudBackupGrants'
+        table !== 'cloudBackupGrants' &&
+        table !== 'trials'
 )
 const DELETED_TABLES = TABLES.filter(
     (table) => table !== 'spentControllerChallenges'

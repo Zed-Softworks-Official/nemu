@@ -25,6 +25,7 @@ import {
     isHomeOwner,
     planValidator,
 } from '../lib/plans'
+import { isCount } from '../lib/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import {
@@ -339,9 +340,6 @@ function backupEndpoint(
         })
     )
 }
-
-const isCount = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 const MAX_PLATFORM_VERSION_CHARS = 64
 

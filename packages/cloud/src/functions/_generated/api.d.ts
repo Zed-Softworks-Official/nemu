@@ -16,8 +16,10 @@ import type * as crons from '../crons.js'
 import type * as http from '../http.js'
 import type * as invitations from '../invitations.js'
 import type * as migrations from '../migrations.js'
+import type * as plans from '../plans.js'
 import type * as relay from '../relay.js'
 import type * as setup from '../setup.js'
+import type * as trials from '../trials.js'
 
 import type {
     ApiFromModules,
@@ -34,8 +36,10 @@ declare const fullApi: ApiFromModules<{
     http: typeof http
     invitations: typeof invitations
     migrations: typeof migrations
+    plans: typeof plans
     relay: typeof relay
     setup: typeof setup
+    trials: typeof trials
 }>
 
 /**

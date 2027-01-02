@@ -81,6 +81,7 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'updatedAt',
     ],
     deletedAccounts: ['accountId', 'deletedAt'],
+    trials: ['controllerId', 'startedAt', 'endsAt'],
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
     cloudBackups: [
         'controllerId',
@@ -374,6 +375,59 @@ describe('Connection setup', () => {
         for (const value of [publicIp, offer, answer]) {
             expect(after.includes(value), value).toBe(false)
         }
+    })
+})
+
+describe('A deleted Home', () => {
+    test('leaves only its Trial record', async () => {
+        const t = convexTest(schema, modules)
+        rateLimiter.register(t)
+        const startedAt = Date.now()
+        const trial = {
+            controllerId: CONTROLLER_ID,
+            startedAt,
+            endsAt: startedAt + 30 * 24 * 60 * 60 * 1000,
+        }
+        await t.run(async (ctx) => {
+            await ctx.db.insert('controllers', {
+                controllerId: CONTROLLER_ID,
+                publicKey: 'public-key',
+                name: 'Home',
+                registeredAt: startedAt,
+            })
+            await ctx.db.insert('membershipRoutes', {
+                controllerId: CONTROLLER_ID,
+                identityEpoch: 1,
+                membershipId: 'membership-1',
+                accountId: USER_ID,
+                state: 'active',
+                role: 'owner',
+                sequence: 1,
+                accessClientIds: [ACCESS_CLIENT_ID],
+                signature: 'signature',
+            })
+            await ctx.db.insert('cloudBackupHomes', {
+                controllerId: CONTROLLER_ID,
+                optedIn: true,
+            })
+            await ctx.db.insert('trials', trial)
+        })
+
+        const response = await t
+            .withIdentity({
+                subject: CONTROLLER_ID,
+                issuer: CONTROLLER_JWT_ISSUER,
+            })
+            .fetch('/controllers/deregister', { method: 'POST' })
+
+        expect(response.status).toBe(200)
+        expect(JSON.parse(await everyRow(t))).toEqual([
+            {
+                _id: expect.any(String),
+                _creationTime: expect.any(Number),
+                ...trial,
+            },
+        ])
     })
 })
 

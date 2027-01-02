@@ -23,6 +23,7 @@ import {
     registerHttp,
     sessionHttp,
 } from './controllers'
+import { claimHttp, recordHttp as trialRecordHttp } from './trials'
 
 const http = httpRouter()
 
@@ -272,6 +273,13 @@ http.route({
     method: 'GET',
     handler: downloadHttp,
 })
+
+for (const [path, handler] of [
+    ['/trials/claim', claimHttp],
+    ['/trials/record', trialRecordHttp],
+] as const) {
+    http.route({ path, method: 'POST', handler })
+}
 
 http.route({
     path: '/clerk/webhook',

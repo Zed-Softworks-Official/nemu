@@ -4,12 +4,7 @@ import {
     planForSlug,
     planRank,
 } from './plans'
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-    typeof value === 'object' && value !== null && !Array.isArray(value)
-
-export const isTime = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+import { isCount, isRecord } from './values'
 
 export type PlanStanding = {
     plan: Plan
@@ -22,7 +17,7 @@ type Item = Record<string, unknown>
 function accessUntil(item: Item, now: number): number | null {
     if (item.status === 'active') return Number.POSITIVE_INFINITY
     if (item.status !== 'canceled' && item.status !== 'trialing') return null
-    return isTime(item.period_end) && item.period_end > now
+    return isCount(item.period_end) && item.period_end > now
         ? item.period_end
         : null
 }
@@ -42,7 +37,7 @@ function subscriptionOf(
                 ? item.plan_period
                 : null,
         status,
-        canceledAt: isTime(item.canceled_at) ? item.canceled_at : null,
+        canceledAt: isCount(item.canceled_at) ? item.canceled_at : null,
     }
 }
 

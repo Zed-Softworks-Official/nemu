@@ -1,9 +1,6 @@
-import {
-    isRecord,
-    isTime,
-    type PlanStanding,
-    planStanding,
-} from './clerkBilling'
+import { type PlanStanding, planStanding } from './clerkBilling'
+import { constantTimeEqual } from './secrets'
+import { isCount, isRecord } from './values'
 
 export const WEBHOOK_TOLERANCE_MS = 5 * 60 * 1000
 
@@ -13,13 +10,6 @@ function base64Bytes(text: string): Uint8Array<ArrayBuffer> | null {
     } catch {
         return null
     }
-}
-
-function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-    if (a.length !== b.length) return false
-    let diff = 0
-    for (let i = 0; i < a.length; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0)
-    return diff === 0
 }
 
 export async function verifyWebhook(
@@ -93,7 +83,7 @@ export function planEvent(event: unknown, now = Date.now()): PlanEvent | null {
         if (
             !isRecord(data) ||
             typeof data.id !== 'string' ||
-            !isTime(event.timestamp)
+            !isCount(event.timestamp)
         ) {
             return null
         }
@@ -105,7 +95,7 @@ export function planEvent(event: unknown, now = Date.now()): PlanEvent | null {
         !isRecord(data.payer) ||
         typeof data.payer.user_id !== 'string' ||
         !Array.isArray(data.items) ||
-        !isTime(event.timestamp)
+        !isCount(event.timestamp)
     ) {
         return null
     }
