@@ -27,7 +27,7 @@ export const PLAN_CATALOG: Readonly<Record<Plan, Readonly<PlanOffer>>> = {
     supporter: {
         name: 'Cloud',
         monthlyCents: 650,
-        annualCents: 6_500,
+        annualCents: 6_600,
         homes: 1,
         backupsPerHome: 7,
         accountBytes: GB,

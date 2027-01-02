@@ -27,7 +27,7 @@ it('switches every price between monthly and yearly', () => {
     fireEvent.click(billing)
     expect(prices()).toEqual([
         'Community Free forever',
-        'Cloud $65 a year',
+        'Cloud $66 a year',
         'Cloud+ $120 a year',
     ])
 

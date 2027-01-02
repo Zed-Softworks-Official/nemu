@@ -8,7 +8,7 @@ There are three Plans, in USD before tax:
 
 | | Community | Cloud | Cloud+ |
 | --- | --- | --- | --- |
-| Price | Free | $6.50 a month or $65 a year | $12 a month or $120 a year |
+| Price | Free | $6.50 a month or $66 a year | $12 a month or $120 a year |
 | Covered Homes | 0 | 1 | 3 |
 | Cloud backups kept per Home | 0 | 7 | 30 |
 | Cloud backup storage | None | 1 GB per Account | 9 GB per Account, 3 GB per Home |

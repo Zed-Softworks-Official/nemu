@@ -193,15 +193,14 @@ instance needs Kevin's approval.
 
 | Plan | Slug | Monthly | Annual |
 | --- | --- | --- | --- |
-| Cloud | `supporter` | $6.50 | $5.41 a month, $64.92 a year |
+| Cloud | `supporter` | $6.50 | $5.50 a month, $66.00 a year |
 | Cloud+ | `whale` | $12.00 | $10.00 a month, $120.00 a year |
 
 1. Edit the existing `supporter` and `whale` Plans. Don't create new ones. If
    Clerk won't change a price in place, make new Plans with the slugs
    `nemu-cloud` and `nemu-cloud-plus`, and hide the old ones.
-2. Clerk takes the annual price as whole cents per month, so $65.00 a year
-   can't be entered. We advertise $65 and enter $5.41, which charges $64.92:
-   the closest that is never more than the advertised price.
+2. Clerk takes the annual price as whole cents per month, so `annualCents` in
+   `PLAN_CATALOG` has to divide by 12.
 3. In each paid Plan, turn **Free trial** off. Production has 14-day Clerk
    trials on for both. They ask for a card, and switching Plans during one
    charges at once. Running ones keep their end date.
