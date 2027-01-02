@@ -1,30 +1,31 @@
 import { useController, useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
+import * as Location from 'expo-location'
+import { Slot } from 'expo-router'
 import {
     act,
     fireEvent,
-    render,
+    renderRouter,
     screen,
     waitFor,
-} from '@testing-library/react-native'
-import * as Location from 'expo-location'
+} from 'expo-router/testing-library'
 import { Pressable, Text } from 'react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
-import { UpdatesHost } from '~/test/updates-host'
-import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
-jest.mock('expo-router', () => ({
-    useRouter: () => ({ push: () => {} }),
-    useIsFocused: () => true,
-    useSegments: () => [],
-}))
-
-jest.mock('~/components/drawer-menu-button', () => ({
-    DrawerMenuButton: () => null,
-}))
+jest.mock('react-native-drawer-layout', () => {
+    const { createContext } = require('react')
+    const { View } = require('react-native')
+    return {
+        Drawer: ({ children }: { children: React.ReactNode }) => (
+            <View>{children}</View>
+        ),
+        DrawerProgressContext: createContext(undefined),
+        useDrawerProgress: () => ({ value: 0 }),
+    }
+})
 
 jest.mock('expo-location', () => ({
     Accuracy: { Low: 2 },
@@ -44,22 +45,65 @@ function phoneIn(timezone: string) {
     })
 }
 
+const TABS = '../app/(app)/(tabs)/(home,devices,energy)'
+
 async function renderSettings(controller: FakeController) {
     const { services } = await pairedServices(controller)
-    await render(
-        <HomeSessionProvider homes={[LAKE]} services={services}>
-            <FeaturesRead />
-            <Reconnect />
-            <UpdatesHost>
-                <SettingsScreen />
-            </UpdatesHost>
-        </HomeSessionProvider>
+    return renderRouter(
+        {
+            _layout: () => (
+                <HomeSessionProvider homes={[LAKE]} services={services}>
+                    <FeaturesRead />
+                    <Reconnect />
+                    <Slot />
+                </HomeSessionProvider>
+            ),
+            '(app)/_layout': require('../app/(app)/_layout'),
+            '(app)/(tabs)/_layout': require('../app/(app)/(tabs)/_layout'),
+            '(app)/(tabs)/(home,devices,energy)/_layout': require(
+                `${TABS}/_layout`
+            ),
+            '(app)/(tabs)/(home)/index': () => null,
+            '(app)/(tabs)/(devices)/devices': () => null,
+            '(app)/(tabs)/(energy)/energy': () => null,
+            '(app)/(tabs)/(home,devices,energy)/settings': require(
+                `${TABS}/settings`
+            ),
+            '(app)/(tabs)/(home,devices,energy)/home-timezone': require(
+                `${TABS}/home-timezone`
+            ),
+            '(app)/(tabs)/(home,devices,energy)/home-location': require(
+                `${TABS}/home-location`
+            ),
+        },
+        { initialUrl: '/settings' }
     )
 }
+
+async function openTimezone(controller: FakeController) {
+    const rendered = await renderSettings(controller)
+    await press('Change timezone')
+    await screen.findByLabelText('Home timezone')
+    return rendered
+}
+
+async function openLocation(controller: FakeController) {
+    const rendered = await renderSettings(controller)
+    await press('Change location')
+    await screen.findByLabelText('Latitude')
+    return rendered
+}
+
+async function press(name: string) {
+    await fireEvent.press(await screen.findByRole('button', { name }))
+}
+
+const field = (label: string) => screen.getByLabelText(label).props.value
 
 afterEach(() => {
     jest.restoreAllMocks()
     jest.clearAllMocks()
+    jest.useRealTimers()
 })
 
 function Reconnect() {
@@ -98,9 +142,9 @@ describe.each([
     it("pre-fills an Owner's first timezone from the phone and saves it", async () => {
         phoneIn('Pacific/Auckland')
         const controller = lake('owner')
-        await renderSettings(controller)
+        await openTimezone(controller)
 
-        const timezone = await screen.findByLabelText('Home timezone')
+        const timezone = screen.getByLabelText('Home timezone')
         expect(timezone.props.value).toBe('Pacific/Auckland')
         expect(controller.automations.timezone).toBeNull()
 
@@ -115,9 +159,9 @@ describe.each([
     it("pre-fills the current name for a phone's old timezone name (NEM-441)", async () => {
         phoneIn('Asia/Calcutta')
         const controller = lake('owner')
-        await renderSettings(controller)
+        await openTimezone(controller)
 
-        const timezone = await screen.findByLabelText('Home timezone')
+        const timezone = screen.getByLabelText('Home timezone')
         expect(timezone.props.value).toBe('Asia/Kolkata')
 
         await fireEvent.press(
@@ -131,9 +175,9 @@ describe.each([
     it('lets an Owner search the timezone list and pick one', async () => {
         const controller = lake('owner')
         controller.automations.timezone = 'Europe/London'
-        await renderSettings(controller)
-        const timezone = await screen.findByLabelText('Home timezone')
-        await waitFor(() => expect(timezone.props.value).toBe('Europe/London'))
+        await openTimezone(controller)
+        const timezone = screen.getByLabelText('Home timezone')
+        expect(timezone.props.value).toBe('Europe/London')
 
         await fireEvent.changeText(timezone, 'new york')
         expect(
@@ -161,10 +205,10 @@ describe.each([
 
     it('finds a timezone by its old name and saves the current one (NEM-439)', async () => {
         const controller = lake('owner')
-        await renderSettings(controller)
+        await openTimezone(controller)
 
         await fireEvent.changeText(
-            await screen.findByLabelText('Home timezone'),
+            screen.getByLabelText('Home timezone'),
             'Kiev'
         )
         await fireEvent.press(
@@ -204,10 +248,10 @@ describe.each([
     })
 
     it('only saves a timezone from the list', async () => {
-        await renderSettings(lake('owner'))
+        await openTimezone(lake('owner'))
 
         await fireEvent.changeText(
-            await screen.findByLabelText('Home timezone'),
+            screen.getByLabelText('Home timezone'),
             'Mars/Olympus_Mons'
         )
 
@@ -217,62 +261,100 @@ describe.each([
         expect(screen.getByText('Pick a timezone from the list.')).toBeTruthy()
     })
 
-    it('tells an Owner when a timezone change takes effect', async () => {
+    it('closes the timezone sheet once saved, and Settings shows when it takes effect', async () => {
         const controller = lake('owner')
         controller.automations.timezone = 'Europe/London'
         controller.automations.nextLocalMidnight = () =>
             '2026-12-05T00:00:00.000Z'
-        await renderSettings(controller)
+        const rendered = await openTimezone(controller)
+        expect(rendered.getSegments().at(-1)).toBe('home-timezone')
 
-        const timezone = await screen.findByLabelText('Home timezone')
-        await waitFor(() => expect(timezone.props.value).toBe('Europe/London'))
-        await fireEvent.changeText(timezone, 'Asia/Tokyo')
-        await fireEvent.press(
-            screen.getByRole('button', { name: 'Save timezone' })
+        await fireEvent.changeText(
+            screen.getByLabelText('Home timezone'),
+            'Asia/Tokyo'
         )
+        await press('Save timezone')
 
         expect(
             await screen.findByText(/Changes to Asia\/Tokyo at midnight/)
         ).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('settings')
+        expect(screen.getByText('Europe/London')).toBeTruthy()
+        expect(screen.queryByLabelText('Home timezone')).toBeNull()
         expect(controller.automations.nextTimezone?.timezone).toBe('Asia/Tokyo')
     })
 
-    it('lets an Owner type coordinates, saved rounded, then clear them', async () => {
+    it('keeps the timezone sheet and its choice when the save fails', async () => {
         const controller = lake('owner')
-        await renderSettings(controller)
+        const rendered = await openTimezone(controller)
+        jest.spyOn(controller.automations, 'setTimezone').mockImplementation(
+            () => {
+                throw new Error('The Controller is starting.')
+            }
+        )
+        await fireEvent.changeText(
+            screen.getByLabelText('Home timezone'),
+            'Asia/Tokyo'
+        )
+        await press('Save timezone')
+
+        expect(
+            await screen.findByText('Couldn’t save the timezone')
+        ).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('home-timezone')
+        expect(field('Home timezone')).toBe('Asia/Tokyo')
+    })
+
+    it('saves typed coordinates rounded, and Settings shows them', async () => {
+        const controller = lake('owner')
+        const rendered = await openLocation(controller)
 
         await fireEvent.changeText(
-            await screen.findByLabelText('Latitude'),
+            screen.getByLabelText('Latitude'),
             '-33.868820'
         )
+        await press('Save location')
+        expect(
+            await screen.findByText('Enter both a latitude and a longitude.')
+        ).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('home-location')
+        expect(field('Latitude')).toBe('-33.868820')
+
         await fireEvent.changeText(
             screen.getByLabelText('Longitude'),
             '151.209296'
         )
-        await fireEvent.press(
-            screen.getByRole('button', { name: 'Save location' })
-        )
-        await waitFor(() =>
-            expect(controller.automations.location).toEqual({
-                latitude: -33.87,
-                longitude: 151.21,
-            })
-        )
-        expect(screen.getByLabelText('Latitude').props.value).toBe('-33.87')
+        await press('Save location')
 
-        await fireEvent.press(
-            screen.getByRole('button', { name: 'Clear location' })
-        )
+        expect(await screen.findByText('-33.87, 151.21')).toBeTruthy()
+        expect(rendered.getSegments().at(-1)).toBe('settings')
+        expect(controller.automations.location).toEqual({
+            latitude: -33.87,
+            longitude: 151.21,
+        })
+
+        await press('Change location')
+        await screen.findByLabelText('Latitude')
+        expect(field('Latitude')).toBe('-33.87')
+    })
+
+    it('clears the location in place, after asking', async () => {
+        const controller = lake('owner')
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        await renderSettings(controller)
+
+        await press('Clear location')
         expect(screen.getByText('Clear the Home location?')).toBeTruthy()
-        await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+        await press('Cancel')
         expect(controller.automations.location).not.toBeNull()
 
-        await fireEvent.press(
-            screen.getByRole('button', { name: 'Clear location' })
-        )
-        await fireEvent.press(screen.getByRole('button', { name: 'Clear' }))
-        await waitFor(() => expect(controller.automations.location).toBeNull())
-        expect(screen.getByLabelText('Latitude').props.value).toBe('')
+        await press('Clear location')
+        await press('Clear')
+        expect(await screen.findByText('Location not set')).toBeTruthy()
+        expect(controller.automations.location).toBeNull()
+        expect(
+            screen.queryByRole('button', { name: 'Clear location' })
+        ).toBeNull()
     })
 
     it("fills the location from the phone's approximate location, rounded", async () => {
@@ -285,13 +367,9 @@ describe.each([
             coords: { latitude: 64.146_582, longitude: -21.942_635 },
         } as Location.LocationObject)
         const controller = lake('owner')
-        await renderSettings(controller)
+        await openLocation(controller)
 
-        await fireEvent.press(
-            await screen.findByRole('button', {
-                name: 'Use this phone’s location',
-            })
-        )
+        await press('Use this phone’s location')
 
         await waitFor(() =>
             expect(screen.getByLabelText('Latitude').props.value).toBe('64.15')
@@ -309,13 +387,9 @@ describe.each([
         ).mockResolvedValue({
             granted: false,
         } as Location.LocationPermissionResponse)
-        await renderSettings(lake('owner'))
+        await openLocation(lake('owner'))
 
-        await fireEvent.press(
-            await screen.findByRole('button', {
-                name: 'Use this phone’s location',
-            })
-        )
+        await press('Use this phone’s location')
         expect(
             await screen.findByText(
                 'Allow location access in Settings, or type the coordinates.'
@@ -335,7 +409,9 @@ describe.each([
         expect(await screen.findByText('51.51, -0.13')).toBeTruthy()
         expect(screen.getByText('Only Owners can change these.')).toBeTruthy()
         expect(screen.queryByLabelText('Home timezone')).toBeNull()
-        expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull()
+        expect(
+            screen.queryByRole('button', { name: /timezone|location/ })
+        ).toBeNull()
         expect(screen.queryByText('Pacific/Auckland')).toBeNull()
     })
 
@@ -457,38 +533,35 @@ describe.each([
         expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
     })
 
-    it("refills an Owner's form with another Owner's changes", async () => {
+    it("refills an open sheet with another Owner's changes", async () => {
         const controller = lake('owner')
         controller.automations.timezone = 'Europe/London'
-        await renderSettings(controller)
-        const timezone = await screen.findByLabelText('Home timezone')
-        await waitFor(() => expect(timezone.props.value).toBe('Europe/London'))
-
+        await openTimezone(controller)
+        expect(field('Home timezone')).toBe('Europe/London')
         await act(async () => {
             controller.automations.timezone = 'Asia/Tokyo'
+            controller.emit({ type: 'homeTimezoneChanged' })
+        })
+        await waitFor(() => expect(field('Home timezone')).toBe('Asia/Tokyo'))
+        await press('Done')
+
+        await press('Change location')
+        await screen.findByLabelText('Latitude')
+        await act(async () => {
             controller.automations.location = {
                 latitude: 35.68,
                 longitude: 139.69,
             }
-            controller.emit({ type: 'homeTimezoneChanged' })
             controller.emit({ type: 'homeLocationChanged' })
         })
-
-        await waitFor(() =>
-            expect(screen.getByLabelText('Home timezone').props.value).toBe(
-                'Asia/Tokyo'
-            )
-        )
-        await waitFor(() =>
-            expect(screen.getByLabelText('Latitude').props.value).toBe('35.68')
-        )
+        await waitFor(() => expect(field('Latitude')).toBe('35.68'))
     })
 
     it('shares one session read between the Membership role and every feature check (NEM-430)', async () => {
         const controller = lake('owner')
         await renderSettings(controller)
 
-        expect(await screen.findByLabelText('Home timezone')).toBeTruthy()
+        expect(await screen.findByText('Home timezone')).toBeTruthy()
         expect(screen.getByText('Features read')).toBeTruthy()
         expect(controller.sessionRequests).toEqual([
             lanReachable ? 'lan' : 'relay',

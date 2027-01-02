@@ -67,6 +67,14 @@ export function addDeviceHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/add-device` as const
 }
 
+export function homeTimezoneHref(segments: readonly string[]) {
+    return `/(app)/(tabs)/${activeTab(segments)}/home-timezone` as const
+}
+
+export function homeLocationHref(segments: readonly string[]) {
+    return `/(app)/(tabs)/${activeTab(segments)}/home-location` as const
+}
+
 const TAB_ROOTS = {
     '(home)': '/(app)/(tabs)/(home)',
     '(devices)': '/(app)/(tabs)/(devices)/devices',

@@ -138,8 +138,7 @@ function AutomationList() {
             {owner && loaded?.timezone.timezone === null ? (
                 <View accessibilityLabel="Set up schedules" className="gap-3">
                     <Text className="text-muted-foreground text-sm leading-relaxed">
-                        {automationCopy.needsTimezone} This phone’s timezone is
-                        filled in: check it, then save.
+                        {automationCopy.needsTimezone}
                     </Text>
                     <MembershipRoleProvider>
                         <HomeTimeAndPlace />
