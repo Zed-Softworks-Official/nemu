@@ -186,7 +186,7 @@ impl CanaryRegistration {
         tasks.running = spawn_publishers(&self.state, &link, ConvexDeployment::Canary).into();
         tasks.running_site_url = Some(site_url.to_owned());
         tasks.running.push(spawn_claim_window_reports(
-            self.state.home.db.clone(),
+            self.state.home.clone(),
             &link.site_url,
             link.sessions.clone(),
         ));

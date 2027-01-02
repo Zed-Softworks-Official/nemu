@@ -63,10 +63,17 @@ pub struct FilesystemUsage {
     pub free_bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootTime {
+    pub boot_id: Uuid,
+    /// Since that boot, including time the host was suspended.
+    pub uptime: Duration,
+}
+
 pub trait Host: Send + Sync {
     fn readings(&self) -> HostReadings;
     fn filesystem(&self, path: &Path) -> Result<FilesystemUsage, Unavailable>;
-    fn boot_id(&self) -> Result<Uuid, Unavailable>;
+    fn boot_time(&self) -> Result<BootTime, Unavailable>;
 }
 
 #[derive(Debug, Clone)]
@@ -345,8 +352,11 @@ impl Host for HostReader {
         })
     }
 
-    fn boot_id(&self) -> Result<Uuid, Unavailable> {
+    fn boot_time(&self) -> Result<BootTime, Unavailable> {
         let (path, text) = self.read("proc/sys/kernel/random/boot_id")?;
-        text.trim().parse().map_err(|_| malformed(path))
+        Ok(BootTime {
+            boot_id: text.trim().parse().map_err(|_| malformed(path))?,
+            uptime: self.host_uptime()?,
+        })
     }
 }

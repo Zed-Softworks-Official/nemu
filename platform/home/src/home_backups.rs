@@ -505,7 +505,7 @@ pub(crate) fn retirement_confirmation_required() -> Error {
 }
 
 pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
-    if crate::pairing::claim::is_claimable(&home.db, Utc::now())
+    if crate::pairing::claim::is_claimable(&home.db, home.system.host_time())
         .await
         .map_err(Error::internal)?
     {
@@ -718,7 +718,7 @@ pub(crate) async fn restore_from_download(
 }
 
 pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
-    let claimed = crate::pairing::claim::status(&home.db, Utc::now())
+    let claimed = crate::pairing::claim::status(&home.db, home.system.host_time())
         .await
         .map_err(Error::internal)?;
     if matches!(claimed, crate::pairing::claim::ClaimStatus::Claimed { .. }) {

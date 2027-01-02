@@ -19,6 +19,7 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::local_pairing::{RestoreKeyPayload, seal_restore_key_with_ikm};
 use nemu_home::relay_crypto::recovery_key::{RecoveryKey, wrap_to_recovery_key};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
+use nemu_home::test_support::host_time;
 use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
@@ -948,7 +949,7 @@ async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
 
 pub(super) async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     let home = Home::new().await;
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, None, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, host_time(Utc::now(), None))
         .await
         .unwrap();
     with_archiver(home)
@@ -1042,8 +1043,7 @@ async fn a_controller_restart_makes_restore_a_home_reachable_again() {
         claim::open_on_boot(
             &home.state.db,
             CONTROLLER_ID,
-            Some(uuid::Uuid::from_u128(boot)),
-            now,
+            host_time(now, Some(uuid::Uuid::from_u128(boot))),
         )
         .await
         .unwrap()

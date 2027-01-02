@@ -2,12 +2,14 @@ use std::fmt;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use diesel::prelude::*;
+use nemu_system::BootTime;
 use uuid::Uuid;
 
 use crate::account_proof::AccountIdentity;
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::{Member, NewMember};
 use crate::db::schema::{claim_window, members};
+use crate::host_time::HostTime;
 use crate::identity::{self, REGISTERED_CONTROLLER_ID_SETTING, set_string};
 use crate::pairing::members::normalize_email;
 use crate::state::DbPool;
@@ -25,12 +27,26 @@ struct WindowRow {
     claimed_at: Option<DateTime<Utc>>,
     claimed_email: Option<String>,
     boot_id: Option<Uuid>,
+    closes_at_uptime_ms: Option<i64>,
 }
 
 impl WindowRow {
-    fn is_open(&self, now: DateTime<Utc>) -> bool {
-        self.claimed_at.is_none() && now < self.expires_at
+    fn open_until(&self, now: HostTime) -> Option<DateTime<Utc>> {
+        if self.claimed_at.is_some() {
+            return None;
+        }
+        let left = match (now.boot, self.closes_at_uptime_ms) {
+            (Some(boot), Some(closes_at)) if self.boot_id == Some(boot.boot_id) => {
+                Duration::milliseconds(closes_at - uptime_ms(boot))
+            }
+            _ => self.expires_at - now.wall,
+        };
+        (left > Duration::zero()).then(|| now.wall + left)
     }
+}
+
+fn uptime_ms(boot: BootTime) -> i64 {
+    boot.uptime.as_millis() as i64
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +111,7 @@ pub(crate) fn member_count(conn: &mut Conn) -> QueryResult<i64> {
     members::table.count().get_result(conn)
 }
 
-fn status_on(conn: &mut Conn, now: DateTime<Utc>) -> QueryResult<ClaimStatus> {
+fn status_on(conn: &mut Conn, now: HostTime) -> QueryResult<ClaimStatus> {
     let row = window(conn)?;
     if member_count(conn)? > 0 {
         let email = match row.and_then(|row| row.claimed_email) {
@@ -109,35 +125,35 @@ fn status_on(conn: &mut Conn, now: DateTime<Utc>) -> QueryResult<ClaimStatus> {
         };
         return Ok(ClaimStatus::Claimed { email });
     }
-    Ok(match row {
-        Some(row) if row.is_open(now) => ClaimStatus::Open {
-            expires_at: row.expires_at,
-        },
-        _ => ClaimStatus::Closed,
+    Ok(match row.and_then(|row| row.open_until(now)) {
+        Some(expires_at) => ClaimStatus::Open { expires_at },
+        None => ClaimStatus::Closed,
     })
 }
 
-fn open_on(
-    conn: &mut Conn,
-    boot_id: Option<Uuid>,
-    now: DateTime<Utc>,
-) -> QueryResult<DateTime<Utc>> {
-    let expires_at = now + CLAIM_WINDOW;
+fn open_on(conn: &mut Conn, now: HostTime) -> QueryResult<DateTime<Utc>> {
+    let expires_at = now.wall + CLAIM_WINDOW;
+    let boot_id = now.boot.map(|boot| boot.boot_id);
+    let closes_at_uptime_ms = now
+        .boot
+        .map(|boot| uptime_ms(boot) + CLAIM_WINDOW.num_milliseconds());
     diesel::insert_into(claim_window::table)
         .values((
             claim_window::id.eq(true),
-            claim_window::opened_at.eq(now),
+            claim_window::opened_at.eq(now.wall),
             claim_window::expires_at.eq(expires_at),
             claim_window::boot_id.eq(boot_id),
+            claim_window::closes_at_uptime_ms.eq(closes_at_uptime_ms),
         ))
         .on_conflict(claim_window::id)
         .do_update()
         .set((
-            claim_window::opened_at.eq(now),
+            claim_window::opened_at.eq(now.wall),
             claim_window::expires_at.eq(expires_at),
             claim_window::claimed_at.eq(None::<DateTime<Utc>>),
             claim_window::claimed_email.eq(None::<String>),
             claim_window::boot_id.eq(boot_id),
+            claim_window::closes_at_uptime_ms.eq(closes_at_uptime_ms),
         ))
         .execute(conn)?;
     Ok(expires_at)
@@ -179,11 +195,11 @@ async fn interact<T: Send + 'static>(
         .map_err(|error| error.to_string())
 }
 
-pub async fn status(pool: &DbPool, now: DateTime<Utc>) -> Result<ClaimStatus, String> {
+pub async fn status(pool: &DbPool, now: HostTime) -> Result<ClaimStatus, String> {
     interact(pool, move |conn| Ok(status_on(conn, now)?)).await
 }
 
-pub async fn is_claimable(pool: &DbPool, now: DateTime<Utc>) -> Result<bool, String> {
+pub async fn is_claimable(pool: &DbPool, now: HostTime) -> Result<bool, String> {
     Ok(matches!(status(pool, now).await?, ClaimStatus::Open { .. }))
 }
 
@@ -191,7 +207,7 @@ pub async fn may_open_link(
     pool: &DbPool,
     subject: &str,
     email: Option<&str>,
-    now: DateTime<Utc>,
+    now: HostTime,
 ) -> Result<bool, String> {
     let subject = subject.trim().to_string();
     let email = email.and_then(|email| normalize_email(email).ok());
@@ -229,8 +245,7 @@ fn registered_on(conn: &mut Conn, controller_id: &str) -> Result<bool, anyhow::E
 pub async fn record_registration(
     pool: &DbPool,
     controller_id: &str,
-    boot_id: Option<Uuid>,
-    now: DateTime<Utc>,
+    now: HostTime,
 ) -> Result<Option<DateTime<Utc>>, String> {
     let controller_id = controller_id.to_string();
     interact(pool, move |conn| {
@@ -243,7 +258,7 @@ pub async fn record_registration(
         if member_count(conn)? > 0 {
             return Ok(None);
         }
-        Ok(Some(open_on(conn, boot_id, now)?))
+        Ok(Some(open_on(conn, now)?))
     })
     .await
 }
@@ -251,8 +266,7 @@ pub async fn record_registration(
 pub async fn open_on_boot(
     pool: &DbPool,
     controller_id: &str,
-    boot_id: Option<Uuid>,
-    now: DateTime<Utc>,
+    now: HostTime,
 ) -> Result<Option<DateTime<Utc>>, String> {
     let controller_id = controller_id.to_string();
     interact(pool, move |conn| {
@@ -261,12 +275,13 @@ pub async fn open_on_boot(
             return Ok(None);
         }
         let first_start_or_reset = row.as_ref().is_none_or(|row| row.claimed_at.is_some());
+        let boot_id = now.boot.map(|boot| boot.boot_id);
         let controller_restarted =
             boot_id.is_some() && row.is_some_and(|row| row.boot_id != boot_id);
         if !first_start_or_reset && !controller_restarted {
             return Ok(None);
         }
-        let expires_at = open_on(conn, boot_id, now)?;
+        let expires_at = open_on(conn, now)?;
         if !first_start_or_reset {
             audit_opening_on(
                 conn,
@@ -283,8 +298,7 @@ pub async fn open_on_boot(
 pub async fn open_from_host(
     pool: &DbPool,
     controller_id: &str,
-    boot_id: Option<Uuid>,
-    now: DateTime<Utc>,
+    now: HostTime,
 ) -> Result<OpenOutcome, String> {
     let controller_id = controller_id.to_string();
     interact(pool, move |conn| {
@@ -295,7 +309,7 @@ pub async fn open_from_host(
         if member_count(conn)? > 0 {
             return Ok(OpenOutcome::AlreadyClaimed(status_on(conn, now)?));
         }
-        let expires_at = open_on(conn, boot_id, now)?;
+        let expires_at = open_on(conn, now)?;
         audit_opening_on(
             conn,
             "host",
@@ -310,7 +324,7 @@ pub async fn open_from_host(
 pub(crate) fn claim_first_owner_on(
     conn: &mut Conn,
     account: &AccountIdentity,
-    now: DateTime<Utc>,
+    now: HostTime,
 ) -> Result<ClaimOutcome, ClaimError> {
     let email = normalize_email(&account.email).map_err(ClaimError::InvalidEmail)?;
     let subject = account.subject.trim().to_string();
@@ -324,7 +338,7 @@ pub(crate) fn claim_first_owner_on(
     if member_count(conn)? > 0 {
         return Ok(ClaimOutcome::AlreadyClaimed);
     }
-    if !row.is_some_and(|row| row.is_open(now)) {
+    if row.and_then(|row| row.open_until(now)).is_none() {
         return Ok(ClaimOutcome::WindowClosed);
     }
     let member = diesel::insert_into(members::table)
@@ -338,7 +352,7 @@ pub(crate) fn claim_first_owner_on(
         .get_result::<Member>(conn)?;
     diesel::update(claim_window::table)
         .set((
-            claim_window::claimed_at.eq(Some(now)),
+            claim_window::claimed_at.eq(Some(now.wall)),
             claim_window::claimed_email.eq(Some(&email)),
         ))
         .execute(conn)?;
@@ -373,11 +387,13 @@ impl From<diesel::result::Error> for ClaimError {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration as StdDuration;
+
     use serde_json::Value;
 
     use super::*;
     use crate::db::schema::{audit_records, settings};
-    use crate::test_support::clear_memberships;
+    use crate::test_support::{clear_memberships, host_time};
 
     const CONTROLLER_ID: &str = "nemu_00000000feedbeef";
     const BOOT: Uuid = Uuid::from_u128(1);
@@ -416,14 +432,24 @@ mod tests {
         chrono::SubsecRound::trunc_subsecs(Utc::now(), 0)
     }
 
-    async fn start_core(
-        pool: &DbPool,
-        boot_id: Option<Uuid>,
-        now: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>> {
-        open_on_boot(pool, CONTROLLER_ID, boot_id, now)
-            .await
-            .unwrap()
+    const fn minutes(minutes: u64) -> StdDuration {
+        StdDuration::from_secs(minutes * 60)
+    }
+
+    async fn start_core(pool: &DbPool, now: HostTime) -> Option<DateTime<Utc>> {
+        open_on_boot(pool, CONTROLLER_ID, now).await.unwrap()
+    }
+
+    async fn claim(pool: &DbPool, now: HostTime) -> ClaimOutcome {
+        on_db(pool, move |conn| {
+            let account = AccountIdentity {
+                subject: "owner-1".into(),
+                email: "owner@example.com".into(),
+                display_name: None,
+            };
+            claim_first_owner_on(conn, &account, now).map_err(|error| anyhow::anyhow!("{error:?}"))
+        })
+        .await
     }
 
     async fn last_audited_opening(pool: &DbPool) -> Value {
@@ -452,7 +478,7 @@ mod tests {
         let pool = unclaimed().await;
         let start = installed();
 
-        let expires_at = start_core(&pool, Some(BOOT), start).await;
+        let expires_at = start_core(&pool, host_time(start, Some(BOOT))).await;
 
         assert_eq!(expires_at, Some(start + Duration::minutes(30)));
     }
@@ -462,11 +488,11 @@ mod tests {
     async fn a_service_restart_leaves_a_closed_window_closed() {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = unclaimed().await;
-        let start = installed();
-        start_core(&pool, Some(BOOT), start).await;
-        let later = start + Duration::minutes(31);
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let later = start.after(minutes(31));
 
-        assert_eq!(start_core(&pool, Some(BOOT), later).await, None);
+        assert_eq!(start_core(&pool, later).await, None);
 
         assert_eq!(status(&pool, later).await.unwrap(), ClaimStatus::Closed);
     }
@@ -477,14 +503,11 @@ mod tests {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = unclaimed().await;
         let start = installed();
-        start_core(&pool, Some(BOOT), start).await;
-        let restarted = start + Duration::hours(2);
-        let expires_at = restarted + Duration::minutes(30);
+        start_core(&pool, host_time(start, Some(BOOT))).await;
+        let restarted = host_time(start + Duration::hours(2), Some(NEXT_BOOT));
+        let expires_at = restarted.wall + Duration::minutes(30);
 
-        assert_eq!(
-            start_core(&pool, Some(NEXT_BOOT), restarted).await,
-            Some(expires_at)
-        );
+        assert_eq!(start_core(&pool, restarted).await, Some(expires_at));
 
         assert_eq!(
             status(&pool, restarted).await.unwrap(),
@@ -495,7 +518,7 @@ mod tests {
             opening("controller_restart", expires_at)
         );
         assert_eq!(
-            start_core(&pool, Some(NEXT_BOOT), expires_at + Duration::minutes(1)).await,
+            start_core(&pool, restarted.after(minutes(31))).await,
             None,
             "a Core that restarts in the same boot"
         );
@@ -506,23 +529,15 @@ mod tests {
     async fn a_controller_restart_never_opens_a_claimed_controller() {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = unclaimed().await;
-        let start = installed();
-        start_core(&pool, Some(BOOT), start).await;
-        on_db(&pool, move |conn| {
-            let account = AccountIdentity {
-                subject: "owner-1".into(),
-                email: "owner@example.com".into(),
-                display_name: None,
-            };
-            let outcome = claim_first_owner_on(conn, &account, start)
-                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-            assert!(matches!(outcome, ClaimOutcome::Claimed(_)));
-            Ok(())
-        })
-        .await;
-        let restarted = start + Duration::hours(2);
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        assert!(matches!(
+            claim(&pool, start).await,
+            ClaimOutcome::Claimed(_)
+        ));
+        let restarted = host_time(start.wall + Duration::hours(2), Some(NEXT_BOOT));
 
-        assert_eq!(start_core(&pool, Some(NEXT_BOOT), restarted).await, None);
+        assert_eq!(start_core(&pool, restarted).await, None);
 
         assert_eq!(
             status(&pool, restarted).await.unwrap(),
@@ -539,15 +554,15 @@ mod tests {
         let pool = unclaimed().await;
         let start = installed();
 
-        assert!(start_core(&pool, None, start).await.is_some());
+        assert!(start_core(&pool, host_time(start, None)).await.is_some());
         assert_eq!(
-            start_core(&pool, None, start + Duration::hours(2)).await,
+            start_core(&pool, host_time(start + Duration::hours(2), None)).await,
             None
         );
 
-        start_core(&pool, Some(BOOT), start + Duration::hours(3)).await;
+        start_core(&pool, host_time(start + Duration::hours(3), Some(BOOT))).await;
         assert_eq!(
-            start_core(&pool, None, start + Duration::hours(5)).await,
+            start_core(&pool, host_time(start + Duration::hours(5), None)).await,
             None,
             "the boot ID was readable before"
         );
@@ -558,23 +573,22 @@ mod tests {
     async fn the_host_command_opens_the_window_until_the_next_controller_restart() {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = unclaimed().await;
-        let start = installed();
-        start_core(&pool, Some(BOOT), start).await;
-        let asked = start + Duration::hours(1);
-        let expires_at = asked + Duration::minutes(30);
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let asked = start.after(minutes(60));
+        let expires_at = asked.wall + Duration::minutes(30);
 
-        let opened = open_from_host(&pool, CONTROLLER_ID, Some(BOOT), asked)
-            .await
-            .unwrap();
+        let opened = open_from_host(&pool, CONTROLLER_ID, asked).await.unwrap();
 
         assert_eq!(opened, OpenOutcome::Opened { expires_at });
         assert_eq!(
             last_audited_opening(&pool).await,
             opening("host", expires_at)
         );
-        let later = asked + Duration::hours(1);
-        assert_eq!(start_core(&pool, Some(BOOT), later).await, None);
-        assert!(start_core(&pool, Some(NEXT_BOOT), later).await.is_some());
+        let later = asked.after(minutes(60));
+        assert_eq!(start_core(&pool, later).await, None);
+        let restarted = host_time(later.wall, Some(NEXT_BOOT));
+        assert!(start_core(&pool, restarted).await.is_some());
     }
 
     #[tokio::test]
@@ -582,18 +596,126 @@ mod tests {
     async fn a_window_opened_at_registration_stays_closed_until_a_controller_restart() {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = unregistered().await;
-        let start = installed();
-        assert_eq!(start_core(&pool, Some(BOOT), start).await, None);
+        let start = host_time(installed(), Some(BOOT));
+        assert_eq!(start_core(&pool, start).await, None);
         assert!(
-            record_registration(&pool, CONTROLLER_ID, Some(BOOT), start)
+            record_registration(&pool, CONTROLLER_ID, start)
                 .await
                 .unwrap()
                 .is_some()
         );
-        let later = start + Duration::hours(1);
+        let later = start.after(minutes(60));
 
-        assert_eq!(start_core(&pool, Some(BOOT), later).await, None);
-        assert!(start_core(&pool, Some(NEXT_BOOT), later).await.is_some());
+        assert_eq!(start_core(&pool, later).await, None);
+        let restarted = host_time(later.wall, Some(NEXT_BOOT));
+        assert!(start_core(&pool, restarted).await.is_some());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_window_lasts_30_minutes_when_network_time_moves_an_old_clock_forward() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let corrected = start.after(minutes(10)).with_clock_moved(Duration::days(1));
+        let open = ClaimStatus::Open {
+            expires_at: corrected.wall + Duration::minutes(20),
+        };
+
+        assert_eq!(status(&pool, corrected).await.unwrap(), open);
+        let last_minute = corrected.after(minutes(19));
+        assert_eq!(status(&pool, last_minute).await.unwrap(), open);
+        assert!(
+            may_open_link(&pool, "stranger-1", None, last_minute)
+                .await
+                .unwrap()
+        );
+
+        let over = corrected.after(minutes(20));
+        assert_eq!(status(&pool, over).await.unwrap(), ClaimStatus::Closed);
+        assert!(matches!(
+            claim(&pool, over).await,
+            ClaimOutcome::WindowClosed
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_first_owner_claims_after_network_time_moves_an_old_clock_forward() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+
+        let outcome = claim(&pool, start.with_clock_moved(Duration::days(1))).await;
+
+        assert!(matches!(outcome, ClaimOutcome::Claimed(_)));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_clock_moved_backward_does_not_extend_the_window() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let corrected = start.with_clock_moved(-Duration::days(1));
+
+        assert_eq!(
+            status(&pool, corrected).await.unwrap(),
+            ClaimStatus::Open {
+                expires_at: corrected.wall + Duration::minutes(30),
+            }
+        );
+        assert_eq!(
+            status(&pool, corrected.after(minutes(30))).await.unwrap(),
+            ClaimStatus::Closed
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_service_restart_after_a_clock_correction_leaves_the_window_as_it_was() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        start_core(&pool, start).await;
+        let corrected = start.after(minutes(10)).with_clock_moved(Duration::days(1));
+
+        assert_eq!(start_core(&pool, corrected).await, None);
+
+        assert_eq!(
+            status(&pool, corrected).await.unwrap(),
+            ClaimStatus::Open {
+                expires_at: corrected.wall + Duration::minutes(20),
+            }
+        );
+        assert_eq!(
+            status(&pool, corrected.after(minutes(20))).await.unwrap(),
+            ClaimStatus::Closed
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_wall_clock_decides_when_the_time_since_start_cannot() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = unclaimed().await;
+        let start = host_time(installed(), Some(BOOT));
+        let expires_at = start_core(&pool, start).await.unwrap();
+
+        for boot_id in [None, Some(NEXT_BOOT)] {
+            let before = host_time(expires_at - Duration::minutes(1), boot_id);
+            assert_eq!(
+                status(&pool, before).await.unwrap(),
+                ClaimStatus::Open { expires_at }
+            );
+            assert_eq!(
+                status(&pool, host_time(expires_at, boot_id)).await.unwrap(),
+                ClaimStatus::Closed
+            );
+        }
     }
 
     #[test]

@@ -1,16 +1,17 @@
 use chrono::Utc;
 
 use nemu_home::DbPool;
+use nemu_home::host_time::HostTime;
 use nemu_home::identity;
 use nemu_home::pairing::claim::{self, OpenOutcome};
-use nemu_system::{Host, HostReader};
+use nemu_system::HostReader;
 
 const USAGE: &str = "usage: nemu-core [claim status | claim open]";
 
 pub async fn run(pool: &DbPool, args: &[String]) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["claim", "status"] => match claim::status(pool, Utc::now()).await {
+        ["claim", "status"] => match claim::status(pool, host_time()).await {
             Ok(status) => {
                 println!("{status}");
                 0
@@ -42,12 +43,13 @@ pub async fn run(pool: &DbPool, args: &[String]) -> i32 {
     }
 }
 
+fn host_time() -> HostTime {
+    HostTime::read(&HostReader::rooted_at("/"), Utc::now())
+}
+
 async fn open_claim_window(pool: &DbPool) -> Result<OpenOutcome, String> {
     match identity::stored_controller_id(pool).await? {
-        Some(controller_id) => {
-            let boot_id = HostReader::rooted_at("/").boot_id().ok();
-            claim::open_from_host(pool, &controller_id, boot_id, Utc::now()).await
-        }
+        Some(controller_id) => claim::open_from_host(pool, &controller_id, host_time()).await,
         None => Ok(OpenOutcome::Unregistered),
     }
 }

@@ -161,10 +161,11 @@ pub async fn authorize_and_bind(
     let bound = {
         let binding = binding.clone();
         let controller_id = state.identity.controller_id.clone();
+        let system = std::sync::Arc::clone(&state.system);
         conn.interact(move |conn| {
             conn.transaction(|conn| -> Result<Bound, PairingError> {
                 let (member, method) =
-                    match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
+                    match resolve_pairing_authority_on(conn, &account, system.host_time())? {
                         PairingAuthority::FirstOwnerClaim(owner) => (owner, "first_owner_claim"),
                         PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
                         PairingAuthority::Owner(owner) => (owner, "owner"),

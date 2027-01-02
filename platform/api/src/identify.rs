@@ -42,7 +42,7 @@ pub(crate) async fn identify(State(state): State<ApiState>) -> ApiResult<Json<Id
     let registration = if registered {
         Some(Registered {
             controller_id: home.identity.controller_id.clone(),
-            claimable: nemu_home::pairing::claim::is_claimable(&home.db, chrono::Utc::now())
+            claimable: nemu_home::pairing::claim::is_claimable(&home.db, home.system.host_time())
                 .await
                 .map_err(Error::internal)?,
         })

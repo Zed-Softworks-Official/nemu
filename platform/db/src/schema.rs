@@ -203,6 +203,7 @@ diesel::table! {
         #[max_length = 255]
         claimed_email -> Nullable<Varchar>,
         boot_id -> Nullable<Uuid>,
+        closes_at_uptime_ms -> Nullable<Int8>,
     }
 }
 

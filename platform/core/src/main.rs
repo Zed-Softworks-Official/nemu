@@ -131,14 +131,7 @@ async fn main() {
         }
     };
 
-    match pairing::claim::open_on_boot(
-        &pool,
-        &identity.controller_id,
-        system.boot_id(),
-        chrono::Utc::now(),
-    )
-    .await
-    {
+    match pairing::claim::open_on_boot(&pool, &identity.controller_id, system.host_time()).await {
         Ok(Some(expires_at)) => info!(
             %expires_at,
             "Claim window open: the first Account to pair on the LAN becomes the Owner"
