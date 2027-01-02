@@ -72,12 +72,13 @@ impl ManifestHost for DirectoryManifestHost {
 }
 
 pub const DEFAULT_RELEASE_BASE_URL: &str = "https://get.nemu.sh";
-const MANIFEST_FETCH_SECS: &str = "20";
+const MANIFEST_FETCH_SECS: u32 = 20;
 
 pub struct RemoteManifestHost {
     base_url: String,
     cache: DirectoryManifestHost,
     keeps_a_copy: bool,
+    fetch_secs: u32,
 }
 
 impl RemoteManifestHost {
@@ -86,6 +87,7 @@ impl RemoteManifestHost {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             cache: DirectoryManifestHost::new(controller_dir),
             keeps_a_copy: true,
+            fetch_secs: MANIFEST_FETCH_SECS,
         }
     }
 
@@ -121,7 +123,13 @@ impl ManifestHost for RemoteManifestHost {
                 .map_err(|error| ManifestHostError::Unavailable(error.to_string()))?;
         }
         let output = Command::new("curl")
-            .args(["-sS", "-L", "--max-time", MANIFEST_FETCH_SECS, "-o"])
+            .args([
+                "-sS",
+                "-L",
+                "--max-time",
+                &self.fetch_secs.to_string(),
+                "-o",
+            ])
             .arg(&download)
             .args(["-w", "%{http_code}"])
             .arg(&url)
@@ -893,6 +901,10 @@ pub(crate) fn service_block(compose: &str, service: &str) -> String {
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "manifest_host_tests.rs"]
+mod manifest_host_tests;
 
 #[cfg(test)]
 mod tests {
