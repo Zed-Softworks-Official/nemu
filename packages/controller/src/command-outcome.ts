@@ -4,8 +4,9 @@ import {
     NOT_CONNECTED_ERROR_CODE,
     NOT_PAIRED_ERROR_CODE,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RELAY_PLAN_REQUIRED_ERROR_CODE,
 } from '@nemu/protocol'
-import type { AccessClientWord } from './copy.ts'
+import { type AccessClientWord, REMOTE_ACCESS_NEEDS_PLAN } from './copy.ts'
 
 export type CommandFinalFailure = 'rejected' | 'failed' | 'unconfirmed'
 
@@ -39,6 +40,8 @@ const FAILED_MESSAGES: Record<string, Message> = {
     mqtt_error: () => 'The Controller could not reach the Device’s network.',
     [RELAY_DISCONNECTED_ERROR_CODE]: (accessClient) =>
         `This ${accessClient} lost the Relay, so this was not sent.`,
+    [RELAY_PLAN_REQUIRED_ERROR_CODE]: () =>
+        `${REMOTE_ACCESS_NEEDS_PLAN}, so this was not sent.`,
     [NOT_CONNECTED_ERROR_CODE]: (accessClient) =>
         `This ${accessClient} is not connected to the Home, so this was not sent.`,
     [NOT_PAIRED_ERROR_CODE]: (accessClient) =>

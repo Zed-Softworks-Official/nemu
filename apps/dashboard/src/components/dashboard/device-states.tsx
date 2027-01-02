@@ -1,16 +1,22 @@
 import {
-    CONTROLLER_UNREACHABLE,
     connectionCopy,
+    isUnreachable,
     NOTHING_QUEUED,
     STALE_CONTROLS,
+    unreachableCopy,
     unreachableDetail,
     useController,
 } from '@nemu/controller'
 import type { ConnectionMode } from '@nemu/protocol'
 import { Notice } from '@nemu/ui/components/notice'
-import { type LucideIcon, ServerOffIcon, TriangleAlertIcon } from 'lucide-react'
+import {
+    CloudOffIcon,
+    type LucideIcon,
+    ServerOffIcon,
+    TriangleAlertIcon,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
-import { EmptyState, TryAgain } from '../states'
+import { EmptyState, TryAgain, UnreachableNotice } from '../states'
 
 export function isConnected({ mode }: { mode: ConnectionMode }): boolean {
     return mode === 'lan' || mode === 'relay'
@@ -27,7 +33,7 @@ export function LastKnownNotice({
     failure: string | null
     onRefresh: () => Promise<unknown>
 }) {
-    const { reprobe, status } = useController()
+    const { status } = useController()
     if (status.mode === 'probing') {
         return (
             <Notice
@@ -37,16 +43,8 @@ export function LastKnownNotice({
             />
         )
     }
-    if (status.mode === 'offline') {
-        return (
-            <Notice
-                action={<TryAgain onClick={reprobe} />}
-                description={unreachableDetail.controls}
-                icon={ServerOffIcon}
-                title={CONTROLLER_UNREACHABLE}
-                tone="warning"
-            />
-        )
+    if (isUnreachable(status)) {
+        return <UnreachableNotice description={unreachableDetail.controls} />
     }
     if (failure === null) return null
     return (
@@ -65,9 +63,8 @@ export function DisconnectedNotice({ className }: { className?: string }) {
     return (
         <Notice
             className={className}
-            description={NOTHING_QUEUED}
-            icon={ServerOffIcon}
-            title={CONTROLLER_UNREACHABLE}
+            {...unreachableCopy(status.mode, NOTHING_QUEUED)}
+            icon={status.mode === 'planRequired' ? CloudOffIcon : ServerOffIcon}
             tone="warning"
         />
     )
@@ -94,18 +91,5 @@ export function StateCard({
             icon={icon}
             title={title}
         />
-    )
-}
-
-export function UnreachableCard({ what }: { what: string }) {
-    const { reprobe } = useController()
-    return (
-        <StateCard
-            description={unreachableDetail.nothingLoaded(what)}
-            icon={ServerOffIcon}
-            title={CONTROLLER_UNREACHABLE}
-        >
-            <TryAgain onClick={reprobe} />
-        </StateCard>
     )
 }

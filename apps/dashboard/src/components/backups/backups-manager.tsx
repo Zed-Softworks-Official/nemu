@@ -14,6 +14,7 @@ import {
     failureTitle,
     isAnotherControllersBackup,
     isLastCloudBackup,
+    isUnreachable,
     lastBackupSummary,
     loadBackups,
     needsRestoreKey,
@@ -223,7 +224,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         return (
             <BackupsPageFrame>
                 {restoreNotice}
-                {status.mode === 'offline' ? (
+                {isUnreachable(status) ? (
                     <UnreachableEmpty what="Backups" />
                 ) : (
                     <Skeleton className="h-40 w-full" />
@@ -478,7 +479,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 />
             ) : null}
 
-            {status.mode === 'offline' && !restoring ? (
+            {isUnreachable(status) && !restoring ? (
                 <UnreachableNotice description={unreachableDetail.controls} />
             ) : loadError && overview && connected ? (
                 <Notice
@@ -642,7 +643,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
-                    {overview ? null : status.mode === 'offline' ? (
+                    {overview ? null : isUnreachable(status) ? (
                         <p className="text-muted-foreground text-sm">
                             {unreachableDetail.nothingLoaded('Backups')}
                         </p>

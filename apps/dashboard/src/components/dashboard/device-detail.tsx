@@ -15,6 +15,7 @@ import {
     failureTitle,
     isInFlight,
     isLit,
+    isUnreachable,
     NO_ROOM,
     noReadingsText,
     readingText,
@@ -74,7 +75,7 @@ import {
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { type ReactNode, useState } from 'react'
-import { TryAgain } from '~/components/states'
+import { TryAgain, UnreachableEmpty } from '~/components/states'
 import { ConnectionIcon } from '../header/connection'
 import { DeviceColorInput } from './device-color-input'
 import { DeviceCommandStatus } from './device-command-status'
@@ -86,7 +87,6 @@ import {
     isConnected,
     LastKnownNotice,
     StateCard,
-    UnreachableCard,
 } from './device-states'
 import { RenameDialog } from './edit-dialog'
 import { Page, PageColumns } from './page'
@@ -131,10 +131,10 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
         )
     }
 
-    if (!devices && status.mode === 'offline') {
+    if (!devices && isUnreachable(status)) {
         return (
             <DetailPage>
-                <UnreachableCard what="Devices" />
+                <UnreachableEmpty what="Devices" />
             </DetailPage>
         )
     }
@@ -453,8 +453,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                 <span
                                     className={cn(
                                         'mt-0.5 shrink-0 text-muted-foreground',
-                                        status.mode === 'offline' &&
-                                            'text-warning'
+                                        isUnreachable(status) && 'text-warning'
                                     )}
                                 >
                                     <ConnectionIcon mode={status.mode} />

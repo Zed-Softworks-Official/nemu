@@ -2,6 +2,7 @@ import {
     type ConnectionMode,
     type Device,
     type PairAgainReason,
+    PLAN_CATALOG,
     roomDeletionSummary,
 } from '@nemu/protocol'
 
@@ -152,6 +153,10 @@ export function dismissAutomationNoticeConfirmation(
     }
 }
 
+export const REMOTE_ACCESS_NEEDS_PLAN = `Remote access needs ${PLAN_CATALOG.supporter.name}`
+
+const WORKS_AT_HOME = 'This Home still works on the Home network.'
+
 export const connectionCopy: Record<
     ConnectionMode,
     { label: string; detail: string }
@@ -172,9 +177,25 @@ export const connectionCopy: Record<
         label: 'Offline',
         detail: 'The Controller can’t be reached.',
     },
+    planRequired: {
+        label: REMOTE_ACCESS_NEEDS_PLAN,
+        detail: WORKS_AT_HOME,
+    },
 }
 
 export const CONTROLLER_UNREACHABLE = 'Can’t reach the Controller'
+
+export function unreachableCopy(
+    mode: ConnectionMode,
+    detail: string
+): { title: string; description: string } {
+    return mode === 'planRequired'
+        ? {
+              title: REMOTE_ACCESS_NEEDS_PLAN,
+              description: `${WORKS_AT_HOME} ${detail}`,
+          }
+        : { title: CONTROLLER_UNREACHABLE, description: detail }
+}
 
 export const STALE_VALUES = 'What you see may be out of date.'
 export const STALE_CONTROLS =

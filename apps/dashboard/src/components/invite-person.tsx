@@ -1,6 +1,6 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import { isUnreachable, useController } from '@nemu/controller'
 import { Button } from '@nemu/ui/components/button'
 import { Card, CardContent } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
@@ -37,7 +37,7 @@ export function InvitePerson() {
                     description="Ask an Owner of this Home to invite them."
                     title="Invitations are for the Home’s Owners"
                 />
-            ) : status.mode === 'offline' ? (
+            ) : isUnreachable(status) ? (
                 <UnreachableEmpty what="Invitations" />
             ) : (
                 <Skeleton className="h-40 w-full max-w-2xl" />
@@ -81,8 +81,8 @@ function InviteForm() {
 
     return (
         <div className="max-w-2xl space-y-6">
-            {status.mode === 'offline' ? (
-                <UnreachableNotice description="An Invitation can’t be sent until it’s back." />
+            {isUnreachable(status) ? (
+                <UnreachableNotice description="An Invitation can’t be sent until the Controller is reached." />
             ) : null}
             {invited ? <InvitationSent email={invited} key={invited} /> : null}
             <Card>

@@ -68,7 +68,9 @@ export function SystemDashboard() {
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
     const [failure, setFailure] = useState<string | null>(null)
     const offline =
-        unreachable !== null || (status.mode === 'offline' && snapshot === null)
+        unreachable !== null ||
+        status.mode === 'planRequired' ||
+        (status.mode === 'offline' && snapshot === null)
     const reads = useRef({ issued: 0, settled: 0 })
     const now = useNow(SYSTEM_STATUS_POLL_MS)
 

@@ -2,6 +2,7 @@
 
 import {
     failureTitle,
+    isUnreachable,
     newRoomCopy,
     renameCopy,
     useController,
@@ -69,8 +70,8 @@ export function NewRoom() {
                 description={newRoomCopy.description}
                 title={newRoomCopy.title}
             />
-            {status.mode === 'offline' ? (
-                <UnreachableNotice description="A Room can’t be created until it’s back." />
+            {isUnreachable(status) ? (
+                <UnreachableNotice description="A Room can’t be created until the Controller is reached." />
             ) : null}
             <Card className="max-w-2xl">
                 <CardContent>

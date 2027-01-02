@@ -50,6 +50,7 @@ import {
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RELAY_PLAN_REQUIRED_ERROR_CODE,
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
@@ -171,6 +172,7 @@ export type ControllerConnectionOptions = {
     localLinkTimeoutMs?: number
     localLinkDeadline?: (timeoutMs: number) => AbortSignal
     localLinkRetryMs?: number
+    relayPlanRecheckMs?: number
     controllerId?: string | null
     relayAllowed?: () => boolean
     updateMemoryStore?: UpdateMemoryStore
@@ -184,6 +186,12 @@ export type ControllerUnreachable = {
 
 export type HomeNetworkReach = 'reached' | 'unreached' | 'unknown'
 
+export function isUnreachable({
+    mode,
+}: Pick<ConnectionStatus, 'mode'>): boolean {
+    return mode === 'offline' || mode === 'planRequired'
+}
+
 type StatusListener = (status: ConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
 type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
@@ -192,6 +200,7 @@ type RelayAttempt =
     | 'attached'
     | 'controllerSilent'
     | 'relayUnreached'
+    | 'planRequired'
     | 'unpaired'
 
 export class ControllerConnection {
@@ -215,6 +224,7 @@ export class ControllerConnection {
     private readonly unreachableListeners = new Set<UnreachableListener>()
     private clearingKeys: Promise<void> | null = null
     private localLinkTriedAt = Number.NEGATIVE_INFINITY
+    private relayRefusal: { controllerId: string; at: number } | null = null
     private updaterLink: UpdaterLink | null = null
     private updaterLinkOpening: AbortController | null = null
     private closedUnsub: (() => void) | null = null
@@ -344,7 +354,12 @@ export class ControllerConnection {
         this.setStatus({ mode: 'offline' })
     }
 
-    async reprobe(): Promise<void> {
+    async reprobe({
+        recheckPlan = false,
+    }: {
+        recheckPlan?: boolean
+    } = {}): Promise<void> {
+        if (recheckPlan) this.relayRefusal = null
         await this.runAttempt((signal) => {
             this.setStatus({ mode: 'probing' })
             return this.connect(signal)
@@ -384,11 +399,14 @@ export class ControllerConnection {
         )
     }
 
-    private goOffline(signal: AbortSignal): void {
+    private goOffline(
+        signal: AbortSignal,
+        mode: 'offline' | 'planRequired' = 'offline'
+    ): void {
         if (signal.aborted) return
-        if (this.status.mode === 'offline' && !this.transport) return
+        if (this.status.mode === mode && !this.transport) return
         this.teardownTransport()
-        this.setStatus({ mode: 'offline' })
+        this.setStatus({ mode })
     }
 
     private async settleWithoutLocalLink(
@@ -399,6 +417,10 @@ export class ControllerConnection {
         if (relay === 'unpaired') {
             if (!signal.aborted) this.setUnreachable(null)
             return this.goOffline(signal)
+        }
+        if (relay === 'planRequired') {
+            if (!signal.aborted) this.setUnreachable(null)
+            return this.goOffline(signal, 'planRequired')
         }
         const homeNetwork = await this.homeNetworkReach()
         if (signal.aborted) return
@@ -1334,6 +1356,14 @@ export class ControllerConnection {
         return Date.now() - this.localLinkTriedAt >= retryMs
     }
 
+    private relayRefusedLately(controllerId: string): boolean {
+        const recheckMs = this.options.relayPlanRecheckMs ?? 5 * 60_000
+        return (
+            this.relayRefusal?.controllerId === controllerId &&
+            Date.now() - this.relayRefusal.at < recheckMs
+        )
+    }
+
     private async attachRelay(signal: AbortSignal): Promise<RelayAttempt> {
         if (signal.aborted) return 'relayUnreached'
         const controllerId = this.activeControllerId()
@@ -1345,6 +1375,7 @@ export class ControllerConnection {
         if (!controllerId || this.pairingLoss) return 'unpaired'
         const record = await this.keyStore.load(controllerId)
         if (!record) return 'unpaired'
+        if (this.relayRefusedLately(controllerId)) return 'planRequired'
 
         let relay: ControllerTransport
         try {
@@ -1357,6 +1388,7 @@ export class ControllerConnection {
             await relay.connect()
         } catch (error) {
             if (pairAgainReason(error)) return 'unpaired'
+            if (relayNeedsPlan(error)) return 'planRequired'
             return relayUnreached(error) ? 'relayUnreached' : 'controllerSilent'
         }
         if (!this.attachIfCurrent(relay, signal)) return 'relayUnreached'
@@ -1405,6 +1437,10 @@ export class ControllerConnection {
     }
 
     private noticeAccessError(error: unknown): void {
+        if (relayNeedsPlan(error)) {
+            this.noticeRelayRefusal()
+            return
+        }
         const reason = pairAgainReason(error)
         const keyStore = this.keyStore
         const controllerId = this.activeControllerId()
@@ -1416,6 +1452,15 @@ export class ControllerConnection {
         this.attempt?.abort()
         this.teardownTransport()
         this.setStatus({ mode: 'offline' })
+    }
+
+    private noticeRelayRefusal(): void {
+        const controllerId = this.activeControllerId()
+        if (!controllerId) return
+        this.relayRefusal = { controllerId, at: Date.now() }
+        if (this.status.mode !== 'relay') return
+        this.teardownTransport()
+        this.setStatus({ mode: 'planRequired' })
     }
 
     private async recoveredFromPairingLoss(): Promise<boolean> {
@@ -1510,7 +1555,8 @@ export class ControllerConnection {
             if (this.attempt) return
             if (
                 this.status.mode === 'relay' ||
-                this.status.mode === 'offline'
+                this.status.mode === 'offline' ||
+                this.status.mode === 'planRequired'
             ) {
                 void this.runAttempt((signal) => this.upgrade(signal))
             }
@@ -1523,7 +1569,7 @@ export class ControllerConnection {
         if (offline || this.localLinkDue()) {
             if (await this.attachLocalLink(signal)) return
         }
-        if (signal.aborted || this.status.mode !== 'offline') return
+        if (signal.aborted || this.status.mode === 'relay') return
         await this.settleWithoutLocalLink(
             signal,
             await this.attachRelay(signal)
@@ -1565,6 +1611,13 @@ function relayUnreached(error: unknown): boolean {
     return (
         error instanceof ApiError &&
         error.code === RELAY_DISCONNECTED_ERROR_CODE
+    )
+}
+
+function relayNeedsPlan(error: unknown): boolean {
+    return (
+        error instanceof ApiError &&
+        error.code === RELAY_PLAN_REQUIRED_ERROR_CODE
     )
 }
 

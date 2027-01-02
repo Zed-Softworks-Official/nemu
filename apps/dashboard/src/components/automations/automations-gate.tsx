@@ -2,6 +2,7 @@
 
 import {
     failureTitle,
+    isUnreachable,
     unreachableDetail,
     useController,
 } from '@nemu/controller'
@@ -74,8 +75,7 @@ export function AutomationsGate({ children }: { children: ReactNode }) {
 
 function NothingYet() {
     const { status } = useController()
-    if (status.mode === 'offline')
-        return <UnreachableEmpty what="Automations" />
+    if (isUnreachable(status)) return <UnreachableEmpty what="Automations" />
     return (
         <div className="space-y-3">
             <p className="sr-only">Connecting to the Controller</p>
@@ -105,7 +105,7 @@ function HomeClockProvider({ children }: { children: ReactNode }) {
     return (
         <HomeClockContext.Provider value={clock}>
             <div className="space-y-6">
-                {status.mode === 'offline' ? (
+                {isUnreachable(status) ? (
                     <UnreachableNotice
                         description={unreachableDetail.controls}
                     />

@@ -2,6 +2,7 @@ import {
     ApiError,
     MEMBERSHIP_ENDED_ERROR_CODE,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RELAY_PLAN_REQUIRED_ERROR_CODE,
 } from '@nemu/protocol'
 import type {
     SealedPush,
@@ -16,6 +17,7 @@ import {
     type AccessClientRecord,
     SignedRefusal,
 } from '../access-client-keys.ts'
+import { REMOTE_ACCESS_NEEDS_PLAN } from '../copy.ts'
 import type { CarriedEnvelope, EnvelopeCarrier } from './carrier.ts'
 import {
     EnvelopeClient,
@@ -173,7 +175,11 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
                 deadline
             )
         } catch (error) {
-            if (convexErrorCode(error) !== NO_MEMBERSHIP_CODE) throw error
+            const code = convexErrorCode(error)
+            if (code === RELAY_PLAN_REQUIRED_ERROR_CODE) {
+                throw new ApiError(code, `${REMOTE_ACCESS_NEEDS_PLAN}.`)
+            }
+            if (code !== NO_MEMBERSHIP_CODE) throw error
             await this.current(record, { force: true })
             throw new ApiError(
                 NO_MEMBERSHIP_CODE,

@@ -3,6 +3,7 @@ import {
     commandRequest,
     type DeviceChange,
     type DeviceControl,
+    isUnreachable,
     sortRooms,
     type TrackedCommand,
     useCommandTracker,
@@ -117,10 +118,7 @@ export function HomeControlProvider({
 
     useEffect(() => {
         const subscription = AppState.addEventListener('change', (next) => {
-            if (
-                next === 'active' &&
-                connection.getStatus().mode === 'offline'
-            ) {
+            if (next === 'active' && isUnreachable(connection.getStatus())) {
                 void reprobe()
             }
         })

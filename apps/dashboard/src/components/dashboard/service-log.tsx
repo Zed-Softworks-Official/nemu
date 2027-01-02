@@ -1,6 +1,10 @@
 'use client'
 
-import { type ServiceLogTail, useController } from '@nemu/controller'
+import {
+    isUnreachable,
+    type ServiceLogTail,
+    useController,
+} from '@nemu/controller'
 import {
     SERVICE_LOG_MAX_LINES,
     type ServiceLogFailure,
@@ -285,7 +289,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                     }
                     service={service}
                 />
-            ) : !loaded && mode === 'offline' ? (
+            ) : !loaded && isUnreachable({ mode }) ? (
                 <UnreachableEmpty what="The latest lines of this log" />
             ) : (
                 <Card>

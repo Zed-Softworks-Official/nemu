@@ -113,7 +113,13 @@ describe('Shared copy', () => {
         }
         assert.deepEqual(
             Object.values(connectionCopy).map(({ label }) => label),
-            ['Home network', 'Relay', 'Connecting…', 'Offline']
+            [
+                'Home network',
+                'Relay',
+                'Connecting…',
+                'Offline',
+                'Remote access needs Nemu Cloud',
+            ]
         )
     })
 })

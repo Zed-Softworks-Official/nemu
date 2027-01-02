@@ -13,6 +13,7 @@ import {
     failureTitle,
     formatRequestedAt,
     getRememberedControllerId,
+    isUnreachable,
     lastOwnerDetail,
     leaveHomeConfirmation,
     leavingNeedsController,
@@ -144,7 +145,7 @@ export default function SettingsPage() {
     const members = household?.members ?? []
     const accessClients = household?.accessClients ?? []
     const stale = !connected || loadError !== null
-    const offline = status.mode === 'offline'
+    const offline = isUnreachable(status)
     const myEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase()
     const me = members.find(
         (member) =>
