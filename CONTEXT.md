@@ -112,12 +112,20 @@ Restoring a Home backup onto an unclaimed Controller during its Claim window, in
 _Avoid_: Migration, import
 
 **Cloud backup**:
-A Home backup that the Controller stores in Convex on a schedule, for a Home with at least one Owner on the Supporter Plan or above. Convex cannot read it.
+A Home backup that the Controller stores in Convex on a schedule, for a Covered Home. Convex cannot read it.
 _Avoid_: Remote backup, sync
 
 **Plan**:
-The subscription tier of an Account: Community, Supporter or Whale. A Plan belongs to an Account, not a Home.
-_Avoid_: Tier, subscription level
+The subscription tier of an Account: Community, Nemu Cloud or Nemu Cloud Plus. A Plan belongs to an Account, not a Home, and pays only for hosted services. Everything local is free on every Plan. The stored values are `community`, `supporter` and `whale`.
+_Avoid_: Tier, subscription level, Supporter, Whale
+
+**Covered Home**:
+A Home that gets hosted services, because the Plan of one of its Owners covers it or its Trial is active. Each Plan covers a limited number of the Homes its Account owns. Members' Plans never count.
+_Avoid_: Paid Home, premium Home
+
+**Trial**:
+The one 30-day period in which a Home gets Nemu Cloud without a card. It belongs to the Home, not an Account, and a Home never gets a second one.
+_Avoid_: Free plan, demo
 
 **Room**:
 A named physical area in a Home. A Device belongs to one Room, and its Components inherit that Room unless assigned to another Room.

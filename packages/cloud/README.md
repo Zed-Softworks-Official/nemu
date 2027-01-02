@@ -43,14 +43,15 @@ header. An IPv4 address must match exactly; IPv6 matches on the /64 prefix.
 This header behaviour is not yet checked on a real deployment: confirm it on
 Canary before the dashboard relies on the listing.
 
-## Cloud backups and Plans (ADR-0050, NEM-462)
+## Cloud backups and Plans (ADR-0050, ADR-0055)
 
 A Home may keep Cloud backups while one of its Owners (an active `owner`
-route at the Home's current identity epoch) is on the Supporter or Whale
-Plan: Convex keeps the newest 2 or 7. Members' Plans never count. A Home
-that loses its entitlement stops uploading at once and keeps its backups
-restorable for 30 days; the hourly `sweep Cloud backups` cron deletes them
-after that. Opting out or deregistering deletes them at once.
+route at the Home's current identity epoch) is on Nemu Cloud or Nemu
+Cloud Plus: Convex keeps the newest 2 or 7 (`PLAN_RETENTION`, until NEM-611
+raises them to 7 and 30). Members' Plans never count. A Home that loses its
+entitlement stops uploading at once and keeps its backups restorable for 30
+days; the hourly `sweep Cloud backups` cron deletes them after that. Opting
+out or deregistering deletes them at once.
 
 The Controller uploads the sealed archive straight to a Convex upload URL
 (`/backups/upload-url`), then records it (`/backups/record`). Owners list
@@ -58,6 +59,10 @@ backups and get one-time, 10-minute download grants over the websocket
 (`cloudBackups:*`); `/backups/download?grant=` redirects to the stored file,
 so no archive streams through an HTTP action. Convex stores only a
 SHA-256 of a grant's token.
+
+Names, prices and limits are in `PLAN_CATALOG`, in `@nemu/protocol/plans`. Nemu
+Cloud is stored as `supporter` and Nemu Cloud Plus as `whale`, because released
+Controllers read those values.
 
 Plans come from Clerk Billing webhooks at `/clerk/webhook`:
 
@@ -68,7 +73,17 @@ Plans come from Clerk Billing webhooks at `/clerk/webhook`:
 2. `npx convex env set CLERK_WEBHOOK_SECRET whsec_…` with its signing
    secret. Until it is set the endpoint answers 503, so Svix retries.
 3. Check the plan slugs in `CLERK_PLAN_SLUGS` (`src/lib/plans.ts`) match
-   the Clerk plans; any other slug counts as Community.
+   the Clerk plans:
+
+   | Clerk slug | Plan |
+   | --- | --- |
+   | `community`, `free_user` | Community |
+   | `supporter`, `nemu-cloud` | Nemu Cloud |
+   | `whale`, `nemu-cloud-plus` | Nemu Cloud Plus |
+
+   An active subscription item with any other slug is refused with 503
+   `unknown_plan`, so Svix retries it and the Account keeps its Plan. The log
+   has the slug and the `svix-id`. Add a slug here before using it in Clerk.
 
 Svix may deliver an event late, after a newer one, so a Plan event older
 than the stored Plan is ignored. `user.deleted` forgets the Account's Plan
