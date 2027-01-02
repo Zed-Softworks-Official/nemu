@@ -1,6 +1,7 @@
 import { ControllerProvider, useController } from '@nemu/controller'
 import {
     FakeController,
+    FakeTransport,
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
@@ -766,6 +767,20 @@ describe('Adding a Device over Relay', () => {
                 controller.devices.find((d) => d.id === 'sensor')
             ).toMatchObject({ name: 'Hall Sensor', roomId: 'living' })
         })
+    })
+
+    it('doesn’t claim the Home Wi-Fi is missing when it can’t be read', async () => {
+        const read = jest
+            .spyOn(FakeTransport.prototype, 'getMatterWifi')
+            .mockRejectedValue(new Error('The Controller did not answer'))
+        await renderDevicesTab(home(false))
+        await startAddingAway()
+        await press('Matter')
+
+        await waitFor(() => expect(read).toHaveBeenCalled())
+        await screen.findByRole('button', { name: 'Enter a code instead' })
+        expect(screen.queryByText(/need the Home Wi‑Fi saved/)).toBeNull()
+        read.mockRestore()
     })
 
     it('is refused for an inactive Membership', async () => {

@@ -1162,11 +1162,12 @@ export function useDevicePairing(): {
             return
         }
         let current = true
-        getMatterWifi()
-            .catch(() => ({ configured: false }))
-            .then((wifi) => {
+        getMatterWifi().then(
+            (wifi) => {
                 if (current) setSavedWifi(wifi)
-            })
+            },
+            () => {}
+        )
         return () => {
             current = false
         }
