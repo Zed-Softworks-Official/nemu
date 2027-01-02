@@ -378,19 +378,21 @@ To undo a step, set its switch to `false`. Homes covered again leave the grace
 at the next sweep, with their Cloud backups, if it is within the 30 days.
 
 **5. Kevin's old subscription.** Clerk still charges for it, and nothing here reads
-it any more. Its row in `accountPlans` has a Plan but no `subscription`. Polar
-knows nothing about such a row, so neither the cron nor a refresh changes it. On
-production:
+it any more. Its row in `accountPlans` has a Plan but no `subscription`, so the
+Plan page shows the Plan and sells nothing, and neither the cron nor a refresh
+changes it. On production:
 
-1. Buy a Plan on the Plan page.
-2. Check that the row now has a `subscription`.
-3. Cancel the old subscription in Clerk, under Billing, Subscriptions.
+1. Cancel the old subscription in Clerk, under Billing, Subscriptions.
+2. End the old Plan, on Canary too if it has the row. The Homes keep their Cloud
+   backups for 30 days.
 
-To end such a Plan without buying a new one:
+   ```bash
+   npx convex run plans:setAccountPlan "{\"accountId\":\"user_…\",\"plan\":\"community\",\"eventAt\":$(date +%s)000}" --deployment $TARGET
+   ```
 
-```bash
-npx convex run plans:setAccountPlan "{\"accountId\":\"user_…\",\"plan\":\"community\",\"eventAt\":$(date +%s)000}" --deployment $TARGET
-```
+3. Buy a Plan on the Plan page, and check that the row now has a `subscription`.
+4. Turn off Billing for users in Clerk. Until then its tab still opens at
+   `/account/billing`.
 
 ### Reconcile with Polar after missed webhooks
 
