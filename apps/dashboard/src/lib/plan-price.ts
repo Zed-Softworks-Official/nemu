@@ -6,9 +6,6 @@ const PER: Record<BillingInterval, string> = {
     annual: 'a year',
 }
 
-export const perInterval = (price: string, interval: BillingInterval) =>
-    `${price} ${PER[interval]}`
-
 export function catalogPrice(plan: Plan, interval: BillingInterval): string {
     const { monthlyCents, annualCents } = PLAN_CATALOG[plan]
     const cents = interval === 'annual' ? annualCents : monthlyCents
@@ -17,5 +14,5 @@ export function catalogPrice(plan: Plan, interval: BillingInterval): string {
         minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
         style: 'currency',
     }).format(cents / 100)
-    return perInterval(price, interval)
+    return `${price} ${PER[interval]}`
 }

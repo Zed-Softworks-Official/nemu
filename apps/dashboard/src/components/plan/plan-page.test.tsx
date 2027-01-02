@@ -16,9 +16,14 @@ import {
 import { PLAN_CATALOG } from '@nemu/protocol/plans'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fakeClerk } from '~/test/fake-clerk'
-import { FakePlansConvex, PlansHost } from '~/test/fake-plans'
+import {
+    CHECKOUT_URL,
+    FakePlansConvex,
+    PlansHost,
+    PORTAL_URL,
+} from '~/test/fake-plans'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
@@ -28,10 +33,37 @@ import { PlanPage } from './plan-page'
 import { TrialBanner } from './trial-banner'
 
 vi.mock('@clerk/nextjs', () => import('~/test/fake-clerk'))
-vi.mock('@clerk/nextjs/experimental', () => import('~/test/fake-clerk'))
 
-const nav = vi.hoisted(() => ({ pathname: '/plan' }))
-vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
+const nav = vi.hoisted(() => ({
+    pathname: '/plan',
+    leave: vi.fn<(url: string) => void>(),
+}))
+vi.mock('~/lib/navigate-away', () => ({
+    navigateAway: (url: string) => nav.leave(url),
+}))
+
+const address = vi.hoisted(() => {
+    const readers = new Set<() => void>()
+    const replace = window.history.replaceState.bind(window.history)
+    window.history.replaceState = (...entry) => {
+        replace(...entry)
+        for (const read of readers) read()
+    }
+    return {
+        query: () => window.location.search,
+        subscribe: (read: () => void) => {
+            readers.add(read)
+            return () => readers.delete(read)
+        },
+    }
+})
+vi.mock('next/navigation', () => ({
+    usePathname: () => nav.pathname,
+    useSearchParams: () =>
+        new URLSearchParams(
+            useSyncExternalStore(address.subscribe, address.query)
+        ),
+}))
 
 const DAY = 86_400_000
 const REFUSED_HOME = `nemu_${'0'.repeat(32)}`
@@ -41,8 +73,9 @@ const CLOUD = PLAN_CATALOG.supporter.name
 const CLOUD_PLUS = PLAN_CATALOG.whale.name
 
 beforeEach(() => {
-    fakeClerk.reset()
     nav.pathname = '/plan'
+    nav.leave.mockClear()
+    window.history.replaceState(null, '', '/plan')
 })
 
 afterEach(() => {
@@ -84,8 +117,23 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const noButton = (name: string | RegExp) =>
     expect(screen.queryByRole('button', { name })).toBeNull()
 
-const free = () =>
-    show(fakePlanOverview('community'), fakeHomePlan('community', null))
+const refuse = (code: string) =>
+    Object.assign(new Error(code), { data: { code } })
+const PLAN_PAGE = `${window.location.origin}/plan`
+const openPortal = {
+    name: 'billing:portal',
+    args: { returnTo: PLAN_PAGE },
+}
+
+const free = (changes: Parameters<typeof fakePlanOverview>[1] = {}) =>
+    show(
+        fakePlanOverview('community', changes),
+        fakeHomePlan('community', null)
+    )
+const paid = (
+    plan: 'supporter' | 'whale',
+    changes: Parameters<typeof fakePlanOverview>[1] = {}
+) => show(fakePlanOverview(plan, changes), fakeHomePlan(plan, 'plan'))
 
 describe('An Owner without a Plan', () => {
     it('sees what the Home has, and both Plans with their catalog prices', async () => {
@@ -226,13 +274,10 @@ describe('A Trial', () => {
 describe('A paid Plan', () => {
     const renews = soon(20)
 
-    it('shows its interval, its renewal date from Clerk, and what it covers', async () => {
-        fakeClerk.has({
-            plan: 'supporter',
-            interval: 'annual',
-            periodEnd: renews,
+    it('shows its interval, its renewal date, and what it covers', async () => {
+        paid('supporter', {
+            subscription: { interval: 'annual', periodEnd: renews },
         })
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
         expect(await facts('Your Plan')).toEqual({
             Plan: CLOUD,
             Billed: 'Yearly',
@@ -246,18 +291,21 @@ describe('A paid Plan', () => {
         })
         expect(screen.getByText('Current')).toBeVisible()
         noButton(/Subscribe/)
+        noButton(/^Keep/)
     })
 
-    it('says a payment is past due and where to pay', async () => {
-        fakeClerk.has({ plan: 'supporter', status: 'past_due' })
-        show(
+    it('opens the payments page for receipts and the card', async () => {
+        const convex = paid('supporter')
+        await card('Your Plan')
+        await userEvent.click(button('Manage payments'))
+        expect(convex.calls).toEqual([openPortal])
+        expect(nav.leave).toHaveBeenCalledExactlyOnceWith(PORTAL_URL)
+    })
+
+    it('says a payment is past due, and offers only to fix it', async () => {
+        const convex = show(
             fakePlanOverview('community', {
-                subscription: {
-                    interval: 'month',
-                    status: 'past_due',
-                    periodEnd: null,
-                    canceledAt: null,
-                },
+                subscription: { status: 'past_due' },
             }),
             fakeHomePlan('community', null, {
                 trial: { state: 'used', endsAt: soon(-60) },
@@ -268,61 +316,106 @@ describe('A paid Plan', () => {
             Payment: 'Past due',
         })
         expect(
-            screen.getByRole('link', { name: 'Update payment' })
-        ).toHaveAttribute('href', '/account/billing')
-        expect(screen.queryByText(/Turning on/)).toBeNull()
-        expect(button('Cancel Plan')).toBeEnabled()
-        noButton(/Subscribe/)
+            screen.getAllByRole('button').map((each) => each.textContent)
+        ).toEqual(['Update payment'])
+
+        convex.refusal = refuse('billing_unavailable')
+        await userEvent.click(button('Update payment'))
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            planRefusal(convex.refusal)
+        )
+        expect(nav.leave).not.toHaveBeenCalled()
+
+        convex.refusal = null
+        await userEvent.click(button('Update payment'))
+        expect(convex.calls).toEqual([openPortal, openPortal])
+        expect(nav.leave).toHaveBeenCalledExactlyOnceWith(PORTAL_URL)
+        expect(screen.queryByRole('alert')).toBeNull()
     })
 
     it('asks before canceling, with the day it ends', async () => {
-        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
+        const convex = paid('supporter', {
+            subscription: { periodEnd: renews },
+        })
         await card('Your Plan')
         await userEvent.click(button('Cancel Plan'))
         const dialog = screen.getByRole('alertdialog')
         expect(dialog).toHaveTextContent(`It ends on ${formatPlanDate(renews)}`)
-        expect(fakeClerk.canceled).toEqual([])
+        expect(convex.calls).toEqual([])
         await userEvent.click(
             within(dialog).getByRole('button', { name: 'Cancel Plan' })
         )
-        expect(fakeClerk.canceled).toEqual(['item_0_supporter'])
+        expect(convex.calls).toEqual([{ name: 'billing:cancel', args: {} }])
     })
 
-    it('shows when a canceled Plan ends, and lets the Owner keep it', async () => {
-        fakeClerk.has({
-            plan: 'supporter',
-            periodEnd: renews,
-            canceled: true,
-        })
-        show(
-            fakePlanOverview('supporter', {
-                subscription: {
-                    interval: 'month',
-                    status: 'active',
-                    periodEnd: renews,
-                    canceledAt: 1,
-                },
-            }),
-            fakeHomePlan('supporter', 'plan')
+    it('says why the Plan couldn’t be canceled', async () => {
+        const convex = paid('supporter')
+        convex.refusal = new Error('offline')
+        await card('Your Plan')
+        await userEvent.click(button('Cancel Plan'))
+        await userEvent.click(
+            within(screen.getByRole('alertdialog')).getByRole('button', {
+                name: 'Cancel Plan',
+            })
         )
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            `Couldn’t cancel the Plan${planRefusal(convex.refusal)}`
+        )
+        expect(button('Cancel Plan')).toBeEnabled()
+    })
+
+    it('shows when a canceled Plan ends, and only lets the Owner keep it', async () => {
+        const convex = paid('supporter', {
+            subscription: { periodEnd: renews, ending: true },
+        })
         const shown = await facts('Your Plan')
         expect(shown.Ends).toBe(formatPlanDate(renews))
         expect(shown).not.toHaveProperty('Renews')
         noButton('Cancel Plan')
-        await userEvent.click(button(`Keep Plan: ${CLOUD}`))
-        expect(fakeClerk.checkout).toMatchObject({
-            planId: 'cplan_supporter',
-            planPeriod: 'month',
-        })
+        noButton(/Upgrade|Switch|Subscribe/)
+        await userEvent.click(
+            screen.getByRole('switch', { name: 'Bill yearly' })
+        )
+        noButton(/Upgrade|Switch|Subscribe/)
+
+        const release = convex.hold()
+        await userEvent.dblClick(button(`Keep ${CLOUD} Plan`))
+        expect(button('Keeping…')).toBeDisabled()
+        expect(button('Manage payments')).toBeDisabled()
+        await act(async () => release())
+        expect(convex.calls).toEqual([{ name: 'billing:keep', args: {} }])
+        act(() =>
+            convex.show({
+                overview: fakePlanOverview('supporter', {
+                    subscription: { periodEnd: renews },
+                }),
+            })
+        )
+        expect((await facts('Your Plan')).Renews).toBe(formatPlanDate(renews))
+        expect(button('Cancel Plan')).toBeEnabled()
+        expect(button(`Upgrade: ${CLOUD_PLUS}`)).toBeEnabled()
+    })
+
+    it('from before Polar is shown without a control that would fail', async () => {
+        paid('supporter', { subscription: null })
+        const shown = await facts('Your Plan')
+        expect(shown.Plan).toBe(CLOUD)
+        expect(shown['Covered Home']).toBe('Lake House')
+        expect(shown).not.toHaveProperty('Renews')
+        expect(screen.queryAllByRole('button')).toEqual([])
+        expect(screen.queryByRole('heading', { name: 'Plans' })).toBeNull()
+    })
+
+    it('can still be managed while nothing is for sale', async () => {
+        paid('supporter', { billingEnabled: false })
+        await card('Your Plan')
+        expect(button('Manage payments')).toBeEnabled()
+        expect(button('Cancel Plan')).toBeEnabled()
+        expect(screen.queryByRole('heading', { name: 'Plans' })).toBeNull()
     })
 
     it('lets the Owner choose which Home gets the only slot', async () => {
-        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
-        const convex = show(
-            fakePlanOverview('supporter', { names: ['Lake House', 'Cabin'] }),
-            fakeHomePlan('supporter', 'plan')
-        )
+        const convex = paid('supporter', { names: ['Lake House', 'Cabin'] })
         expect(await facts('Your Plan')).toMatchObject({
             'Covered Home': 'Lake House',
             'Not covered': 'Cabin',
@@ -377,39 +470,122 @@ describe('Someone else’s Plan', () => {
     })
 })
 
-describe('Checkout', () => {
-    async function subscribe() {
+describe('Buying a Plan', () => {
+    const buy = (plan: string, interval: string) => ({
+        name: 'billing:checkout',
+        args: { plan, interval, returnTo: PLAN_PAGE },
+    })
+
+    it('goes to checkout once, however often it is clicked', async () => {
+        const convex = free()
+        await card('Your Plan')
+        const release = convex.hold()
+        await userEvent.dblClick(button(`Subscribe: ${CLOUD}`))
+        expect(button('Opening checkout…')).toBeDisabled()
+        expect(button(`Subscribe: ${CLOUD_PLUS}`)).toBeDisabled()
+        await act(async () => release())
+        expect(convex.calls).toEqual([buy('supporter', 'month')])
+        expect(nav.leave).toHaveBeenCalledExactlyOnceWith(CHECKOUT_URL)
+        expect(button('Opening checkout…')).toBeDisabled()
+    })
+
+    it('buys the yearly price when that is the one shown', async () => {
+        const convex = free()
+        await card('Your Plan')
+        await userEvent.click(
+            screen.getByRole('switch', { name: 'Bill yearly' })
+        )
+        await userEvent.click(button(`Subscribe: ${CLOUD_PLUS}`))
+        expect(convex.calls).toEqual([buy('whale', 'annual')])
+    })
+
+    it('asks which Home to cover first when there are too many', async () => {
+        const convex = free({ names: ['Lake House', 'Cabin'] })
         await card('Your Plan')
         await userEvent.click(button(`Subscribe: ${CLOUD}`))
-        await waitFor(() => expect(fakeClerk.checkout).not.toBeNull())
-        act(() => fakeClerk.checkout?.onSubscriptionComplete())
-    }
+        expect(
+            screen.getByRole('dialog', { name: 'Which Home should it cover?' })
+        ).toBeVisible()
+        expect(button('Continue to checkout')).toBeDisabled()
+        await userEvent.click(screen.getByRole('radio', { name: 'Cabin' }))
+        await userEvent.click(button('Continue to checkout'))
+        expect(convex.calls).toEqual([
+            {
+                name: 'plans:chooseHomes',
+                args: { controllerIds: ['home-1'], changingTo: 'supporter' },
+            },
+            buy('supporter', 'month'),
+        ])
+        expect(nav.leave).toHaveBeenCalledExactlyOnceWith(CHECKOUT_URL)
+    })
 
-    it('grants nothing until Convex reports the Plan', async () => {
+    it('says why checkout didn’t open', async () => {
         const convex = free()
-        await subscribe()
-        expect(screen.getByText(`Turning on your ${CLOUD} Plan…`)).toBeVisible()
+        convex.refusal = refuse('billing_email_unverified')
+        await card('Your Plan')
+        await userEvent.click(button(`Subscribe: ${CLOUD}`))
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Couldn’t open checkoutVerify your email in your Account first.'
+        )
+        expect(nav.leave).not.toHaveBeenCalled()
+        expect(button(`Subscribe: ${CLOUD}`)).toBeEnabled()
+    })
+
+    it('can be tried again by someone who goes back without paying', async () => {
+        free()
+        await card('Your Plan')
+        await userEvent.click(button(`Subscribe: ${CLOUD}`))
+        expect(button('Opening checkout…')).toBeDisabled()
+        act(() => {
+            window.dispatchEvent(
+                new PageTransitionEvent('pageshow', { persisted: true })
+            )
+        })
+        expect(button(`Subscribe: ${CLOUD}`)).toBeEnabled()
+        expect(screen.queryByText(/Turning on/)).toBeNull()
+    })
+})
+
+describe('Coming back from checkout', () => {
+    const REFRESH = { name: 'billing:refresh', args: {} }
+    const returnPaid = () =>
+        window.history.replaceState(null, '', '/plan?checkout=done')
+
+    it('claims nothing for someone who didn’t pay', async () => {
+        const convex = free()
+        expect(await facts('Your Plan')).toEqual({ Plan: COMMUNITY })
+        expect(screen.queryByText(/Turning on/)).toBeNull()
+        expect(button(`Subscribe: ${CLOUD}`)).toBeEnabled()
+        expect(convex.calls).toEqual([])
+    })
+
+    it('waits until Convex reports the Plan, then tidies the address', async () => {
+        returnPaid()
+        const convex = free()
+        expect(await screen.findByText('Turning on your Plan…')).toBeVisible()
+        expect(convex.calls).toEqual([REFRESH])
         expect(await facts('Your Plan')).toEqual({ Plan: COMMUNITY })
         expect(button(`Subscribe: ${CLOUD}`)).toBeDisabled()
         noButton('Start Trial')
+        expect(window.location.search).toBe('?checkout=done')
 
-        act(() => {
-            fakeClerk.has({ plan: 'supporter', periodEnd: soon(30) })
+        act(() =>
             convex.show({
                 overview: fakePlanOverview('supporter'),
                 home: fakeHomePlan('supporter', 'plan'),
             })
-        })
+        )
         expect(screen.queryByText(/Turning on/)).toBeNull()
         expect((await facts('Your Plan')).Plan).toBe(CLOUD)
+        expect(window.location.search).toBe('')
     })
 
-    it('still waits after a reload, because Clerk already has the Plan', async () => {
-        fakeClerk.has({ plan: 'supporter', periodEnd: soon(30) })
-        free()
-        expect(
-            await screen.findByText(`Turning on your ${CLOUD} Plan…`)
-        ).toBeVisible()
+    it('doesn’t wait for a Plan that is already on', async () => {
+        returnPaid()
+        paid('supporter')
+        await card('Your Plan')
+        expect(screen.queryByText(/Turning on/)).toBeNull()
+        expect(window.location.search).toBe('')
     })
 
     it('offers a way out when the Plan is slow to arrive', async () => {
@@ -417,73 +593,99 @@ describe('Checkout', () => {
         const user = userEvent.setup({
             advanceTimers: (ms) => vi.advanceTimersByTime(ms),
         })
-        fakeClerk.has({ plan: 'supporter', periodEnd: soon(30) })
-        free()
+        returnPaid()
+        const convex = free()
         await screen.findByText(/Turning on/)
         await act(() => vi.advanceTimersByTimeAsync(60_000))
-        expect(
-            screen.getByText(`Your ${CLOUD} Plan isn’t on yet`)
-        ).toBeVisible()
-        const before = fakeClerk.revalidations
+        expect(screen.getByText('Your Plan isn’t on yet')).toBeVisible()
+        expect(button(`Subscribe: ${CLOUD}`)).toBeDisabled()
+
+        convex.refusal = refuse('billing_unavailable')
         await user.click(button('Try again'))
-        expect(fakeClerk.revalidations).toBeGreaterThan(before)
+        expect(convex.calls).toEqual([REFRESH, REFRESH])
+        expect(
+            await screen.findByText(planRefusal(convex.refusal))
+        ).toBeVisible()
+
         await user.click(button('Dismiss'))
         expect(screen.queryByText(/isn’t on yet/)).toBeNull()
+        expect(window.location.search).toBe('')
+        expect(button(`Subscribe: ${CLOUD}`)).toBeEnabled()
     })
 })
 
 describe('Changing a Plan', () => {
     const renews = soon(20)
-    const plus = (names: string[]) => {
-        fakeClerk.has({ plan: 'whale', periodEnd: renews })
-        return show(
-            fakePlanOverview('whale', { names }),
-            fakeHomePlan('whale', 'plan')
-        )
-    }
-    const dialogFacts = async () => {
-        const dialog = screen.getByRole('dialog')
-        await within(dialog).findByText('Takes effect')
+    const subscription = { periodEnd: renews }
+    const change = (plan: string, interval: string) => ({
+        name: 'billing:changePlan',
+        args: { plan, interval },
+    })
+    const dialogFacts = () => {
+        const terms = within(screen.getByRole('dialog')).getAllByRole('term')
         return Object.fromEntries(
-            within(dialog)
-                .getAllByRole('term')
-                .map((term) => [
-                    term.textContent,
-                    term.nextElementSibling?.textContent,
-                ])
+            terms.map((term) => [
+                term.textContent,
+                term.nextElementSibling?.textContent,
+            ])
         )
     }
 
-    it('shows an upgrade’s price, what is due and that it starts now', async () => {
-        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
-        fakeClerk.dueNowCents = 789
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
+    it('says an upgrade starts now and is charged today, then makes it once', async () => {
+        const convex = paid('supporter', { subscription })
         await card('Your Plan')
         await userEvent.click(button(`Upgrade: ${CLOUD_PLUS}`))
-        expect(await dialogFacts()).toEqual({
-            Plan: CLOUD_PLUS,
-            'New price': `$${(PLAN_CATALOG.whale.monthlyCents / 100).toFixed(2)} a month`,
-            'Due today': '$7.89',
-            'Takes effect': 'Now',
+        const dialog = screen.getByRole('dialog', {
+            name: `Upgrade to ${CLOUD_PLUS}?`,
         })
-        expect(fakeClerk.checkout).toBeNull()
-        await userEvent.click(button('Continue to checkout'))
-        await waitFor(() =>
-            expect(fakeClerk.checkout).toMatchObject({
-                planId: 'cplan_whale',
-                planPeriod: 'month',
-            })
+        expect(dialog).toHaveTextContent(
+            'The difference for the rest of this period is charged to your card today.'
         )
-        act(() => fakeClerk.checkout?.onSubscriptionComplete())
-        expect(
-            screen.getByText(`Turning on your ${CLOUD_PLUS} Plan…`)
-        ).toBeVisible()
-        act(() => fakeClerk.checkout?.checkoutProps.onClose?.())
+        expect(dialogFacts()).toEqual({
+            Plan: CLOUD_PLUS,
+            'New price': '$12 a month before tax',
+            Starts: 'Now',
+        })
+        expect(convex.calls).toEqual([])
+
+        const release = convex.hold()
+        await userEvent.dblClick(button('Upgrade'))
+        expect(button('Upgrading…')).toBeDisabled()
+        await userEvent.keyboard('{Escape}')
+        expect(dialog).toBeVisible()
+        await act(async () => release())
+        expect(convex.calls).toEqual([change('whale', 'month')])
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('keeps the Plan and says so when the card is refused', async () => {
+        const convex = paid('supporter', { subscription })
+        convex.refusal = refuse('payment_failed')
+        await card('Your Plan')
+        await userEvent.click(button(`Upgrade: ${CLOUD_PLUS}`))
+        await userEvent.click(button('Upgrade'))
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'The payment didn’t go through, so your Plan hasn’t changed.'
+        )
+        expect(button('Upgrade')).toBeEnabled()
+    })
+
+    it('closes when the change went through though the answer was lost', async () => {
+        const convex = paid('supporter', { subscription })
+        convex.refusal = new Error('Connection lost')
+        await card('Your Plan')
+        await userEvent.click(button(`Upgrade: ${CLOUD_PLUS}`))
+        await userEvent.click(button('Upgrade'))
+        await screen.findByRole('alert')
+        act(() => convex.show({ overview: fakePlanOverview('whale') }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
 
     it('asks which Home to keep before a downgrade, then says when it starts', async () => {
-        fakeClerk.startsAt = renews
-        const convex = plus(['Lake House', 'Cabin', 'Studio'])
+        const convex = paid('whale', {
+            names: ['Lake House', 'Cabin', 'Studio'],
+            subscription,
+        })
         await card('Your Plan')
         await userEvent.click(button(`Downgrade: ${CLOUD}`))
         expect(
@@ -492,28 +694,30 @@ describe('Changing a Plan', () => {
         expect(button('Continue')).toBeDisabled()
         await userEvent.click(screen.getByRole('radio', { name: 'Cabin' }))
         await userEvent.click(button('Continue'))
-
-        expect(convex.calls).toEqual([
-            {
-                name: 'plans:chooseHomes',
-                args: {
-                    controllerIds: ['home-1', 'lake', 'home-2'],
-                    changingTo: 'supporter',
-                },
+        const chosen = {
+            name: 'plans:chooseHomes',
+            args: {
+                controllerIds: ['home-1', 'lake', 'home-2'],
+                changingTo: 'supporter',
             },
-        ])
-        const shown = await dialogFacts()
-        expect(shown['Takes effect']).toBe(formatPlanDate(renews))
-        expect(shown).not.toHaveProperty('Due today')
+        }
+        expect(convex.calls).toEqual([chosen])
 
-        await userEvent.click(button('Continue to checkout'))
-        await waitFor(() => expect(fakeClerk.checkout).not.toBeNull())
-        act(() => fakeClerk.checkout?.onSubscriptionComplete())
-        expect(screen.queryByText(/Turning on/)).toBeNull()
+        expect(
+            screen.getByRole('dialog', { name: `Downgrade to ${CLOUD}?` })
+        ).toHaveTextContent(
+            `Nothing is charged today. You keep your current Plan until ${formatPlanDate(renews)}.`
+        )
+        expect(dialogFacts()).toEqual({
+            Plan: CLOUD,
+            'New price': '$6.50 a month before tax',
+            Starts: formatPlanDate(renews),
+        })
+        await userEvent.click(button('Downgrade'))
+        expect(convex.calls).toEqual([chosen, change('supporter', 'month')])
     })
 
     it('saves every Home picked for an upgrade, not only as many as the current Plan covers', async () => {
-        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
         const overview = fakePlanOverview('supporter', {
             names: ['Lake House', 'Cabin', 'Studio', 'Barn'],
         })
@@ -545,7 +749,7 @@ describe('Changing a Plan', () => {
     })
 
     it('stays on the question when the choice can’t be saved', async () => {
-        const convex = plus(['Lake House', 'Cabin'])
+        const convex = paid('whale', { names: ['Lake House', 'Cabin'] })
         convex.refusal = new Error('offline')
         await card('Your Plan')
         await userEvent.click(button(`Downgrade: ${CLOUD}`))
@@ -557,101 +761,67 @@ describe('Changing a Plan', () => {
         expect(button('Continue')).toBeEnabled()
     })
 
-    it('goes straight to the price when the Homes still fit', async () => {
-        fakeClerk.startsAt = renews
-        plus(['Lake House'])
-        await card('Your Plan')
-        await userEvent.click(button(`Downgrade: ${CLOUD}`))
-        expect((await dialogFacts())['Takes effect']).toBe(
-            formatPlanDate(renews)
-        )
-    })
-
-    it('shows the yearly price before a switch, and needs the price to go on', async () => {
-        fakeClerk.priceFails = true
-        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
+    it('charges a switch to yearly today, less what is left of the month', async () => {
+        const convex = paid('supporter', { subscription })
         await card('Your Plan')
         await userEvent.click(
             screen.getByRole('switch', { name: 'Bill yearly' })
         )
         await userEvent.click(button(`Switch to yearly: ${CLOUD}`))
-        expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Couldn’t load the new price'
+        expect(screen.getByRole('dialog')).toHaveTextContent(
+            'Your card is charged the new price today, less what’s left of your current Plan.'
         )
-        expect(button('Continue to checkout')).toBeDisabled()
-
-        fakeClerk.priceFails = false
-        await userEvent.click(button('Try again'))
-        expect((await dialogFacts())['New price']).toBe(
-            `$${(PLAN_CATALOG.supporter.annualCents / 100).toFixed(2)} a year`
-        )
+        expect(dialogFacts()).toMatchObject({
+            'New price': '$66 a year before tax',
+            Starts: 'Now',
+        })
+        await userEvent.click(button('Switch'))
+        expect(convex.calls).toEqual([change('supporter', 'annual')])
     })
 
-    it('shows a downgrade that is waiting for the period to end', async () => {
-        fakeClerk.has(
-            { plan: 'whale', periodEnd: renews, canceled: true },
-            {
-                plan: 'supporter',
-                status: 'upcoming',
-                periodStart: renews,
-            }
+    it('starts a switch to monthly when the paid year is over', async () => {
+        paid('supporter', {
+            subscription: { ...subscription, interval: 'annual' },
+        })
+        await card('Your Plan')
+        await userEvent.click(
+            screen.getByRole('switch', { name: 'Bill yearly' })
         )
-        show(
-            fakePlanOverview('whale', {
-                subscription: {
-                    interval: 'month',
-                    status: 'active',
-                    periodEnd: renews,
-                    canceledAt: 1,
-                },
-            }),
-            fakeHomePlan('whale', 'plan')
-        )
+        await userEvent.click(button(`Switch to monthly: ${CLOUD}`))
+        expect(dialogFacts().Starts).toBe(formatPlanDate(renews))
+    })
+
+    it('shows a downgrade that is waiting, and only offers to undo it', async () => {
+        const convex = paid('whale', {
+            subscription: {
+                ...subscription,
+                ending: true,
+                next: { plan: 'supporter', interval: 'month' },
+            },
+        })
         expect((await facts('Your Plan')).Changes).toBe(
             `${CLOUD} · Monthly from ${formatPlanDate(renews)}`
         )
         expect(screen.getByText(`From ${formatPlanDate(renews)}`)).toBeVisible()
-        expect(button(`Keep Plan: ${CLOUD_PLUS}`)).toBeEnabled()
+        noButton('Cancel Plan')
+        noButton(/Upgrade|Downgrade|Switch|Subscribe/)
+        await userEvent.click(button(`Keep ${CLOUD_PLUS} Plan`))
+        expect(convex.calls).toEqual([{ name: 'billing:keep', args: {} }])
     })
 
     it('returns focus to the button that opened the dialog', async () => {
-        fakeClerk.has({ plan: 'supporter', periodEnd: renews })
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
+        paid('supporter', { subscription })
         await card('Your Plan')
         const upgrade = button(`Upgrade: ${CLOUD_PLUS}`)
         upgrade.focus()
         await userEvent.keyboard('{Enter}')
-        await dialogFacts()
+        expect(screen.getByRole('dialog')).toBeVisible()
         await userEvent.keyboard('{Escape}')
         await waitFor(() => expect(upgrade).toHaveFocus())
     })
 })
 
 describe('When something is unavailable', () => {
-    it('keeps the facts and turns purchases off while billing loads', async () => {
-        fakeClerk.load()
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
-        expect(await facts('Your Plan')).toMatchObject({
-            Plan: CLOUD,
-            Renews: 'Loading…',
-        })
-        expect(button(`Upgrade: ${CLOUD_PLUS}`)).toBeDisabled()
-        expect(screen.queryByText('Couldn’t load billing')).toBeNull()
-    })
-
-    it('says billing is unavailable and keeps the facts', async () => {
-        fakeClerk.fail()
-        show(fakePlanOverview('supporter'), fakeHomePlan('supporter', 'plan'))
-        expect(await facts('Your Plan')).toMatchObject({
-            Plan: CLOUD,
-            Renews: 'Unknown',
-            'Covered Home': 'Lake House',
-        })
-        expect(screen.getByText('Couldn’t load billing')).toBeVisible()
-        noButton('Cancel Plan')
-    })
-
     it('reads the Plan again after the servers failed', async () => {
         const convex = free()
         await card('Your Plan')

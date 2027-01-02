@@ -10,6 +10,7 @@ import {
     homePlanFacts,
     type PlanFact,
     type PlanOverview,
+    type PlanSubscription,
     planRefusal,
     showsAccountPlan,
     trialEndingNotice,
@@ -114,16 +115,18 @@ describe('What a Home gets', () => {
 })
 
 describe('What an Account has', () => {
+    const monthly: PlanSubscription = {
+        interval: 'month',
+        status: 'active',
+        periodEnd: NOW,
+        ending: false,
+        next: null,
+    }
     const paid: PlanOverview = {
         ...community,
         plan: 'whale',
         homeLimit: 3,
-        subscription: {
-            interval: 'month',
-            status: 'active',
-            periodEnd: null,
-            canceledAt: null,
-        },
+        subscription: monthly,
         usedBytes: 0,
         allowedBytes: 2_000,
         homes: [
@@ -138,60 +141,52 @@ describe('What an Account has', () => {
         assert.equal(value(facts, 'Plan'), CLOUD_PLUS)
         assert.equal(value(facts, 'Covered Homes'), 'Lake, Town')
         assert.equal(value(facts, 'Not covered'), 'Barn')
-        assert.equal(value(facts, 'Renews'), undefined)
     })
 
     it('says when the Plan renews, ends or changes, but only one of them', () => {
-        const renewal = {
-            interval: 'annual',
-            renewsAt: NOW,
-            endsAt: null,
-            next: null,
-        } as const
-        const dates = (facts: PlanFact[]) =>
-            facts
+        const dates = (subscription: Partial<PlanSubscription>) =>
+            accountPlanFacts({
+                ...paid,
+                subscription: { ...monthly, ...subscription },
+            })
                 .filter(({ label }) =>
-                    ['Renews', 'Ends', 'Changes'].includes(label)
+                    ['Billed', 'Renews', 'Ends', 'Changes'].includes(label)
                 )
                 .map(({ label, value }) => `${label}: ${value}`)
         const date = formatPlanDate(NOW)
-        assert.equal(value(accountPlanFacts(paid, renewal), 'Billed'), 'Yearly')
-        assert.deepEqual(dates(accountPlanFacts(paid, renewal)), [
+        const next = { plan: 'supporter', interval: 'month' } as const
+        assert.deepEqual(dates({ interval: 'annual' }), [
+            'Billed: Yearly',
             `Renews: ${date}`,
         ])
-        assert.deepEqual(
-            dates(accountPlanFacts(paid, { ...renewal, endsAt: NOW })),
-            [`Ends: ${date}`]
-        )
-        assert.deepEqual(
-            dates(
-                accountPlanFacts(paid, {
-                    ...renewal,
-                    endsAt: NOW,
-                    next: {
-                        plan: 'supporter',
-                        interval: 'month',
-                        startsAt: NOW,
-                    },
-                })
-            ),
-            [`Changes: ${CLOUD} · Monthly from ${date}`]
-        )
-        assert.deepEqual(
-            dates(accountPlanFacts(paid, { ...renewal, renewsAt: 'unknown' })),
-            ['Renews: Unknown']
-        )
+        assert.deepEqual(dates({ ending: true }), [
+            'Billed: Monthly',
+            `Ends: ${date}`,
+        ])
+        for (const ending of [true, false]) {
+            assert.deepEqual(dates({ ending, next }), [
+                'Billed: Monthly',
+                `Changes: ${CLOUD} · Monthly from ${date}`,
+            ])
+        }
+        assert.deepEqual(dates({ periodEnd: null }), [
+            'Billed: Monthly',
+            'Renews: Unknown',
+        ])
+    })
+
+    it('leaves billing out of a Plan whose subscription it doesn’t know', () => {
+        const facts = accountPlanFacts({ ...paid, subscription: null })
+        assert.equal(value(facts, 'Plan'), CLOUD_PLUS)
+        assert.equal(value(facts, 'Billed'), undefined)
+        assert.equal(value(facts, 'Renews'), undefined)
+        assert.equal(value(facts, 'Covered Homes'), 'Lake, Town')
     })
 
     it('says a payment is past due on a Plan that gives nothing now', () => {
         const facts = accountPlanFacts({
             ...community,
-            subscription: {
-                interval: 'month',
-                status: 'past_due',
-                periodEnd: null,
-                canceledAt: null,
-            },
+            subscription: { ...monthly, status: 'past_due' },
         })
         assert.deepEqual(facts, [
             { label: 'Plan', value: PLAN_CATALOG.community.name },
@@ -253,6 +248,26 @@ describe('The Trial', () => {
             null
         )
         assert.equal(trialEndingNotice(ending, NOW + 3 * DAY), null)
+    })
+
+    it('explains every refusal a payment can meet', () => {
+        const codes = [
+            'billing_off',
+            'billing_unavailable',
+            'billing_email_unverified',
+            'billing_email_taken',
+            'billing_email_unusable',
+            'already_subscribed',
+            'no_subscription',
+            'plan_ending',
+            'payment_due',
+            'payment_failed',
+        ]
+        const sentences = codes.map((code) =>
+            planRefusal(new ConvexError({ code }))
+        )
+        assert.equal(new Set(sentences).size, codes.length)
+        assert.ok(!sentences.includes(planRefusal(new Error('offline'))))
     })
 
     it('explains a refusal, and says when the servers didn’t answer', () => {

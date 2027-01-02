@@ -1,43 +1,94 @@
+import { api, useConvex } from '@nemu/cloud'
 import {
-    type BillingInterval,
     formatPlanDate,
+    type PlanChoice,
     type PlanFact,
     type PlanOverview,
     planInSentence,
     planName,
 } from '@nemu/controller/plans'
-import { PLAN_CATALOG, type Plan } from '@nemu/protocol/plans'
+import { changesNow, PLAN_CATALOG, PLANS } from '@nemu/protocol/plans'
 import { Button } from '@nemu/ui/components/button'
 import { Notice } from '@nemu/ui/components/notice'
-import { Skeleton } from '@nemu/ui/components/skeleton'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { TryAgain } from '~/components/states'
-import type { Billing, PricePreview } from '~/lib/billing'
-import { perInterval } from '~/lib/plan-price'
-import { CheckoutAction } from './checkout-action'
+import { useState } from 'react'
+import { catalogPrice } from '~/lib/plan-price'
 import { FactList } from './fact-list'
 import { HomePicker } from './home-picker'
 import { PlanDialog } from './plan-dialog'
+import { useBillingAction } from './use-billing-action'
 import { useChooseHomes } from './use-choose-homes'
 
-export type PlanChange = { plan: Plan; interval: BillingInterval }
+export type PaidPlan = 'supporter' | 'whale'
+export type PaidChoice = PlanChoice & { plan: PaidPlan }
 
-type Price =
-    | { state: 'loading' }
-    | { state: 'failed' }
-    | { state: 'loaded'; preview: PricePreview }
+export type PlanChange = {
+    from: PlanChoice
+    to: PaidChoice
+    periodEnd: number | null
+}
 
-function priceFacts(
-    { price, dueNow, startsAt }: PricePreview,
-    { plan, interval }: PlanChange
-): PlanFact[] {
+const sameChoice = (one: PlanChoice, other: PlanChoice): boolean =>
+    one.plan === other.plan && one.interval === other.interval
+
+function isMade({ to }: PlanChange, overview: PlanOverview): boolean {
+    const { plan, subscription } = overview
+    if (!subscription) return false
+    const { interval, next } = subscription
+    return (
+        sameChoice({ plan, interval }, to) ||
+        (next !== null && sameChoice(next, to))
+    )
+}
+
+function changeWords({ from, to }: PlanChange) {
+    if (from.plan === to.plan) {
+        return {
+            title:
+                to.interval === 'annual'
+                    ? 'Switch to yearly billing?'
+                    : 'Switch to monthly billing?',
+            action: 'Switch',
+            busy: 'Switching…',
+        }
+    }
+    return PLANS.indexOf(to.plan) > PLANS.indexOf(from.plan)
+        ? {
+              title: `Upgrade to ${planName(to.plan)}?`,
+              action: 'Upgrade',
+              busy: 'Upgrading…',
+          }
+        : {
+              title: `Downgrade to ${planName(to.plan)}?`,
+              action: 'Downgrade',
+              busy: 'Downgrading…',
+          }
+}
+
+function chargeToday({ from, to, periodEnd }: PlanChange): string {
+    if (!changesNow(from, to)) {
+        const end =
+            periodEnd === null ? 'this period ends' : formatPlanDate(periodEnd)
+        return `Nothing is charged today. You keep your current Plan until ${end}.`
+    }
+    return from.interval === to.interval
+        ? 'The difference for the rest of this period is charged to your card today.'
+        : 'Your card is charged the new price today, less what’s left of your current Plan.'
+}
+
+function changeFacts({ from, to, periodEnd }: PlanChange): PlanFact[] {
     return [
-        { label: 'Plan', value: planName(plan) },
-        { label: 'New price', value: perInterval(price, interval) },
-        ...(dueNow ? [{ label: 'Due today', value: dueNow }] : []),
+        { label: 'Plan', value: planName(to.plan) },
         {
-            label: 'Takes effect',
-            value: startsAt === null ? 'Now' : formatPlanDate(startsAt),
+            label: 'New price',
+            value: `${catalogPrice(to.plan, to.interval)} before tax`,
+        },
+        {
+            label: 'Starts',
+            value: changesNow(from, to)
+                ? 'Now'
+                : periodEnd === null
+                  ? 'After this period'
+                  : formatPlanDate(periodEnd),
         },
     ]
 }
@@ -45,45 +96,22 @@ function priceFacts(
 export function ChangePlanDialog({
     change,
     overview,
-    billing,
-    onDone,
-    onSubscribed,
-    returnFocus,
+    onClosed,
 }: {
     change: PlanChange
     overview: PlanOverview
-    billing: Billing
-    onDone: () => void
-    onSubscribed: (plan: Plan, startsNow: boolean) => void
-    returnFocus: () => void
+    onClosed: () => void
 }) {
-    const limit = PLAN_CATALOG[change.plan].homes
+    const { plan, interval } = change.to
+    const convex = useConvex()
+    const limit = PLAN_CATALOG[plan].homes
     const covered = overview.homes.filter((home) => home.covered)
     const [asksHomes, setAsksHomes] = useState(covered.length > limit)
     const [kept, setKept] = useState<string[]>([])
     const { choose, saving, refusal } = useChooseHomes()
-    const [price, setPrice] = useState<Price>({ state: 'loading' })
+    const { run, busy, refused } = useBillingAction<'change'>()
     const [open, setOpen] = useState(true)
-    const checkingOut = useRef(false)
-    const preview = useRef(billing.preview)
-    preview.current = billing.preview
-    const { plan, interval } = change
-
-    const readPrice = useCallback(async () => {
-        setPrice({ state: 'loading' })
-        try {
-            setPrice({
-                state: 'loaded',
-                preview: await preview.current(plan, interval),
-            })
-        } catch {
-            setPrice({ state: 'failed' })
-        }
-    }, [interval, plan])
-
-    useEffect(() => {
-        if (!asksHomes) void readPrice()
-    }, [asksHomes, readPrice])
+    const words = changeWords(change)
 
     async function keepHomes() {
         const others = covered
@@ -95,8 +123,12 @@ export function ChangePlanDialog({
         }
     }
 
-    const planId = billing.planIds[plan]
-    const loaded = price.state === 'loaded' ? price.preview : null
+    async function changePlan() {
+        const changed = await run('change', () =>
+            convex.action(api.billing.changePlan, { plan, interval })
+        )
+        if (changed) setOpen(false)
+    }
 
     return (
         <PlanDialog
@@ -110,44 +142,32 @@ export function ChangePlanDialog({
                     >
                         {saving ? 'Saving…' : 'Continue'}
                     </Button>
-                ) : planId && loaded ? (
-                    <CheckoutAction
-                        interval={interval}
-                        onClick={() => {
-                            checkingOut.current = true
-                            setOpen(false)
-                        }}
-                        onClose={returnFocus}
-                        onComplete={() =>
-                            onSubscribed(plan, loaded.startsAt === null)
-                        }
-                        planId={planId}
-                    >
-                        Continue to checkout
-                    </CheckoutAction>
                 ) : (
-                    <Button disabled type="button">
-                        Continue to checkout
+                    <Button
+                        busy={busy !== null}
+                        disabled={busy !== null}
+                        onClick={() => void changePlan()}
+                        type="button"
+                    >
+                        {busy ? words.busy : words.action}
                     </Button>
                 )
             }
+            busy={saving || busy !== null}
             description={
                 asksHomes
                     ? `The ${planInSentence(plan)} covers ${limit === 1 ? '1 Home' : `${limit} Homes`}.`
-                    : 'Nothing changes until you confirm at checkout.'
+                    : chargeToday(change)
             }
             onClose={() => setOpen(false)}
-            onClosed={() => {
-                if (!checkingOut.current) returnFocus()
-                onDone()
-            }}
-            open={open}
+            onClosed={onClosed}
+            open={open && !isMade(change, overview)}
             title={
                 asksHomes
                     ? limit === 1
                         ? 'Which Home stays covered?'
                         : 'Which Homes stay covered?'
-                    : 'Change your Plan'
+                    : words.title
             }
         >
             {asksHomes ? (
@@ -159,26 +179,20 @@ export function ChangePlanDialog({
                     onPick={setKept}
                     picked={kept}
                 />
-            ) : loaded ? (
-                <FactList facts={priceFacts(loaded, change)} />
-            ) : price.state === 'failed' ? (
-                <Notice
-                    action={<TryAgain onClick={readPrice} />}
-                    description="Your Plan hasn’t changed."
-                    title="Couldn’t load the new price"
-                    tone="destructive"
-                />
             ) : (
-                <div aria-busy className="space-y-3">
-                    <Skeleton className="h-5 w-full" />
-                    <Skeleton className="h-5 w-full" />
-                    <Skeleton className="h-5 w-full" />
-                </div>
+                <FactList facts={changeFacts(change)} />
             )}
             {refusal ? (
                 <Notice
                     description={refusal}
                     title="Couldn’t change the covered Homes"
+                    tone="destructive"
+                />
+            ) : null}
+            {refused ? (
+                <Notice
+                    description={refused.reason}
+                    title="Couldn’t change your Plan"
                     tone="destructive"
                 />
             ) : null}

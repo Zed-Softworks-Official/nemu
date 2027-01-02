@@ -15,6 +15,7 @@ export function PlanDialog({
     title,
     description,
     action,
+    busy,
     children,
     onClose,
     onClosed,
@@ -23,6 +24,7 @@ export function PlanDialog({
     title: string
     description: string
     action: ReactNode
+    busy: boolean
     children: ReactNode
     onClose: () => void
     onClosed: () => void
@@ -30,7 +32,7 @@ export function PlanDialog({
     return (
         <Dialog
             onOpenChange={(next) => {
-                if (!next) onClose()
+                if (!next && !busy) onClose()
             }}
             open={open}
         >
@@ -48,7 +50,7 @@ export function PlanDialog({
                 {children}
                 <DialogFooter>
                     <DialogClose asChild>
-                        <Button type="button" variant="outline">
+                        <Button disabled={busy} type="button" variant="outline">
                             Cancel
                         </Button>
                     </DialogClose>
