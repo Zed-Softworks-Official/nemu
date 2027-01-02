@@ -576,7 +576,7 @@ describe('Retention', () => {
         expect(await storedFiles(t)).toHaveLength(kept)
     })
 
-    test('never deletes the backup just recorded, even when it is the oldest', async () => {
+    test('never deletes the backup just recorded, even when it has the oldest date', async () => {
         const t = setup()
         await seedHome(t)
         await setPlan(t, OWNER, 'supporter')
@@ -589,6 +589,45 @@ describe('Retention', () => {
 
         expect(late.status).toBe(200)
         expect(await keptDays(t)).toEqual([1, 3, 4, 5, 6, 7, 8])
+    })
+
+    test('backups dated by a clock that was ahead are replaced once the clock is right', async () => {
+        const t = setup()
+        await seedHome(t)
+        await setPlan(t, OWNER, 'supporter')
+        await optIn(t)
+        for (let day = 9_001; day <= 9_007; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
+
+        for (let day = 1; day <= 3; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
+        expect(await keptDays(t)).toEqual([1, 2, 3, 9_004, 9_005, 9_006, 9_007])
+
+        for (let day = 4; day <= 7; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
+        expect(await keptDays(t)).toEqual([1, 2, 3, 4, 5, 6, 7])
+        expect(await storedFiles(t)).toHaveLength(7)
+    })
+
+    test('backups dated by a clock that was behind are kept as the newest', async () => {
+        const t = setup()
+        await seedHome(t)
+        await setPlan(t, OWNER, 'supporter')
+        await optIn(t)
+        for (let day = 101; day <= 107; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
+
+        for (let day = 1; day <= 3; day++) {
+            await backUp(t, { createdAt: day * DAY })
+        }
+        expect(await keptDays(t)).toEqual([1, 2, 3, 104, 105, 106, 107])
+
+        await backUp(t, { createdAt: 111 * DAY })
+        expect(await keptDays(t)).toEqual([1, 2, 3, 105, 106, 107, 111])
     })
 
     test('a drop from the larger Plan keeps extra backups until the next recorded backup', async () => {
@@ -933,6 +972,49 @@ describe('Storage caps', () => {
         ).toEqual({ status: 400, body: { error: 'malformed' } })
     })
 
+    test.each([
+        ['ahead', 9_001, 1],
+        ['behind', 1, 101],
+    ])('at the cap, the backup recorded last stays after a clock was %s', async (_clock, firstDay, nextDay) => {
+        const t = await cappedHome()
+        await keep(t, [500 * MB], { firstDay })
+        await keep(t, [500 * MB], { firstDay: nextDay })
+
+        const recorded = await backUp(t, { createdAt: (nextDay + 1) * DAY })
+
+        expect(recorded.body.deleted).toBe(1)
+        expect(await keptDays(t)).toEqual([nextDay, nextDay + 1])
+    })
+
+    test('the upload URL allows exactly what recording accepts after a clock was ahead', async () => {
+        const t = await cappedHome()
+        await keep(t, [500 * MB], { firstDay: 9_001 })
+        await keep(t, [HOME_CAP - 64])
+
+        expect(
+            (await post(t, '/backups/upload-url', { keyGeneration: 1 })).body
+                .remainingBytes
+        ).toBe(64)
+        expect((await backUp(t, { createdAt: 2 * DAY })).status).toBe(200)
+        expect(await keptDays(t)).toEqual([1, 2])
+    })
+
+    test('a rotation completes at the cap after a clock was ahead', async () => {
+        const t = await cappedHome()
+        await keep(t, [500 * MB, 500 * MB], { firstDay: 9_001 })
+        const remaining = async () =>
+            (await post(t, '/backups/upload-url', { keyGeneration: 2 })).body
+                .remainingBytes
+
+        expect(await remaining()).toBe(HOME_CAP)
+        expect(
+            (await backUp(t, { createdAt: DAY, keyGeneration: 2 })).body.deleted
+        ).toBe(1)
+        expect(await remaining()).toBe(HOME_CAP - 64)
+        await post(t, '/backups/delete-older-generations', { keyGeneration: 2 })
+        expect(await keptDays(t)).toEqual([1])
+    })
+
     test('an Owner sees the same usage the cap is checked against', async () => {
         const t = await cappedHome()
         await homeOnSameAccount(t)
@@ -953,8 +1035,13 @@ describe('Storage caps', () => {
     })
 
     describe('what a new backup replaces', () => {
-        const backup = (day: number, bytes: number, keyGeneration = 1) =>
-            ({ createdAt: day, bytes, keyGeneration }) as Doc<'cloudBackups'>
+        const backup = (day: number, bytes: number, recorded = day) =>
+            ({
+                _creationTime: recorded,
+                createdAt: day,
+                bytes,
+                keyGeneration: 1,
+            }) as Doc<'cloudBackups'>
         const days = (replaced: Array<Doc<'cloudBackups'>> | null) =>
             replaced?.map((old) => old.createdAt) ?? null
 
@@ -969,12 +1056,19 @@ describe('Storage caps', () => {
             ])
         })
 
-        test('a backup dated before the others leaves the 2 latest', () => {
-            const existing = [backup(9, 40), backup(8, 40), backup(7, 10)]
-            expect(days(replacedBy(backup(1, 20), existing, 7, 100))).toEqual([
-                7,
+        test('the order backups were recorded in counts, not their dates', () => {
+            const existing = [
+                backup(9, 40, 1),
+                backup(8, 40, 2),
+                backup(7, 10, 3),
+            ]
+            expect(days(replacedBy(backup(1, 50), existing, 7, 100))).toEqual([
+                9,
             ])
-            expect(days(replacedBy(backup(1, 21), existing, 7, 100))).toBeNull()
+            expect(days(replacedBy(backup(1, 90), existing, 7, 100))).toEqual([
+                9, 8,
+            ])
+            expect(days(replacedBy(backup(1, 91), existing, 7, 100))).toBeNull()
         })
 
         test('the first backup is refused when it is over the cap', () => {
@@ -1340,6 +1434,21 @@ describe('Account functions', () => {
                 },
             ],
         })
+    })
+
+    test('lists are ordered by the Controller’s date, not by when a backup was recorded', async () => {
+        const { t } = await homeWithBackup()
+        await backUp(t, { createdAt: 1_500 })
+        const owner = asAccount(t, OWNER)
+
+        const { backups: listed } = await owner.query(
+            api.cloudBackups.listForHome,
+            { controllerId: HOME }
+        )
+        const [mine] = await owner.query(api.cloudBackups.listMine, {})
+
+        expect(listed.map((b) => b.createdAt)).toEqual([2_000, 1_500, 1_000])
+        expect(mine?.backups).toEqual(listed)
     })
 
     test('listMine names every Home the caller owns that has backups', async () => {

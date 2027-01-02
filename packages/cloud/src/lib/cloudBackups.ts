@@ -118,45 +118,37 @@ export async function homeStorage(
     }
 }
 
-type Upload = Pick<Doc<'cloudBackups'>, 'createdAt' | 'keyGeneration'>
+const lastRecordedFirst = (backups: Array<Doc<'cloudBackups'>>) =>
+    [...backups].sort((a, b) => b._creationTime - a._creationTime)
 
-function neverThinned(
-    upload: Upload,
-    newestFirst: Array<Doc<'cloudBackups'>>
+function keptBesideUpload(
+    keyGeneration: number,
+    backups: Array<Doc<'cloudBackups'>>
 ): Array<Doc<'cloudBackups'>> {
-    const current = newestFirst.filter(
-        (backup) => backup.keyGeneration >= upload.keyGeneration
-    )
-    const newer = current.filter(
-        (backup) => backup.createdAt > upload.createdAt
-    ).length
-    return current.slice(
-        0,
-        Math.min(MIN_BACKUPS_KEPT, Math.max(newer, MIN_BACKUPS_KEPT - 1))
-    )
+    return lastRecordedFirst(backups)
+        .filter((backup) => backup.keyGeneration >= keyGeneration)
+        .slice(0, MIN_BACKUPS_KEPT - 1)
 }
 
 export function largestUpload(
     keyGeneration: number,
-    newestFirst: Array<Doc<'cloudBackups'>>,
+    backups: Array<Doc<'cloudBackups'>>,
     allowedBytes: number
 ): number {
-    const kept = neverThinned(
-        { createdAt: Number.POSITIVE_INFINITY, keyGeneration },
-        newestFirst
-    )
+    const kept = keptBesideUpload(keyGeneration, backups)
     return Math.max(0, allowedBytes - bytesOf(kept))
 }
 
 export function replacedBy(
-    upload: Upload & { bytes: number },
-    newestFirst: Array<Doc<'cloudBackups'>>,
+    upload: Pick<Doc<'cloudBackups'>, 'bytes' | 'keyGeneration'>,
+    backups: Array<Doc<'cloudBackups'>>,
     retention: number,
     allowedBytes: number
 ): Array<Doc<'cloudBackups'>> | null {
+    const newestFirst = lastRecordedFirst(backups)
     const kept = newestFirst.slice(0, retention - 1)
     const replaced = newestFirst.slice(retention - 1)
-    const safe = neverThinned(upload, kept)
+    const safe = keptBesideUpload(upload.keyGeneration, kept)
     let bytes = upload.bytes + bytesOf(kept)
     for (const backup of kept.reverse()) {
         if (bytes <= allowedBytes) break
