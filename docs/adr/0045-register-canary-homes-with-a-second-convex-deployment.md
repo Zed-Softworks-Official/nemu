@@ -9,11 +9,15 @@ The Canary Convex site URL is carried in the signed Canary Release manifest as t
 ## Lifecycle
 
 - **Switch to Canary.** Core registers with the Canary Convex and publishes its projections, then asks the Updater to switch. If registration fails, the switch is refused and the Home stays on Stable. If the Updater refuses, Core deregisters.
-- **Switch to Stable.** Core deregisters and deletes its rows from the Canary Convex. The Canary Convex holds nothing about Stable Homes.
+- **Switch to Stable.** Core deregisters and deletes its rows from the Canary Convex. The Canary Convex holds nothing about Stable Homes except their Trial records (see Trials).
 - **Startup.** Core registers with the Canary Convex the Updater reports, and deregisters when it reports none but the Home still remembers a Canary registration. Core remembers the Canary Convex site URL in Home data before it first contacts it and forgets it only after deregistering, so a failed deregister retries in the background and again after a restart.
 - **Fresh Canary install.** The Home registers with both on first start, taking the URL from the Canary manifest it fetches during bootstrap.
 
 Both deployments trust the production Clerk instance, so an Account is the same person on both dashboards.
+
+## Trials
+
+Amended by ADR-0055 (NEM-609): a Home gets one Trial, whichever channel it is on, so the two deployments share Trial records. Production Convex is the authority. To start a Trial on Canary, the Canary Convex asks production, which answers with the Home's existing Trial or records a new one, and the Canary Convex stores that answer. If production can't be reached, no Trial starts. Production also pushes each new Trial to the Canary Convex. So the Canary Convex does hold one fact about Stable Homes, the Trial record, and it keeps that record when a Home switches back to Stable. The two authenticate with a shared secret.
 
 ## Considered options
 

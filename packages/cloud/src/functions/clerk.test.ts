@@ -716,3 +716,183 @@ describe('The Clerk webhook', () => {
         ).toEqual({ status: 400, body: { error: 'malformed' } })
     })
 })
+
+describe('Reconciling with Clerk', () => {
+    const KEY = 'sk_test_reconcile'
+
+    function clerkHas(
+        accounts: Record<string, { status?: number; items?: Item[] } | null>
+    ) {
+        const requests: string[] = []
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+            const { pathname, search } = new URL(url)
+            requests.push(pathname + search)
+            expect(new Headers(init.headers).get('Authorization')).toBe(
+                `Bearer ${KEY}`
+            )
+            if (pathname === '/v1/users') {
+                return Response.json(
+                    Object.keys(accounts).map((id) => ({ id }))
+                )
+            }
+            const [, , , id = '', ...rest] = pathname.split('/')
+            const account = accounts[id]
+            if (account === undefined) return new Response('', { status: 404 })
+            if (rest.length === 0) return Response.json({ id })
+            if (account === null) return new Response('', { status: 404 })
+            if (account.status) {
+                return new Response('', { status: account.status })
+            }
+            return Response.json({
+                object: 'commerce_subscription',
+                subscription_items: (account.items ?? []).map(
+                    ({ slug, ...item }) => ({ ...item, plan: { slug } })
+                ),
+            })
+        })
+        return requests
+    }
+
+    beforeEach(() => {
+        vi.stubEnv('CLERK_SECRET_KEY', KEY)
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    test('brings every Account in line with Clerk and reports what changed', async () => {
+        const t = setup()
+        const periodEnd = Date.now() + 10 * DAY
+        for (const [accountId, plan] of [
+            ['user_missed_cancel', 'whale'],
+            ['user_right', 'supporter'],
+            ['user_failing', 'whale'],
+            ['user_gone', 'whale'],
+        ] as const) {
+            await t.mutation(internal.clerk.setAccountPlan, {
+                accountId,
+                plan,
+                eventAt: Date.now() - 1_000,
+            })
+        }
+        clerkHas({
+            user_missed_cancel: {
+                items: [{ status: 'active', slug: 'free_user' }],
+            },
+            user_missed_purchase: {
+                items: [
+                    {
+                        status: 'canceled',
+                        slug: 'whale',
+                        period_end: periodEnd,
+                    },
+                ],
+            },
+            user_right: { items: [{ status: 'active', slug: 'supporter' }] },
+            user_no_subscription: null,
+            user_failing: { status: 500 },
+            user_unknown_plan: {
+                items: [{ status: 'active', slug: 'nemu-cloud-max' }],
+            },
+        })
+
+        expect(await t.action(internal.clerk.reconcile, {})).toEqual({
+            checked: 6,
+            changed: [
+                {
+                    accountId: 'user_missed_cancel',
+                    before: 'whale',
+                    after: 'community',
+                },
+                {
+                    accountId: 'user_missed_purchase',
+                    before: 'community',
+                    after: 'whale',
+                },
+            ],
+            failed: [
+                { accountId: 'user_failing', error: 'Clerk answered 500' },
+                {
+                    accountId: 'user_unknown_plan',
+                    error: 'Unknown Clerk plan slug nemu-cloud-max',
+                },
+            ],
+            missing: ['user_gone'],
+        })
+
+        expect(await planRowOf(t, 'user_missed_purchase')).toMatchObject({
+            plan: 'whale',
+            endsAt: periodEnd,
+        })
+        expect(await planOf(t, 'user_failing')).toBe('whale')
+        expect(await planOf(t, 'user_gone')).toBe('whale')
+        expect((await t.action(internal.clerk.reconcile, {})).changed).toEqual(
+            []
+        )
+    })
+
+    test('can check one Account, and starts the grace of its Homes', async () => {
+        const t = setup()
+        await seedOptedInHome(t)
+        const requests = clerkHas({ [OWNER]: { items: [] }, user_other: null })
+
+        expect(
+            await t.action(internal.clerk.reconcile, { accountId: OWNER })
+        ).toEqual({
+            checked: 1,
+            changed: [
+                { accountId: OWNER, before: 'supporter', after: 'community' },
+            ],
+            failed: [],
+            missing: [],
+        })
+        expect(requests).toEqual([
+            `/v1/users/${OWNER}`,
+            `/v1/users/${OWNER}/billing/subscription`,
+        ])
+        expect(await lapsedAt(t)).not.toBeNull()
+        expect(
+            await t.action(internal.clerk.reconcile, { accountId: 'user_gone' })
+        ).toEqual({
+            checked: 0,
+            changed: [],
+            failed: [],
+            missing: ['user_gone'],
+        })
+    })
+
+    test('an event from before it is late, one from after it still counts', async () => {
+        const t = setup()
+        clerkHas({ [OWNER]: { items: [{ status: 'active', slug: 'whale' }] } })
+        const earlier = Date.now() - 1_000
+        await t.action(internal.clerk.reconcile, {})
+
+        const ended = (timestamp: number) =>
+            subscription(
+                'subscription.updated',
+                [{ status: 'ended', slug: 'whale' }],
+                OWNER,
+                timestamp
+            )
+        await deliver(t, ended(earlier))
+        expect(await planNowOf(t)).toBe('whale')
+        await deliver(t, ended(Date.now() + 1_000))
+        expect(await planNowOf(t)).toBe('community')
+    })
+
+    test('changes nothing without Clerk’s secret key', async () => {
+        const t = setup()
+        vi.stubEnv('CLERK_SECRET_KEY', '')
+        await t.mutation(internal.clerk.setAccountPlan, {
+            accountId: OWNER,
+            plan: 'whale',
+            eventAt: Date.now(),
+        })
+
+        await expect(t.action(internal.clerk.reconcile, {})).rejects.toThrow(
+            'CLERK_SECRET_KEY is not set'
+        )
+        expect(await planNowOf(t)).toBe('whale')
+    })
+})

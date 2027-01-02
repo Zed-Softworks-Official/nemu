@@ -1,17 +1,27 @@
 import { v } from 'convex/values'
+import {
+    clerkAccountExists,
+    clerkAccountIds,
+    clerkStanding,
+} from '../lib/clerkApi'
 import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
 import { reevaluate } from '../lib/cloudBackups'
 import { json, jsonError } from '../lib/http'
 import {
     homesOwnedBy,
+    type Plan,
+    planNow,
     planRow,
     planValidator,
     subscriptionValidator,
 } from '../lib/plans'
 import { internal } from './_generated/api'
 import {
+    type ActionCtx,
     httpAction,
+    internalAction,
     internalMutation,
+    internalQuery,
     type MutationCtx,
 } from './_generated/server'
 
@@ -144,4 +154,84 @@ export const clerkWebhookHttp = httpAction(async (ctx, req) => {
     } catch {
         return jsonError(500, 'internal')
     }
+})
+
+export const storedPlan = internalQuery({
+    args: { accountId: v.string() },
+    returns: planValidator,
+    handler: async (ctx, { accountId }) =>
+        planNow(await planRow(ctx, accountId)),
+})
+
+export const accountsWithPlans = internalQuery({
+    args: {},
+    returns: v.array(v.string()),
+    handler: async (ctx) =>
+        (await ctx.db.query('accountPlans').collect()).map(
+            (row) => row.accountId
+        ),
+})
+
+async function accountsToReconcile(ctx: ActionCtx, accountId?: string) {
+    if (accountId !== undefined) {
+        return (await clerkAccountExists(accountId))
+            ? { accounts: [accountId], missing: [] }
+            : { accounts: [], missing: [accountId] }
+    }
+    const accounts = await clerkAccountIds()
+    const known = new Set(accounts)
+    const stored: string[] = await ctx.runQuery(
+        internal.clerk.accountsWithPlans,
+        {}
+    )
+    return { accounts, missing: stored.filter((id) => !known.has(id)) }
+}
+
+export const reconcile = internalAction({
+    args: { accountId: v.optional(v.string()) },
+    returns: v.object({
+        checked: v.number(),
+        changed: v.array(
+            v.object({
+                accountId: v.string(),
+                before: planValidator,
+                after: planValidator,
+            })
+        ),
+        failed: v.array(v.object({ accountId: v.string(), error: v.string() })),
+        missing: v.array(v.string()),
+    }),
+    handler: async (ctx, args) => {
+        const { accounts, missing } = await accountsToReconcile(
+            ctx,
+            args.accountId
+        )
+        const changed: Array<{ accountId: string; before: Plan; after: Plan }> =
+            []
+        const failed: Array<{ accountId: string; error: string }> = []
+        for (const accountId of accounts) {
+            const eventAt = Date.now()
+            try {
+                const standing = await clerkStanding(accountId)
+                const before: Plan = await ctx.runQuery(
+                    internal.clerk.storedPlan,
+                    { accountId }
+                )
+                await ctx.runMutation(internal.clerk.setAccountPlan, {
+                    accountId,
+                    eventAt,
+                    ...standing,
+                })
+                if (before !== standing.plan) {
+                    changed.push({ accountId, before, after: standing.plan })
+                }
+            } catch (error) {
+                failed.push({
+                    accountId,
+                    error: error instanceof Error ? error.message : 'unknown',
+                })
+            }
+        }
+        return { checked: accounts.length, changed, failed, missing }
+    },
 })

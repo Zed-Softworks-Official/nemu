@@ -64,31 +64,203 @@ Names, prices and limits are in `PLAN_CATALOG`, in `@nemu/protocol/plans`. Nemu
 Cloud is stored as `supporter` and Nemu Cloud Plus as `whale`, because released
 Controllers read those values.
 
-Plans come from Clerk Billing webhooks at `/clerk/webhook`:
+### Plans from Clerk
 
-1. In the Clerk dashboard, add a webhook endpoint
-   `https://<deployment>.convex.site/clerk/webhook` subscribed to
-   `subscription.created`, `subscription.updated`, `subscription.active`,
-   `subscription.pastDue` and `user.deleted`.
-2. `npx convex env set CLERK_WEBHOOK_SECRET whsec_…` with its signing
-   secret. Until it is set the endpoint answers 503, so Svix retries.
-3. Check the plan slugs in `CLERK_PLAN_SLUGS` (`src/lib/plans.ts`) match
-   the Clerk plans:
+Clerk Billing holds each subscription, and its webhook at `/clerk/webhook` sets
+the Account's Plan. Subscribe the endpoint to exactly these events:
 
-   | Clerk slug | Plan |
-   | --- | --- |
-   | `community`, `free_user` | Community |
-   | `supporter`, `nemu-cloud` | Nemu Cloud |
-   | `whale`, `nemu-cloud-plus` | Nemu Cloud Plus |
+- `subscription.created`
+- `subscription.updated`
+- `subscription.active`
+- `subscription.pastDue`
+- `user.deleted`
 
-   An active subscription item with any other slug is refused with 503
-   `unknown_plan`, so Svix retries it and the Account keeps its Plan. The log
-   has the slug and the `svix-id`. Add a slug here before using it in Clerk.
+Each `subscription.*` event lists all of the Account's items, and the handler
+works out the whole Plan from that list. It ignores `subscriptionItem.*`
+events: one describes a single item, so it can't say what the Account's Plan
+is. Don't subscribe to them.
+
+This follows Clerk's documentation and the types in `@clerk/backend`. **No real
+payload has been captured yet.** Before launch, buy, cancel, resubscribe and
+let a subscription end on the development instance, and check that each step
+sends a `subscription.*` event with the item statuses below.
+
+| Item status | What it gives |
+| --- | --- |
+| `active`, also with `is_free_trial` | The Plan, until an event says otherwise |
+| `canceled`, `trialing` | The Plan until the item's `period_end`; nothing without one |
+| `past_due` | Nothing. The Home's 30-day grace starts at once, and ends if the payment succeeds |
+| `ended`, `expired`, `upcoming`, `abandoned`, `incomplete`, anything else | Nothing |
+
+The best item wins. `accountPlans.endsAt` holds the `period_end` of a canceled
+Plan. Once it passes, the Account reads as Community even if no event arrives,
+and the hourly sweep starts the grace.
+
+| Clerk slug | Plan |
+| --- | --- |
+| `community`, `free_user` | Community |
+| `supporter`, `nemu-cloud` | Nemu Cloud |
+| `whale`, `nemu-cloud-plus` | Nemu Cloud Plus |
+
+An item that gives a Plan under any other slug is refused with 503
+`unknown_plan`, so Svix retries it and the Account keeps its Plan. The log has
+the slug and the `svix-id`. Add a slug to `CLERK_PLAN_SLUGS`
+(`src/lib/plans.ts`) before using it in Clerk.
 
 Svix may deliver an event late, after a newer one, so a Plan event older
 than the stored Plan is ignored. `user.deleted` forgets the Account's Plan
 but keeps when Clerk deleted the Account (`deletedAccounts`, nothing else
 about it), so a Plan event from before the deletion can't bring it back.
+
+### Trials
+
+`plans:startTrial` gives a Home its one 30-day Trial of Nemu Cloud. Any Owner
+can start it, without a card. The `trials` row holds the Controller ID, the
+start and the end. Deregistering doesn't delete it, so a restored or
+re-registered Home can't start a second one. Starting a Trial that is already
+running returns its end date and changes nothing.
+
+A Canary Home is registered with two deployments (ADR-0045), so production
+decides. Canary posts to production's `/trials/claim` and stores the Trial it
+gets back, which may be one the Home already had. If production can't be
+reached, the Trial doesn't start (`trial_unavailable`). Production pushes each
+new Trial to Canary's `/trials/record` and retries for about 15 hours. A push
+that never lands does no harm, because Canary asks production before it starts
+one. Both endpoints answer 503 until `TRIAL_SYNC_SECRET` is set and 401 to a
+wrong secret. A failed sync logs `Trial sync failed` with the reason.
+
+### Switches and variables
+
+All of these are Convex environment variables. A switch is on only when its
+value is exactly `true`.
+
+| Variable | When on |
+| --- | --- |
+| `PLANS_BILLING` | Clients may show purchase controls |
+| `PLANS_TRIALS` | Owners can start Trials from this deployment. Turning it off doesn't end a running Trial |
+| `PLANS_ENFORCE_HOMES` | A Plan covers only as many Homes as it allows. Off, it covers every Home its Account owns |
+| `PLANS_ENFORCE_STORAGE` | Nothing yet (NEM-611) |
+| `PLANS_ENFORCE_RELAY` | Nothing but what `plans:home` reports as `relayAllowed`, until NEM-612 |
+
+| Variable | Development | Canary | Production |
+| --- | --- | --- | --- |
+| `CLERK_WEBHOOK_SECRET` | Development endpoint's | Canary endpoint's | Production endpoint's |
+| `TRIAL_AUTHORITY_URL` | Unset | Production's `https://….convex.site` | **Unset** |
+| `TRIAL_MIRROR_URL` | Unset | Unset | Canary's `https://….convex.site` |
+| `TRIAL_SYNC_SECRET` | Unset | The same random value | The same random value |
+| `CLERK_SECRET_KEY` | Only while reconciling | Only while reconciling | Only while reconciling |
+
+Production starts Trials without a mirror. Canary without
+`TRIAL_AUTHORITY_URL` would hand out Trials of its own, so set that before
+`PLANS_TRIALS`.
+
+### Runbook: launch the Plans
+
+Do development first, then Canary, then production. In the commands, `$TARGET`
+is `dev`, the Canary deployment's name, or `prod`; run them in
+`packages/cloud`. Canary and production share the production Clerk instance, so
+its prices are set once, for both. Changing anything on the production
+instance needs Kevin's approval.
+
+**1. Prices.** In the Clerk dashboard, under Billing, Subscription plans:
+
+| Plan | Slug | Monthly | Annual |
+| --- | --- | --- | --- |
+| Nemu Cloud | `supporter` | $6.50 | See below |
+| Nemu Cloud Plus | `whale` | $12.00 | $10.00 a month, $120.00 a year |
+
+1. Edit the existing `supporter` and `whale` Plans. Don't create new ones. If
+   Clerk won't change a price in place, make new Plans with the slugs
+   `nemu-cloud` and `nemu-cloud-plus`, and hide the old ones.
+2. Clerk takes the annual price as whole cents per month, so $65.00 a year
+   can't be entered. $5.41 a month ($64.92 a year) is the closest that never
+   charges more than we advertise; $5.42 is $65.04. The catalog and the pages
+   still say $65. **Kevin has to choose one before production.** If it isn't
+   $65, change `annualCents` in `PLAN_CATALOG` first.
+3. In each paid Plan, turn **Free trial** off. Production has 14-day Clerk
+   trials on for both. They ask for a card, and switching Plans during one
+   charges at once. Running ones keep their end date.
+4. Open the pricing table as a test user. Check both Plans, monthly and
+   annual, against the table, and that no trial is offered. In development,
+   check out each of the four and look at the new row with
+   `npx convex data accountPlans --deployment $TARGET`.
+
+**2. Webhook.** In the Clerk dashboard, under Webhooks:
+
+1. Add an endpoint `https://<deployment>.convex.site/clerk/webhook` with the
+   five events listed above. The production instance needs two: one for
+   Canary, one for production.
+2. Run `npx convex env set CLERK_WEBHOOK_SECRET --deployment $TARGET` and paste
+   the endpoint's signing secret. Until it is set the endpoint answers 503, so
+   Svix retries.
+3. Send a test event from the endpoint's page and expect a 200 or, for an
+   example without a user, a 400 `malformed`. A 401 means the wrong secret.
+
+**3. Trial sync** (Canary and production only). Both must already run a build
+with `/trials/claim`.
+
+```bash
+secret="$(openssl rand -base64 32)"
+printf %s "$secret" | npx convex env set TRIAL_SYNC_SECRET --deployment prod
+printf %s "$secret" | npx convex env set TRIAL_SYNC_SECRET --deployment "$CANARY"
+unset secret
+npx convex env set TRIAL_AUTHORITY_URL https://<production>.convex.site --deployment "$CANARY"
+npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment prod
+```
+
+**4. Turn it on**, one step at a time:
+
+1. **Clients.** Release the apps that read `plans:overview` and `plans:home`,
+   then `npx convex env set PLANS_BILLING true --deployment $TARGET`.
+2. **Trials.** `npx convex env set PLANS_TRIALS true --deployment $TARGET`.
+   Start one on a test Home. On Canary, check that `npx convex data trials`
+   shows the same dates on both deployments.
+3. **Enforcement**, once Owners have had time to choose their Homes:
+   `npx convex env set PLANS_ENFORCE_HOMES true --deployment $TARGET`. Homes
+   over the limit start their 30-day grace at the next hourly sweep.
+
+To undo a step, set its switch to `false`. Homes covered again leave the grace
+at the next sweep, with their Cloud backups, if it is within the 30 days.
+
+**5. Kevin's $30 subscription.** Changing a Plan's price doesn't change what an
+existing subscriber pays. After step 1 on production and before the next
+renewal, either:
+
+- switch in the app: open the account's Billing tab, pick Nemu Cloud or Nemu
+  Cloud Plus, and check the amount at checkout; or
+- in the Clerk dashboard, under Billing, Subscriptions, open Kevin's
+  subscription, choose **Change price** (or **Change plan**) in the item's menu,
+  and pick the new price.
+
+Then check that the next payment shows the new amount, and that
+`accountPlans` has the right Plan. Moving to a cheaper Plan takes effect at the
+end of the paid period.
+
+### Reconcile with Clerk after a missed webhook
+
+First look in Clerk under Webhooks for the failed delivery, and replay it. If
+it is gone, `clerk:reconcile` reads every user's subscription from Clerk and
+corrects `accountPlans`:
+
+```bash
+npx convex env set CLERK_SECRET_KEY --deployment $TARGET   # paste the key
+npx convex run clerk:reconcile '{}' --deployment $TARGET
+npx convex run clerk:reconcile '{"accountId":"user_…"}' --deployment $TARGET   # or just one
+npx convex env remove CLERK_SECRET_KEY --deployment $TARGET
+```
+
+Use the secret key of the Clerk instance that deployment trusts: production's
+for Canary and production. It is safe to run again. It prints:
+
+- `changed`: the Accounts it corrected, with the Plan before and after.
+- `failed`: Accounts it left alone because Clerk didn't answer or sent an
+  unknown slug. Run it again for those.
+- `missing`: Accounts with a stored Plan that Clerk doesn't know. It leaves
+  them alone, because a key from the wrong instance looks the same. If the user
+  really is deleted, run `clerk:forgetAccountPlan` with the `accountId` and the
+  deletion time in milliseconds as `eventAt`.
+
+Canary and production each keep their own `accountPlans`, so run it on both.
 
 ## A local Convex backend
 
