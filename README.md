@@ -7,7 +7,9 @@
 
 # Nemu
 
-Nemu is a smart home platform that runs on hardware you own. A Controller in your home connects to Zigbee and Matter devices and stores their state and history. You control the devices from a web dashboard or a mobile app, on your home network or away from it.
+Nemu is a smart home platform that runs on hardware you own. A Controller in your home connects to Zigbee and Matter devices and stores their state and history. You control the devices from a web dashboard or a mobile app.
+
+Control on your home network is free and needs no subscription. Remote access from anywhere else, encrypted Cloud backups and push notifications for Owners about Controller health are part of the paid Plans, Nemu Cloud and Nemu Cloud Plus. Every Plan has the same end-to-end encryption. [nemu.sh/pricing](https://nemu.sh/pricing) lists the prices and limits.
 
 Nemu is in private alpha. Join the waitlist at [nemu.sh](https://nemu.sh).
 
@@ -55,7 +57,7 @@ flowchart LR
 	core --- updater
 ```
 
-Clients try a Local link to the Controller on the home network first and fall back to Relay. `nemu-core` serves the Controller API on port 6368 and talks to the device adapters over MQTT. The Updater is a systemd service that installs signed Releases and returns to the previous Release if a health check fails.
+Clients try a Local link to the Controller on the home network first and fall back to Relay, which is part of the paid Plans. `nemu-core` serves the Controller API on port 6368 and talks to the device adapters over MQTT. The Updater is a systemd service that installs signed Releases and returns to the previous Release if a health check fails.
 
 Clerk handles sign-in. Convex handles invitations, Controller registration, Local link setup, and Relay messages.
 
