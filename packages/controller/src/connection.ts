@@ -1565,8 +1565,8 @@ export class ControllerConnection {
 
     private async upgrade(signal: AbortSignal): Promise<void> {
         if (!(await this.recoveredFromPairingLoss())) return
-        const offline = this.status.mode === 'offline'
-        if (offline || this.localLinkDue()) {
+        const disconnected = this.status.mode !== 'relay'
+        if (disconnected || this.localLinkDue()) {
             if (await this.attachLocalLink(signal)) return
         }
         if (signal.aborted || this.status.mode === 'relay') return

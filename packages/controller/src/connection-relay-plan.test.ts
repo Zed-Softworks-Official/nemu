@@ -106,7 +106,7 @@ describe('A Home whose Relay needs a Plan', () => {
         const { home, connection } = uncoveredHome()
         await connection.start()
         home.lanReachable = true
-        await pass(60_000)
+        await pass(TICK_MS)
         assert.equal(connection.getStatus().mode, 'lan')
         assert.equal(home.relayRefusals, 1)
     })
