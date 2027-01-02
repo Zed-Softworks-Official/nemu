@@ -416,11 +416,12 @@ export class ControllerConnection {
     }
 
     async getDevices(): Promise<Device[]> {
-        if (!this.transport) throw notConnected('Not connected to the Home')
+        const { transport } = this
+        if (!transport) throw notConnected('Not connected to the Home')
         try {
-            return await this.transport.getDevices()
+            return await transport.getDevices()
         } catch (err) {
-            if (this.status.mode === 'lan') {
+            if (this.transport === transport && this.status.mode === 'lan') {
                 await this.fallbackToRelayOrOffline()
             }
             throw err
@@ -428,9 +429,10 @@ export class ControllerConnection {
     }
 
     async sendCommand(cmd: DeviceCommand): Promise<CommandResult> {
-        if (!this.transport) throw notConnected('Not connected to the Home')
+        const { transport } = this
+        if (!transport) throw notConnected('Not connected to the Home')
         try {
-            const result = await this.transport.sendCommand(cmd)
+            const result = await transport.sendCommand(cmd)
             if (result.error?.code === MAINTENANCE_ERROR_CODE) {
                 this.updates.checkForUpdate()
             }
@@ -442,12 +444,7 @@ export class ControllerConnection {
                 }
                 throw err
             }
-            if (this.status.mode === 'lan') {
-                await this.fallbackToRelayOrOffline()
-            } else if (this.status.mode === 'relay') {
-                this.teardownTransport()
-                this.setStatus({ mode: 'offline' })
-            }
+            await this.leave(transport)
             throw err
         }
     }
@@ -657,16 +654,12 @@ export class ControllerConnection {
     }
 
     private async readReleaseStatus(): Promise<UpdateStatusResponse> {
+        const { transport } = this
         try {
             return await this.getReleaseStatus()
         } catch (error) {
             if (controllerAnswered(error)) throw error
-            if (this.status.mode === 'lan') {
-                await this.fallbackToRelayOrOffline()
-            } else if (this.status.mode === 'relay') {
-                this.teardownTransport()
-                this.setStatus({ mode: 'offline' })
-            }
+            await this.leave(transport)
             throw error
         }
     }
@@ -780,11 +773,12 @@ export class ControllerConnection {
     }
 
     private async readingHealth<T>(read: () => Promise<T>): Promise<T> {
+        const { transport } = this
         try {
             return await read()
         } catch (err) {
             if (controllerAnswered(err)) throw err
-            if (this.status.mode === 'lan' || this.status.mode === 'relay') {
+            if (transport && this.transport === transport) {
                 await this.fallbackToRelayOrOffline()
             }
             throw err
@@ -1372,6 +1366,16 @@ export class ControllerConnection {
         })
         this.keepBackupKey(controllerId)
         return 'attached'
+    }
+
+    private async leave(failed: ControllerTransport | null): Promise<void> {
+        if (!failed || this.transport !== failed) return
+        if (this.status.mode === 'lan') {
+            await this.fallbackToRelayOrOffline()
+        } else if (this.status.mode === 'relay') {
+            this.teardownTransport()
+            this.setStatus({ mode: 'offline' })
+        }
     }
 
     private async fallbackToRelayOrOffline(): Promise<void> {
