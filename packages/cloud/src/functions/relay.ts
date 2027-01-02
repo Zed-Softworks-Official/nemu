@@ -27,6 +27,8 @@ import {
     toSealedRequest,
     toSealedToClient,
 } from '../lib/relay'
+import { envelopeBytes, MAX_REPORTED_READS, sampleUsage } from '../lib/usage'
+import { isCount } from '../lib/values'
 import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
 import type { MutationCtx, QueryCtx } from './_generated/server'
@@ -90,9 +92,18 @@ async function writeToClient(ctx: MutationCtx, input: SealedToClient) {
     }
 
     const isPush = 'counter' in header
+    const bytes = envelopeBytes(sealed)
     if (isPush) {
+        await sampleUsage(ctx, header.controllerId, {
+            relayPushes: 1,
+            relayPushBytes: bytes,
+        })
         if (!(await mayUseRelay(ctx, header.controllerId))) return null
     } else {
+        await sampleUsage(ctx, header.controllerId, {
+            relayResponses: 1,
+            relayResponseBytes: bytes,
+        })
         const answered = await ctx.db
             .query('relayMessages')
             .withIndex('by_request', (q) =>
@@ -196,6 +207,10 @@ export const send = authedMutation({
             key: header.controllerId,
             throws: true,
         })
+        await sampleUsage(ctx, header.controllerId, {
+            relayRequests: 1,
+            relayRequestBytes: envelopeBytes(sealed),
+        })
 
         return await ctx.db.insert('relayMessages', {
             kind: 'request',
@@ -252,10 +267,12 @@ export const responses = authedQuery({
 export const acknowledge = authedMutation({
     args: {
         messageIds: v.array(v.string()),
+        reads: v.optional(v.number()),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
         const routed = new Map<string, boolean>()
+        let acknowledged: string | null = null
         for (const rawId of args.messageIds) {
             const messageId = ctx.db.normalizeId('relayMessages', rawId)
             if (!messageId) continue
@@ -276,7 +293,16 @@ export const acknowledge = authedMutation({
             }
             if (allowed) {
                 await ctx.db.delete(messageId)
+                acknowledged ??= message.controllerId
             }
+        }
+        if (acknowledged !== null) {
+            await sampleUsage(ctx, acknowledged, {
+                relayAcknowledgements: 1,
+                ...(isCount(args.reads) && args.reads <= MAX_REPORTED_READS
+                    ? { relayReads: args.reads }
+                    : { relayAcknowledgementsWithoutReads: 1 }),
+            })
         }
         return null
     },

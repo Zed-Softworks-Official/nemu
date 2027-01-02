@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
 import { planValidator, subscriptionValidator } from '../lib/plans'
 import { trialValidator } from '../lib/trials'
+import { coverageValidator, USAGE_COUNTERS } from '../lib/usage'
 
 export default defineSchema({
     controllers: defineTable({
@@ -170,4 +171,18 @@ export default defineSchema({
         ])
         .index('by_account', ['accountId'])
         .index('by_expo_push_token', ['expoPushToken']),
+
+    homeUsage: defineTable({
+        controllerId: v.string(),
+        month: v.string(),
+        coverage: coverageValidator,
+        ...USAGE_COUNTERS,
+    })
+        .index('by_controller_and_month', ['controllerId', 'month', 'coverage'])
+        .index('by_month', ['month']),
+
+    usageMonths: defineTable({
+        month: v.string(),
+        daysMeasured: v.array(v.number()),
+    }).index('by_month', ['month']),
 })

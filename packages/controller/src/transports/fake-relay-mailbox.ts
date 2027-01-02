@@ -77,6 +77,7 @@ export class FakeRelayMailbox {
     readonly wire: SealedRequest[] = []
     readonly opened: Array<{ type: string } & Record<string, unknown>> = []
     readonly acks: string[][] = []
+    reportedReads = 0
     refusals = 0
     readonly queried: string[][] = []
     readonly stored: Stored[] = []
@@ -337,6 +338,7 @@ export class FakeRelayMailbox {
             if (ref === FAKE_RELAY_API.acknowledge) {
                 const messageIds = args.messageIds as string[]
                 this.acks.push(messageIds)
+                this.reportedReads += args.reads as number
                 if (this.failAcknowledge) throw new Error('offline')
                 this.take(messageIds)
                 return null

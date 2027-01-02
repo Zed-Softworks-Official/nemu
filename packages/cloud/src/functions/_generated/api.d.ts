@@ -21,6 +21,7 @@ import type * as plans from '../plans.js'
 import type * as relay from '../relay.js'
 import type * as setup from '../setup.js'
 import type * as trials from '../trials.js'
+import type * as usage from '../usage.js'
 
 import type {
     ApiFromModules,
@@ -42,6 +43,7 @@ declare const fullApi: ApiFromModules<{
     relay: typeof relay
     setup: typeof setup
     trials: typeof trials
+    usage: typeof usage
 }>
 
 /**

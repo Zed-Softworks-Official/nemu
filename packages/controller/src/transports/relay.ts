@@ -91,6 +91,7 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
     private readonly membershipRefreshMs: number
     private readonly connectTimeoutMs: number
     private membershipReadAt = Number.NEGATIVE_INFINITY
+    private unreportedReads = 0
 
     constructor(options: RelayMailboxOptions) {
         this.convex = options.convex
@@ -192,6 +193,7 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
         accessClientId: string,
         requestIds: string[]
     ): Promise<CarriedEnvelope[]> {
+        this.unreportedReads += 1
         const docs = await this.convex.query(this.api.responses, {
             controllerId: this.controllerId,
             accessClientId,
@@ -201,7 +203,12 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
     }
 
     acknowledge(ids: string[]): void {
-        acknowledgeRelayResponses(this.convex, this.api.acknowledge, ids)
+        const reads = this.unreportedReads
+        this.unreportedReads = 0
+        acknowledgeRelayResponses(this.convex, this.api.acknowledge, {
+            messageIds: ids,
+            reads,
+        })
     }
 }
 

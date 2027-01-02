@@ -361,6 +361,90 @@ If enhanced push security is on in the Expo project, run
 `npx convex env set EXPO_ACCESS_TOKEN …`. Without it, sends carry no
 access token.
 
+## Usage and what each Home costs
+
+`homeUsage` has one row per Home, month and coverage (`free`, `trial` or
+`paid`), kept for 13 months or until the Home is deleted. `usage:report`
+prices them. It is an internal function, so only someone with access to the
+deployment can run it:
+
+```bash
+npx convex run usage:report '{"month":"2027-01"}' --deployment $TARGET
+npx convex run usage:report '{"month":"2027-01","payments":{"count":12,"grossUsd":84.5}}' --deployment $TARGET
+```
+
+Take `payments`, the number of payments in the month and their total before
+fees, from Stripe. The report gives the average, median and 90th percentile
+cost per Home for each coverage, each Home's own cost, and the cost per paying
+Home with fixed costs and payment fees. A Home that changed coverage during
+the month counts once in each.
+
+### How it is counted
+
+| What | How |
+| --- | --- |
+| Requests, responses, pushes and acknowledgements | 1 in 20 is sampled, and adds 20 |
+| Response reads | The app adds how often it has read to its next acknowledgement, which is sampled with it |
+| Backup uploads, offered downloads and downloads | Each one |
+| Stored backup bytes and days | Once a day, at 00:10 UTC |
+
+A Relay poll is a query, which can't write, so it never causes a write. A
+sampled step reads the Home's coverage and writes one row: about 3.6 KB of
+database I/O on a local backend, or about 180 bytes for each Relay message on
+average. The 1 in 20 also keeps messages that arrive together from waiting on
+the same row. A Home with few messages is
+therefore only roughly right: with 1,000 requests, expect to be within about
+14% two times out of three. Totals over many Homes are much closer. Set the
+rate with `RELAY_SAMPLE_ONE_IN` (`src/lib/usage.ts`).
+
+Deploy Convex before an app that reports its reads. An older deployment
+refuses the `reads` argument, and with it the acknowledgement.
+
+Convex's own numbers can't replace this. Its log streams and usage page report
+calls and bytes for each function or day, but not for each Home. Use them to
+check the totals.
+
+### What the report doesn't know
+
+It never fills in a missing number. `gaps` lists:
+
+- `unfinished_month`: the month isn't over.
+- `days_not_measured`: days on which the daily measurement didn't run, such as
+  those before this was deployed. Nothing is scaled up to cover them.
+- `reads_not_reported`: an app too old to report its reads acknowledged
+  messages. Its Homes cost more than shown, and have `readsNotReported`.
+- `payments_not_given`: no `payments`, so there is no total per paying Home.
+
+It also leaves out:
+
+- refused requests, because a refusal undoes everything the function wrote
+- reads since an app's last acknowledgement, if it closes before the next
+- Homes deleted since, because their rows are deleted with them
+- everything else Convex runs, such as registration, Local link setup, the
+  Plan pages, scheduled jobs, database storage and the compute of HTTP actions
+- what Convex includes for free each month, so a small deployment pays less
+
+### Rates
+
+`RATE_TABLES` (`src/lib/usageRates.ts`) holds the prices, newest first, each
+named after the day they were read. To change a price, add a table in front
+and keep the old ones: `{"month":"…","rates":"2027-01-01"}` prices a month
+with an older one. `monthlyFixed` is the place for base fees, and `payment`
+for payment fees.
+
+The prices in `2027-01-01` are Convex Professional's beyond what it includes
+($2 per million function calls, $0.20 per GB of database I/O, $0.12 per GB of
+egress, $0.03 per GB of stored files a month), $25 for one Convex developer,
+$20 for Vercel Pro, and Clerk's 2.9% + $0.30 + 0.7% for each payment. Convex
+doesn't say whether its GB is decimal, so it is taken as decimal. It also
+doesn't say whether cached queries count as calls. They are counted here.
+
+`perOperation` and `databaseIoPerRelayByte` were measured on a local backend
+on 2027-01-01, for a Home with one Owner. A request and its response each
+count as two calls, because the Controller's subscription runs again for both.
+Against Convex's own log of a local run, the modeled database I/O was 17% too
+high. About half of that is reads that Convex answered from its cache.
+
 ## A local Convex backend
 
 `convex-test` runs the functions in Vitest. For checks that need a real
