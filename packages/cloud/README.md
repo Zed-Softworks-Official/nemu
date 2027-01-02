@@ -117,8 +117,11 @@ sends a `subscription.*` event with the item statuses below.
 | `ended`, `expired`, `upcoming`, `abandoned`, `incomplete`, anything else | Nothing |
 
 The best item wins. `accountPlans.endsAt` holds the `period_end` of a canceled
-Plan. Once it passes, the Account reads as Community even if no event arrives,
-and the hourly sweep starts the grace.
+Plan. Once it passes, the Account reads as Community even if no event arrives.
+`clerk:expireAccountPlan`, scheduled for that moment, rewrites the row, which
+starts the grace and updates open apps: Convex reruns a live query only when a
+row it read is written, not when time passes. `trials:expire` does the same for
+a Trial, and the hourly sweep starts any grace they missed.
 
 | Clerk slug | Plan |
 | --- | --- |

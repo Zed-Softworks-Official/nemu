@@ -327,6 +327,33 @@ describe('A Home’s Trial', () => {
         expect(await kept()).toBe(0)
     })
 
+    test('starts the grace as it ends, without waiting for the sweep', async () => {
+        const t = setup()
+        await seedHome(t)
+        await start(t)
+        await asHome(t).fetch('/backups/opt-in', {
+            method: 'POST',
+            body: JSON.stringify({ on: true }),
+        })
+        const before = await trials(t)
+        const expire = async () => {
+            await t.mutation(internal.trials.expire, { controllerId: HOME })
+            return await t.run(
+                async (ctx) =>
+                    (await ctx.db.query('cloudBackupHomes').first())
+                        ?.lapsedAt ?? null
+            )
+        }
+
+        vi.setSystemTime(START + TRIAL - 1_000)
+        expect(await expire()).toBeNull()
+        vi.setSystemTime(START + TRIAL + 1_000)
+        expect(await expire()).not.toBeNull()
+        expect(await trials(t)).toEqual(before)
+        await t.mutation(internal.trials.expire, { controllerId: OTHER_HOME })
+        expect(await trials(t)).toEqual(before)
+    })
+
     test('ends the grace of a Home whose Plan had lapsed', async () => {
         const t = setup()
         await seedHome(t)

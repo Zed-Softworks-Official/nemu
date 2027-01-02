@@ -54,6 +54,30 @@ export const setAccountPlan = internalMutation({
             await ctx.db.insert('accountPlans', next)
         }
         await reevaluateHomesOf(ctx, accountId)
+        if (args.endsAt !== undefined && args.endsAt > Date.now()) {
+            await ctx.scheduler.runAt(
+                args.endsAt,
+                internal.clerk.expireAccountPlan,
+                { accountId }
+            )
+        }
+        return null
+    },
+})
+
+export const expireAccountPlan = internalMutation({
+    args: { accountId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, { accountId }) => {
+        const row = await planRow(ctx, accountId)
+        if (row?.endsAt === undefined || row.endsAt > Date.now()) return null
+        await ctx.db.patch(row._id, {
+            plan: 'community',
+            endsAt: undefined,
+            subscription: undefined,
+            updatedAt: Date.now(),
+        })
+        await reevaluateHomesOf(ctx, accountId)
         return null
     },
 })

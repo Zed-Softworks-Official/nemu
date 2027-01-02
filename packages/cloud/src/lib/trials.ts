@@ -64,8 +64,8 @@ export const isTrialActive = (trial: Trial | null): boolean =>
 
 export async function keepTrial(ctx: MutationCtx, trial: Trial) {
     const row = await trialRow(ctx, trial.controllerId)
-    if (row) await ctx.db.replace(row._id, trial)
-    else await ctx.db.insert('trials', trial)
+    if (row) await ctx.db.delete(row._id)
+    await ctx.db.insert('trials', trial)
 }
 
 export async function callTrialPeer(

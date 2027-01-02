@@ -542,6 +542,38 @@ describe('The Clerk webhook', () => {
             expect(await upload()).toBe(403)
         })
 
+        test('a canceled Plan is written off as its period ends, unless it was renewed', async () => {
+            const t = setup()
+            await seedOptedInHome(t)
+            const periodEnd = ends()
+            const canceled = subscription('subscription.updated', [
+                { status: 'canceled', slug: 'whale', period_end: periodEnd },
+            ])
+            const expire = async () => {
+                await t.mutation(internal.clerk.expireAccountPlan, {
+                    accountId: OWNER,
+                })
+                return await planOf(t)
+            }
+            await deliver(t, canceled)
+            expect(await expire()).toBe('whale')
+
+            vi.setSystemTime(periodEnd)
+            expect(await expire()).toBe('community')
+            expect((await planRowOf(t))?.endsAt).toBeUndefined()
+            expect(await lapsedAt(t)).not.toBeNull()
+            await deliver(t, canceled)
+            expect(await planNowOf(t)).toBe('community')
+
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'active', slug: 'whale' },
+                ])
+            )
+            expect(await expire()).toBe('whale')
+        })
+
         test('subscribing again after a cancellation clears the end', async () => {
             const t = setup()
             await deliver(

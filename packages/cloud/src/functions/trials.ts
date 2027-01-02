@@ -7,6 +7,7 @@ import { rollout } from '../lib/rollout'
 import { secretsMatch } from '../lib/secrets'
 import {
     callTrialPeer,
+    isTrialActive,
     keepTrial,
     parseTrial,
     TRIAL_MS,
@@ -23,6 +24,7 @@ import {
     internalAction,
     internalMutation,
     internalQuery,
+    type MutationCtx,
 } from './_generated/server'
 
 export const heldForOwner = internalQuery({
@@ -38,6 +40,28 @@ export const heldForOwner = internalQuery({
     },
 })
 
+async function adoptTrial(ctx: MutationCtx, trial: Trial) {
+    await keepTrial(ctx, trial)
+    await reevaluate(ctx, trial.controllerId)
+    if (isTrialActive(trial)) {
+        await ctx.scheduler.runAt(trial.endsAt, internal.trials.expire, {
+            controllerId: trial.controllerId,
+        })
+    }
+}
+
+export const expire = internalMutation({
+    args: { controllerId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, { controllerId }) => {
+        const trial = await trialOf(ctx, controllerId)
+        if (!trial || isTrialActive(trial)) return null
+        await keepTrial(ctx, trial)
+        await reevaluate(ctx, controllerId)
+        return null
+    },
+})
+
 export const claim = internalMutation({
     args: { controllerId: v.string() },
     returns: trialValidator,
@@ -46,8 +70,7 @@ export const claim = internalMutation({
         if (held) return held
         const startedAt = Date.now()
         const trial = { controllerId, startedAt, endsAt: startedAt + TRIAL_MS }
-        await keepTrial(ctx, trial)
-        await reevaluate(ctx, controllerId)
+        await adoptTrial(ctx, trial)
         if (process.env.TRIAL_MIRROR_URL) {
             await ctx.scheduler.runAfter(0, internal.trials.mirror, { trial })
         }
@@ -59,8 +82,7 @@ export const record = internalMutation({
     args: { trial: trialValidator },
     returns: v.null(),
     handler: async (ctx, { trial }) => {
-        await keepTrial(ctx, trial)
-        await reevaluate(ctx, trial.controllerId)
+        await adoptTrial(ctx, trial)
         return null
     },
 })
