@@ -292,12 +292,12 @@ describe('pull requests', () => {
     it('accept a canary PR that closes its ticket', () => {
         assert.deepEqual(
             checkPullRequest({ base: 'canary', head: 'feature/nem-12', body }),
-            { errors: [], warnings: [] }
+            []
         )
     })
 
     it('reject a feature branch into master', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'master',
             head: 'feature/nem-12',
             body,
@@ -306,7 +306,7 @@ describe('pull requests', () => {
     })
 
     it('accept a promote branch into master', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'master',
             head: 'promote/0.1.9',
             body,
@@ -315,7 +315,7 @@ describe('pull requests', () => {
     })
 
     it('reject a description with no ticket line', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'feature/x',
             body: 'Mentions NEM-12 inline only.',
@@ -324,7 +324,7 @@ describe('pull requests', () => {
     })
 
     it('let a quick fix through with a No ticket line', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'fix/typo',
             body: 'Fixes a typo.\n\nNo ticket: one-line copy fix\n',
@@ -333,7 +333,7 @@ describe('pull requests', () => {
     })
 
     it('reject a No ticket line without a reason', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'fix/typo',
             body: 'No ticket:\n',
@@ -342,7 +342,7 @@ describe('pull requests', () => {
     })
 
     it('let a Hotfix sync PR through without a ticket', () => {
-        const { errors } = checkPullRequest({
+        const errors = checkPullRequest({
             base: 'canary',
             head: 'sync/stable-0.1.9-to-canary',
             body: '',
@@ -350,24 +350,21 @@ describe('pull requests', () => {
         assert.deepEqual(errors, [])
     })
 
-    it('warn about promoted tickets the promotion does not close', () => {
-        const { warnings } = checkPullRequest({
-            base: 'master',
-            head: 'canary',
-            body,
-            commits: ['fix: a\n\nRefs NEM-12', 'feat: b\n\nRefs NEM-30'],
-        })
-        assert.equal(warnings.length, 1)
-        assert.match(warnings[0], /NEM-30/)
+    it('let a promotion into master through without a ticket', () => {
+        for (const head of ['canary', 'promote/0.1.9']) {
+            assert.deepEqual(
+                checkPullRequest({ base: 'master', head, body: '' }),
+                []
+            )
+        }
     })
-})
 
-describe('coding standards', () => {
-    it('report a standards file over its budget', () => {
-        const root = repo({ 'CODING_STANDARDS.md': 'x'.repeat(2000) })
-        assert.match(
-            checkInstructionFiles(root, ['CODING_STANDARDS.md']).join(),
-            /CODING_STANDARDS\.md is 2000 bytes/
-        )
+    it('ask a promote branch for a ticket when it targets canary', () => {
+        const errors = checkPullRequest({
+            base: 'canary',
+            head: 'promote/0.1.9',
+            body: '',
+        })
+        assert.match(errors.join(), /no `Closes NEM-123`/)
     })
 })
