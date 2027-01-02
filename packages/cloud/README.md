@@ -179,10 +179,13 @@ sends a `subscription.*` event with the item statuses below.
 | `active`, also with `is_free_trial` | The Plan, until an event says otherwise |
 | `canceled`, `trialing` | The Plan until the item's `period_end`; nothing without one |
 | `past_due` | Nothing. The Home's 30-day grace starts at once, and ends if the payment succeeds |
-| `ended`, `expired`, `upcoming`, `abandoned`, `incomplete`, anything else | Nothing |
+| `upcoming` | The Plan that follows a `canceled` one when it ends. Nothing by itself |
+| `ended`, `expired`, `abandoned`, `incomplete`, anything else | Nothing |
 
 The best item wins. `accountPlans.endsAt` holds the `period_end` of a canceled
-Plan. Once it passes, the Account reads as Community even if no event arrives.
+Plan. Once it passes, the Account reads as Community even if no event arrives,
+or as the Plan in `accountPlans.next` after a scheduled downgrade. So a late
+event leaves no gap in coverage, and a failed payment still ends the new Plan.
 `clerk:expireAccountPlan`, scheduled for that moment, rewrites the row, which
 starts the grace and updates open apps: Convex reruns a live query only when a
 row it read is written, not when time passes. `trials:expire` does the same for
@@ -299,8 +302,11 @@ npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment pr
 
 **4. Turn it on**, one step at a time:
 
-1. **Clients.** Release the apps that read `plans:overview` and `plans:home`,
-   then `npx convex env set PLANS_BILLING true --deployment $TARGET`.
+1. **Clients.** Release the apps that read `plans:overview` and `plans:home`.
+   Leave `PLANS_BILLING` off until NEM-646 decides who takes the payments. Then
+   `npx convex env set PLANS_BILLING true --deployment $TARGET`. The switch
+   hides Nemu's own buttons only. Clerk's Billing tab at `/account/billing`
+   sells whatever Plans are public in Clerk, so hide those there too.
 2. **Trials.** `npx convex env set PLANS_TRIALS true --deployment $TARGET`.
    Start one on a test Home. On Canary, check that `npx convex data trials`
    shows the same dates on both deployments.

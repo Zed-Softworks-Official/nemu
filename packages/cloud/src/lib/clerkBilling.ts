@@ -1,10 +1,16 @@
 import { planForSlug } from './clerkPlans'
-import { type AccountSubscription, type Plan, planRank } from './plans'
+import {
+    type AccountSubscription,
+    type NextPlan,
+    type Plan,
+    planRank,
+} from './plans'
 import { isCount, isRecord } from './values'
 
 export type PlanStanding = {
     plan: Plan
     endsAt?: number
+    next?: NextPlan
     subscription?: AccountSubscription
 }
 
@@ -37,6 +43,17 @@ function subscriptionOf(
     }
 }
 
+function upcomingPlan(items: unknown[]): NextPlan | undefined {
+    for (const item of items) {
+        if (!isRecord(item) || item.status !== 'upcoming') continue
+        const slug = slugOf(item)
+        const plan = slug === null ? null : planForSlug(slug)
+        if (plan === null || plan === 'community') continue
+        return { plan, subscription: subscriptionOf(item, 'active') }
+    }
+    return undefined
+}
+
 export function planStanding(
     items: unknown[],
     now: number
@@ -67,7 +84,9 @@ export function planStanding(
     }
     return {
         plan,
-        ...(Number.isFinite(until) ? { endsAt: until } : {}),
+        ...(Number.isFinite(until)
+            ? { endsAt: until, next: upcomingPlan(items) }
+            : {}),
         subscription,
     }
 }

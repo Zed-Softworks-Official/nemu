@@ -25,6 +25,13 @@ export const subscriptionValidator = v.object({
 
 export type AccountSubscription = Infer<typeof subscriptionValidator>
 
+export const nextPlanValidator = v.object({
+    plan: planValidator,
+    subscription: subscriptionValidator,
+})
+
+export type NextPlan = Infer<typeof nextPlanValidator>
+
 export const planRank = (plan: Plan): number => PLANS.indexOf(plan)
 
 export async function planRow(ctx: QueryCtx, accountId: string) {
@@ -36,7 +43,9 @@ export async function planRow(ctx: QueryCtx, accountId: string) {
 
 export function planNow(row: Doc<'accountPlans'> | null): Plan {
     if (!row) return 'community'
-    if (row.endsAt !== undefined && row.endsAt <= Date.now()) return 'community'
+    if (row.endsAt !== undefined && row.endsAt <= Date.now()) {
+        return row.next?.plan ?? 'community'
+    }
     return row.plan
 }
 

@@ -76,6 +76,7 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'accountId',
         'plan',
         'endsAt',
+        'next',
         'subscription',
         'eventAt',
         'updatedAt',

@@ -10,6 +10,7 @@ import { forgetAccountHealthPush } from '../lib/healthPush'
 import { json, jsonError } from '../lib/http'
 import {
     chosenHomes,
+    nextPlanValidator,
     type Plan,
     planNow,
     planRow,
@@ -39,6 +40,7 @@ export const setAccountPlan = internalMutation({
         eventAt: v.number(),
         plan: planValidator,
         endsAt: v.optional(v.number()),
+        next: v.optional(nextPlanValidator),
         subscription: v.optional(subscriptionValidator),
     },
     returns: v.null(),
@@ -72,9 +74,10 @@ export const expireAccountPlan = internalMutation({
         const row = await planRow(ctx, accountId)
         if (row?.endsAt === undefined || row.endsAt > Date.now()) return null
         await ctx.db.patch(row._id, {
-            plan: 'community',
+            plan: row.next?.plan ?? 'community',
             endsAt: undefined,
-            subscription: undefined,
+            next: undefined,
+            subscription: row.next?.subscription,
             updatedAt: Date.now(),
         })
         await reevaluateHomesOf(ctx, accountId)

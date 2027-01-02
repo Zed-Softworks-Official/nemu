@@ -33,7 +33,9 @@ const nullableNumber = v.union(v.number(), v.null())
 
 function subscriptionView(row: Doc<'accountPlans'> | null) {
     if (!row?.subscription) return null
-    if (row.endsAt !== undefined && row.endsAt <= Date.now()) return null
+    if (row.endsAt !== undefined && row.endsAt <= Date.now()) {
+        return row.next ? { ...row.next.subscription, periodEnd: null } : null
+    }
     return { ...row.subscription, periodEnd: row.endsAt ?? null }
 }
 

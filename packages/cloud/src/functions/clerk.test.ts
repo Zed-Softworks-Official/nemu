@@ -637,6 +637,15 @@ describe('The Clerk webhook', () => {
             expect(await planNowOf(t)).toBe('whale')
 
             vi.setSystemTime(periodEnd)
+            expect(await planNowOf(t)).toBe('supporter')
+            await t.mutation(internal.clerk.expireAccountPlan, {
+                accountId: OWNER,
+            })
+            expect(await planRowOf(t)).toMatchObject({
+                plan: 'supporter',
+                subscription: { status: 'active', canceledAt: null },
+            })
+
             await deliver(
                 t,
                 subscription('subscription.updated', [
@@ -645,6 +654,33 @@ describe('The Clerk webhook', () => {
                 ])
             )
             expect(await planNowOf(t)).toBe('supporter')
+        })
+
+        test('a downgrade whose payment fails ends the lower Plan too', async () => {
+            const t = setup()
+            const periodEnd = ends()
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'upcoming', slug: 'supporter' },
+                    {
+                        status: 'canceled',
+                        slug: 'whale',
+                        period_end: periodEnd,
+                    },
+                ])
+            )
+            vi.setSystemTime(periodEnd)
+            expect(await planNowOf(t)).toBe('supporter')
+
+            await deliver(
+                t,
+                subscription('subscription.pastDue', [
+                    { status: 'past_due', slug: 'supporter' },
+                    { status: 'ended', slug: 'whale', period_end: periodEnd },
+                ])
+            )
+            expect(await planNowOf(t)).toBe('community')
         })
 
         test('a past due subscription is Community and says so', async () => {

@@ -1,6 +1,10 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
-import { planValidator, subscriptionValidator } from '../lib/plans'
+import {
+    nextPlanValidator,
+    planValidator,
+    subscriptionValidator,
+} from '../lib/plans'
 import { trialValidator } from '../lib/trials'
 import { coverageValidator, USAGE_COUNTERS } from '../lib/usage'
 
@@ -105,6 +109,7 @@ export default defineSchema({
         accountId: v.string(),
         plan: planValidator,
         endsAt: v.optional(v.number()),
+        next: v.optional(nextPlanValidator),
         subscription: v.optional(subscriptionValidator),
         eventAt: v.optional(v.number()),
         updatedAt: v.number(),
