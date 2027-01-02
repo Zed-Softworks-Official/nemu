@@ -2,6 +2,7 @@ import rateLimiter from '@convex-dev/rate-limiter/test'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import { accountPlan } from '../lib/plans'
 import { internal } from './_generated/api'
 import { DELETION_KEPT_MS } from './clerk'
 import schema from './schema'
@@ -10,6 +11,7 @@ const modules = import.meta.glob('./**/*.*s')
 
 const HOME = 'nemu_0123456789abcdef'
 const OWNER = 'user_owner'
+const DAY = 24 * 60 * 60 * 1000
 const SECRET_BYTES = new Uint8Array(32).fill(5)
 const SECRET = `whsec_${btoa(String.fromCharCode(...SECRET_BYTES))}`
 
@@ -84,9 +86,11 @@ async function deliver(
     return { status: response.status, body: await response.json() }
 }
 
+type Item = { status: string; slug: string } & Record<string, unknown>
+
 function subscription(
     type: string,
-    items: Array<{ status: string; slug: string }>,
+    items: Item[],
     userId = OWNER,
     timestamp = Date.now()
 ) {
@@ -97,8 +101,8 @@ function subscription(
         data: {
             object: 'commerce_subscription',
             payer: { user_id: userId },
-            items: items.map(({ status, slug }) => ({
-                status,
+            items: items.map(({ slug, ...item }) => ({
+                ...item,
                 plan: { slug, name: slug },
             })),
         },
@@ -114,14 +118,65 @@ function userDeleted(userId = OWNER, timestamp = Date.now()) {
     }
 }
 
+async function planRowOf(t: TestConvex, accountId = OWNER) {
+    return await t.run(
+        async (ctx) =>
+            await ctx.db
+                .query('accountPlans')
+                .withIndex('by_account', (q) => q.eq('accountId', accountId))
+                .unique()
+    )
+}
+
 async function planOf(t: TestConvex, accountId = OWNER) {
-    return await t.run(async (ctx) => {
-        const row = await ctx.db
-            .query('accountPlans')
-            .withIndex('by_account', (q) => q.eq('accountId', accountId))
-            .unique()
-        return row?.plan ?? null
+    return (await planRowOf(t, accountId))?.plan ?? null
+}
+
+async function planNowOf(t: TestConvex, accountId = OWNER) {
+    return await t.run(async (ctx) => await accountPlan(ctx, accountId))
+}
+
+const asHome = (t: TestConvex) =>
+    t.withIdentity({ subject: HOME, issuer: CONTROLLER_JWT_ISSUER })
+
+async function seedOptedInHome(t: TestConvex) {
+    await t.run(async (ctx) => {
+        await ctx.db.insert('controllers', {
+            controllerId: HOME,
+            publicKey: 'key',
+            name: 'Home',
+            registeredAt: Date.now(),
+        })
+        await ctx.db.insert('membershipRoutes', {
+            controllerId: HOME,
+            identityEpoch: 1,
+            membershipId: 'membership-1',
+            accountId: OWNER,
+            state: 'active',
+            role: 'owner',
+            sequence: 1,
+            accessClientIds: ['access-client-1'],
+            signature: 'signature',
+        })
     })
+    await deliver(
+        t,
+        subscription('subscription.created', [
+            { status: 'active', slug: 'supporter' },
+        ])
+    )
+    const optIn = await asHome(t).fetch('/backups/opt-in', {
+        method: 'POST',
+        body: JSON.stringify({ on: true }),
+    })
+    expect(optIn.status).toBe(200)
+}
+
+async function lapsedAt(t: TestConvex) {
+    return await t.run(
+        async (ctx) =>
+            (await ctx.db.query('cloudBackupHomes').first())?.lapsedAt ?? null
+    )
 }
 
 describe('The Clerk webhook', () => {
@@ -367,38 +422,7 @@ describe('The Clerk webhook', () => {
 
     test('a Plan change re-evaluates every Home the Account owns', async () => {
         const t = setup()
-        await t.run(async (ctx) => {
-            await ctx.db.insert('controllers', {
-                controllerId: HOME,
-                publicKey: 'key',
-                name: 'Home',
-                registeredAt: Date.now(),
-            })
-            await ctx.db.insert('membershipRoutes', {
-                controllerId: HOME,
-                identityEpoch: 1,
-                membershipId: 'membership-1',
-                accountId: OWNER,
-                state: 'active',
-                role: 'owner',
-                sequence: 1,
-                accessClientIds: ['access-client-1'],
-                signature: 'signature',
-            })
-        })
-        await deliver(
-            t,
-            subscription('subscription.created', [
-                { status: 'active', slug: 'supporter' },
-            ])
-        )
-        const optIn = await t
-            .withIdentity({ subject: HOME, issuer: CONTROLLER_JWT_ISSUER })
-            .fetch('/backups/opt-in', {
-                method: 'POST',
-                body: JSON.stringify({ on: true }),
-            })
-        expect(optIn.status).toBe(200)
+        await seedOptedInHome(t)
 
         await deliver(
             t,
@@ -407,11 +431,235 @@ describe('The Clerk webhook', () => {
             ])
         )
 
-        const home = await t.run(async (ctx) =>
-            ctx.db.query('cloudBackupHomes').first()
-        )
-        expect(home?.lapsedAt).toBeGreaterThanOrEqual(Date.now())
-        expect(home?.lapsedAt).toBeLessThan(Date.now() + 1_000)
+        expect(await lapsedAt(t)).toBeGreaterThanOrEqual(Date.now())
+        expect(await lapsedAt(t)).toBeLessThan(Date.now() + 1_000)
+    })
+
+    describe('item states', () => {
+        const ends = () => Date.now() + 10 * DAY
+
+        test.each([
+            ['active', {}, 'supporter'],
+            ['active', { is_free_trial: true }, 'supporter'],
+            ['active', { period_end: 1 }, 'supporter'],
+            ['trialing', { period_end: ends }, 'supporter'],
+            ['trialing', { period_end: () => Date.now() }, 'community'],
+            ['trialing', {}, 'community'],
+            ['canceled', { period_end: ends }, 'supporter'],
+            ['canceled', { period_end: () => Date.now() }, 'community'],
+            ['canceled', { period_end: null }, 'community'],
+            ['ended', { period_end: ends }, 'community'],
+            ['expired', { period_end: ends }, 'community'],
+            ['upcoming', { period_end: ends }, 'community'],
+            ['past_due', { period_end: ends }, 'community'],
+            ['abandoned', { period_end: ends }, 'community'],
+            ['incomplete', { period_end: ends }, 'community'],
+        ] as const)('%s %o gives %s', async (status, fields, plan) => {
+            const t = setup()
+            const item = Object.fromEntries(
+                Object.entries(fields).map(([name, value]) => [
+                    name,
+                    typeof value === 'function' ? value() : value,
+                ])
+            )
+
+            expect(
+                await deliver(
+                    t,
+                    subscription('subscription.updated', [
+                        { status, slug: 'supporter', ...item },
+                    ])
+                )
+            ).toEqual({ status: 200, body: { ok: true } })
+
+            expect(await planNowOf(t)).toBe(plan)
+        })
+
+        test('a canceled Plan keeps its Home covered until the paid period ends, then starts the grace at the next sweep', async () => {
+            const t = setup()
+            await seedOptedInHome(t)
+            const canceledAt = Date.now()
+            const periodEnd = canceledAt + 10 * DAY
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    {
+                        status: 'canceled',
+                        slug: 'supporter',
+                        plan_period: 'month',
+                        period_end: periodEnd,
+                        canceled_at: canceledAt,
+                    },
+                    { status: 'upcoming', slug: 'free_user' },
+                ])
+            )
+            const upload = async () =>
+                (
+                    await asHome(t).fetch('/backups/upload-url', {
+                        method: 'POST',
+                    })
+                ).status
+
+            vi.setSystemTime(periodEnd - 1_000)
+            await t.mutation(internal.cloudBackups.sweep, {})
+            expect(await planNowOf(t)).toBe('supporter')
+            expect(await lapsedAt(t)).toBeNull()
+            expect(await upload()).toBe(200)
+            expect(await planRowOf(t)).toMatchObject({
+                endsAt: periodEnd,
+                subscription: {
+                    interval: 'month',
+                    status: 'active',
+                    canceledAt,
+                },
+            })
+
+            vi.setSystemTime(periodEnd)
+            expect(await planNowOf(t)).toBe('community')
+            await t.mutation(internal.cloudBackups.sweep, {})
+            expect(await lapsedAt(t)).toBeGreaterThanOrEqual(periodEnd)
+            expect(await upload()).toBe(403)
+        })
+
+        test('subscribing again after a cancellation clears the end', async () => {
+            const t = setup()
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'canceled', slug: 'whale', period_end: ends() },
+                ])
+            )
+            await deliver(
+                t,
+                subscription(
+                    'subscription.updated',
+                    [{ status: 'active', slug: 'whale' }],
+                    OWNER,
+                    Date.now() + 1
+                )
+            )
+
+            vi.advanceTimersByTime(40 * DAY)
+            expect(await planNowOf(t)).toBe('whale')
+        })
+
+        test('a deferred downgrade keeps the higher Plan until its period ends', async () => {
+            const t = setup()
+            const periodEnd = ends()
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'upcoming', slug: 'supporter' },
+                    {
+                        status: 'canceled',
+                        slug: 'whale',
+                        period_end: periodEnd,
+                    },
+                ])
+            )
+            expect(await planNowOf(t)).toBe('whale')
+
+            vi.setSystemTime(periodEnd)
+            await deliver(
+                t,
+                subscription('subscription.updated', [
+                    { status: 'active', slug: 'supporter' },
+                    { status: 'ended', slug: 'whale', period_end: periodEnd },
+                ])
+            )
+            expect(await planNowOf(t)).toBe('supporter')
+        })
+
+        test('a past due subscription is Community and says so', async () => {
+            const t = setup()
+            await deliver(
+                t,
+                subscription('subscription.pastDue', [
+                    {
+                        status: 'past_due',
+                        slug: 'whale',
+                        plan_period: 'annual',
+                    },
+                ])
+            )
+
+            expect(await planRowOf(t)).toMatchObject({
+                plan: 'community',
+                subscription: {
+                    interval: 'annual',
+                    status: 'past_due',
+                    canceledAt: null,
+                },
+            })
+        })
+
+        test('an unknown slug still paid for after a cancellation is refused', async () => {
+            const t = setup()
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+
+            expect(
+                await deliver(
+                    t,
+                    subscription('subscription.updated', [
+                        {
+                            status: 'canceled',
+                            slug: 'nemu-cloud-max',
+                            period_end: ends(),
+                        },
+                    ])
+                )
+            ).toEqual({ status: 503, body: { error: 'unknown_plan' } })
+        })
+
+        test('the same event delivered again, even after the period ended, changes nothing', async () => {
+            const t = setup()
+            const event = subscription('subscription.updated', [
+                { status: 'canceled', slug: 'whale', period_end: ends() },
+            ])
+            await deliver(t, event)
+            await deliver(t, event)
+            expect(await planNowOf(t)).toBe('whale')
+            expect(
+                await t.run(async (ctx) =>
+                    ctx.db.query('accountPlans').collect()
+                )
+            ).toHaveLength(1)
+
+            vi.advanceTimersByTime(11 * DAY)
+            expect(await planNowOf(t)).toBe('community')
+            await deliver(t, event)
+            expect(await planNowOf(t)).toBe('community')
+        })
+
+        test('an event about one item never replaces the Account’s Plan', async () => {
+            const t = setup()
+            await deliver(
+                t,
+                subscription('subscription.created', [
+                    { status: 'active', slug: 'whale' },
+                ])
+            )
+
+            for (const type of [
+                'subscriptionItem.canceled',
+                'subscriptionItem.ended',
+                'subscriptionItem.active',
+            ]) {
+                expect(
+                    await deliver(t, {
+                        type,
+                        object: 'event',
+                        timestamp: Date.now() + 1,
+                        data: {
+                            status: 'ended',
+                            plan: { slug: 'supporter' },
+                            payer: { user_id: OWNER },
+                        },
+                    })
+                ).toEqual({ status: 200, body: { ok: true } })
+                expect(await planNowOf(t), type).toBe('whale')
+            }
+        })
     })
 
     test('refuses a bad signature, a wrong secret and a stale timestamp', async () => {

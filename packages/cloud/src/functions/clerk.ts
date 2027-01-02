@@ -2,7 +2,12 @@ import { v } from 'convex/values'
 import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
 import { reevaluate } from '../lib/cloudBackups'
 import { json, jsonError } from '../lib/http'
-import { homesOwnedBy, planValidator } from '../lib/plans'
+import {
+    homesOwnedBy,
+    planRow,
+    planValidator,
+    subscriptionValidator,
+} from '../lib/plans'
 import { internal } from './_generated/api'
 import {
     httpAction,
@@ -14,13 +19,6 @@ async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
     for (const controllerId of await homesOwnedBy(ctx, accountId)) {
         await reevaluate(ctx, controllerId)
     }
-}
-
-async function planRow(ctx: MutationCtx, accountId: string) {
-    return await ctx.db
-        .query('accountPlans')
-        .withIndex('by_account', (q) => q.eq('accountId', accountId))
-        .unique()
 }
 
 async function deletion(ctx: MutationCtx, accountId: string) {
@@ -35,23 +33,21 @@ export const setAccountPlan = internalMutation({
         accountId: v.string(),
         eventAt: v.number(),
         plan: planValidator,
+        endsAt: v.optional(v.number()),
+        subscription: v.optional(subscriptionValidator),
     },
     returns: v.null(),
-    handler: async (ctx, { accountId, plan, eventAt }) => {
+    handler: async (ctx, args) => {
+        const { accountId, eventAt } = args
         const deleted = await deletion(ctx, accountId)
         if (deleted && eventAt < deleted.deletedAt) return null
         const row = await planRow(ctx, accountId)
         if (row?.eventAt !== undefined && eventAt < row.eventAt) return null
-        const updatedAt = Date.now()
+        const next = { ...args, updatedAt: Date.now() }
         if (row) {
-            await ctx.db.patch(row._id, { plan, eventAt, updatedAt })
+            await ctx.db.replace(row._id, next)
         } else {
-            await ctx.db.insert('accountPlans', {
-                accountId,
-                plan,
-                eventAt,
-                updatedAt,
-            })
+            await ctx.db.insert('accountPlans', next)
         }
         await reevaluateHomesOf(ctx, accountId)
         return null
@@ -135,8 +131,8 @@ export const clerkWebhookHttp = httpAction(async (ctx, req) => {
         if (event.kind === 'plan') {
             await ctx.runMutation(internal.clerk.setAccountPlan, {
                 accountId: event.accountId,
-                plan: event.plan,
                 eventAt: event.eventAt,
+                ...event.standing,
             })
         } else if (event.kind === 'forget') {
             await ctx.runMutation(internal.clerk.forgetAccountPlan, {

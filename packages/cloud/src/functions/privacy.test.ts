@@ -72,7 +72,14 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'deleteAt',
     ],
     openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
-    accountPlans: ['accountId', 'plan', 'eventAt', 'updatedAt'],
+    accountPlans: [
+        'accountId',
+        'plan',
+        'endsAt',
+        'subscription',
+        'eventAt',
+        'updatedAt',
+    ],
     deletedAccounts: ['accountId', 'deletedAt'],
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
     cloudBackups: [

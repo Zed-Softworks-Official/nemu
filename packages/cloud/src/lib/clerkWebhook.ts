@@ -1,4 +1,9 @@
-import { bestPlan, type Plan, planForSlug } from './plans'
+import {
+    isRecord,
+    isTime,
+    type PlanStanding,
+    planStanding,
+} from './clerkBilling'
 
 export const WEBHOOK_TOLERANCE_MS = 5 * 60 * 1000
 
@@ -63,7 +68,7 @@ export type PlanEvent =
     | {
           kind: 'plan'
           accountId: string
-          plan: Plan
+          standing: PlanStanding
           eventAt: number
       }
     | {
@@ -81,20 +86,14 @@ const SUBSCRIPTION_EVENTS = new Set([
     'subscription.pastDue',
 ])
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-    typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const isEventTime = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-
-export function planEvent(event: unknown): PlanEvent | null {
+export function planEvent(event: unknown, now = Date.now()): PlanEvent | null {
     if (!isRecord(event) || typeof event.type !== 'string') return null
     const data = event.data
     if (event.type === 'user.deleted') {
         if (
             !isRecord(data) ||
             typeof data.id !== 'string' ||
-            !isEventTime(event.timestamp)
+            !isTime(event.timestamp)
         ) {
             return null
         }
@@ -106,25 +105,18 @@ export function planEvent(event: unknown): PlanEvent | null {
         !isRecord(data.payer) ||
         typeof data.payer.user_id !== 'string' ||
         !Array.isArray(data.items) ||
-        !isEventTime(event.timestamp)
+        !isTime(event.timestamp)
     ) {
         return null
     }
-    const plans: Plan[] = []
-    for (const item of data.items) {
-        if (!isRecord(item) || item.status !== 'active') continue
-        const slug =
-            isRecord(item.plan) && typeof item.plan.slug === 'string'
-                ? item.plan.slug
-                : null
-        const plan = slug === null ? null : planForSlug(slug)
-        if (plan === null) return { kind: 'unknown_plan', slug }
-        plans.push(plan)
+    const standing = planStanding(data.items, now)
+    if ('unknownSlug' in standing) {
+        return { kind: 'unknown_plan', slug: standing.unknownSlug }
     }
     return {
         kind: 'plan',
         accountId: data.payer.user_id,
-        plan: bestPlan(plans),
+        standing,
         eventAt: event.timestamp,
     }
 }

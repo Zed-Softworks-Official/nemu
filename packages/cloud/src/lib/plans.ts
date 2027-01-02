@@ -1,11 +1,21 @@
 import { PLANS, type Plan } from '@nemu/protocol/plans'
+import { type Infer, v } from 'convex/values'
 import { literals } from 'convex-helpers/validators'
+import type { Doc } from '../functions/_generated/dataModel'
 import type { QueryCtx } from '../functions/_generated/server'
 import { currentEpoch } from './membershipRoutes'
 
 export { PLANS, type Plan }
 
 export const planValidator = literals(...PLANS)
+
+export const subscriptionValidator = v.object({
+    interval: v.union(v.literal('month'), v.literal('annual'), v.null()),
+    status: v.union(v.literal('active'), v.literal('past_due')),
+    canceledAt: v.union(v.number(), v.null()),
+})
+
+export type AccountSubscription = Infer<typeof subscriptionValidator>
 
 export const PLAN_RETENTION: Record<Plan, number> = {
     community: 0,
@@ -28,23 +38,26 @@ export function planForSlug(slug: string): Plan | null {
         : null
 }
 
-export function bestPlan(plans: Iterable<Plan>): Plan {
-    let best: Plan = 'community'
-    for (const plan of plans) {
-        if (PLANS.indexOf(plan) > PLANS.indexOf(best)) best = plan
-    }
-    return best
+export const planRank = (plan: Plan): number => PLANS.indexOf(plan)
+
+export async function planRow(ctx: QueryCtx, accountId: string) {
+    return await ctx.db
+        .query('accountPlans')
+        .withIndex('by_account', (q) => q.eq('accountId', accountId))
+        .unique()
+}
+
+export function planNow(row: Doc<'accountPlans'> | null): Plan {
+    if (!row) return 'community'
+    if (row.endsAt !== undefined && row.endsAt <= Date.now()) return 'community'
+    return row.plan
 }
 
 export async function accountPlan(
     ctx: QueryCtx,
     accountId: string
 ): Promise<Plan> {
-    const row = await ctx.db
-        .query('accountPlans')
-        .withIndex('by_account', (q) => q.eq('accountId', accountId))
-        .unique()
-    return row?.plan ?? 'community'
+    return planNow(await planRow(ctx, accountId))
 }
 
 export async function homeOwners(
@@ -113,8 +126,10 @@ export async function homeEntitlement(
     controllerId: string
 ): Promise<Entitlement> {
     const owners = await homeOwners(ctx, controllerId)
-    const plans: Plan[] = []
-    for (const owner of owners) plans.push(await accountPlan(ctx, owner))
-    const plan = bestPlan(plans)
+    let plan: Plan = 'community'
+    for (const owner of owners) {
+        const ownerPlan = await accountPlan(ctx, owner)
+        if (planRank(ownerPlan) > planRank(plan)) plan = ownerPlan
+    }
     return { plan, retention: PLAN_RETENTION[plan] }
 }
