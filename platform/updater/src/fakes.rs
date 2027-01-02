@@ -111,6 +111,10 @@ impl ContainerRuntime for FakeRuntime {
         self.call("rerun-matter-trust-roots".to_string())
     }
 
+    fn host_unit_outdated(&self, _binary: crate::HostBinary) -> bool {
+        false
+    }
+
     fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
         Ok(())
     }

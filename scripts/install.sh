@@ -634,6 +634,36 @@ EOF
   systemctl restart nemu-updater.service
 }
 
+# What the units of the Log reader, Archiver and Restarter share. What only one
+# of them may do is in its own unit. host_binary.rs in the Updater writes the
+# same units.
+HOST_DAEMON_SANDBOX='Environment=DOCKER_CONFIG=/tmp/docker
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=disconnected
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=identity
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=strict
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=@chown'
+
 # Installs the Log reader the Release carries and (re)starts nemu-logs.service.
 # It runs as root to read Docker's and journald's logs, and hands its socket
 # under run/ to nemu-core's uid (ADR-0042).
@@ -654,6 +684,12 @@ Environment=NEMU_DIR=${INSTALL_DIR}
 ExecStart=${LOG_READER_BIN}
 Restart=always
 RestartSec=5
+${HOST_DAEMON_SANDBOX}
+ReadWritePaths=${INSTALL_DIR}/run
+CapabilityBoundingSet=CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any
 
 [Install]
 WantedBy=multi-user.target
@@ -683,6 +719,12 @@ Environment=NEMU_DIR=${INSTALL_DIR}
 ExecStart=${ARCHIVER_BIN}
 Restart=always
 RestartSec=5
+${HOST_DAEMON_SANDBOX}
+ReadWritePaths=${INSTALL_DIR}
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProcSubset=pid
+SystemCallFilter=setpriority ioprio_set
 
 [Install]
 WantedBy=multi-user.target
@@ -712,6 +754,13 @@ Environment=NEMU_DIR=${INSTALL_DIR}
 ExecStart=${RESTARTER_BIN}
 Restart=always
 RestartSec=5
+${HOST_DAEMON_SANDBOX}
+ReadWritePaths=${INSTALL_DIR}/run ${INSTALL_DIR}/restarter ${INSTALL_DIR}/updater
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProcSubset=pid
 
 [Install]
 WantedBy=multi-user.target

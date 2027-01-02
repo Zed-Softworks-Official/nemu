@@ -354,6 +354,7 @@ impl HostOps {
         std::thread::spawn(move || {
             ops.resume_os_update();
             ops.busy.store(false, Ordering::SeqCst);
+            ops.renew_host_units();
             ops.install_missing_host_binaries();
             loop {
                 ops.follow_zigbee_coordinator();
@@ -375,6 +376,15 @@ impl HostOps {
         });
         if let Err(error) = resumed {
             eprintln!("updater: could not finish an OS update yet: {error}");
+        }
+    }
+
+    fn renew_host_units(&self) {
+        let result = crate::host::with_host_env(&self.controller_dir, |env| {
+            crate::install::renew_host_units(&self.controller_dir, env)
+        });
+        if let Err(error) = result {
+            eprintln!("updater: could not renew a host daemon's unit: {error}");
         }
     }
 

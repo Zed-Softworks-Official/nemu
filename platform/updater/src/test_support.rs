@@ -174,6 +174,7 @@ pub(crate) struct World {
     pub(crate) docker_down: AtomicBool,
     pub(crate) unstartable: Mutex<Vec<String>>,
     pub(crate) host_binaries_down: Mutex<Vec<crate::HostBinary>>,
+    pub(crate) outdated_units: Mutex<Vec<crate::HostBinary>>,
     kill_at: Mutex<Option<(String, usize)>>,
 }
 
@@ -209,6 +210,7 @@ impl World {
             docker_down: AtomicBool::new(false),
             unstartable: Mutex::new(Vec::new()),
             host_binaries_down: Mutex::new(Vec::new()),
+            outdated_units: Mutex::new(Vec::new()),
             kill_at: Mutex::new(None),
         }
     }
@@ -561,6 +563,13 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
+    fn host_unit_outdated(&self, binary: crate::HostBinary) -> bool {
+        self.outdated_units
+            .lock()
+            .expect("outdated")
+            .contains(&binary)
+    }
+
     fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
         if let Some(hook) = self.enable_hook.lock().expect("hook").as_ref() {
             hook();
@@ -578,6 +587,10 @@ impl crate::install::ContainerRuntime for World {
             self.binary_restart_failures.fetch_sub(1, Ordering::SeqCst);
             return Err("restart failed".to_string());
         }
+        self.outdated_units
+            .lock()
+            .expect("outdated")
+            .retain(|outdated| *outdated != binary);
         Ok(())
     }
 }
@@ -950,6 +963,24 @@ pub(crate) fn install_missing(
     let key = release_signing_key();
     let public = key.verifying_key();
     install_missing_host_binaries(
+        home,
+        &InstallEnv {
+            manifests: host,
+            release_key: Some(&public),
+            runtime: world,
+            health: world,
+            space: world,
+            clock: world,
+            arch: UpdaterArch::Amd64,
+            os: None,
+        },
+    )
+}
+
+pub(crate) fn renew_units(home: &Path, world: &World, host: &FakeHost) -> Result<(), InstallError> {
+    let key = release_signing_key();
+    let public = key.verifying_key();
+    crate::install::renew_host_units(
         home,
         &InstallEnv {
             manifests: host,

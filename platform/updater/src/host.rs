@@ -749,6 +749,10 @@ impl ContainerRuntime for DockerComposeRuntime {
         self.switch("start", services)
     }
 
+    fn host_unit_outdated(&self, binary: HostBinary) -> bool {
+        binary.unit_outdated(&Path::new(UNIT_DIR).join(binary.unit_name()), &self.dir)
+    }
+
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String> {
         let failed =
             |error: String| format!("could not start the {}: {error}", binary.display_name());
@@ -1124,13 +1128,27 @@ mod tests {
         let body =
             &script[script.find(&start).expect("the installer writes the unit") + start.len()..];
         let body = &body[..body.find("\nUNIT\n").expect("the heredoc ends")];
+        let (_, shared) = script
+            .split_once("\nHOST_DAEMON_SANDBOX='")
+            .expect("the installer has the shared sandbox");
+        let (shared, _) = shared.split_once('\'').expect("the shared sandbox ends");
         format!("{body}\n")
+            .replace("${HOST_DAEMON_SANDBOX}", shared)
             .replace(bin, &format!("{controller_dir}/{}", binary.path()))
             .replace("${INSTALL_DIR}", controller_dir)
     }
 
+    fn nemu_os_unit(binary: HostBinary) -> String {
+        std::fs::read_to_string(format!(
+            "{}/../../os/recipes/nemu/files/usr/share/nemu-os/first-start/units/{}",
+            env!("CARGO_MANIFEST_DIR"),
+            binary.unit_name()
+        ))
+        .unwrap()
+    }
+
     #[test]
-    fn the_updater_writes_each_host_daemon_unit_the_installer_writes_once() {
+    fn the_updater_the_installer_and_first_start_write_the_same_host_daemon_units() {
         for binary in HostBinary::ALL {
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1140,12 +1158,17 @@ mod tests {
             let unit = dir.join("systemd").join(binary.unit_name());
             let home = dir.join("nemu");
 
+            assert!(binary.unit_outdated(&unit, &home));
             assert!(binary.install_unit(&unit, &home).unwrap());
             assert!(!binary.install_unit(&unit, &home).unwrap());
+            assert!(!binary.unit_outdated(&unit, &home));
 
+            let written = std::fs::read_to_string(&unit).unwrap();
+            let home = home.to_str().unwrap();
+            assert_eq!(written, installer_unit(binary, home), "{binary:?}");
             assert_eq!(
-                std::fs::read_to_string(&unit).unwrap(),
-                installer_unit(binary, home.to_str().unwrap()),
+                written,
+                nemu_os_unit(binary).replace("/opt/nemu", home),
                 "{binary:?}"
             );
             std::fs::remove_dir_all(&dir).unwrap();
