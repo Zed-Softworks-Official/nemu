@@ -44,8 +44,7 @@ export const setAccountPlan = internalMutation({
     returns: v.null(),
     handler: async (ctx, args) => {
         const { accountId, eventAt } = args
-        const deleted = await deletion(ctx, accountId)
-        if (deleted && eventAt < deleted.deletedAt) return null
+        if (await deletion(ctx, accountId)) return null
         const row = await planRow(ctx, accountId)
         if (row?.eventAt !== undefined && eventAt < row.eventAt) return null
         const next = { ...args, updatedAt: Date.now() }

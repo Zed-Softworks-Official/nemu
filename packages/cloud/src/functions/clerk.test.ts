@@ -371,7 +371,10 @@ describe('The Clerk webhook', () => {
         expect(left.map((row) => row.accountId)).toEqual(['user_other'])
     })
 
-    test('a Plan event older than the Account’s deletion does not bring its Plan back', async () => {
+    test.each([
+        ['older', -60_000],
+        ['newer', 60_000],
+    ])('a Plan event %s than the Account’s deletion does not bring its Plan back', async (_, offset) => {
         const t = setup()
         const deletedAt = Date.now()
         await deliver(
@@ -392,7 +395,7 @@ describe('The Clerk webhook', () => {
                     'subscription.updated',
                     [{ status: 'active', slug: 'whale' }],
                     OWNER,
-                    deletedAt - 60_000
+                    deletedAt + offset
                 )
             )
         ).toEqual({ status: 200, body: { ok: true } })
