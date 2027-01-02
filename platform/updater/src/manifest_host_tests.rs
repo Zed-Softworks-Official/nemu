@@ -4,26 +4,35 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use super::{DirectoryManifestHost, RemoteManifestHost};
+use super::{DirectoryManifestHost, ManifestCaller, ManifestLimits, RemoteManifestHost};
 use crate::manifest::{ManifestHost, ManifestHostError};
 use crate::test_support::TempHome;
 use crate::{ReleaseChannel, files};
 
-const LIMIT_SECS: u32 = 1;
 const SLOW: Duration = Duration::from_secs(3);
 const BOUNDED: Duration = Duration::from_secs(6);
 const KEPT: &[u8] = b"kept";
 
 fn asks_once(home: &TempHome, server: &Server) -> RemoteManifestHost {
-    asks_again(home, server)
+    host(home, server, ManifestCaller::AsksOnce)
 }
 
 fn asks_again(home: &TempHome, server: &Server) -> RemoteManifestHost {
+    host(home, server, ManifestCaller::AsksAgain)
+}
+
+fn host(home: &TempHome, server: &Server, caller: ManifestCaller) -> RemoteManifestHost {
     RemoteManifestHost {
-        fetch_secs: LIMIT_SECS,
-        ..RemoteManifestHost::new(home.path(), &server.url)
+        limits: ManifestLimits {
+            answer_within: Duration::from_secs(1),
+            connect_secs: 1,
+            stalled_after_secs: 1,
+        },
+        ..RemoteManifestHost::new(home.path(), &server.url, caller)
     }
 }
+
+type AHost = fn(&TempHome, &Server) -> RemoteManifestHost;
 
 struct Server {
     url: String,
@@ -153,23 +162,30 @@ fn a_download_that_stalls_or_never_answers_falls_back_to_the_kept_manifest_in_ti
             Ok(())
         }),
     ];
-    for server in &silent {
-        for host in [asks_once, asks_again] {
-            let keeping = home_keeping_a_manifest();
-            let empty = TempHome::new();
-            let started = Instant::now();
+    let started = Instant::now();
 
-            let fetched = host(&keeping, server).fetch(ReleaseChannel::Stable);
-            let nothing_kept = host(&empty, server).fetch(ReleaseChannel::Stable);
+    std::thread::scope(|scope| {
+        for (server, host) in silent
+            .iter()
+            .flat_map(|server| [(server, asks_once as AHost), (server, asks_again)])
+        {
+            scope.spawn(move || {
+                let keeping = home_keeping_a_manifest();
+                let empty = TempHome::new();
 
-            assert!(started.elapsed() < BOUNDED, "{:?}", started.elapsed());
-            assert_eq!(fetched, Ok(Some(KEPT.to_vec())));
-            assert!(matches!(
-                nothing_kept,
-                Err(ManifestHostError::Unavailable(_))
-            ));
+                let fetched = host(&keeping, server).fetch(ReleaseChannel::Stable);
+                let nothing_kept = host(&empty, server).fetch(ReleaseChannel::Stable);
+
+                assert_eq!(fetched, Ok(Some(KEPT.to_vec())));
+                assert!(matches!(
+                    nothing_kept,
+                    Err(ManifestHostError::Unavailable(_))
+                ));
+            });
         }
-    }
+    });
+
+    assert!(started.elapsed() < BOUNDED, "{:?}", started.elapsed());
 }
 
 #[test]

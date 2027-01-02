@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
+use crate::host::ManifestCaller;
 use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::os_release::{OS_IDENTITY_FILE, OsHost, SUPPORT_ACCESS_FILE};
 use crate::os_trial::{self, InstallNow, OsInstallRefusal, OsInstallRefusalReason};
@@ -444,10 +445,12 @@ fn restart_if_binary_changed(controller_dir: &Path, before: u64) {
 
 impl UpdaterOps for HostOps {
     fn status(&self) -> Result<ReleaseStatus, String> {
-        let manifests = crate::host::RemoteManifestHost::from_env(&self.controller_dir);
+        let manifests = crate::host::RemoteManifestHost::from_env(
+            &self.controller_dir,
+            ManifestCaller::AsksAgain,
+        );
         let key = crate::host::load_release_key(&self.controller_dir);
-        let os_manifests =
-            crate::host::RemoteManifestHost::from_env(&self.controller_dir).for_os_releases();
+        let os_manifests = manifests.clone().for_os_releases();
         crate::os_release::status(
             &self.controller_dir,
             &manifests,
