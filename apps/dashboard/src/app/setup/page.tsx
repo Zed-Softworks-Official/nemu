@@ -102,7 +102,7 @@ async function waitForHome(
         )
     }
     throw new Error(
-        'Paired, but Nemu cloud hasn’t confirmed it yet. Check your connection, then try Finish pairing again.'
+        'Paired, but Nemu’s servers haven’t confirmed it yet. Check your connection, then try Finish pairing again.'
     )
 }
 
@@ -802,8 +802,8 @@ export default function SetupPage() {
                 <div className="space-y-4">
                     <p className="text-muted-foreground text-sm">
                         {phase === 'saving'
-                            ? 'Waiting for Nemu cloud to confirm your Home…'
-                            : 'This browser is already paired with this Controller. Finish pairing to connect it to Nemu cloud and open your Home.'}
+                            ? 'Waiting for Nemu’s servers to confirm your Home…'
+                            : 'This browser is already paired with this Controller. Finish pairing to connect it to Nemu’s servers and open your Home.'}
                     </p>
                     <div className="flex gap-2">
                         <Button

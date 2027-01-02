@@ -25,6 +25,7 @@ pub mod diagnostics;
 mod error;
 pub mod events;
 pub mod health;
+pub mod health_alerts;
 pub mod health_trend;
 pub mod home_backups;
 pub mod home_location;

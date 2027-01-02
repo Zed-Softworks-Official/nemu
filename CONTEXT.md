@@ -112,12 +112,20 @@ Restoring a Home backup onto an unclaimed Controller during its Claim window, in
 _Avoid_: Migration, import
 
 **Cloud backup**:
-A Home backup that the Controller stores in Convex on a schedule, for a Home with at least one Owner on the Supporter Plan or above. Convex cannot read it.
+A Home backup that the Controller stores in Convex on a schedule, for a Covered Home. Convex cannot read it.
 _Avoid_: Remote backup, sync
 
 **Plan**:
-The subscription tier of an Account: Community, Supporter or Whale. A Plan belongs to an Account, not a Home.
-_Avoid_: Tier, subscription level
+The subscription tier of an Account: Community, Cloud or Cloud+. A Plan belongs to an Account, not a Home, and pays only for hosted services. Everything local is free on every Plan. The stored values are `community`, `supporter` and `whale`.
+_Avoid_: Tier, subscription level, Supporter, Whale
+
+**Covered Home**:
+A Home that gets hosted services, because the Plan of one of its Owners covers it or its Trial is active. Each Plan covers a limited number of the Homes its Account owns. Members' Plans never count.
+_Avoid_: Paid Home, premium Home
+
+**Trial**:
+The one 30-day period in which a Home gets the Cloud Plan without a card. It belongs to the Home, not an Account, and a Home never gets a second one.
+_Avoid_: Free plan, demo
 
 **Room**:
 A named physical area in a Home. A Device belongs to one Room, and its Components inherit that Room unless assigned to another Room.
@@ -438,6 +446,10 @@ Controller-local operational readings such as CPU temperature, CPU and memory us
 **Health trend**:
 The Controller's 24-hour record of its own Controller health metrics and service-status changes. It is not History, does not count toward the History budget, and is not part of a Home backup.
 _Avoid_: Health history, metrics history
+
+**Controller health alert**:
+A push notification that tells an Owner's phone that the Controller needs attention or has recovered. Each Owner turns it on for one phone and one Home. It never says what is wrong or which Home it is about.
+_Avoid_: Health notification, system alert
 
 **Audit log**:
 An Owner-only, Controller-local record of security and administrative changes. Audit records follow explicit retention rules and are not Product analytics.

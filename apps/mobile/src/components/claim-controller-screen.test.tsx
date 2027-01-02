@@ -54,14 +54,14 @@ afterEach(() => {
 it('keeps the Controllers it found on screen while it checks a connecting one again', async () => {
     await render(<ClaimControllerScreen onBack={() => {}} />)
     await answer([CONNECTING])
-    expect(screen.getByText('Still connecting to Nemu cloud…')).toBeTruthy()
+    expect(screen.getByText('Still connecting to Nemu’s servers…')).toBeTruthy()
 
     await act(async () => jest.advanceTimersByTime(3_000))
     expect(mockFindControllers).toHaveBeenCalledTimes(2)
 
     expect(screen.queryByText(LOOKING)).toBeNull()
     expect(screen.getByText('Lake House')).toBeTruthy()
-    expect(screen.getByText('Still connecting to Nemu cloud…')).toBeTruthy()
+    expect(screen.getByText('Still connecting to Nemu’s servers…')).toBeTruthy()
 
     await answer([REGISTERED])
     expect(screen.getByText('Ready to set up')).toBeTruthy()

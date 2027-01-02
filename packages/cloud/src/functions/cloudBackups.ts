@@ -12,14 +12,26 @@ import {
     deleteFile,
     GRACE_MS,
     GRANT_TTL_MS,
+    type HomeStanding,
     hashGrantToken,
+    homeStorage,
+    largestUpload,
     reevaluate,
+    replacedBy,
 } from '../lib/cloudBackups'
 import { authedMutation, authedQuery } from '../lib/customFunctions'
 import { codedError } from '../lib/errors'
 import { json, jsonError, readJson, withControllerSession } from '../lib/http'
 import { currentEpoch } from '../lib/membershipRoutes'
-import { homeEntitlement, homesOwnedBy, isHomeOwner } from '../lib/plans'
+import {
+    homeEntitlement,
+    homesOwnedBy,
+    isHomeOwner,
+    planValidator,
+} from '../lib/plans'
+import { rollout } from '../lib/rollout'
+import { countUsage } from '../lib/usage'
+import { isCount } from '../lib/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import {
@@ -40,15 +52,10 @@ const errorValidator = v.object({
         v.literal('not_opted_in'),
         v.literal('no_current_backup'),
         v.literal('grant_not_found'),
-        v.literal('wrong_controller')
+        v.literal('wrong_controller'),
+        v.literal('storage_limit')
     ),
 })
-
-const planValidator = v.union(
-    v.literal('community'),
-    v.literal('supporter'),
-    v.literal('whale')
-)
 
 const backupViewValidator = v.object({
     backupId: v.id('cloudBackups'),
@@ -102,10 +109,14 @@ export const reevaluateAndReport = internalMutation({
         lapsedAt: v.union(v.number(), v.null()),
         deleteAt: v.union(v.number(), v.null()),
         backups: v.number(),
+        usedBytes: v.number(),
+        allowedBytes: v.number(),
     }),
     handler: async (ctx, { controllerId }) => {
-        const { plan, retention, home } = await reevaluate(ctx, controllerId)
+        const standing = await reevaluate(ctx, controllerId)
+        const { plan, retention, home } = standing
         return {
+            ...(await homeStorage(ctx, controllerId, standing)),
             optedIn: home?.optedIn ?? false,
             plan,
             retention,
@@ -119,20 +130,46 @@ export const reevaluateAndReport = internalMutation({
 async function uploadRefusal(
     ctx: MutationCtx,
     controllerId: string
-): Promise<{ error: CloudBackupErrorCode } | { retention: number }> {
-    const { retention, home } = await reevaluate(ctx, controllerId)
-    if (!home?.optedIn) return refusal('not_opted_in')
-    if (retention === 0) return refusal('not_entitled')
-    return { retention }
+): Promise<{ error: CloudBackupErrorCode } | HomeStanding> {
+    const standing = await reevaluate(ctx, controllerId)
+    if (!standing.home?.optedIn) return refusal('not_opted_in')
+    if (standing.retention === 0) return refusal('not_entitled')
+    return standing
+}
+
+async function enforcedBytes(
+    ctx: QueryCtx,
+    controllerId: string,
+    standing: HomeStanding
+): Promise<number> {
+    if (!rollout().enforceStorage) return Number.POSITIVE_INFINITY
+    return (await homeStorage(ctx, controllerId, standing)).allowedBytes
 }
 
 export const uploadUrl = internalMutation({
-    args: { controllerId: v.string() },
-    returns: v.union(v.object({ uploadUrl: v.string() }), errorValidator),
-    handler: async (ctx, { controllerId }) => {
+    args: { controllerId: v.string(), keyGeneration: v.optional(v.number()) },
+    returns: v.union(
+        v.object({
+            uploadUrl: v.string(),
+            remainingBytes: v.optional(v.number()),
+        }),
+        errorValidator
+    ),
+    handler: async (ctx, { controllerId, keyGeneration }) => {
         const allowed = await uploadRefusal(ctx, controllerId)
         if ('error' in allowed) return allowed
-        return { uploadUrl: await ctx.storage.generateUploadUrl() }
+        const uploadUrl = await ctx.storage.generateUploadUrl()
+        if (keyGeneration === undefined || !rollout().enforceStorage) {
+            return { uploadUrl }
+        }
+        return {
+            uploadUrl,
+            remainingBytes: largestUpload(
+                keyGeneration,
+                await backupsOf(ctx, controllerId),
+                await enforcedBytes(ctx, controllerId, allowed)
+            ),
+        }
     },
 })
 
@@ -176,20 +213,33 @@ export const record = internalMutation({
             return allowed
         }
 
-        const backupId = await ctx.db.insert('cloudBackups', {
-            controllerId: args.controllerId,
+        const upload = {
             createdAt: args.createdAt,
-            bytes: args.bytes,
-            platformVersion: args.platformVersion,
+            bytes: stored.size,
             keyGeneration: args.keyGeneration,
+        }
+        const replaced = replacedBy(
+            upload,
+            await backupsOf(ctx, args.controllerId),
+            allowed.retention,
+            await enforcedBytes(ctx, args.controllerId, allowed)
+        )
+        if (!replaced) {
+            await deleteFile(ctx, storageId)
+            return refusal('storage_limit')
+        }
+        const backupId = await ctx.db.insert('cloudBackups', {
+            ...upload,
+            controllerId: args.controllerId,
+            platformVersion: args.platformVersion,
             storageId,
         })
-        const others = (await backupsOf(ctx, args.controllerId)).filter(
-            (backup) => backup._id !== backupId
-        )
-        const expired = others.slice(allowed.retention - 1)
-        for (const backup of expired) await deleteBackup(ctx, backup)
-        return { backupId, deleted: expired.length }
+        await countUsage(ctx, args.controllerId, {
+            backupUploads: 1,
+            backupUploadBytes: stored.size,
+        })
+        for (const backup of replaced) await deleteBackup(ctx, backup)
+        return { backupId, deleted: replaced.length }
     },
 })
 
@@ -234,6 +284,10 @@ export const redeemGrant = internalMutation({
         const url = backup && (await ctx.storage.getUrl(backup.storageId))
         if (!url) return refusal('grant_not_found')
         await ctx.db.patch(grant._id, { usedAt: Date.now() })
+        await countUsage(ctx, backup.controllerId, {
+            backupDownloads: 1,
+            backupDownloadBytes: backup.bytes,
+        })
         return { url }
     },
 })
@@ -316,6 +370,7 @@ const ERROR_STATUS: Record<CloudBackupErrorCode, number> = {
     wrong_controller: 403,
     grant_not_found: 404,
     no_current_backup: 409,
+    storage_limit: 413,
 }
 
 function backupEndpoint(
@@ -341,9 +396,6 @@ function backupEndpoint(
     )
 }
 
-const isCount = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-
 const MAX_PLATFORM_VERSION_CHARS = 64
 
 export const optInHttp = backupEndpoint(async (ctx, controllerId, body) => {
@@ -362,10 +414,15 @@ export const statusHttp = backupEndpoint(
 )
 
 export const uploadUrlHttp = backupEndpoint(
-    async (ctx, controllerId) =>
-        await ctx.runMutation(internal.cloudBackups.uploadUrl, {
+    async (ctx, controllerId, { keyGeneration }) => {
+        if (keyGeneration !== undefined && !isCount(keyGeneration)) {
+            return refusal('malformed')
+        }
+        return await ctx.runMutation(internal.cloudBackups.uploadUrl, {
             controllerId,
+            ...(keyGeneration === undefined ? {} : { keyGeneration }),
         })
+    }
 )
 
 export const recordHttp = backupEndpoint(async (ctx, controllerId, body) => {
@@ -484,13 +541,17 @@ export const listForHome = authedQuery({
         retention: v.number(),
         lapsedAt: v.union(v.number(), v.null()),
         deleteAt: v.union(v.number(), v.null()),
+        usedBytes: v.number(),
+        allowedBytes: v.number(),
         backups: v.array(backupViewValidator),
     }),
     handler: async (ctx, { controllerId }) => {
         await requireOwner(ctx, controllerId, ctx.identity.subject)
-        const { plan, retention } = await homeEntitlement(ctx, controllerId)
+        const entitlement = await homeEntitlement(ctx, controllerId)
+        const { plan, retention } = entitlement
         const home = await backupHome(ctx, controllerId)
         return {
+            ...(await homeStorage(ctx, controllerId, entitlement)),
             optedIn: home?.optedIn ?? false,
             plan,
             retention,
@@ -589,6 +650,9 @@ export const downloadGrant = authedMutation({
             backupId,
             ...(forControllerId === undefined ? {} : { forControllerId }),
             expiresAt,
+        })
+        await countUsage(ctx, backup.controllerId, {
+            backupDownloadsOffered: 1,
         })
         const url = new URL('/backups/download', site)
         url.searchParams.set('grant', token)

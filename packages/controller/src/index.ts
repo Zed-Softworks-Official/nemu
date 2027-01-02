@@ -60,9 +60,14 @@ export {
     type BackupsOverview,
     backupActionsOver,
     backupKeyChangedSinceSeen,
+    CLOUD_BACKUP_NEEDS_PLAN,
+    type CloudBackupNotice,
     type CloudBackupPlanState,
     type CloudBackupSource,
+    type CloudBackupStorage,
+    cloudBackupNotices,
     cloudBackupPlanState,
+    cloudBackupStorage,
     createMemoryBackupKeySeenStore,
     deleteCloudBackup,
     downloadCloudBackup,
@@ -142,7 +147,7 @@ export type {
     HomeNetworkReach,
     PairingLoss,
 } from './connection.ts'
-export { ControllerConnection } from './connection.ts'
+export { ControllerConnection, isUnreachable } from './connection.ts'
 export * from './copy.ts'
 export {
     hexFromHue,

@@ -1,5 +1,8 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
+import { standingFields } from '../lib/plans'
+import { trialValidator } from '../lib/trials'
+import { coverageValidator, USAGE_COUNTERS } from '../lib/usage'
 
 export default defineSchema({
     controllers: defineTable({
@@ -100,11 +103,7 @@ export default defineSchema({
 
     accountPlans: defineTable({
         accountId: v.string(),
-        plan: v.union(
-            v.literal('community'),
-            v.literal('supporter'),
-            v.literal('whale')
-        ),
+        ...standingFields,
         eventAt: v.optional(v.number()),
         updatedAt: v.number(),
     }).index('by_account', ['accountId']),
@@ -112,9 +111,22 @@ export default defineSchema({
     deletedAccounts: defineTable({
         accountId: v.string(),
         deletedAt: v.number(),
+        polarPending: v.optional(v.literal(true)),
     })
         .index('by_account', ['accountId'])
         .index('by_deleted_at', ['deletedAt']),
+
+    hostedHomes: defineTable({
+        accountId: v.string(),
+        controllerId: v.string(),
+        rank: v.number(),
+    })
+        .index('by_account', ['accountId'])
+        .index('by_controller', ['controllerId']),
+
+    trials: defineTable(trialValidator).index('by_controller', [
+        'controllerId',
+    ]),
 
     cloudBackupHomes: defineTable({
         controllerId: v.string(),
@@ -145,4 +157,31 @@ export default defineSchema({
         .index('by_token_hash', ['tokenHash'])
         .index('by_backup', ['backupId'])
         .index('by_expires_at', ['expiresAt']),
+
+    healthPushTokens: defineTable({
+        accountId: v.string(),
+        controllerId: v.string(),
+        accessClientId: v.string(),
+        expoPushToken: v.string(),
+    })
+        .index('by_controller_and_access_client', [
+            'controllerId',
+            'accessClientId',
+        ])
+        .index('by_account', ['accountId'])
+        .index('by_expo_push_token', ['expoPushToken']),
+
+    homeUsage: defineTable({
+        controllerId: v.string(),
+        month: v.string(),
+        coverage: coverageValidator,
+        ...USAGE_COUNTERS,
+    })
+        .index('by_controller_and_month', ['controllerId', 'month', 'coverage'])
+        .index('by_month', ['month']),
+
+    usageMonths: defineTable({
+        month: v.string(),
+        daysMeasured: v.array(v.number()),
+    }).index('by_month', ['month']),
 })

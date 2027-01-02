@@ -5,6 +5,7 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
+        "./plans": "./src/plans.ts",
         "./relay-crypto": "./src/relay-crypto/index.ts"
     },
     "scripts": {

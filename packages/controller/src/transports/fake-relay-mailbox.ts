@@ -25,6 +25,7 @@ import {
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import type { ConvexReactClient } from 'convex/react'
+import { ConvexError } from 'convex/values'
 import {
     type AccessClientKeyStore,
     type AccessClientRecord,
@@ -76,6 +77,7 @@ export class FakeRelayMailbox {
     readonly wire: SealedRequest[] = []
     readonly opened: Array<{ type: string } & Record<string, unknown>> = []
     readonly acks: string[][] = []
+    reportedReads = 0
     refusals = 0
     readonly queried: string[][] = []
     readonly stored: Stored[] = []
@@ -92,6 +94,8 @@ export class FakeRelayMailbox {
     heldSigningKey: Uint8Array | null = null
     impostor = false
     failAcknowledge = false
+    covered = true
+    planRefusals = 0
     projection: SignedMembershipProjection | null = null
     readonly membershipReads: string[] = []
     answer: FakeAnswer
@@ -334,6 +338,7 @@ export class FakeRelayMailbox {
             if (ref === FAKE_RELAY_API.acknowledge) {
                 const messageIds = args.messageIds as string[]
                 this.acks.push(messageIds)
+                this.reportedReads += args.reads as number
                 if (this.failAcknowledge) throw new Error('offline')
                 this.take(messageIds)
                 return null
@@ -344,6 +349,10 @@ export class FakeRelayMailbox {
                 throw Object.assign(new Error('no_membership'), {
                     data: { code: 'no_membership' },
                 })
+            }
+            if (!this.covered) {
+                this.planRefusals += 1
+                throw new ConvexError({ code: 'relay_plan_required' })
             }
             const sealed = args.sealed as SealedRequest
             this.wire.push(structuredClone(sealed))

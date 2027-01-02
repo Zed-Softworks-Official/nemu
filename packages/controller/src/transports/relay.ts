@@ -2,6 +2,7 @@ import {
     ApiError,
     MEMBERSHIP_ENDED_ERROR_CODE,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RELAY_PLAN_REQUIRED_ERROR_CODE,
 } from '@nemu/protocol'
 import type {
     SealedPush,
@@ -16,6 +17,7 @@ import {
     type AccessClientRecord,
     SignedRefusal,
 } from '../access-client-keys.ts'
+import { REMOTE_ACCESS_NEEDS_PLAN } from '../copy.ts'
 import type { CarriedEnvelope, EnvelopeCarrier } from './carrier.ts'
 import {
     EnvelopeClient,
@@ -89,6 +91,7 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
     private readonly membershipRefreshMs: number
     private readonly connectTimeoutMs: number
     private membershipReadAt = Number.NEGATIVE_INFINITY
+    private unreportedReads = 0
 
     constructor(options: RelayMailboxOptions) {
         this.convex = options.convex
@@ -173,7 +176,11 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
                 deadline
             )
         } catch (error) {
-            if (convexErrorCode(error) !== NO_MEMBERSHIP_CODE) throw error
+            const code = convexErrorCode(error)
+            if (code === RELAY_PLAN_REQUIRED_ERROR_CODE) {
+                throw new ApiError(code, `${REMOTE_ACCESS_NEEDS_PLAN}.`)
+            }
+            if (code !== NO_MEMBERSHIP_CODE) throw error
             await this.current(record, { force: true })
             throw new ApiError(
                 NO_MEMBERSHIP_CODE,
@@ -186,6 +193,7 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
         accessClientId: string,
         requestIds: string[]
     ): Promise<CarriedEnvelope[]> {
+        this.unreportedReads += 1
         const docs = await this.convex.query(this.api.responses, {
             controllerId: this.controllerId,
             accessClientId,
@@ -195,7 +203,12 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
     }
 
     acknowledge(ids: string[]): void {
-        acknowledgeRelayResponses(this.convex, this.api.acknowledge, ids)
+        const reads = this.unreportedReads
+        this.unreportedReads = 0
+        acknowledgeRelayResponses(this.convex, this.api.acknowledge, {
+            messageIds: ids,
+            reads,
+        })
     }
 }
 
@@ -241,7 +254,7 @@ async function settleBy(sent: Promise<unknown>, deadline: number) {
 
 const convexErrorSchema = z.object({ data: z.object({ code: z.string() }) })
 
-function convexErrorCode(error: unknown): string | null {
+export function convexErrorCode(error: unknown): string | null {
     const parsed = convexErrorSchema.safeParse(error)
     return parsed.success ? parsed.data.data.code : null
 }

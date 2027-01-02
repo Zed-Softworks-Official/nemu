@@ -1,11 +1,14 @@
-import { createMemoryBackupKeyStore } from '@nemu/controller'
+import {
+    CLOUD_BACKUP_NEEDS_PLAN,
+    createMemoryBackupKeyStore,
+} from '@nemu/controller'
 import {
     FakeCloud,
     FakeController,
     FakeTransport,
     fakeBackupFile,
 } from '@nemu/controller/testing'
-import type { LocalBackupRecord } from '@nemu/protocol'
+import type { LocalBackupRecord, Plan } from '@nemu/protocol'
 import {
     fireEvent,
     isInaccessible,
@@ -62,7 +65,7 @@ function record(
 function home(options?: {
     lanReachable?: boolean
     role?: 'owner' | 'member'
-    plan?: 'community' | 'supporter' | 'whale'
+    plan?: Plan
 }) {
     const cloud = new FakeCloud({ plan: options?.plan ?? 'supporter' })
     const controller = new FakeController({
@@ -595,7 +598,45 @@ describe('Cloud backup settings', () => {
         fireEvent.click(now)
 
         expect(await screen.findByText(/^Succeeded/)).toBeVisible()
-        expect(await screen.findByText('1 of 2 kept')).toBeVisible()
+        expect(await screen.findByText('1 of 7 kept')).toBeVisible()
+    })
+
+    it('shows the storage used, and warns from 80%', async () => {
+        const { controller, cloud } = home()
+        cloud.usedBytes = 790_000_000
+        const { unmount } = show(controller, cloud)
+        expect(await screen.findByText('790 MB of 1 GB used')).toBeVisible()
+        expect(screen.queryByText(/storage is almost full/)).toBeNull()
+        unmount()
+
+        cloud.usedBytes = 800_000_000
+        show(controller, cloud)
+        expect(
+            await screen.findByText('Cloud backup storage is almost full')
+        ).toBeVisible()
+    })
+
+    it('says to save a local backup after one didn’t fit, in one notice', async () => {
+        const { controller, cloud } = home()
+        controller.cloudBackup.enabled = true
+        controller.cloudBackup.lastBackup = {
+            state: 'failed',
+            code: 'storage_limit',
+            reason: 'It is over the storage.',
+            at: '2026-12-04T03:30:00Z',
+        }
+        controller.cloudBackupNightsWithoutSuccess = 3
+        cloud.usedBytes = 990_000_000
+        show(controller, cloud)
+
+        const notice = await screen.findByRole('alert', {
+            name: 'Cloud backup',
+        })
+        expect(notice).toHaveTextContent(
+            'No Cloud backup has succeeded for 3 nights in a row'
+        )
+        expect(notice).toHaveTextContent(/Save a local backup/)
+        expect(screen.queryByText(/storage is almost full/)).toBeNull()
     })
 
     async function openBackupTime(): Promise<HTMLElement> {
@@ -652,15 +693,15 @@ describe('Cloud backup settings', () => {
         ).toHaveValue('03:30')
     })
 
-    it('explains that Cloud backup needs Supporter on the Community Plan', async () => {
+    it('explains which Plans include Cloud backup on Community', async () => {
         const { controller, cloud } = home({ plan: 'community' })
         show(controller, cloud)
 
-        expect(
-            await screen.findByText(
-                /needs an Owner of this Home on the Supporter/
-            )
-        ).toBeVisible()
+        expect(await screen.findByText(CLOUD_BACKUP_NEEDS_PLAN)).toBeVisible()
+        expect(screen.getByRole('link', { name: 'See Plans' })).toHaveAttribute(
+            'href',
+            '/plan'
+        )
         expect(
             screen.getByRole('switch', { name: 'Cloud backup' })
         ).toBeDisabled()
@@ -674,7 +715,7 @@ describe('Cloud backup settings', () => {
         expect(await screen.findByText(/deleted in 28 days/)).toBeVisible()
     })
 
-    it('offers no Back up now once the Plan lapsed, since Nemu cloud refuses uploads', async () => {
+    it('offers no Back up now once the Plan lapsed, since Nemu’s servers refuse uploads', async () => {
         const { controller, cloud } = home()
         controller.cloudBackup.enabled = true
         cloud.lapsedAt = Date.now() - 2 * 86_400_000

@@ -566,6 +566,20 @@ fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
 }
 
 #[test]
+fn an_upload_stops_once_it_passes_the_size_core_allows() {
+    let source = World::new(b"COPY devices FROM stdin;\nlamp\n");
+    let never_answers = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/upload", never_answers.local_addr().unwrap());
+    let mut request = backup_request(&key());
+    request["output"] = json!({ "kind": "upload", "url": url, "maxBytes": 100 });
+
+    let (_, _, done) = take_backup(&source, request);
+
+    assert_eq!(done["ok"], false, "{done}");
+    assert_eq!(done["error"]["code"], "tooLarge", "{done}");
+}
+
+#[test]
 fn a_refused_restore_keeps_the_last_restores_carry_over() {
     let source = World::new(b"dump");
     let (_, archive, _) = take_backup(&source, backup_request(&key()));

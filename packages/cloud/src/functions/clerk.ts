@@ -1,66 +1,18 @@
 import { v } from 'convex/values'
-import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
-import { reevaluate } from '../lib/cloudBackups'
+import { forgetCustomer, logBillingFailure } from '../lib/billing'
+import { reevaluateHomesOf } from '../lib/cloudBackups'
+import { forgetAccountHealthPush } from '../lib/healthPush'
 import { json, jsonError } from '../lib/http'
-import { homesOwnedBy } from '../lib/plans'
+import { accountDeletion, chosenHomes, planRow } from '../lib/plans'
+import { hasPolar } from '../lib/polar'
+import { isCount, isRecord } from '../lib/values'
+import { verifyWebhook } from '../lib/webhook'
 import { internal } from './_generated/api'
 import {
     httpAction,
     internalMutation,
-    type MutationCtx,
+    internalQuery,
 } from './_generated/server'
-
-async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
-    for (const controllerId of await homesOwnedBy(ctx, accountId)) {
-        await reevaluate(ctx, controllerId)
-    }
-}
-
-async function planRow(ctx: MutationCtx, accountId: string) {
-    return await ctx.db
-        .query('accountPlans')
-        .withIndex('by_account', (q) => q.eq('accountId', accountId))
-        .unique()
-}
-
-async function deletion(ctx: MutationCtx, accountId: string) {
-    return await ctx.db
-        .query('deletedAccounts')
-        .withIndex('by_account', (q) => q.eq('accountId', accountId))
-        .unique()
-}
-
-export const setAccountPlan = internalMutation({
-    args: {
-        accountId: v.string(),
-        eventAt: v.number(),
-        plan: v.union(
-            v.literal('community'),
-            v.literal('supporter'),
-            v.literal('whale')
-        ),
-    },
-    returns: v.null(),
-    handler: async (ctx, { accountId, plan, eventAt }) => {
-        const deleted = await deletion(ctx, accountId)
-        if (deleted && eventAt < deleted.deletedAt) return null
-        const row = await planRow(ctx, accountId)
-        if (row?.eventAt !== undefined && eventAt < row.eventAt) return null
-        const updatedAt = Date.now()
-        if (row) {
-            await ctx.db.patch(row._id, { plan, eventAt, updatedAt })
-        } else {
-            await ctx.db.insert('accountPlans', {
-                accountId,
-                plan,
-                eventAt,
-                updatedAt,
-            })
-        }
-        await reevaluateHomesOf(ctx, accountId)
-        return null
-    },
-})
 
 export const forgetAccountPlan = internalMutation({
     args: {
@@ -71,11 +23,16 @@ export const forgetAccountPlan = internalMutation({
     handler: async (ctx, { accountId, eventAt }) => {
         const row = await planRow(ctx, accountId)
         if (row) await ctx.db.delete(row._id)
-        const deleted = await deletion(ctx, accountId)
+        for (const chosen of await chosenHomes(ctx, accountId)) {
+            await ctx.db.delete(chosen._id)
+        }
+        await forgetAccountHealthPush(ctx, accountId)
+        const deleted = await accountDeletion(ctx, accountId)
         if (!deleted) {
             await ctx.db.insert('deletedAccounts', {
                 accountId,
                 deletedAt: eventAt,
+                ...(hasPolar() ? { polarPending: true } : {}),
             })
         } else if (eventAt > deleted.deletedAt) {
             await ctx.db.patch(deleted._id, { deletedAt: eventAt })
@@ -83,6 +40,34 @@ export const forgetAccountPlan = internalMutation({
         await reevaluateHomesOf(ctx, accountId)
         return null
     },
+})
+
+export const customerForgotten = internalMutation({
+    args: { accountId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, { accountId }) => {
+        const deleted = await accountDeletion(ctx, accountId)
+        if (deleted?.polarPending) {
+            await ctx.db.patch(deleted._id, { polarPending: undefined })
+        }
+        return null
+    },
+})
+
+export const isDeleted = internalQuery({
+    args: { accountId: v.string() },
+    returns: v.boolean(),
+    handler: async (ctx, { accountId }) =>
+        (await accountDeletion(ctx, accountId)) !== null,
+})
+
+export const accountsToForget = internalQuery({
+    args: {},
+    returns: v.array(v.string()),
+    handler: async (ctx) =>
+        (await ctx.db.query('deletedAccounts').collect())
+            .filter((row) => row.polarPending)
+            .map((row) => row.accountId),
 })
 
 export const DELETION_KEPT_MS = 3 * 24 * 60 * 60 * 1000
@@ -97,6 +82,7 @@ export const pruneDeletedAccounts = internalMutation({
             .withIndex('by_deleted_at', (q) =>
                 q.lt('deletedAt', Date.now() - DELETION_KEPT_MS)
             )
+            .filter((q) => q.eq(q.field('polarPending'), undefined))
             .take(PRUNE_BATCH)
         for (const row of expired) await ctx.db.delete(row._id)
         if (expired.length === PRUNE_BATCH) {
@@ -110,38 +96,52 @@ export const pruneDeletedAccounts = internalMutation({
     },
 })
 
+type ClerkEvent =
+    | { kind: 'deleted'; accountId: string; deletedAt: number }
+    | { kind: 'ignored' }
+
+function clerkEvent(body: string): ClerkEvent | null {
+    let event: unknown
+    try {
+        event = JSON.parse(body)
+    } catch {
+        return null
+    }
+    if (!isRecord(event) || typeof event.type !== 'string') return null
+    if (event.type !== 'user.deleted') return { kind: 'ignored' }
+    return isRecord(event.data) &&
+        typeof event.data.id === 'string' &&
+        isCount(event.timestamp)
+        ? {
+              kind: 'deleted',
+              accountId: event.data.id,
+              deletedAt: event.timestamp,
+          }
+        : null
+}
+
 export const clerkWebhookHttp = httpAction(async (ctx, req) => {
     const secret = process.env.CLERK_WEBHOOK_SECRET
     if (!secret) return jsonError(503, 'not_configured')
 
     const body = await req.text()
-    if (!(await verifyWebhook(secret, req.headers, body))) {
+    if (!(await verifyWebhook('svix', secret, req.headers, body))) {
         return jsonError(401, 'bad_signature')
     }
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(body)
-    } catch {
-        return jsonError(400, 'malformed')
-    }
-    const event = planEvent(parsed)
+    const event = clerkEvent(body)
     if (!event) return jsonError(400, 'malformed')
+    if (event.kind === 'ignored') return json(200, { ok: true })
 
+    const { accountId, deletedAt } = event
     try {
-        if (event.kind === 'plan') {
-            await ctx.runMutation(internal.clerk.setAccountPlan, {
-                accountId: event.accountId,
-                plan: event.plan,
-                eventAt: event.eventAt,
-            })
-        } else if (event.kind === 'forget') {
-            await ctx.runMutation(internal.clerk.forgetAccountPlan, {
-                accountId: event.accountId,
-                eventAt: event.eventAt,
-            })
-        }
+        await ctx.runMutation(internal.clerk.forgetAccountPlan, {
+            accountId,
+            eventAt: deletedAt,
+        })
+        if (hasPolar()) await forgetCustomer(ctx, accountId)
         return json(200, { ok: true })
-    } catch {
+    } catch (error) {
+        logBillingFailure(error)
         return jsonError(500, 'internal')
     }
 })

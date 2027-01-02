@@ -59,13 +59,13 @@ export function describeDialog(pending: Pending): {
                   }
                 : {
                       title: 'Delete this Cloud backup?',
-                      body: 'This deletes the Cloud backup from Nemu cloud. It can’t be undone.',
+                      body: 'This deletes the Cloud backup from Nemu’s servers. It can’t be undone.',
                       action: 'Delete',
                   }
         case 'cloudOff':
             return {
                 title: 'Turn off Cloud backup?',
-                body: 'Turning off Cloud backup deletes this Home’s Cloud backups from Nemu cloud. Download one first if you want to keep it.',
+                body: 'Turning off Cloud backup deletes this Home’s Cloud backups from Nemu’s servers. Download one first if you want to keep it.',
                 action: 'Turn off',
             }
         case 'replaceRecoveryKey':

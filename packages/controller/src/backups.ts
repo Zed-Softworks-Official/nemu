@@ -2,6 +2,8 @@ import {
     ApiError,
     type CloudBackupStatus,
     type ConnectionMode,
+    PLAN_CATALOG,
+    STORAGE_LIMIT_ERROR_CODE,
     UNKNOWN_ACCESS_CLIENT_ERROR_CODE,
 } from '@nemu/protocol'
 import type {
@@ -11,6 +13,8 @@ import type {
     HomeCloudBackups,
 } from './cloud-backups.ts'
 import type { ControllerConnection } from './connection.ts'
+import { noCloudBackupTitle } from './copy.ts'
+import { formatStorage } from './system.ts'
 
 export type BackupEntry = {
     id: string
@@ -129,17 +133,67 @@ export function retentionLabel(kept: number, retention: number): string {
     return `${kept} of ${retention} kept`
 }
 
-const PLAN_NAMES: Record<HomeCloudBackups['plan'], string> = {
-    community: 'Community',
-    supporter: 'Supporter',
-    whale: 'Whale',
+const STORAGE_WARNING_SHARE = 0.8
+
+export type CloudBackupStorage = { label: string; share: number }
+
+export function cloudBackupStorage(
+    cloud: { usedBytes?: number; allowedBytes?: number } | null | undefined
+): CloudBackupStorage | null {
+    if (cloud?.usedBytes === undefined || !cloud.allowedBytes) return null
+    return {
+        label: `${formatStorage(cloud.usedBytes)} of ${formatStorage(cloud.allowedBytes)} used`,
+        share: cloud.usedBytes / cloud.allowedBytes,
+    }
 }
+
+export type CloudBackupNotice = {
+    tone: 'warning' | 'destructive'
+    title: string
+    description?: string
+}
+
+export function cloudBackupNotices(
+    status: Pick<
+        CloudBackupStatus,
+        'banner' | 'lastBackup' | 'nightsWithoutSuccess'
+    > | null,
+    storage: CloudBackupStorage | null
+): CloudBackupNotice[] {
+    const refused = status?.lastBackup?.code === STORAGE_LIMIT_ERROR_CODE
+    const notices: CloudBackupNotice[] = []
+    if (status && (status.banner || refused)) {
+        notices.push({
+            tone: 'destructive',
+            title: status.banner
+                ? noCloudBackupTitle(status.nightsWithoutSuccess)
+                : 'The last Cloud backup didn’t fit',
+            ...(refused && {
+                description:
+                    'Earlier Cloud backups are kept. Save a local backup on the Home network.',
+            }),
+        })
+    }
+    if (!refused && storage && storage.share >= STORAGE_WARNING_SHARE) {
+        notices.push({
+            tone: 'warning',
+            title:
+                storage.share >= 1
+                    ? 'Cloud backup storage is full'
+                    : 'Cloud backup storage is almost full',
+            description: `${storage.label}.`,
+        })
+    }
+    return notices
+}
+
+export const CLOUD_BACKUP_NEEDS_PLAN = `Cloud backup needs a ${PLAN_CATALOG.supporter.name} Plan.`
 
 const DAY_MS = 86_400_000
 
 export type CloudBackupPlanState =
     | { kind: 'entitled'; message: string }
-    | { kind: 'needsSupporter'; message: string }
+    | { kind: 'needsPlan'; message: string }
     | { kind: 'lapsed'; daysLeft: number; deleteAt: number; message: string }
 
 export function cloudBackupPlanState(
@@ -152,19 +206,15 @@ export function cloudBackupPlanState(
             kind: 'lapsed',
             daysLeft,
             deleteAt: cloud.deleteAt,
-            message: `No Owner of this Home is on the Supporter or Whale Plan any more. Its Cloud backups are deleted in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}: download one or renew before then.`,
+            message: `No Plan covers this Home any more. Its Cloud backups are deleted in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}. Download one to keep it.`,
         }
     }
     if (cloud.plan === 'community') {
-        return {
-            kind: 'needsSupporter',
-            message:
-                'Cloud backup needs an Owner of this Home on the Supporter or Whale Plan.',
-        }
+        return { kind: 'needsPlan', message: CLOUD_BACKUP_NEEDS_PLAN }
     }
     return {
         kind: 'entitled',
-        message: `Included with an Owner’s ${PLAN_NAMES[cloud.plan]} Plan.`,
+        message: `Included with the ${PLAN_CATALOG[cloud.plan].name} Plan.`,
     }
 }
 

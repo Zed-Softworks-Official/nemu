@@ -5,7 +5,7 @@ use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
 
 use nemu_home::cloud_backups::{
-    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload,
+    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload, UploadGrant,
 };
 
 use crate::registration::ControllerSessions;
@@ -58,18 +58,13 @@ fn refusal(status: reqwest::StatusCode, body: Option<JsonValue>) -> CloudError {
     match code.as_str() {
         "not_entitled" => CloudError::NotEntitled,
         "not_opted_in" => CloudError::NotOptedIn,
+        "storage_limit" => CloudError::StorageLimit,
         _ if status.is_server_error() || status == reqwest::StatusCode::UNAUTHORIZED => {
             CloudError::Unavailable(format!("Convex answered {status} {code}"))
         }
         _ if code.is_empty() => CloudError::Refused(status.to_string()),
         _ => CloudError::Refused(code),
     }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UploadUrl {
-    upload_url: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -91,12 +86,11 @@ impl CloudBackupLink for ConvexCloudBackups {
         Box::pin(self.call("/backups/status", json!({})))
     }
 
-    fn upload_url(&self) -> Pending<'_, Result<String, CloudError>> {
-        Box::pin(async move {
-            self.call::<UploadUrl>("/backups/upload-url", json!({}))
-                .await
-                .map(|reply| reply.upload_url)
-        })
+    fn upload_url(&self, generation: u32) -> Pending<'_, Result<UploadGrant, CloudError>> {
+        Box::pin(self.call(
+            "/backups/upload-url",
+            json!({ "keyGeneration": generation }),
+        ))
     }
 
     fn record(&self, upload: RecordedUpload) -> Pending<'_, Result<(), CloudError>> {

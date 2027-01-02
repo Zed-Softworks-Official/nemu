@@ -24,6 +24,7 @@ const keys = vi.hoisted(() => ({
 }))
 
 vi.mock('next/navigation', () => ({
+    usePathname: () => window.location.pathname,
     useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
 }))
 
@@ -61,7 +62,7 @@ function renderGate(controller: FakeController) {
             accessClientKeyStore={keyStore}
             connectors={fakeControllerConnectors(controller)}
         >
-            <PairingGate>
+            <PairingGate withoutHome={{ '/plan': <p>Plan only</p> }}>
                 <p>Home</p>
             </PairingGate>
         </ControllerProvider>
@@ -93,7 +94,36 @@ describe('PairingGate', () => {
         expect(nav.replace).not.toHaveBeenCalled()
     })
 
-    it('opens a paired Home before sign-in and Nemu cloud’s list of Homes arrive', async () => {
+    it('shows the Plan, and not setup, to someone with no Home or whose browser was revoked', async () => {
+        window.history.replaceState(null, '', '/plan')
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        site.homes = []
+        const { unmount } = renderGate(controller)
+        expect(await screen.findByText('Plan only')).toBeInTheDocument()
+        unmount()
+
+        site.homes = [{ controllerId: LAKE, name: 'Lake House' }]
+        const record = await pairFakeAccessClient(controller, keyStore)
+        controller.revokeAccessClient(record.enrollment.accessClientId)
+        renderGate(controller)
+        expect(await screen.findByText('Plan only')).toBeInTheDocument()
+        expect(nav.replace).not.toHaveBeenCalled()
+    })
+
+    it('opens the Plan page inside the dashboard for a paired browser', async () => {
+        window.history.replaceState(null, '', '/plan')
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        await pairFakeAccessClient(controller, keyStore)
+        renderGate(controller)
+        expect(await screen.findByText('Home')).toBeInTheDocument()
+        expect(screen.queryByText('Plan only')).not.toBeInTheDocument()
+    })
+
+    it('opens a paired Home before sign-in and the list of Homes from Nemu’s servers arrive', async () => {
         const controller = lake()
         const keyStore = keys.store
         if (!keyStore) throw new Error('no key store')
@@ -109,7 +139,7 @@ describe('PairingGate', () => {
         ).not.toBeInTheDocument()
     })
 
-    it('still sends a paired browser to setup once Nemu cloud lists none of its Homes', async () => {
+    it('still sends a paired browser to setup once Nemu’s servers list none of its Homes', async () => {
         const controller = lake()
         const keyStore = keys.store
         if (!keyStore) throw new Error('no key store')
@@ -134,7 +164,7 @@ describe('PairingGate', () => {
         expect(screen.queryByText('Home')).not.toBeInTheDocument()
     })
 
-    it('sends a revoked browser to pair again before Nemu cloud’s list of Homes arrives', async () => {
+    it('sends a revoked browser to pair again before the list of Homes from Nemu’s servers arrives', async () => {
         const controller = lake()
         const keyStore = keys.store
         if (!keyStore) throw new Error('no key store')

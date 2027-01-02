@@ -10,6 +10,7 @@ export default async function AccountPage() {
                 elements: {
                     rootBox: { width: '100%' },
                     cardBox: { width: '100%', maxWidth: 'none' },
+                    navbarButton__billing: { display: 'none' },
                 },
             }}
         />

@@ -1240,6 +1240,25 @@ describe('RelayTransport outcomes, as on LAN', () => {
 })
 
 describe('RelayTransport acknowledges Relay replies', () => {
+    it('reports every read of the mailbox once, with the next acknowledgement', async () => {
+        await withRelay({}, async ({ mailbox, relay }) => {
+            for (let round = 0; round < 2; round++) {
+                const result = relay.getRooms()
+                await until(() => mailbox.pendingRequestIds().length > 0)
+                await tick()
+                await mailbox.respond(mailbox.pendingRequestIds()[0] ?? '', {
+                    type: 'rooms',
+                    rooms,
+                })
+                const before = mailbox.acks.length
+                await result
+                await until(() => mailbox.acks.length > before)
+            }
+            assert.ok(mailbox.reportedReads > mailbox.acks.length)
+            assert.ok(mailbox.reportedReads <= mailbox.queried.length)
+        })
+    })
+
     it('acknowledges a request’s reply once it has it, and only then', async () => {
         await withRelay({}, async ({ mailbox, relay }) => {
             await until(() => mailbox.stored.length === 0)

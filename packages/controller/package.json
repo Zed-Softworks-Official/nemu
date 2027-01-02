@@ -13,6 +13,8 @@
         "./controller-network": "./src/controller-network.ts",
         "./energy": "./src/energy.ts",
         "./home-time-and-place": "./src/home-time-and-place.ts",
+        "./plan-hooks": "./src/plan-hooks.ts",
+        "./plans": "./src/plans.ts",
         "./service-restart": "./src/service-restart.ts",
         "./system": "./src/system.ts",
         "./testing": "./src/testing.ts",

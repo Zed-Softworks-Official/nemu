@@ -8,18 +8,20 @@ import {
     backupKeyFor,
     type CloudBackupSource,
     cloudBackupKeyFor,
+    cloudBackupNotices,
     cloudBackupPlanState,
+    cloudBackupStorage,
     deleteCloudBackup,
     downloadCloudBackup,
     failureTitle,
     isAnotherControllersBackup,
     isLastCloudBackup,
+    isUnreachable,
     lastBackupSummary,
     loadBackups,
     needsRestoreKey,
     needsRetirementConfirmation,
     newerReleaseToInstall,
-    noCloudBackupTitle,
     OLD_FILES_KEEP_OLD_KEY,
     PAIR_AGAIN_AFTER_RESTORE,
     type RestoreKey,
@@ -223,7 +225,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         return (
             <BackupsPageFrame>
                 {restoreNotice}
-                {status.mode === 'offline' ? (
+                {isUnreachable(status) ? (
                     <UnreachableEmpty what="Backups" />
                 ) : (
                     <Skeleton className="h-40 w-full" />
@@ -248,6 +250,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
     const keptCount =
         cloudHome?.backups.length ?? status_?.cloud?.backups ?? null
     const retention = cloudHome?.retention ?? status_?.cloud?.retention ?? null
+    const storage = cloudBackupStorage(cloudHome ?? status_?.cloud)
     const entries = overview?.entries ?? []
     const stale = !connected || loadError !== null
     const blocked = busy !== null || restoring || !connected
@@ -375,7 +378,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                             onStarted,
                         })
                       : null
-            if (!outcome) throw new Error('Nemu cloud is not available')
+            if (!outcome) throw new Error('Nemu’s servers are not available')
             setRestore({ kind: 'done', ...restoreOutcomeMessage(outcome) })
         } catch (error) {
             if (restoreDroppedThisClient(error)) {
@@ -469,16 +472,16 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
 
     return (
         <BackupsPageFrame>
-            {status_?.banner ? (
+            {cloudBackupNotices(status_, storage).map((notice) => (
                 <Notice
                     aria-label="Cloud backup"
-                    description={`Last backup: ${lastBackupSummary(status_.lastBackup)}`}
-                    title={noCloudBackupTitle(status_.nightsWithoutSuccess)}
-                    tone="destructive"
+                    description={`Last backup: ${lastBackupSummary(status_?.lastBackup ?? null)}`}
+                    key={notice.title}
+                    {...notice}
                 />
-            ) : null}
+            ))}
 
-            {status.mode === 'offline' && !restoring ? (
+            {isUnreachable(status) && !restoring ? (
                 <UnreachableNotice description={unreachableDetail.controls} />
             ) : loadError && overview && connected ? (
                 <Notice
@@ -630,6 +633,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 retention={retention}
                 stale={stale && overview !== null}
                 status={status_}
+                storage={storage}
             />
 
             <Card>
@@ -642,7 +646,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
-                    {overview ? null : status.mode === 'offline' ? (
+                    {overview ? null : isUnreachable(status) ? (
                         <p className="text-muted-foreground text-sm">
                             {unreachableDetail.nothingLoaded('Backups')}
                         </p>

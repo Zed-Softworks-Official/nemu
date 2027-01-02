@@ -1,13 +1,10 @@
-import { ApiError } from '@nemu/protocol'
+import { ApiError, PLAN_CATALOG, type Plan } from '@nemu/protocol'
 import { getFunctionName, makeFunctionReference } from 'convex/server'
 import type {
     CloudBackup,
     CloudBackupApi,
     CloudBackupConvex,
-    HomeCloudBackups,
 } from './cloud-backups.ts'
-
-type Plan = HomeCloudBackups['plan']
 
 type Stored = CloudBackup & { controllerId: string; file: Uint8Array }
 
@@ -17,11 +14,10 @@ export type FakeCloudGrant = {
     redeemedBy?: string
 }
 
-const RETENTION: Record<Plan, number> = { community: 0, supporter: 2, whale: 7 }
-
 export class FakeCloud {
     plan: Plan
     lapsedAt: number | null = null
+    usedBytes: number | null = null
     failDownloads: string | null = null
     readonly grants: FakeCloudGrant[] = []
     readonly api: CloudBackupApi = {
@@ -71,7 +67,7 @@ export class FakeCloud {
     }
 
     setOptIn(controllerId: string, on: boolean): void {
-        if (on && RETENTION[this.plan] === 0) {
+        if (on && PLAN_CATALOG[this.plan].backupsPerHome === 0) {
             throw new ApiError('cloud_backup_not_entitled', 'Not entitled', 403)
         }
         if (on) {
@@ -88,11 +84,16 @@ export class FakeCloud {
     }
 
     status(controllerId: string) {
+        const backups = this.backupsOf(controllerId)
         return {
             optedIn: this.optedIn.has(controllerId),
             plan: this.plan,
-            retention: RETENTION[this.plan],
-            backups: this.backupsOf(controllerId).length,
+            retention: PLAN_CATALOG[this.plan].backupsPerHome,
+            backups: backups.length,
+            usedBytes:
+                this.usedBytes ??
+                backups.reduce((total, backup) => total + backup.bytes, 0),
+            allowedBytes: PLAN_CATALOG[this.plan].homeBytes,
             lapsedAt: this.lapsedAt,
             deleteAt:
                 this.lapsedAt === null ? null : this.lapsedAt + 30 * 86_400_000,

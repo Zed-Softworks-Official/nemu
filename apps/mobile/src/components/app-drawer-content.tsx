@@ -5,6 +5,7 @@ import { router, useSegments } from 'expo-router'
 import type { DrawerContentComponentProps } from 'expo-router/drawer'
 import { DrawerContentScrollView } from 'expo-router/drawer'
 import {
+    Cloud,
     DoorOpen,
     Home,
     Server,
@@ -30,7 +31,14 @@ type DrawerLink = {
     icon: ComponentType<{ color: string; size: number }>
 }
 
-type StackScreen = 'rooms' | 'automations' | 'system' | 'settings' | 'account'
+type StackScreen =
+    | 'rooms'
+    | 'automations'
+    | 'system'
+    | 'plan'
+    | 'settings'
+    | 'account'
+
 function openLink(name: DrawerLink['name'], tab: Tab) {
     if (name === 'home') {
         router.navigate('/')
@@ -63,6 +71,12 @@ const links: DrawerLink[] = [
         label: 'System',
         description: 'Controller health',
         icon: Server,
+    },
+    {
+        name: 'plan',
+        label: 'Plan',
+        description: 'Coverage and storage',
+        icon: Cloud,
     },
     {
         name: 'settings',

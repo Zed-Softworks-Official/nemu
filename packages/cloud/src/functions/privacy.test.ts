@@ -16,6 +16,7 @@ import {
 import { convexTest } from 'convex-test'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import { standingFields } from '../lib/plans'
 import { SETUP_TTL_MS } from '../lib/setup'
 import { api, internal } from './_generated/api'
 import { RETIRED_CONTROLLER_FIELDS } from './migrations'
@@ -72,8 +73,18 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'deleteAt',
     ],
     openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
-    accountPlans: ['accountId', 'plan', 'eventAt', 'updatedAt'],
-    deletedAccounts: ['accountId', 'deletedAt'],
+    accountPlans: [
+        'accountId',
+        'plan',
+        'endsAt',
+        'next',
+        'subscription',
+        'eventAt',
+        'updatedAt',
+    ],
+    deletedAccounts: ['accountId', 'deletedAt', 'polarPending'],
+    hostedHomes: ['accountId', 'controllerId', 'rank'],
+    trials: ['controllerId', 'startedAt', 'endsAt'],
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
     cloudBackups: [
         'controllerId',
@@ -90,9 +101,40 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'expiresAt',
         'usedAt',
     ],
+    healthPushTokens: [
+        'accountId',
+        'controllerId',
+        'accessClientId',
+        'expoPushToken',
+    ],
+    homeUsage: [
+        'controllerId',
+        'month',
+        'coverage',
+        'relayRequests',
+        'relayRequestBytes',
+        'relayResponses',
+        'relayResponseBytes',
+        'relayPushes',
+        'relayPushBytes',
+        'relayReads',
+        'relayAcknowledgements',
+        'relayAcknowledgementsWithoutReads',
+        'backupUploads',
+        'backupUploadBytes',
+        'backupDownloadsOffered',
+        'backupDownloads',
+        'backupDownloadBytes',
+        'backupByteDays',
+        'homeDays',
+    ],
+    usageMonths: ['month', 'daysMeasured'],
 }
 
-const NOT_CREDENTIALS = new Set(['cloudBackupGrants.tokenHash'])
+const NOT_CREDENTIALS = new Set([
+    'cloudBackupGrants.tokenHash',
+    'healthPushTokens.expoPushToken',
+])
 
 const KEY_NAME = /key|recovery|secret|seed|wrap/i
 
@@ -124,6 +166,10 @@ const SOURCES = import.meta.glob(['./**/*.ts', '../lib/**/*.ts'], {
     eager: true,
 })
 
+afterEach(() => {
+    vi.restoreAllMocks()
+})
+
 describe('Convex tables', () => {
     test('hold only the fields the privacy rule allows', () => {
         expect(Object.keys(schema.tables).sort()).toEqual(
@@ -134,6 +180,16 @@ describe('Convex tables', () => {
                 [...allowed, ...(RETIRED_FIELDS[name] ?? [])].sort()
             )
         }
+    })
+
+    test('keep no payment details about a Plan, only what the Plan page shows', () => {
+        const { next, subscription } = standingFields
+        expect(Object.keys(next.fields).sort()).toEqual(['interval', 'plan'])
+        expect(Object.keys(subscription.fields).sort()).toEqual([
+            'interval',
+            'periodEnd',
+            'status',
+        ])
     })
 
     test('no function writes a LAN address, hostname, certificate or ACME record', () => {
@@ -219,6 +275,7 @@ describe('A sealed Relay exchange', () => {
             })
         })
 
+        vi.spyOn(Math, 'random').mockReturnValue(0)
         const header = {
             controllerId: CONTROLLER_ID,
             identityEpoch: 1,
@@ -273,7 +330,21 @@ describe('A sealed Relay exchange', () => {
             )
         ).toBe(reply)
 
-        const stored = whileWaiting + (await everyRow(t))
+        const afterReply = whileWaiting + (await everyRow(t))
+        await client.mutation(api.relay.acknowledge, {
+            messageIds: [delivered._id],
+            reads: 1,
+        })
+        const usage = await t.run((ctx) => ctx.db.query('homeUsage').collect())
+        expect(usage).toHaveLength(1)
+        for (const [name, value] of Object.entries(usage[0] ?? {})) {
+            if (name.startsWith('_') || typeof value === 'number') continue
+            expect([CONTROLLER_ID, 'free', value.slice(0, 7)], name).toContain(
+                value
+            )
+        }
+
+        const stored = afterReply + (await everyRow(t))
         expect(stored).toContain(sealed.ciphertext)
         expect(stored).toContain(response.ciphertext)
 
@@ -367,6 +438,81 @@ describe('Connection setup', () => {
         for (const value of [publicIp, offer, answer]) {
             expect(after.includes(value), value).toBe(false)
         }
+    })
+})
+
+describe('A deleted Home', () => {
+    test('leaves only its Trial record', async () => {
+        const t = convexTest(schema, modules)
+        rateLimiter.register(t)
+        const startedAt = Date.now()
+        const trial = {
+            controllerId: CONTROLLER_ID,
+            startedAt,
+            endsAt: startedAt + 30 * 24 * 60 * 60 * 1000,
+        }
+        await t.run(async (ctx) => {
+            await ctx.db.insert('controllers', {
+                controllerId: CONTROLLER_ID,
+                publicKey: 'public-key',
+                name: 'Home',
+                registeredAt: startedAt,
+            })
+            await ctx.db.insert('membershipRoutes', {
+                controllerId: CONTROLLER_ID,
+                identityEpoch: 1,
+                membershipId: 'membership-1',
+                accountId: USER_ID,
+                state: 'active',
+                role: 'owner',
+                sequence: 1,
+                accessClientIds: [ACCESS_CLIENT_ID],
+                signature: 'signature',
+            })
+            await ctx.db.insert('cloudBackupHomes', {
+                controllerId: CONTROLLER_ID,
+                optedIn: true,
+            })
+            await ctx.db.insert('hostedHomes', {
+                accountId: USER_ID,
+                controllerId: CONTROLLER_ID,
+                rank: 0,
+            })
+            await ctx.db.insert('trials', trial)
+        })
+        vi.spyOn(Math, 'random').mockReturnValue(0)
+        await t.mutation(internal.relay.respondInternal, {
+            controllerId: CONTROLLER_ID,
+            sealed: {
+                header: {
+                    controllerId: CONTROLLER_ID,
+                    identityEpoch: 1,
+                    accessClientId: ACCESS_CLIENT_ID,
+                    requestId: 'last',
+                },
+                ciphertext: 'ciphertext',
+                signature: 'signature',
+            },
+        })
+        expect(
+            await t.run((ctx) => ctx.db.query('homeUsage').collect())
+        ).toHaveLength(1)
+
+        const response = await t
+            .withIdentity({
+                subject: CONTROLLER_ID,
+                issuer: CONTROLLER_JWT_ISSUER,
+            })
+            .fetch('/controllers/deregister', { method: 'POST' })
+
+        expect(response.status).toBe(200)
+        expect(JSON.parse(await everyRow(t))).toEqual([
+            {
+                _id: expect.any(String),
+                _creationTime: expect.any(Number),
+                ...trial,
+            },
+        ])
     })
 })
 

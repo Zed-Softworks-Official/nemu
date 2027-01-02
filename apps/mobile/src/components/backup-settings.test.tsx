@@ -1,6 +1,10 @@
-import { BACKUP_KEY_CHANGED, useController } from '@nemu/controller'
+import {
+    BACKUP_KEY_CHANGED,
+    CLOUD_BACKUP_NEEDS_PLAN,
+    useController,
+} from '@nemu/controller'
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
-import type { SessionRole } from '@nemu/protocol'
+import type { Plan, SessionRole } from '@nemu/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
@@ -31,14 +35,18 @@ beforeEach(() => {
     mockShared.length = 0
 })
 
-function lake(role: SessionRole, lanReachable = true): FakeController {
+function lake(
+    role: SessionRole,
+    lanReachable = true,
+    plan: Plan = 'supporter'
+): FakeController {
     const controller = new FakeController({
         controllerId: 'lake',
         name: 'Lake House',
         lanReachable,
         acceptedAccessClients: ['phone'],
         role,
-        cloud: new FakeCloud({ plan: 'supporter' }),
+        cloud: new FakeCloud({ plan }),
     })
     controller.cloudBackup.enabled = true
     return controller
@@ -80,6 +88,14 @@ describe('Backups in Settings', () => {
             await screen.findByText('Last backup: Succeeded', { exact: false })
         ).toBeTruthy()
         expect(controller.cloud?.backupsOf('lake')).toHaveLength(1)
+    })
+
+    it('says which Plans include Cloud backup on Community', async () => {
+        const controller = lake('owner', true, 'community')
+        controller.cloudBackup.enabled = false
+        await renderSettings(controller)
+
+        expect(await screen.findByText(CLOUD_BACKUP_NEEDS_PLAN)).toBeTruthy()
     })
 
     it('shows the failed Last backup and its reason', async () => {
@@ -167,6 +183,37 @@ describe('Backups in Settings', () => {
             screen.getByRole('button', { name: 'Back up now' }).props
                 .accessibilityState.disabled
         ).toBe(false)
+    })
+
+    it('shows the storage used, and warns from 80%', async () => {
+        const controller = lake('owner')
+        if (controller.cloud) controller.cloud.usedBytes = 800_000_000
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText('Cloud backup storage: 800 MB of 1 GB used')
+        ).toBeTruthy()
+        expect(
+            screen.getByText('Cloud backup storage is almost full')
+        ).toBeTruthy()
+    })
+
+    it('says to save a local backup after one didn’t fit', async () => {
+        const controller = lake('owner')
+        controller.cloudBackup.lastBackup = {
+            state: 'failed',
+            code: 'storage_limit',
+            reason: 'It is over the storage.',
+            at: '2026-12-04T03:30:00Z',
+        }
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText('The last Cloud backup didn’t fit')
+        ).toBeTruthy()
+        expect(
+            screen.getByText('Save a local backup', { exact: false })
+        ).toBeTruthy()
     })
 
     it('warns an Owner after three nights without a Cloud backup', async () => {

@@ -28,7 +28,8 @@ use crate::updater_control;
 pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
 const STREAM_AHEAD: usize = 256;
-const RESTORE_CAP: u64 = 4 * 1024 * 1024 * 1024 + 4096;
+pub(crate) const BACKUP_CAP: u64 = 4 * 1024 * 1024 * 1024;
+const RESTORE_CAP: u64 = BACKUP_CAP + 4096;
 
 pub struct HomeBackups {
     download: Mutex<Option<Download>>,

@@ -5,6 +5,7 @@ import {
     EMPTY_ROOM,
     failureTitle,
     isAnyOn,
+    isUnreachable,
     NO_ROOM,
     noDevicesCopy,
     ROOMS_MISSING_DETAIL,
@@ -20,14 +21,9 @@ import { cn } from '@nemu/ui/lib/utils'
 import { ArrowUpRightIcon, LampIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { type ReactNode, useMemo } from 'react'
-import { TryAgain } from '~/components/states'
+import { TryAgain, UnreachableEmpty } from '~/components/states'
 import { DeviceCard } from './device-card'
-import {
-    isConnected,
-    LastKnownNotice,
-    StateCard,
-    UnreachableCard,
-} from './device-states'
+import { isConnected, LastKnownNotice, StateCard } from './device-states'
 import { Page } from './page'
 import { PageHeader } from './page-header'
 import { StatStrip } from './stat-strip'
@@ -97,8 +93,8 @@ export function HomeDashboard() {
     if (!devices) {
         return (
             <HomePage>
-                {status.mode === 'offline' ? (
-                    <UnreachableCard what="Devices" />
+                {isUnreachable(status) ? (
+                    <UnreachableEmpty what="Devices" />
                 ) : error && connected ? (
                     <StateCard
                         description={error.message}

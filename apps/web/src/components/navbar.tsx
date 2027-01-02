@@ -34,22 +34,23 @@ type NavLink = {
 const navSubMenu: NavLink[] = [
     {
         title: 'Why Nemu?',
-        href: '#why',
+        href: '/#why',
         description: 'Privacy, local control, and open source.',
     },
     {
         title: 'How it works',
-        href: '#how-it-works',
-        description: 'A Controller at home, and the Relay when you leave.',
+        href: '/#how-it-works',
+        description:
+            'A Controller at home, and apps that connect to it directly.',
     },
     {
         title: 'Features',
-        href: '#features',
+        href: '/#features',
         description: 'Matter, Zigbee, Rooms, and the people you invite.',
     },
     {
         title: 'Waitlist',
-        href: '#waitlist',
+        href: '/#waitlist',
         description: 'Join the waitlist for early access.',
     },
 ]
@@ -86,6 +87,11 @@ export function Navbar() {
                         </NavigationMenuItem>
                         <NavigationMenuItem>
                             <NavigationMenuLink asChild>
+                                <Link href="/pricing">Pricing</Link>
+                            </NavigationMenuLink>
+                        </NavigationMenuItem>
+                        <NavigationMenuItem>
+                            <NavigationMenuLink asChild>
                                 <Link
                                     href={githubHref}
                                     rel="noopener noreferrer"
@@ -103,7 +109,7 @@ export function Navbar() {
                                         variant: 'outline',
                                     })}
                                 >
-                                    <Link href="#waitlist">
+                                    <Link href="/#waitlist">
                                         Join the waitlist
                                     </Link>
                                 </NavigationMenuLink>
@@ -163,6 +169,18 @@ export function Navbar() {
                                 variant="ghost"
                             >
                                 <Link
+                                    href="/pricing"
+                                    onClick={() => setOpen(false)}
+                                >
+                                    Pricing
+                                </Link>
+                            </Button>
+                            <Button
+                                asChild
+                                className="justify-start"
+                                variant="ghost"
+                            >
+                                <Link
                                     href={githubHref}
                                     onClick={() => setOpen(false)}
                                     rel="noopener noreferrer"
@@ -181,7 +199,7 @@ export function Navbar() {
                                     variant="outline"
                                 >
                                     <Link
-                                        href="#waitlist"
+                                        href="/#waitlist"
                                         onClick={() => setOpen(false)}
                                     >
                                         Join the waitlist

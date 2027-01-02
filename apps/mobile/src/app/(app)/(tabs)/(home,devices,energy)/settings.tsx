@@ -6,6 +6,7 @@ import { AccessClientApprovals } from '~/components/access-client-approvals'
 import { BackupSettings } from '~/components/backup-settings'
 import { ConnectionNotice } from '~/components/connection-notice'
 import { ControllerNetworkSettings } from '~/components/controller-network-settings'
+import { HealthAlertSettings } from '~/components/health-alert-settings'
 import { HomeAccessSettings } from '~/components/home-access-settings'
 import { HomeNetworkSettings } from '~/components/home-network-settings'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
@@ -29,6 +30,7 @@ export default function SettingsScreen() {
                         <ConnectionNotice readOnly />
                         <HomeNetworkSettings />
                         <UpdatesSettings />
+                        <HealthAlertSettings />
                         <ControllerNetworkSettings />
                         <AccessClientApprovals />
                         <HomeTimeAndPlace />
