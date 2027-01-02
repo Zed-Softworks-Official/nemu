@@ -1,28 +1,35 @@
 import { PLAN_CATALOG, type Plan } from '@nemu/protocol/plans'
-import type { HomePlan, PlanOverview } from './plans.ts'
+import type { HomePlan, PlanOverview, PlanSubscription } from './plans.ts'
 
 const LAKE = 'lake'
 
+const MONTHLY: PlanSubscription = {
+    interval: 'month',
+    status: 'active',
+    periodEnd: Date.UTC(2030, 0, 15, 12),
+    ending: false,
+    next: null,
+}
+
 export function fakePlanOverview(
     plan: Plan,
-    changes: Partial<PlanOverview> & { names?: string[] } = {}
+    changes: Partial<Omit<PlanOverview, 'subscription'>> & {
+        names?: string[]
+        subscription?: Partial<PlanSubscription> | null
+    } = {}
 ): PlanOverview {
-    const { names = ['Lake House'], ...rest } = changes
+    const {
+        names = ['Lake House'],
+        subscription = plan === 'community' ? null : {},
+        ...rest
+    } = changes
     const { homes: limit, accountBytes } = PLAN_CATALOG[plan]
     return {
         plan,
         billingEnabled: true,
         trialsEnabled: true,
         homeLimit: limit,
-        subscription:
-            plan === 'community'
-                ? null
-                : {
-                      interval: 'month',
-                      status: 'active',
-                      periodEnd: null,
-                      canceledAt: null,
-                  },
+        subscription: subscription && { ...MONTHLY, ...subscription },
         usedBytes: plan === 'community' ? 0 : 240_000_000,
         allowedBytes: accountBytes,
         homes: names.map((name, index) => ({

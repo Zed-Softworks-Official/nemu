@@ -14,18 +14,20 @@ import { convexErrorCode } from './transports/relay.ts'
 
 export type { BillingInterval, PlanChoice }
 
+export type PlanSubscription = {
+    interval: BillingInterval
+    status: 'active' | 'past_due'
+    periodEnd: number | null
+    ending: boolean
+    next: PlanChoice | null
+}
+
 export type PlanOverview = {
     plan: Plan
     billingEnabled: boolean
     trialsEnabled: boolean
     homeLimit: number
-    subscription: {
-        interval: BillingInterval
-        status: 'active' | 'past_due'
-        periodEnd: number | null
-        ending: boolean
-        next: PlanChoice | null
-    } | null
+    subscription: PlanSubscription | null
     usedBytes: number
     allowedBytes: number
     homes: Array<{
@@ -66,13 +68,6 @@ export type PlansApi = {
 }
 
 export type PlanFact = { label: string; value: string }
-
-export type PlanRenewal = {
-    interval: BillingInterval | null
-    renewsAt: number | 'loading' | 'unknown' | null
-    endsAt: number | null
-    next: { plan: Plan; interval: BillingInterval; startsAt: number } | null
-}
 
 const DAY_MS = 86_400_000
 const TRIAL_ENDING_DAYS = 7
@@ -163,21 +158,16 @@ export function homePlanFacts(
     ]
 }
 
-function renewalFact(renewal: PlanRenewal): PlanFact | null {
-    const { next, endsAt, renewsAt } = renewal
+function renewalFact({ periodEnd, ending, next }: PlanSubscription): PlanFact {
+    const date = periodEnd === null ? 'Unknown' : formatPlanDate(periodEnd)
     if (next) {
+        const plan = `${planName(next.plan)} · ${intervalLabel[next.interval]}`
         return {
             label: 'Changes',
-            value: `${planName(next.plan)} · ${intervalLabel[next.interval]} from ${formatPlanDate(next.startsAt)}`,
+            value: periodEnd === null ? plan : `${plan} from ${date}`,
         }
     }
-    if (endsAt !== null) return { label: 'Ends', value: formatPlanDate(endsAt) }
-    if (renewsAt === null) return null
-    if (renewsAt === 'loading') return { label: 'Renews', value: 'Loading…' }
-    return {
-        label: 'Renews',
-        value: renewsAt === 'unknown' ? 'Unknown' : formatPlanDate(renewsAt),
-    }
+    return { label: ending ? 'Ends' : 'Renews', value: date }
 }
 
 export const homeName = ({ name }: { name: string }): string =>
@@ -186,27 +176,19 @@ export const homeName = ({ name }: { name: string }): string =>
 const homeNames = (homes: PlanOverview['homes']): string =>
     homes.map(homeName).join(', ')
 
-export function accountPlanFacts(
-    overview: PlanOverview,
-    renewal: PlanRenewal = {
-        interval: null,
-        renewsAt: null,
-        endsAt: overview.subscription?.periodEnd ?? null,
-        next: null,
-    }
-): PlanFact[] {
-    const facts: PlanFact[] = [
-        { label: 'Plan', value: planName(overview.plan) },
-    ]
-    if (overview.subscription?.status === 'past_due') {
+export function accountPlanFacts(overview: PlanOverview): PlanFact[] {
+    const { plan, subscription } = overview
+    const facts: PlanFact[] = [{ label: 'Plan', value: planName(plan) }]
+    if (subscription?.status === 'past_due') {
         facts.push({ label: 'Payment', value: 'Past due' })
     }
-    if (overview.plan === 'community') return facts
-    if (renewal.interval) {
-        facts.push({ label: 'Billed', value: intervalLabel[renewal.interval] })
+    if (plan === 'community') return facts
+    if (subscription) {
+        facts.push(
+            { label: 'Billed', value: intervalLabel[subscription.interval] },
+            renewalFact(subscription)
+        )
     }
-    const renews = renewalFact(renewal)
-    if (renews) facts.push(renews)
     const covered = overview.homes.filter((home) => home.covered)
     const uncovered = overview.homes.filter((home) => !home.covered)
     facts.push({
@@ -260,7 +242,7 @@ export function cancelPlanConfirmation(options: {
     const { plan, endsAt } = options
     return {
         title: `Cancel the ${planInSentence(plan)}?`,
-        body: `It ends ${endsAt === null ? 'now' : `on ${formatPlanDate(endsAt)}`}. Homes that only it covers then lose remote access, and their Cloud backups are deleted ${BACKUP_GRACE_DAYS} days later.`,
+        body: `It ends ${endsAt === null ? 'when the time you’ve paid for runs out' : `on ${formatPlanDate(endsAt)}`}. Homes that only it covers then lose remote access, and their Cloud backups are deleted ${BACKUP_GRACE_DAYS} days later.`,
         action: 'Cancel Plan',
         busy: 'Canceling…',
     }
@@ -283,7 +265,19 @@ export function trialEndingNotice(
 }
 
 const PLAN_REFUSALS: Readonly<Record<string, string>> = {
+    already_subscribed: 'You already have a paid Plan.',
+    billing_email_taken:
+        'Another Account already uses your email for payments. Use a different email.',
+    billing_email_unverified: 'Verify your email in your Account first.',
+    billing_off: 'Paid Plans aren’t available right now.',
+    billing_unavailable:
+        'Payments aren’t available right now. Try again later.',
     forbidden: 'Only an Owner of the Home can do this.',
+    no_subscription: 'You don’t have a paid Plan to change.',
+    payment_due: 'Your payment is past due. Pay it first.',
+    payment_failed:
+        'The payment didn’t go through, so your Plan hasn’t changed. Check your card, then try again.',
+    plan_ending: 'Your Plan is set to end or change. Keep it first.',
     too_many_homes: 'Your Plan doesn’t cover that many Homes.',
     trial_used: 'This Home has already had its Trial.',
     trials_off: 'Trials aren’t available right now.',

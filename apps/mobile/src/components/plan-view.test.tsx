@@ -99,12 +99,7 @@ describe('The Plan screen', () => {
     it('says a payment is past due', async () => {
         await show(
             fakePlanOverview('community', {
-                subscription: {
-                    interval: 'month',
-                    status: 'past_due',
-                    periodEnd: null,
-                    canceledAt: null,
-                },
+                subscription: { status: 'past_due' },
             }),
             fakeHomePlan('community', null, {
                 trial: { state: 'used', endsAt: soon(-60) },
@@ -113,20 +108,43 @@ describe('The Plan screen', () => {
         fact('Payment', 'Past due')
     })
 
+    it('says when a Plan renews', async () => {
+        const periodEnd = soon(12)
+        await show(
+            fakePlanOverview('supporter', {
+                subscription: { interval: 'annual', periodEnd },
+            }),
+            fakeHomePlan('supporter', 'plan')
+        )
+        fact('Billed', 'Yearly')
+        fact('Renews', formatPlanDate(periodEnd))
+    })
+
     it('says when a canceled Plan ends', async () => {
         const periodEnd = soon(12)
         await show(
             fakePlanOverview('supporter', {
-                subscription: {
-                    interval: 'month',
-                    status: 'active',
-                    periodEnd,
-                    canceledAt: 1,
-                },
+                subscription: { periodEnd, ending: true },
             }),
             fakeHomePlan('supporter', 'plan')
         )
         fact('Ends', formatPlanDate(periodEnd))
+        noFact('Renews')
+    })
+
+    it('says which Plan comes next, and when', async () => {
+        const periodEnd = soon(12)
+        await show(
+            fakePlanOverview('whale', {
+                subscription: {
+                    periodEnd,
+                    ending: true,
+                    next: { plan: 'supporter', interval: 'month' },
+                },
+            }),
+            fakeHomePlan('whale', 'plan')
+        )
+        fact('Changes', `${CLOUD} · Monthly from ${formatPlanDate(periodEnd)}`)
     })
 
     it('says another Owner’s Plan covers the Home', async () => {
