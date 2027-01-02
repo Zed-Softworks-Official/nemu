@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::manifest::ManifestHostError;
 
 const STALLED_BYTES_PER_SEC: &str = "1024";
-const STATUS_CODE_LENGTH: usize = 3;
+const ETAG_AND_STATUS: &str = "\n%header{etag}\n%{http_code}";
 
 pub(crate) type Fetched = Result<Option<Vec<u8>>, ManifestHostError>;
 
@@ -61,18 +61,37 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+pub(crate) struct KnownManifest {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) etag: String,
+}
+
+pub(crate) enum Answer {
+    Sent {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
+    Unchanged(Vec<u8>),
+    Missing,
+}
+
 pub(crate) fn download(
     url: &str,
     connect_secs: u32,
     stalled_after_secs: u32,
     max_bytes: u64,
-) -> Result<Option<Vec<u8>>, String> {
-    let output = Command::new("curl")
+    known: Option<KnownManifest>,
+) -> Result<Answer, String> {
+    let mut curl = Command::new("curl");
+    if let Some(KnownManifest { etag, .. }) = &known {
+        curl.args(["-H", &format!("If-None-Match: {etag}")]);
+    }
+    let output = curl
         .args(["-sS", "-L", "--connect-timeout", &connect_secs.to_string()])
         .args(["--speed-limit", STALLED_BYTES_PER_SEC])
         .args(["--speed-time", &stalled_after_secs.to_string()])
         .args(["--max-filesize", &max_bytes.to_string()])
-        .args(["-w", "%{http_code}"])
+        .args(["-w", ETAG_AND_STATUS])
         .arg(url)
         .stdin(Stdio::null())
         .output()
@@ -80,11 +99,25 @@ pub(crate) fn download(
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    let mut body = output.stdout;
-    let code = body.split_off(body.len().saturating_sub(STATUS_CODE_LENGTH));
-    match code.as_slice() {
-        b"200" => Ok(Some(body)),
-        b"404" => Ok(None),
-        code => Err(format!("HTTP {}", String::from_utf8_lossy(code))),
+    let mut bytes = output.stdout;
+    let mut parts = bytes.rsplitn(3, |byte| *byte == b'\n');
+    let [Some(status), Some(etag), Some(body)] = [(); 3].map(|()| parts.next()) else {
+        return Err("curl did not report the response".to_string());
+    };
+    let (status, etag) = (text(status), text(etag));
+    let length = body.len();
+    bytes.truncate(length);
+    match (status.as_str(), known) {
+        ("200", _) => Ok(Answer::Sent {
+            bytes,
+            etag: Some(etag).filter(|etag| !etag.is_empty()),
+        }),
+        ("304", Some(known)) => Ok(Answer::Unchanged(known.bytes)),
+        ("404", _) => Ok(Answer::Missing),
+        _ => Err(format!("HTTP {status}")),
     }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
