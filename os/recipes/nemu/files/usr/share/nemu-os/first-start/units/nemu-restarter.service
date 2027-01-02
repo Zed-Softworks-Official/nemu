@@ -9,6 +9,38 @@ Environment=NEMU_DIR=/opt/nemu
 ExecStart=/opt/nemu/restarter/nemu-restarter
 Restart=always
 RestartSec=5
+Environment=DOCKER_CONFIG=/tmp/docker
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=disconnected
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=identity
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=strict
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=@chown
+ReadWritePaths=/opt/nemu/run /opt/nemu/restarter /opt/nemu/updater
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProcSubset=pid
 
 [Install]
 WantedBy=multi-user.target

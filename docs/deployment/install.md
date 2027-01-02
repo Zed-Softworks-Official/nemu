@@ -152,9 +152,9 @@ Zigbee2MQTT works out the coordinator's type from its USB name. For one it doesn
 
 ### Log reader
 
-The Log reader runs on the host as `nemu-logs.service` and lets Owners read each Controller service's log on the dashboard and on mobile (ADR-0042). It runs as root, because reading Docker's logs and journald takes root, and it reads only the logs of Core, PostgreSQL, Mosquitto, Zigbee, Matter, the Updater, the Archiver, the Restarter, and itself. It redacts every line before the line leaves it. It listens on the Unix socket `/opt/nemu/run/logs.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_LOG_READER_SOCKET` set in the compose file. There is no TCP port. Nemu stores no Service log of its own; Docker keeps the capped logs above, and journald keeps the Updater's, the Archiver's, the Restarter's and the Log reader's. Docker applies a log cap when it creates a container, and only the stack files of a Home's Release carry the caps. An install recreates every service whose compose definition changed, so a Release that changes a cap applies it.
+The Log reader runs on the host as `nemu-logs.service` and lets Owners read each Controller service's log on the dashboard and on mobile (ADR-0042). It runs as root, because reading Docker's logs and journald takes root, in [a sandbox](#the-sandbox-of-the-log-reader-archiver-and-restarter), and it reads only the logs of Core, PostgreSQL, Mosquitto, Zigbee, Matter, the Updater, the Archiver, the Restarter, and itself. It redacts every line before the line leaves it. It listens on the Unix socket `/opt/nemu/run/logs.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_LOG_READER_SOCKET` set in the compose file. There is no TCP port. Nemu stores no Service log of its own; Docker keeps the capped logs above, and journald keeps the Updater's, the Archiver's, the Restarter's and the Log reader's. Docker applies a log cap when it creates a container, and only the stack files of a Home's Release carry the caps. An install recreates every service whose compose definition changed, so a Release that changes a cap applies it.
 
-Each Release carries the Log reader binary for both architectures, beside the Updater binary. The installer installs it and enables `nemu-logs.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release. Before the health gate it writes and enables `nemu-logs.service` the same way the installer does, and restarts it when the binary changed or the Log reader wasn't answering, so a Home that never re-ran the installer gets the service too. The gate waits for the Log reader's socket to answer, so a Release whose Log reader doesn't start rolls back, and the Log reader returns to the previous binary with it.
+Each Release carries the Log reader binary for both architectures, beside the Updater binary. The installer installs it and enables `nemu-logs.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release. Before the health gate it writes and enables `nemu-logs.service` the same way the installer does, and restarts it when the binary or the unit changed or the Log reader wasn't answering, so a Home that never re-ran the installer gets the service too. The gate waits for the Log reader's socket to answer, so a Release whose Log reader doesn't start rolls back, and the Log reader returns to the previous binary with it.
 
 ```bash
 systemctl status nemu-logs
@@ -165,9 +165,9 @@ Zigbee devices stay on the radio across an install; Core rebuilds live state fro
 
 ### Archiver
 
-The Archiver runs on the host as `nemu-archiver.service` and takes, encrypts and restores Home backups while the Home keeps running (ADR-0049). It runs as root, because it pauses adapter containers and reads the Home's stores. It listens on the Unix socket `/opt/nemu/run/archiver.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has. There is no TCP port, and no fallback wrapper: a broken Archiver shows up as failed backups and as a down Archiver on the System page, where Owners can also read its Service log, and the next Release replaces it. The Archiver and the Updater share one host lock, so a backup, a restore, an Update and an OS update never overlap.
+The Archiver runs on the host as `nemu-archiver.service` and takes, encrypts and restores Home backups while the Home keeps running (ADR-0049). It runs as root, because it pauses adapter containers (or stops one that keeps restarting, which Docker can't pause) and reads the Home's stores, in [a sandbox](#the-sandbox-of-the-log-reader-archiver-and-restarter). It listens on the Unix socket `/opt/nemu/run/archiver.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has. There is no TCP port, and no fallback wrapper: a broken Archiver shows up as failed backups and as a down Archiver on the System page, where Owners can also read its Service log, and the next Release replaces it. The Archiver and the Updater share one host lock, so a backup, a restore, an Update and an OS update never overlap.
 
-Each Release carries the Archiver binary for both architectures. The installer installs it and enables `nemu-archiver.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release, writes and enables the unit the same way the installer does, and restarts it when the binary changed. Unlike the Log reader, the health gate doesn't wait for the Archiver. A Release that rolls back brings back the previous Archiver binary. A Release from before the Archiver leaves it alone.
+Each Release carries the Archiver binary for both architectures. The installer installs it and enables `nemu-archiver.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release, writes and enables the unit the same way the installer does, and restarts it when the binary or the unit changed. Unlike the Log reader, the health gate doesn't wait for the Archiver. A Release that rolls back brings back the previous Archiver binary. A Release from before the Archiver leaves it alone.
 
 ```bash
 systemctl status nemu-archiver
@@ -176,7 +176,7 @@ journalctl -u nemu-archiver -f
 
 ### Restarter
 
-The Restarter runs on the host as `nemu-restarter.service` (ADR-0053). It runs as root, because restarting containers and systemd units takes root. It listens on the Unix socket `/opt/nemu/run/restarter.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_RESTARTER_SOCKET` set in the compose file. There is no TCP port, and no fallback wrapper: a broken Restarter shows as down on the System page, where Owners can also read its Service log, and the next Release replaces it.
+The Restarter runs on the host as `nemu-restarter.service` (ADR-0053). It runs as root, because restarting containers and systemd units takes root, in [a sandbox](#the-sandbox-of-the-log-reader-archiver-and-restarter). It listens on the Unix socket `/opt/nemu/run/restarter.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has, with `NEMU_RESTARTER_SOCKET` set in the compose file. There is no TCP port, and no fallback wrapper: a broken Restarter shows as down on the System page, where Owners can also read its Service log, and the next Release replaces it.
 
 An Owner restarts a down service from the System page. Core checks the Account and that the service is down, writes an Audit record, and asks the Restarter. The Restarter runs `docker compose restart` or `systemctl restart` for the service, which also starts a stopped one, and then waits up to 2 minutes for the service to answer. It acts only on its fixed list: the MQTT broker, Valkey, Zigbee, Matter, the Updater, the Log reader and the Archiver. An Owner can't restart Core or PostgreSQL, because no request reaches the Home while either is down. The Restarter runs one restart at a time under the host lock it shares with the Updater and the Archiver, so it refuses while an Update, an OS update, a Home backup or a Home restore runs, and in Maintenance mode. It keeps the latest restart of each service in `/opt/nemu/restarter/state.json`, and every Membership sees it on the System page.
 
@@ -202,6 +202,24 @@ Each Release carries the Restarter binary for both architectures, and the instal
 ```bash
 systemctl status nemu-restarter
 journalctl -u nemu-restarter -f
+```
+
+### The sandbox of the Log reader, Archiver and Restarter
+
+systemd runs each of the three in a sandbox. Its settings are in the units, which first start, the installer and the Updater write alike. Each one sees the host's files as read-only, apart from the paths below and a `/tmp` of its own, and sees no home directories, devices or other processes. It can't load kernel modules, gain privileges or make namespaces, and it gets only the system calls of an ordinary service.
+
+| | Writes | Network | Capabilities |
+| --- | --- | --- | --- |
+| Log reader | `/opt/nemu/run` | none | `CAP_CHOWN` |
+| Archiver | `/opt/nemu` | any, for uploads | `CAP_CHOWN`, `CAP_DAC_OVERRIDE` |
+| Restarter | `/opt/nemu/run`, `/opt/nemu/restarter`, `/opt/nemu/updater` | this host only | `CAP_CHOWN`, `CAP_DAC_OVERRIDE` |
+
+The sandbox limits what a bug in one of them can damage by accident, and what an attacker finds at hand. It doesn't hold an attacker who runs their own code in one: all three reach the Docker socket, and whoever does can start a container with full access to the host. The Restarter can also ask systemd for anything. The Updater has no sandbox, because it writes units and programs across the host.
+
+The Updater compares the three units with its own when it starts and after each of its regular checks, and rewrites and restarts the ones that differ. It waits for a running backup, restore or restart, and does nothing in Maintenance mode. Put a local change in a drop-in (`systemctl edit nemu-logs`), because the unit itself is overwritten.
+
+```bash
+systemd-analyze security nemu-logs nemu-archiver nemu-restarter
 ```
 
 A re-run on a Home that is already on a Release refreshes the wrapper, `.env`, and the service. It does not change the Release or the channel. Switch channel in dashboard Settings.

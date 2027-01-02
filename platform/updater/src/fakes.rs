@@ -111,6 +111,10 @@ impl ContainerRuntime for FakeRuntime {
         self.call("rerun-matter-trust-roots".to_string())
     }
 
+    fn host_unit_outdated(&self, _binary: crate::HostBinary) -> bool {
+        false
+    }
+
     fn enable_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
         Ok(())
     }
@@ -133,6 +137,9 @@ impl ContainerRuntime for FakeRuntime {
 
     fn unpause(&self, service: &str) -> Result<(), String> {
         self.call(format!("unpause {service}"))?;
+        if !self.paused().iter().any(|paused| paused == service) {
+            return Err(format!("{service} is not paused"));
+        }
         self.paused
             .lock()
             .expect("paused")
@@ -161,6 +168,13 @@ impl ContainerRuntime for FakeRuntime {
 
     fn start(&self, services: &[&str]) -> Result<(), String> {
         self.call(format!("start {}", services.join(" ")))?;
+        if let Some(paused) = self
+            .paused()
+            .iter()
+            .find(|paused| services.contains(&paused.as_str()))
+        {
+            return Err(format!("cannot start {paused}, which is paused"));
+        }
         self.stopped
             .lock()
             .expect("stopped")

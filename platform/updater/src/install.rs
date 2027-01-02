@@ -130,6 +130,7 @@ pub trait ContainerRuntime {
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
+    fn host_unit_outdated(&self, binary: HostBinary) -> bool;
     fn enable_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     fn pause(&self, service: &str) -> Result<(), String>;
@@ -529,6 +530,31 @@ pub(crate) fn install_missing_host_binaries(
     Ok(())
 }
 
+pub(crate) fn renew_host_units(
+    controller_dir: &Path,
+    env: &InstallEnv<'_>,
+) -> Result<(), InstallError> {
+    let outdated = || {
+        HostBinary::ALL.into_iter().filter(|binary| {
+            controller_dir.join(binary.path()).is_file() && env.runtime.host_unit_outdated(*binary)
+        })
+    };
+    if outdated().next().is_none() {
+        return Ok(());
+    }
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+    if maintenance_mode(controller_dir) {
+        return Ok(());
+    }
+    for binary in outdated() {
+        env.runtime
+            .restart_host_binary(binary)
+            .map_err(InstallError::Unavailable)?;
+    }
+    Ok(())
+}
+
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
     os_trial::resume(controller_dir, env)
         .map_err(|error| InstallError::Unavailable(format!("OS update: {error}")))?;
@@ -718,7 +744,7 @@ fn apply_release(
             .place(controller_dir, bytes)
             .map_err(InstallError::Unavailable)?;
         let silent = *binary == HostBinary::LogReader && !log_reader_answered;
-        if replaced || silent {
+        if replaced || silent || env.runtime.host_unit_outdated(*binary) {
             env.runtime
                 .restart_host_binary(*binary)
                 .map_err(InstallError::Unavailable)?;
@@ -1912,6 +1938,68 @@ mod tests {
 
             assert_eq!(restarts(&world, binary), 0);
         }
+    }
+
+    #[test]
+    fn a_release_restarts_a_daemon_whose_unit_changed_and_whose_binary_did_not() {
+        for binary in UNGATED {
+            let home = TempHome::new();
+            seed_home(home.path());
+            seed_binary(home.path(), binary, AMD64_HOST_BINARY);
+            let world = World::new(home.path());
+            *world.services.lock().unwrap() = running_like_release(3);
+            *world.outdated_units.lock().unwrap() = vec![binary];
+            let manifest = carrying(release_manifest(pinned_services(9), false), binary);
+            let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+            run_install(home.path(), &world, &host).expect("install");
+
+            assert_eq!(restarts(&world, binary), 1);
+        }
+    }
+
+    #[test]
+    fn a_new_updater_restarts_each_daemon_whose_unit_it_writes_differently_once() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        seed_binary(home.path(), HostBinary::LogReader, AMD64_LOG_READER);
+        seed_binary(home.path(), HostBinary::Archiver, AMD64_HOST_BINARY);
+        let world = due_world(home.path());
+        *world.outdated_units.lock().unwrap() = vec![HostBinary::Archiver, HostBinary::Restarter];
+        let host = host_with_restarter();
+
+        renew_units(home.path(), &world, &host).unwrap();
+        renew_units(home.path(), &world, &host).unwrap();
+
+        assert_eq!(restarts(&world, HostBinary::LogReader), 0);
+        assert_eq!(restarts(&world, HostBinary::Archiver), 1);
+        assert_eq!(restarts(&world, HostBinary::Restarter), 0);
+    }
+
+    #[test]
+    fn a_unit_is_renewed_only_after_the_job_that_holds_the_host_lock_and_not_in_maintenance() {
+        let home = TempHome::new();
+        updated_by_an_older_updater(home.path());
+        seed_binary(home.path(), HostBinary::Archiver, AMD64_HOST_BINARY);
+        let world = due_world(home.path());
+        *world.outdated_units.lock().unwrap() = vec![HostBinary::Archiver];
+        let host = host_with_restarter();
+        let maintenance = home.path().join(MAINTENANCE_FILE);
+
+        fs::write(&maintenance, b"1\n").unwrap();
+        renew_units(home.path(), &world, &host).unwrap();
+        assert_eq!(restarts(&world, HostBinary::Archiver), 0);
+        fs::remove_file(&maintenance).unwrap();
+
+        let backup = crate::HostLock::acquire(home.path(), crate::HostJob::Backup).unwrap();
+        std::thread::scope(|scope| {
+            let renewal = scope.spawn(|| renew_units(home.path(), &world, &host));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(restarts(&world, HostBinary::Archiver), 0);
+            drop(backup);
+            renewal.join().unwrap().unwrap();
+        });
+        assert_eq!(restarts(&world, HostBinary::Archiver), 1);
     }
 
     #[test]
