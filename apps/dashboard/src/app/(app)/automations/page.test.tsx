@@ -50,12 +50,19 @@ describe('Setting up schedules on first opening Automations (story 49)', () => {
         const setup = await screen.findByRole('region', {
             name: 'Set up schedules',
         })
-        const timezone = await within(setup).findByLabelText('Home timezone')
-        expect((timezone as HTMLInputElement).value).toBe('Europe/Lisbon')
+        fireEvent.click(
+            await within(setup).findByRole('button', {
+                name: 'Change timezone',
+            })
+        )
+        const dialog = screen.getByRole('dialog', { name: 'Change timezone' })
+        expect(within(dialog).getByLabelText('Home timezone')).toHaveValue(
+            'Europe/Lisbon'
+        )
         expect(controller.automations.timezone).toBeNull()
 
         fireEvent.click(
-            within(setup).getByRole('button', { name: 'Save timezone' })
+            within(dialog).getByRole('button', { name: 'Save timezone' })
         )
         await waitFor(() =>
             expect(controller.automations.timezone).toBe('Europe/Lisbon')

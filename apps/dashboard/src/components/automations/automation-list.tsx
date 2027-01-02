@@ -40,7 +40,7 @@ export function HomeTimezoneSetup() {
         <section aria-label="Set up schedules" className="space-y-3">
             <p className="text-muted-foreground text-sm">
                 {automationCopy.needsTimezone} This browser’s timezone is filled
-                in: check it, then save.
+                in when you change it: check it, then save.
             </p>
             <HomeTimeAndPlace />
         </section>

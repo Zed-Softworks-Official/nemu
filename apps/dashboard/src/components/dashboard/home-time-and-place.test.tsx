@@ -38,6 +38,17 @@ function FeaturesRead() {
     )
 }
 
+async function openDialog(name: 'Change timezone' | 'Change location') {
+    const trigger = await screen.findByRole('button', { name })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    fireEvent.click(trigger)
+    return within(await screen.findByRole('dialog', { name }))
+}
+
+async function dialogClosed() {
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}
+
 afterEach(() => {
     vi.restoreAllMocks()
 })
@@ -56,20 +67,18 @@ describe('Home time and place that can’t be read', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
             /Couldn’t load the Home time and place/
         )
-        expect(screen.queryByLabelText('Home timezone')).toBeNull()
+        expect(screen.queryByText('Home timezone')).toBeNull()
 
         read.mockRestore()
         fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
 
-        expect(await screen.findByLabelText('Home timezone')).toHaveValue(
-            'Europe/London'
-        )
+        expect(await screen.findByText('Europe/London')).toBeVisible()
         expect(screen.queryByRole('alert')).toBeNull()
     })
 })
 
 describe('Home time and place while the Controller can’t be reached', () => {
-    it('keeps an Owner’s values and edits, with saving off until it is back', async () => {
+    it('keeps an Owner’s values, with changing them off until it is back', async () => {
         const controller = home({ lanReachable: true })
         controller.automations.timezone = 'Europe/London'
         controller.automations.location = { latitude: 51.51, longitude: -0.13 }
@@ -80,34 +89,58 @@ describe('Home time and place while the Controller can’t be reached', () => {
             </>,
             controller
         )
-        fireEvent.change(await screen.findByLabelText('Latitude'), {
-            target: { value: '52' },
-        })
+        await screen.findByText('Europe/London')
 
         controller.goOffline()
-        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
-        await screen.findByRole('button', { name: 'Reconnect via offline' })
+        fireEvent.click(screen.getByText(/^Reconnect/))
+        await screen.findByText('Reconnect via offline')
 
-        expect(screen.getByLabelText('Home timezone')).toHaveValue(
-            'Europe/London'
+        expect(screen.getByText('Europe/London')).toHaveClass(
+            'text-muted-foreground'
         )
+        expect(screen.getByText('51.51, -0.13')).toBeVisible()
         for (const name of [
-            'Save timezone',
-            'Save location',
+            'Change timezone',
+            'Change location',
             'Clear location',
         ]) {
             expect(screen.getByRole('button', { name })).toBeDisabled()
         }
 
         controller.lanReachable = true
-        fireEvent.click(screen.getByRole('button', { name: /^Reconnect/ }))
-
+        fireEvent.click(screen.getByText(/^Reconnect/))
         await waitFor(() =>
             expect(
-                screen.getByRole('button', { name: 'Save location' })
+                screen.getByRole('button', { name: 'Change location' })
             ).toBeEnabled()
         )
-        expect(screen.getByLabelText('Latitude')).toHaveValue('52')
+    })
+
+    it('keeps what an Owner typed in an open dialog, with saving off until it is back', async () => {
+        const controller = home({ lanReachable: true })
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        renderWithController(
+            <>
+                <Reconnect />
+                <HomeTimeAndPlace />
+            </>,
+            controller
+        )
+        const dialog = await openDialog('Change location')
+        fireEvent.change(dialog.getByLabelText('Latitude'), {
+            target: { value: '52' },
+        })
+
+        controller.goOffline()
+        fireEvent.click(screen.getByText(/^Reconnect/))
+        await screen.findByText('Reconnect via offline')
+        const save = dialog.getByRole('button', { name: 'Save location' })
+        expect(save).toBeDisabled()
+
+        controller.lanReachable = true
+        fireEvent.click(screen.getByText(/^Reconnect/))
+        await waitFor(() => expect(save).toBeEnabled())
+        expect(dialog.getByLabelText('Latitude')).toHaveValue('52')
     })
 })
 
@@ -120,14 +153,19 @@ describe.each([
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
 
-        const timezone = await screen.findByLabelText('Home timezone')
-        expect((timezone as HTMLInputElement).value).toBe('Europe/Lisbon')
+        expect(await screen.findByText('Timezone not set')).toBeVisible()
+        const dialog = await openDialog('Change timezone')
+        expect(dialog.getByLabelText('Home timezone')).toHaveValue(
+            'Europe/Lisbon'
+        )
         expect(controller.automations.timezone).toBeNull()
 
-        fireEvent.click(screen.getByRole('button', { name: 'Save timezone' }))
+        fireEvent.click(dialog.getByRole('button', { name: 'Save timezone' }))
         await waitFor(() =>
             expect(controller.automations.timezone).toBe('Europe/Lisbon')
         )
+        await dialogClosed()
+        expect(await screen.findByText('Europe/Lisbon')).toBeVisible()
     })
 
     it("pre-fills the current name for a browser's old timezone name (NEM-441)", async () => {
@@ -135,10 +173,12 @@ describe.each([
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
 
-        const timezone = await screen.findByLabelText('Home timezone')
-        expect((timezone as HTMLInputElement).value).toBe('Asia/Kolkata')
+        const dialog = await openDialog('Change timezone')
+        expect(dialog.getByLabelText('Home timezone')).toHaveValue(
+            'Asia/Kolkata'
+        )
 
-        fireEvent.click(screen.getByRole('button', { name: 'Save timezone' }))
+        fireEvent.click(dialog.getByRole('button', { name: 'Save timezone' }))
         await waitFor(() =>
             expect(controller.automations.timezone).toBe('Asia/Kolkata')
         )
@@ -148,19 +188,18 @@ describe.each([
         const controller = home({ lanReachable })
         controller.automations.timezone = 'Europe/London'
         renderWithController(<HomeTimeAndPlace />, controller)
-        const timezone = await screen.findByLabelText('Home timezone')
-        await waitFor(() =>
-            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
-        )
+        const dialog = await openDialog('Change timezone')
+        const timezone = dialog.getByLabelText('Home timezone')
+        expect(timezone).toHaveValue('Europe/London')
 
         fireEvent.change(timezone, { target: { value: 'new york' } })
-        const save = screen.getByRole('button', { name: 'Save timezone' })
+        const save = dialog.getByRole('button', { name: 'Save timezone' })
         expect(save).toBeDisabled()
         fireEvent.click(
             screen.getByRole('button', { name: 'America/New_York' })
         )
 
-        expect((timezone as HTMLInputElement).value).toBe('America/New_York')
+        expect(timezone).toHaveValue('America/New_York')
         expect(
             screen.queryByRole('list', { name: 'Matching timezones' })
         ).toBeNull()
@@ -176,7 +215,8 @@ describe.each([
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
 
-        fireEvent.change(await screen.findByLabelText('Home timezone'), {
+        const dialog = await openDialog('Change timezone')
+        fireEvent.change(dialog.getByLabelText('Home timezone'), {
             target: { value: 'Calcutta' },
         })
         fireEvent.click(screen.getByRole('button', { name: 'Asia/Kolkata' }))
@@ -191,7 +231,8 @@ describe.each([
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
 
-        fireEvent.change(await screen.findByLabelText('Home timezone'), {
+        const dialog = await openDialog('Change timezone')
+        fireEvent.change(dialog.getByLabelText('Home timezone'), {
             target: { value: 'Mars/Olympus_Mons' },
         })
 
@@ -208,12 +249,12 @@ describe.each([
             '2026-12-05T00:00:00.000Z'
         renderWithController(<HomeTimeAndPlace />, controller)
 
-        const timezone = await screen.findByLabelText('Home timezone')
-        await waitFor(() =>
-            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
-        )
-        fireEvent.change(timezone, { target: { value: 'Asia/Tokyo' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Save timezone' }))
+        const dialog = await openDialog('Change timezone')
+        fireEvent.change(dialog.getByLabelText('Home timezone'), {
+            target: { value: 'Asia/Tokyo' },
+        })
+        fireEvent.click(dialog.getByRole('button', { name: 'Save timezone' }))
+        await dialogClosed()
 
         expect(
             await screen.findByText(/Changes to Asia\/Tokyo at midnight/)
@@ -226,10 +267,15 @@ describe.each([
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
 
-        fireEvent.change(await screen.findByLabelText('Latitude'), {
+        expect(await screen.findByText('Location not set')).toBeVisible()
+        expect(
+            screen.getByRole('button', { name: 'Clear location' })
+        ).toBeDisabled()
+        const location = await openDialog('Change location')
+        fireEvent.change(location.getByLabelText('Latitude'), {
             target: { value: '51.507351' },
         })
-        fireEvent.change(screen.getByLabelText('Longitude'), {
+        fireEvent.change(location.getByLabelText('Longitude'), {
             target: { value: '-0.127758' },
         })
         fireEvent.click(screen.getByRole('button', { name: 'Save location' }))
@@ -240,9 +286,8 @@ describe.each([
                 longitude: -0.13,
             })
         )
-        expect(
-            (screen.getByLabelText('Latitude') as HTMLInputElement).value
-        ).toBe('51.51')
+        await dialogClosed()
+        expect(screen.getByText('51.51, -0.13')).toBeVisible()
 
         fireEvent.click(screen.getByRole('button', { name: 'Clear location' }))
         const dialog = await screen.findByRole('alertdialog', {
@@ -251,9 +296,29 @@ describe.each([
         expect(controller.automations.location).not.toBeNull()
         fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }))
         await waitFor(() => expect(controller.automations.location).toBeNull())
-        expect(
-            (screen.getByLabelText('Latitude') as HTMLInputElement).value
-        ).toBe('')
+        expect(await screen.findByText('Location not set')).toBeVisible()
+    })
+
+    it('says why a location wasn’t saved, and keeps what was typed', async () => {
+        const controller = home({ lanReachable })
+        renderWithController(<HomeTimeAndPlace />, controller)
+        const dialog = await openDialog('Change location')
+        fireEvent.change(dialog.getByLabelText('Latitude'), {
+            target: { value: '51.5' },
+        })
+        fireEvent.click(dialog.getByRole('button', { name: 'Save location' }))
+
+        expect(await dialog.findByRole('alert')).toHaveTextContent(
+            'Couldn’t save the locationEnter both a latitude and a longitude.'
+        )
+        expect(dialog.getByLabelText('Latitude')).toHaveValue('51.5')
+        expect(controller.automations.location).toBeNull()
+
+        fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+        await dialogClosed()
+        const again = await openDialog('Change location')
+        expect(again.getByLabelText('Latitude')).toHaveValue('')
+        expect(again.queryByRole('alert')).toBeNull()
     })
 
     it('fills the location from the browser, rounded', async () => {
@@ -269,20 +334,17 @@ describe.each([
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
 
+        const dialog = await openDialog('Change location')
         fireEvent.click(
-            await screen.findByRole('button', {
+            dialog.getByRole('button', {
                 name: 'Use this browser’s location',
             })
         )
 
         await waitFor(() =>
-            expect(
-                (screen.getByLabelText('Latitude') as HTMLInputElement).value
-            ).toBe('48.86')
+            expect(dialog.getByLabelText('Latitude')).toHaveValue('48.86')
         )
-        expect(
-            (screen.getByLabelText('Longitude') as HTMLInputElement).value
-        ).toBe('2.29')
+        expect(dialog.getByLabelText('Longitude')).toHaveValue('2.29')
         expect(controller.automations.location).toBeNull()
         vi.unstubAllGlobals()
     })
@@ -297,8 +359,7 @@ describe.each([
         expect(await screen.findByText('Europe/London')).toBeTruthy()
         expect(await screen.findByText('51.51, -0.13')).toBeTruthy()
         expect(screen.getByText('Only Owners can change these.')).toBeTruthy()
-        expect(screen.queryByLabelText('Home timezone')).toBeNull()
-        expect(screen.queryByRole('button', { name: /Save/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: /Change/ })).toBeNull()
         expect(screen.queryByRole('button', { name: /Clear/ })).toBeNull()
     })
 
@@ -410,14 +471,11 @@ describe.each([
         expect(controller.automations.requests.length).toBeGreaterThan(requests)
     })
 
-    it("refills an Owner's form with another Owner's changes", async () => {
+    it("shows an Owner another Owner's changes, and starts the next edit from them", async () => {
         const controller = home({ lanReachable })
         controller.automations.timezone = 'Europe/London'
         renderWithController(<HomeTimeAndPlace />, controller)
-        const timezone = await screen.findByLabelText('Home timezone')
-        await waitFor(() =>
-            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
-        )
+        await screen.findByText('Europe/London')
 
         act(() => {
             controller.automations.timezone = 'Asia/Tokyo'
@@ -429,17 +487,10 @@ describe.each([
             controller.emit({ type: 'homeLocationChanged' })
         })
 
-        await waitFor(() =>
-            expect(
-                (screen.getByLabelText('Home timezone') as HTMLInputElement)
-                    .value
-            ).toBe('Asia/Tokyo')
-        )
-        await waitFor(() =>
-            expect(
-                (screen.getByLabelText('Latitude') as HTMLInputElement).value
-            ).toBe('35.68')
-        )
+        expect(await screen.findByText('Asia/Tokyo')).toBeVisible()
+        expect(await screen.findByText('35.68, 139.69')).toBeVisible()
+        const dialog = await openDialog('Change location')
+        expect(dialog.getByLabelText('Latitude')).toHaveValue('35.68')
     })
 
     it('shares one session read with every other screen asking (NEM-430)', async () => {
@@ -453,7 +504,7 @@ describe.each([
             controller
         )
 
-        expect(await screen.findByLabelText('Home timezone')).toBeTruthy()
+        expect(await screen.findByText('Home timezone')).toBeTruthy()
         expect(screen.getAllByText('Features read')).toHaveLength(2)
         expect(controller.sessionRequests).toEqual([
             lanReachable ? 'lan' : 'relay',
