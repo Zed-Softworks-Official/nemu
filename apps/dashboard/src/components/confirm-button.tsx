@@ -14,6 +14,7 @@ import {
 } from '@nemu/ui/components/alert-dialog'
 import { Button } from '@nemu/ui/components/button'
 import type { ComponentProps } from 'react'
+import { useCloseWithPaneKey } from '~/components/dashboard/settings-pane'
 
 export function ConfirmButton({
     confirmation,
@@ -28,8 +29,9 @@ export function ConfirmButton({
     actionVariant?: ComponentProps<typeof Button>['variant']
     onConfirm: () => void
 }) {
+    const closeWithPane = useCloseWithPaneKey()
     return (
-        <AlertDialog>
+        <AlertDialog key={closeWithPane}>
             <AlertDialogTrigger asChild>
                 <Button
                     busy={busy}

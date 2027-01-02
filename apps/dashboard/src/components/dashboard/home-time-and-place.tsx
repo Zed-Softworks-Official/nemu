@@ -21,21 +21,14 @@ import {
     roundCoordinate,
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
-import { Separator } from '@nemu/ui/components/separator'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
 import { LocateFixedIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 import { ConfirmButton } from '~/components/confirm-button'
+import { SettingsSection } from '~/components/dashboard/settings-section'
 import { LoadFailed, TryAgain } from '~/components/states'
 import { useLastKnownSession } from '~/lib/use-last-known'
 import { useConnected, useOnReconnect } from '~/lib/use-on-reconnect'
@@ -57,14 +50,11 @@ function TimeAndPlace({ owner }: { owner: boolean }) {
     if (loaded === null && !connected) return null
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>{homeTimeAndPlaceCopy.title}</CardTitle>
-                <CardDescription>
-                    {homeTimeAndPlaceCopy.description}
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
+        <SettingsSection
+            description={homeTimeAndPlaceCopy.description}
+            title={homeTimeAndPlaceCopy.title}
+        >
+            <div className="space-y-6">
                 {loaded === null ? (
                     error ? (
                         <LoadFailed
@@ -108,8 +98,8 @@ function TimeAndPlace({ owner }: { owner: boolean }) {
                         )}
                     </>
                 )}
-            </CardContent>
-        </Card>
+            </div>
+        </SettingsSection>
     )
 }
 
@@ -280,7 +270,7 @@ function OwnerForm({
         <>
             <div className="space-y-2">
                 <label
-                    className="font-medium text-sm"
+                    className="block font-medium text-sm"
                     htmlFor={`${ids}-timezone`}
                 >
                     Home timezone
@@ -300,7 +290,6 @@ function OwnerForm({
                         busy={busy === 'timezone'}
                         disabled={disabled || !choosable}
                         onClick={() => void saveTimezone()}
-                        size="sm"
                         variant="outline"
                     >
                         {busy === 'timezone' ? 'Saving…' : 'Save timezone'}
@@ -340,13 +329,12 @@ function OwnerForm({
                     <PendingChange timezone={pending} />
                 )}
             </div>
-            <Separator />
             <div className="space-y-2">
                 <p className="font-medium text-sm">Home location</p>
                 <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                         <label
-                            className="text-muted-foreground text-xs"
+                            className="block text-muted-foreground text-xs"
                             htmlFor={`${ids}-latitude`}
                         >
                             Latitude
@@ -363,7 +351,7 @@ function OwnerForm({
                     </div>
                     <div className="space-y-1">
                         <label
-                            className="text-muted-foreground text-xs"
+                            className="block text-muted-foreground text-xs"
                             htmlFor={`${ids}-longitude`}
                         >
                             Longitude
