@@ -70,7 +70,7 @@ async function addHome(t: TestConvex, controllerId = HOME, accountId = OWNER) {
 
 async function setPlan(t: TestConvex, plan: Plan, accountId = OWNER) {
     vi.advanceTimersByTime(1)
-    await t.mutation(internal.clerk.setAccountPlan, {
+    await t.mutation(internal.plans.setAccountPlan, {
         accountId,
         plan,
         eventAt: Date.now(),
@@ -513,8 +513,8 @@ describe('The usage report', () => {
         expect(perPayingHomeUsd).toEqual({
             usage: 0,
             fixed: 22.5,
-            paymentFees: 0.633,
-            total: 23.133,
+            paymentFees: 0.9625,
+            total: 23.4625,
         })
     })
 

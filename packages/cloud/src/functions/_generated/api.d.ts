@@ -19,6 +19,7 @@ import type * as http from '../http.js'
 import type * as invitations from '../invitations.js'
 import type * as migrations from '../migrations.js'
 import type * as plans from '../plans.js'
+import type * as polar from '../polar.js'
 import type * as relay from '../relay.js'
 import type * as setup from '../setup.js'
 import type * as trials from '../trials.js'
@@ -42,6 +43,7 @@ declare const fullApi: ApiFromModules<{
     invitations: typeof invitations
     migrations: typeof migrations
     plans: typeof plans
+    polar: typeof polar
     relay: typeof relay
     setup: typeof setup
     trials: typeof trials

@@ -106,7 +106,7 @@ async function seedHomes(t: TestConvex) {
 }
 
 async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
-    await t.mutation(internal.clerk.setAccountPlan, {
+    await t.mutation(internal.plans.setAccountPlan, {
         accountId,
         plan,
         eventAt: Date.now(),
@@ -388,14 +388,14 @@ describe('Covered Homes', () => {
         const t = setup()
         await seedHome(t, A, START)
         const endsAt = START + 10 * DAY
-        await t.mutation(internal.clerk.setAccountPlan, {
+        await t.mutation(internal.plans.setAccountPlan, {
             accountId: OWNER,
             plan: 'supporter',
             endsAt,
             subscription: {
                 interval: 'month',
                 status: 'active',
-                canceledAt: START,
+                periodEnd: endsAt,
             },
             eventAt: START,
         })
@@ -403,7 +403,8 @@ describe('Covered Homes', () => {
             interval: 'month',
             status: 'active',
             periodEnd: endsAt,
-            canceledAt: START,
+            ending: true,
+            next: null,
         })
 
         vi.setSystemTime(endsAt - 1)
@@ -416,6 +417,57 @@ describe('Covered Homes', () => {
         })
         await t.mutation(internal.cloudBackups.sweep, {})
         expect(await lapsed(t, A)).toBe(true)
+    })
+
+    test('a Plan that ends starts the grace then, and one that follows it doesn’t', async () => {
+        const t = setup()
+        await seedHome(t, A, START)
+        await seedHome(t, B, START, [CO_OWNER])
+        const endsAt = START + 10 * DAY
+        const ending = {
+            plan: 'whale' as const,
+            endsAt,
+            subscription: {
+                interval: 'month' as const,
+                status: 'active' as const,
+                periodEnd: endsAt,
+            },
+            eventAt: START,
+        }
+        await t.mutation(internal.plans.setAccountPlan, {
+            accountId: OWNER,
+            ...ending,
+        })
+        await t.mutation(internal.plans.setAccountPlan, {
+            accountId: CO_OWNER,
+            ...ending,
+            next: { plan: 'supporter', interval: 'month' },
+        })
+
+        await t.finishAllScheduledFunctions(() =>
+            vi.advanceTimersByTime(11 * DAY)
+        )
+
+        expect(await lapsed(t, A)).toBe(true)
+        expect(await lapsed(t, B)).toBe(false)
+        expect(await covered(t, CO_OWNER)).toEqual([B])
+    })
+
+    test('hearing about the same end again schedules nothing more', async () => {
+        const t = setup()
+        for (const later of [0, 1, 2]) {
+            await t.mutation(internal.plans.setAccountPlan, {
+                accountId: OWNER,
+                plan: 'supporter',
+                endsAt: START + 10 * DAY,
+                eventAt: START + later,
+            })
+        }
+        const scheduled = await t.run(
+            async (ctx) =>
+                await ctx.db.system.query('_scheduled_functions').collect()
+        )
+        expect(scheduled).toHaveLength(1)
     })
 
     test('switching Homes starts the grace of the one left behind and keeps its Cloud backups', async () => {

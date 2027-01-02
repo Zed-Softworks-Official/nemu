@@ -1,6 +1,6 @@
 # Offer Cloud Plans for hosted services
 
-Status: accepted. Amends ADR-0050. The Plan names, prices and Clerk slugs ship first (NEM-608). The other rules ship in later tickets of NEM-607.
+Status: accepted. Amends ADR-0050. The Plan names and prices ship first (NEM-608). The other rules ship in later tickets of NEM-607.
 
 Everything that runs on the Controller is free and stays free: Devices, Automations, History, Local backups, Updates, household sharing and every Local link. No local code checks a Plan. A Plan pays only for services that cost us money to host: remote access through the encrypted Relay, Cloud backups, and push notifications away from home once they exist.
 
@@ -23,13 +23,14 @@ Cloud was the Supporter Plan and Cloud+ was the Whale Plan. Older ADRs use those
 
 **Losing coverage.** When a Home stops being covered, new Cloud backups stop at once. Existing ones stay listed and can be downloaded for 30 days before Convex deletes them. Setting up a Home, Memberships, Invitations and security alerts about an Account never need a Plan.
 
-**Clerk.** Clerk Billing holds the subscription, and its webhook sets the Account's Plan. Both the old slugs and the new ones, `nemu-cloud` and `nemu-cloud-plus`, are accepted. An active subscription with a slug we don't know is refused, so the event is retried and the Account keeps the Plan it had. Treating it as Community would take away something a person paid for because of a mistake in our configuration.
+**Polar.** Polar sells the Plans as the merchant of record, so it also collects and pays sales tax. Clerk keeps sign-in only, and Clerk Billing is gone. Polar holds the subscription. A webhook only tells Convex to read that subscription again, so late, repeated or missed events can't leave a wrong Plan, and a daily check repairs what was missed. Each product names its Plan in its own metadata. A product that names a Plan we don't know is logged, and the Account keeps the Plan it had. Treating it as Community would take away something a person paid for because of a mistake in our configuration.
 
 ## Considered options
 
 - **Charge for local features.** Rejected. A Home has to keep working without us.
 - **Check the Plan in the apps or on the Controller.** Rejected. Anyone can change those, and a Home that is offline couldn't refresh the answer.
-- **Attach the Plan to a Home.** Rejected. Clerk bills an Account, and an Owner with several Homes would need a subscription for each.
+- **Attach the Plan to a Home.** Rejected. Polar allows a customer one subscription, and an Owner with several Homes would need one for each.
+- **Stay on Clerk Billing.** Rejected. It is no merchant of record, so sales tax in every country would be ours to handle.
 - **Ask for a card to start the Trial.** Rejected. Trying the service shouldn't risk a charge nobody meant to make.
 - **Rename the stored values with the Plans.** Rejected. Released Controllers would stop reading the Plan status.
 
@@ -37,4 +38,6 @@ Cloud was the Supporter Plan and Cloud+ was the Whale Plan. Older ADRs use those
 
 - Convex stores which Homes each Account chose to cover, and one Trial record per Controller ID that outlives the Home (amends ADR-0011).
 - The backup counts apply at once. The storage caps wait for their switch (ADR-0050, NEM-611).
-- A new slug in Clerk has to be added to the code before anyone can subscribe with it. Until then its webhook events fail and retry.
+- Prices are in our catalog and in Polar. A Plan isn't sold while the two differ.
+- Polar takes 5% + $0.50 of each payment, more than Clerk Billing with Stripe did.
+- Deleting an Account also deletes its customer and personal data in Polar.

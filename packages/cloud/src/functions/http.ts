@@ -24,6 +24,7 @@ import {
     sessionHttp,
 } from './controllers'
 import { healthAlertHttp } from './healthPush'
+import { polarWebhookHttp } from './polar'
 import { claimHttp, recordHttp as trialRecordHttp } from './trials'
 
 const http = httpRouter()
@@ -292,6 +293,12 @@ http.route({
     path: '/clerk/webhook',
     method: 'POST',
     handler: clerkWebhookHttp,
+})
+
+http.route({
+    path: '/polar/webhook',
+    method: 'POST',
+    handler: polarWebhookHttp,
 })
 
 export default http

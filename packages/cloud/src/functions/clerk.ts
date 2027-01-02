@@ -1,89 +1,14 @@
 import { v } from 'convex/values'
-import {
-    clerkAccountExists,
-    clerkAccountIds,
-    clerkStanding,
-} from '../lib/clerkApi'
-import { planEvent, verifyWebhook } from '../lib/clerkWebhook'
+import { forgetCustomer, logBillingFailure } from '../lib/billing'
 import { reevaluateHomesOf } from '../lib/cloudBackups'
 import { forgetAccountHealthPush } from '../lib/healthPush'
 import { json, jsonError } from '../lib/http'
-import {
-    chosenHomes,
-    nextPlanValidator,
-    type Plan,
-    planNow,
-    planRow,
-    planValidator,
-    subscriptionValidator,
-} from '../lib/plans'
+import { accountDeletion, chosenHomes, planRow } from '../lib/plans'
+import { hasPolar } from '../lib/polar'
+import { isCount, isRecord } from '../lib/values'
+import { verifyWebhook } from '../lib/webhook'
 import { internal } from './_generated/api'
-import {
-    type ActionCtx,
-    httpAction,
-    internalAction,
-    internalMutation,
-    internalQuery,
-    type MutationCtx,
-} from './_generated/server'
-
-async function deletion(ctx: MutationCtx, accountId: string) {
-    return await ctx.db
-        .query('deletedAccounts')
-        .withIndex('by_account', (q) => q.eq('accountId', accountId))
-        .unique()
-}
-
-export const setAccountPlan = internalMutation({
-    args: {
-        accountId: v.string(),
-        eventAt: v.number(),
-        plan: planValidator,
-        endsAt: v.optional(v.number()),
-        next: v.optional(nextPlanValidator),
-        subscription: v.optional(subscriptionValidator),
-    },
-    returns: v.null(),
-    handler: async (ctx, args) => {
-        const { accountId, eventAt } = args
-        if (await deletion(ctx, accountId)) return null
-        const row = await planRow(ctx, accountId)
-        if (row?.eventAt !== undefined && eventAt < row.eventAt) return null
-        const next = { ...args, updatedAt: Date.now() }
-        if (row) {
-            await ctx.db.replace(row._id, next)
-        } else {
-            await ctx.db.insert('accountPlans', next)
-        }
-        await reevaluateHomesOf(ctx, accountId)
-        if (args.endsAt !== undefined && args.endsAt > Date.now()) {
-            await ctx.scheduler.runAt(
-                args.endsAt,
-                internal.clerk.expireAccountPlan,
-                { accountId }
-            )
-        }
-        return null
-    },
-})
-
-export const expireAccountPlan = internalMutation({
-    args: { accountId: v.string() },
-    returns: v.null(),
-    handler: async (ctx, { accountId }) => {
-        const row = await planRow(ctx, accountId)
-        if (row?.endsAt === undefined || row.endsAt > Date.now()) return null
-        await ctx.db.patch(row._id, {
-            plan: row.next?.plan ?? 'community',
-            endsAt: undefined,
-            next: undefined,
-            subscription: row.next?.subscription,
-            updatedAt: Date.now(),
-        })
-        await reevaluateHomesOf(ctx, accountId)
-        return null
-    },
-})
+import { httpAction, internalMutation } from './_generated/server'
 
 export const forgetAccountPlan = internalMutation({
     args: {
@@ -98,7 +23,7 @@ export const forgetAccountPlan = internalMutation({
             await ctx.db.delete(chosen._id)
         }
         await forgetAccountHealthPush(ctx, accountId)
-        const deleted = await deletion(ctx, accountId)
+        const deleted = await accountDeletion(ctx, accountId)
         if (!deleted) {
             await ctx.db.insert('deletedAccounts', {
                 accountId,
@@ -137,126 +62,52 @@ export const pruneDeletedAccounts = internalMutation({
     },
 })
 
+type ClerkEvent =
+    | { kind: 'deleted'; accountId: string; deletedAt: number }
+    | { kind: 'ignored' }
+
+function clerkEvent(body: string): ClerkEvent | null {
+    let event: unknown
+    try {
+        event = JSON.parse(body)
+    } catch {
+        return null
+    }
+    if (!isRecord(event) || typeof event.type !== 'string') return null
+    if (event.type !== 'user.deleted') return { kind: 'ignored' }
+    return isRecord(event.data) &&
+        typeof event.data.id === 'string' &&
+        isCount(event.timestamp)
+        ? {
+              kind: 'deleted',
+              accountId: event.data.id,
+              deletedAt: event.timestamp,
+          }
+        : null
+}
+
 export const clerkWebhookHttp = httpAction(async (ctx, req) => {
     const secret = process.env.CLERK_WEBHOOK_SECRET
     if (!secret) return jsonError(503, 'not_configured')
 
     const body = await req.text()
-    if (!(await verifyWebhook(secret, req.headers, body))) {
+    if (!(await verifyWebhook('svix', secret, req.headers, body))) {
         return jsonError(401, 'bad_signature')
     }
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(body)
-    } catch {
-        return jsonError(400, 'malformed')
-    }
-    const event = planEvent(parsed)
+    const event = clerkEvent(body)
     if (!event) return jsonError(400, 'malformed')
-    if (event.kind === 'unknown_plan') {
-        // biome-ignore lint/suspicious/noConsole: the only trace of a slug missing from CLERK_PLAN_SLUGS
-        console.error('Unknown Clerk plan slug', {
-            slug: event.slug,
-            svixId: req.headers.get('svix-id'),
-        })
-        return jsonError(503, 'unknown_plan')
-    }
+    if (event.kind === 'ignored') return json(200, { ok: true })
 
+    const { accountId, deletedAt } = event
     try {
-        if (event.kind === 'plan') {
-            await ctx.runMutation(internal.clerk.setAccountPlan, {
-                accountId: event.accountId,
-                eventAt: event.eventAt,
-                ...event.standing,
-            })
-        } else if (event.kind === 'forget') {
-            await ctx.runMutation(internal.clerk.forgetAccountPlan, {
-                accountId: event.accountId,
-                eventAt: event.eventAt,
-            })
-        }
+        await ctx.runMutation(internal.clerk.forgetAccountPlan, {
+            accountId,
+            eventAt: deletedAt,
+        })
+        if (hasPolar()) await forgetCustomer(accountId)
         return json(200, { ok: true })
-    } catch {
+    } catch (error) {
+        logBillingFailure(error)
         return jsonError(500, 'internal')
     }
-})
-
-export const storedPlan = internalQuery({
-    args: { accountId: v.string() },
-    returns: planValidator,
-    handler: async (ctx, { accountId }) =>
-        planNow(await planRow(ctx, accountId)),
-})
-
-export const accountsWithPlans = internalQuery({
-    args: {},
-    returns: v.array(v.string()),
-    handler: async (ctx) =>
-        (await ctx.db.query('accountPlans').collect()).map(
-            (row) => row.accountId
-        ),
-})
-
-async function accountsToReconcile(ctx: ActionCtx, accountId?: string) {
-    if (accountId !== undefined) {
-        return (await clerkAccountExists(accountId))
-            ? { accounts: [accountId], missing: [] }
-            : { accounts: [], missing: [accountId] }
-    }
-    const accounts = await clerkAccountIds()
-    const known = new Set(accounts)
-    const stored: string[] = await ctx.runQuery(
-        internal.clerk.accountsWithPlans,
-        {}
-    )
-    return { accounts, missing: stored.filter((id) => !known.has(id)) }
-}
-
-export const reconcile = internalAction({
-    args: { accountId: v.optional(v.string()) },
-    returns: v.object({
-        checked: v.number(),
-        changed: v.array(
-            v.object({
-                accountId: v.string(),
-                before: planValidator,
-                after: planValidator,
-            })
-        ),
-        failed: v.array(v.object({ accountId: v.string(), error: v.string() })),
-        missing: v.array(v.string()),
-    }),
-    handler: async (ctx, args) => {
-        const { accounts, missing } = await accountsToReconcile(
-            ctx,
-            args.accountId
-        )
-        const changed: Array<{ accountId: string; before: Plan; after: Plan }> =
-            []
-        const failed: Array<{ accountId: string; error: string }> = []
-        for (const accountId of accounts) {
-            const eventAt = Date.now()
-            try {
-                const standing = await clerkStanding(accountId)
-                const before: Plan = await ctx.runQuery(
-                    internal.clerk.storedPlan,
-                    { accountId }
-                )
-                await ctx.runMutation(internal.clerk.setAccountPlan, {
-                    accountId,
-                    eventAt,
-                    ...standing,
-                })
-                if (before !== standing.plan) {
-                    changed.push({ accountId, before, after: standing.plan })
-                }
-            } catch (error) {
-                failed.push({
-                    accountId,
-                    error: error instanceof Error ? error.message : 'unknown',
-                })
-            }
-        }
-        return { checked: accounts.length, changed, failed, missing }
-    },
 })

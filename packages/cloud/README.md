@@ -156,59 +156,59 @@ send reads 14 documents (4.3 KB) instead of 8 (2.2 KB) for one Owner with one
 Home, and 51 (18.6 KB) for three Owners with ten Homes each. The median time
 was 63 ms and 69 ms, against 64 ms and 61 ms with the rule off.
 
-### Plans from Clerk
+### Plans from Polar
 
-Clerk Billing holds each subscription, and its webhook at `/clerk/webhook` sets
-the Account's Plan. Subscribe the endpoint to exactly these events:
+Polar takes the payments and holds each subscription. The Plan page buys,
+changes, cancels and keeps a Plan through `billing:*`.
 
-- `subscription.created`
-- `subscription.updated`
-- `subscription.active`
-- `subscription.pastDue`
-- `user.deleted`
+A webhook at `/polar/webhook` only says that something changed. `syncAccount`
+(`src/lib/billing.ts`) then reads the customer's subscriptions from Polar and
+stores the result in `accountPlans`. The billing actions and the daily
+`reconcile Plans with Polar` cron use it too. `eventAt` is the time just before
+the read, and a read older than the stored one is ignored, so the order in which
+webhooks arrive doesn't matter.
 
-Each `subscription.*` event lists all of the Account's items, and the handler
-works out the whole Plan from that list. It ignores `subscriptionItem.*`
-events: one describes a single item, so it can't say what the Account's Plan
-is. Don't subscribe to them.
-
-This follows Clerk's documentation and the types in `@clerk/backend`. **No real
-payload has been captured yet.** Before launch, buy, cancel, resubscribe and
-let a subscription end on the development instance, and check that each step
-sends a `subscription.*` event with the item statuses below.
-
-| Item status | What it gives |
+| Subscription status | What it gives |
 | --- | --- |
-| `active`, also with `is_free_trial` | The Plan, until an event says otherwise |
-| `canceled`, `trialing` | The Plan until the item's `period_end`; nothing without one |
+| `active`, `trialing` | The Plan, also while it is set to cancel, until the period ends |
 | `past_due` | Nothing. The Home's 30-day grace starts at once, and ends if the payment succeeds |
-| `upcoming` | The Plan that follows a `canceled` one when it ends. Nothing by itself |
-| `ended`, `expired`, `abandoned`, `incomplete`, anything else | Nothing |
+| Anything else | Nothing |
 
-The best item wins. `accountPlans.endsAt` holds the `period_end` of a canceled
-Plan. Once it passes, the Account reads as Community even if no event arrives,
-or as the Plan in `accountPlans.next` after a scheduled downgrade. So a late
-event leaves no gap in coverage, and a failed payment still ends the new Plan.
-`clerk:expireAccountPlan`, scheduled for that moment, rewrites the row, which
-starts the grace and updates open apps: Convex reruns a live query only when a
-row it read is written, not when time passes. `trials:expire` does the same for
-a Trial, and the hourly sweep starts any grace they missed.
+`accountPlans.endsAt` is when a canceled Plan ends or a scheduled change starts,
+and `next` is what follows; without it that is Community. Once `endsAt` passes,
+the Account reads as the new Plan even if Polar says nothing, so there is no gap
+in coverage. `plans:expireAccountPlan`, scheduled for that moment, rewrites the
+row, which starts the grace and updates open apps: Convex reruns a live query
+only when a row it read is written, not when time passes. `trials:expire` does
+the same for a Trial, and the hourly sweep starts any grace they missed.
 
-| Clerk slug | Plan |
-| --- | --- |
-| `community`, `free_user` | Community |
-| `supporter`, `nemu-cloud` | Cloud |
-| `whale`, `nemu-cloud-plus` | Cloud+ |
+**Products.** A Polar product says which Plan it sells in its metadata,
+`nemu_plan` = `supporter` or `whale`, and its billing cycle gives the interval.
+No product ID is configured. A product without that key belongs to another app
+and is ignored. A product with the key but another value or billing cycle, two
+products for the same Plan and interval, or a price that isn't the one in
+`PLAN_CATALOG` is a mistake in Polar. It is logged as `Billing problem`, nothing
+is sold with it, and nobody loses a Plan because of it. Never remove the key from
+a product that people subscribe to: it would look like another app's, and they
+would lose their Plan.
 
-An item that gives a Plan under any other slug is refused with 503
-`unknown_plan`, so Svix retries it and the Account keeps its Plan. The log has
-the slug and the `svix-id`. Add a slug to `CLERK_PLAN_SLUGS`
-(`src/lib/clerkPlans.ts`) before using it in Clerk.
+**Customers.** The checkout needs a Polar customer with the Clerk user ID as its
+external ID and the Account's verified primary email from Clerk. Polar then locks
+the email, so nobody can buy onto someone else's customer and open its portal. A
+customer with that email and no external ID becomes this Account's. One that
+belongs to another Account is refused.
 
-Svix may deliver an event late, after a newer one, so a Plan event older
-than the stored Plan is ignored. `user.deleted` forgets the Account's Plan
-but keeps when Clerk deleted the Account (`deletedAccounts`, nothing else
-about it), so a Plan event from before the deletion can't bring it back.
+**Changes.** A higher Plan, or the same Plan by the year, starts and is charged
+now. Anything else starts when the paid period ends (`changesNow` in
+`@nemu/protocol/plans`). Canceling an unpaid Plan ends it at once, so Polar stops
+trying the card.
+
+**Deleted Accounts.** Clerk's webhook at `/clerk/webhook` only handles
+`user.deleted`. It forgets the Plan, then deletes the Polar customer and its
+personal data, which ends the subscription. If the customer also pays for another
+app in the same organization, only the Nemu subscription ends and the log says
+that the customer was kept. `deletedAccounts` keeps when the Account was deleted
+and nothing else about it, so a late read can't bring the Plan back.
 
 ### Trials
 
@@ -234,7 +234,7 @@ value is exactly `true`.
 
 | Variable | When on |
 | --- | --- |
-| `PLANS_BILLING` | Clients may show purchase controls |
+| `PLANS_BILLING` | People can buy or change a Plan. Off, they can still cancel, keep and pay for the one they have |
 | `PLANS_TRIALS` | Owners can start Trials from this deployment. Turning it off doesn't end a running Trial |
 | `PLANS_ENFORCE_HOMES` | A Plan covers only as many Homes as it allows. Off, it covers every Home its Account owns |
 | `PLANS_ENFORCE_STORAGE` | A Cloud backup that doesn't fit the storage caps is refused. Off, only the number kept is limited |
@@ -246,7 +246,14 @@ value is exactly `true`.
 | `TRIAL_AUTHORITY_URL` | Unset | Production's `https://….convex.site` | **Unset** |
 | `TRIAL_MIRROR_URL` | Unset | Unset | Canary's `https://….convex.site` |
 | `TRIAL_SYNC_SECRET` | Unset | The same random value | The same random value |
-| `CLERK_SECRET_KEY` | Only while reconciling | Only while reconciling | Only while reconciling |
+| `CLERK_SECRET_KEY` | Development instance's | Production instance's | Production instance's |
+| `POLAR_SERVER` | `sandbox` | `production` | `production` |
+| `POLAR_ACCESS_TOKEN` | Sandbox token | Production token | Production token |
+| `POLAR_WEBHOOK_SECRET` | Sandbox endpoint's | Canary endpoint's | Production endpoint's |
+
+`CLERK_SECRET_KEY` is always needed: a checkout looks up the Account's email with
+it. With any other `POLAR_SERVER`, or without the token, every purchase is refused
+with `billing_unavailable`.
 
 Production starts Trials without a mirror. Canary without
 `TRIAL_AUTHORITY_URL` would hand out Trials of its own, so set that before
@@ -256,40 +263,75 @@ Production starts Trials without a mirror. Canary without
 
 Do development first, then Canary, then production. In the commands, `$TARGET`
 is `dev`, the Canary deployment's name, or `prod`; run them in
-`packages/cloud`. Canary and production share the production Clerk instance, so
-its prices are set once, for both. Changing anything on the production
-instance needs Kevin's approval.
+`packages/cloud`. Development uses Polar's [sandbox](https://sandbox.polar.sh),
+which takes Stripe's test cards. Canary and production share one Polar
+organization and the production Clerk instance, so steps 1.1 and 1.2 are done
+once for both. Changing anything in production needs Kevin's approval.
 
-**1. Prices.** In the Clerk dashboard, under Billing, Subscription plans:
+**1. Polar.** An organization only for Nemu is best:
 
-| Plan | Slug | Monthly | Annual |
-| --- | --- | --- | --- |
-| Cloud | `supporter` | $6.50 | $5.50 a month, $66.00 a year |
-| Cloud+ | `whale` | $12.00 | $10.00 a month, $120.00 a year |
+- The checkout, emails and card statements show the organization's name. Its own
+  would show Nemu.
+- One subscription per customer counts every product in the organization, so
+  someone who subscribes to another app in it can't buy a Plan.
+- Deleting a Nemu Account deletes the Polar customer, with its purchases from the
+  other app.
 
-1. Edit the existing `supporter` and `whale` Plans. Don't create new ones. If
-   Clerk won't change a price in place, make new Plans with the slugs
-   `nemu-cloud` and `nemu-cloud-plus`, and hide the old ones.
-2. Clerk takes the annual price as whole cents per month, so `annualCents` in
-   `PLAN_CATALOG` has to divide by 12.
-3. In each paid Plan, turn **Free trial** off. Production has 14-day Clerk
-   trials on for both. They ask for a card, and switching Plans during one
-   charges at once. Running ones keep their end date.
-4. Open the pricing table as a test user. Check both Plans, monthly and
-   annual, against the table, and that no trial is offered. In development,
-   check out each of the four and look at the new row with
-   `npx convex data accountPlans --deployment $TARGET`.
+1. In **Settings**, set:
 
-**2. Webhook.** In the Clerk dashboard, under Webhooks:
+   | Setting | Value | Why |
+   | --- | --- | --- |
+   | Payments, Default payment currency | USD | `PLAN_CATALOG` is in USD |
+   | Payments, Default tax behavior | Exclusive | Prices are before tax |
+   | Subscriptions, Allow multiple subscriptions | Off | Polar refuses a second payment |
+   | Subscriptions, Grace period for benefit revocation | Immediately | The same rule as `past_due` above |
+   | Customer Portal, Allow plan changes and Allow pausing | Off | Plans change only on the Plan page |
+   | Customer Portal, Allow email address changes | Off | The email is the Clerk Account's |
+   | Customer Notifications | On | Receipts, renewals, failed payments and cancellations |
 
-1. Add an endpoint `https://<deployment>.convex.site/clerk/webhook` with the
-   five events listed above. The production instance needs two: one for
-   Canary, one for production.
+2. Create four products in the **Catalog**, each with one fixed price, no trial,
+   and **Visibility** Private. A private product is sold only by our checkout.
+
+   | Name | Metadata `nemu_plan` | Billing cycle | Price |
+   | --- | --- | --- | --- |
+   | Cloud | `supporter` | Every month | $6.50 |
+   | Cloud | `supporter` | Every year | $66.00 |
+   | Cloud+ | `whale` | Every month | $12.00 |
+   | Cloud+ | `whale` | Every year | $120.00 |
+
+   To change a price, change it here and in `PLAN_CATALOG` together. Purchases are
+   refused while they differ. People who already subscribe keep their price.
+3. In **Settings, Access Tokens**, create a token for this deployment with the
+   scopes `products:read`, `subscriptions:write`, `customers:write`,
+   `checkouts:write` and `customer_sessions:write`. Each write scope also reads.
+4. In **Settings, Webhooks**, add `https://<deployment>.convex.site/polar/webhook`
+   with the format **Raw**, the API version **2026-10** and the events
+   `subscription.created` and `subscription.updated`. Polar sends `updated` with
+   every later change. Canary and production each need their own endpoint.
+5. Set the variables. Each command without a value asks for it:
+
+   ```bash
+   npx convex env set POLAR_SERVER sandbox --deployment $TARGET   # or production
+   npx convex env set POLAR_ACCESS_TOKEN --deployment $TARGET
+   npx convex env set POLAR_WEBHOOK_SECRET --deployment $TARGET
+   npx convex env set CLERK_SECRET_KEY --deployment $TARGET
+   ```
+
+Polar removes an API version about six months after it becomes the current one.
+Before `2026-10` goes in April 2027, change `API_VERSION` in `src/lib/polar.ts` and
+the version of each endpoint.
+
+**2. Clerk webhook.** In the Clerk dashboard, under Webhooks:
+
+1. Add an endpoint `https://<deployment>.convex.site/clerk/webhook` with the event
+   `user.deleted`. The production instance needs two: one for Canary, one for
+   production. Remove `subscription.*` from an older endpoint; those events are
+   answered with 200 and ignored.
 2. Run `npx convex env set CLERK_WEBHOOK_SECRET --deployment $TARGET` and paste
    the endpoint's signing secret. Until it is set the endpoint answers 503, so
    Svix retries.
-3. Send a test event from the endpoint's page and expect a 200 or, for an
-   example without a user, a 400 `malformed`. A 401 means the wrong secret.
+3. Send a test event from the endpoint's page and expect a 200. A 401 means the
+   wrong secret.
 
 **3. Trial sync** (Canary and production only). Both must already run a build
 with `/trials/claim`.
@@ -305,11 +347,12 @@ npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment pr
 
 **4. Turn it on**, one step at a time:
 
-1. **Clients.** Release the apps that read `plans:overview` and `plans:home`.
-   Leave `PLANS_BILLING` off until NEM-646 decides who takes the payments. Then
-   `npx convex env set PLANS_BILLING true --deployment $TARGET`. The switch
-   hides Nemu's own buttons only. Clerk's Billing tab at `/account/billing`
-   sells whatever Plans are public in Clerk, so hide those there too.
+1. **Clients.** Release the apps that read `plans:overview` and `plans:home`, then
+   `npx convex env set PLANS_BILLING true --deployment $TARGET`. Buy a Plan, change
+   it, cancel it and keep it, and look at the row after each step with
+   `npx convex data accountPlans --deployment $TARGET`. In Clerk, hide every Plan
+   under Billing, so its Billing tab at `/account/billing` sells nothing. With the
+   switch off, people can still cancel, keep, and open Polar's portal.
 2. **Trials.** `npx convex env set PLANS_TRIALS true --deployment $TARGET`.
    Start one on a test Home. On Canary, check that `npx convex data trials`
    shows the same dates on both deployments.
@@ -334,45 +377,41 @@ npx convex env set TRIAL_MIRROR_URL https://<canary>.convex.site --deployment pr
 To undo a step, set its switch to `false`. Homes covered again leave the grace
 at the next sweep, with their Cloud backups, if it is within the 30 days.
 
-**5. Kevin's $30 subscription.** Changing a Plan's price doesn't change what an
-existing subscriber pays. After step 1 on production and before the next
-renewal, either:
+**5. Kevin's old subscription.** Clerk still charges for it, and nothing here reads
+it any more. Its row in `accountPlans` has a Plan but no `subscription`. Polar
+knows nothing about such a row, so neither the cron nor a refresh changes it. On
+production:
 
-- switch in the app: open the account's Billing tab, pick Cloud or
-  Cloud+, and check the amount at checkout; or
-- in the Clerk dashboard, under Billing, Subscriptions, open Kevin's
-  subscription, choose **Change price** (or **Change plan**) in the item's menu,
-  and pick the new price.
+1. Buy a Plan on the Plan page.
+2. Check that the row now has a `subscription`.
+3. Cancel the old subscription in Clerk, under Billing, Subscriptions.
 
-Then check that the next payment shows the new amount, and that
-`accountPlans` has the right Plan. Moving to a cheaper Plan takes effect at the
-end of the paid period.
-
-### Reconcile with Clerk after a missed webhook
-
-First look in Clerk under Webhooks for the failed delivery, and replay it. If
-it is gone, `clerk:reconcile` reads every user's subscription from Clerk and
-corrects `accountPlans`:
+To end such a Plan without buying a new one:
 
 ```bash
-npx convex env set CLERK_SECRET_KEY --deployment $TARGET   # paste the key
-npx convex run clerk:reconcile '{}' --deployment $TARGET
-npx convex run clerk:reconcile '{"accountId":"user_…"}' --deployment $TARGET   # or just one
-npx convex env remove CLERK_SECRET_KEY --deployment $TARGET
+npx convex run plans:setAccountPlan "{\"accountId\":\"user_…\",\"plan\":\"community\",\"eventAt\":$(date +%s)000}" --deployment $TARGET
 ```
 
-Use the secret key of the Clerk instance that deployment trusts: production's
-for Canary and production. It is safe to run again. It prints:
+### Reconcile with Polar after missed webhooks
+
+Polar turns an endpoint off after 10 events in a row that failed all their
+retries, and emails the organization. Fix the cause and turn it on again in
+**Settings, Webhooks**. The daily cron repairs what was missed, or repair it now:
+
+```bash
+npx convex run polar:reconcile '{}' --deployment $TARGET
+```
+
+It reads every Account that subscribes to a Nemu product or has a stored
+`subscription`, one at a time, and waits when Polar says it goes too fast. It is
+safe to run again. Canary and production each keep their own `accountPlans`, so
+run it on both. It prints:
 
 - `changed`: the Accounts it corrected, with the Plan before and after.
-- `failed`: Accounts it left alone because Clerk didn't answer or sent an
-  unknown slug. Run it again for those.
-- `missing`: Accounts with a stored Plan that Clerk doesn't know. It leaves
-  them alone, because a key from the wrong instance looks the same. If the user
-  really is deleted, run `clerk:forgetAccountPlan` with the `accountId` and the
-  deletion time in milliseconds as `eventAt`.
+- `failed`: Accounts it left alone, and why.
+- `unknownToPolar`: Accounts with a paid Plan that Polar has no subscription for.
+  It leaves them alone.
 
-Canary and production each keep their own `accountPlans`, so run it on both.
 ## Controller health alerts (ADR-0029, NEM-233)
 
 An Owner opts one phone in to health alerts for one Home. The opt-in is a
@@ -422,7 +461,7 @@ npx convex run usage:report '{"month":"2027-01","payments":{"count":12,"grossUsd
 ```
 
 Take `payments`, the number of payments in the month and their total before
-fees, from Stripe. The report gives the average, median and 90th percentile
+fees and with tax, from Polar. The report gives the average, median and 90th percentile
 cost per Home for each coverage, each Home's own cost, and the cost per paying
 Home with fixed costs and payment fees. A Home that changed coverage during
 the month counts once in each.
@@ -483,7 +522,9 @@ for payment fees.
 The prices in `2027-01-01` are Convex Professional's beyond what it includes
 ($2 per million function calls, $0.20 per GB of database I/O, $0.12 per GB of
 egress, $0.03 per GB of stored files a month), $25 for one Convex developer,
-$20 for Vercel Pro, and Clerk's 2.9% + $0.30 + 0.7% for each payment. Convex
+$20 for Vercel Pro, and Polar's 5% + $0.50 for each payment, tax included. Polar
+also takes 1.5% for cards from outside the US and passes on Stripe's payout fees.
+The report leaves both out. Convex
 doesn't say whether its GB is decimal, so it is taken as decimal. It also
 doesn't say whether cached queries count as calls. They are counted here.
 

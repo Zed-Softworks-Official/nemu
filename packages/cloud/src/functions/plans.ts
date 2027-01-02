@@ -1,5 +1,6 @@
 import { PLAN_CATALOG } from '@nemu/protocol/plans'
 import { v } from 'convex/values'
+import { literals } from 'convex-helpers/validators'
 import {
     accountBackupBytes,
     homeStorage,
@@ -12,31 +13,151 @@ import {
 } from '../lib/customFunctions'
 import { codedError } from '../lib/errors'
 import {
+    accountDeletion,
     accountPlan,
+    choiceValidator,
     chosenHomes,
     coveredHomes,
     homeEntitlement,
     homeRole,
     homesOwnedBy,
+    type PlanStanding,
     planNow,
     planRow,
     planValidator,
+    standingFields,
 } from '../lib/plans'
 import { controllerFor } from '../lib/projections'
 import { rollout } from '../lib/rollout'
 import { isTrialActive, trialError, trialOf } from '../lib/trials'
+import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
-import type { QueryCtx } from './_generated/server'
+import {
+    internalMutation,
+    internalQuery,
+    type MutationCtx,
+    type QueryCtx,
+} from './_generated/server'
 import { startTrial as startHomeTrial } from './trials'
 
 const nullableNumber = v.union(v.number(), v.null())
 
+const accountPlanArgs = {
+    accountId: v.string(),
+    eventAt: v.number(),
+    ...standingFields,
+}
+
+type AccountPlanArgs = PlanStanding & { accountId: string; eventAt: number }
+
+async function writeAccountPlan(ctx: MutationCtx, args: AccountPlanArgs) {
+    const { accountId, eventAt, endsAt } = args
+    if (await accountDeletion(ctx, accountId)) return
+    const row = await planRow(ctx, accountId)
+    if (row?.eventAt !== undefined && eventAt < row.eventAt) return
+    const now = Date.now()
+    const next = { ...args, updatedAt: now }
+    if (row) {
+        await ctx.db.replace(row._id, next)
+    } else {
+        await ctx.db.insert('accountPlans', next)
+    }
+    await reevaluateHomesOf(ctx, accountId)
+    if (endsAt !== undefined && endsAt > now && endsAt !== row?.endsAt) {
+        await ctx.scheduler.runAt(endsAt, internal.plans.expireAccountPlan, {
+            accountId,
+        })
+    }
+}
+
+export const setAccountPlan = internalMutation({
+    args: accountPlanArgs,
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        await writeAccountPlan(ctx, args)
+        return null
+    },
+})
+
+export const setPlanFromPolar = internalMutation({
+    args: accountPlanArgs,
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const stored = (await planRow(ctx, args.accountId))?.subscription
+        if (args.subscription || stored) await writeAccountPlan(ctx, args)
+        return null
+    },
+})
+
+export const expireAccountPlan = internalMutation({
+    args: { accountId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, { accountId }) => {
+        const row = await planRow(ctx, accountId)
+        if (row?.endsAt === undefined || row.endsAt > Date.now()) return null
+        await ctx.db.patch(row._id, {
+            plan: row.next?.plan ?? 'community',
+            endsAt: undefined,
+            next: undefined,
+            subscription: row.next && {
+                interval: row.next.interval,
+                status: 'active',
+                periodEnd: row.endsAt,
+            },
+            updatedAt: Date.now(),
+        })
+        await reevaluateHomesOf(ctx, accountId)
+        return null
+    },
+})
+
+export const storedPlan = internalQuery({
+    args: { accountId: v.string() },
+    returns: planValidator,
+    handler: async (ctx, { accountId }) => await accountPlan(ctx, accountId),
+})
+
+export const accountsWithPlans = internalQuery({
+    args: {},
+    returns: v.array(
+        v.object({
+            accountId: v.string(),
+            paid: v.boolean(),
+            subscribed: v.boolean(),
+        })
+    ),
+    handler: async (ctx) =>
+        (await ctx.db.query('accountPlans').collect()).map((row) => ({
+            accountId: row.accountId,
+            paid: planNow(row) !== 'community',
+            subscribed: row.subscription !== undefined,
+        })),
+})
+
 function subscriptionView(row: Doc<'accountPlans'> | null) {
     if (!row?.subscription) return null
-    if (row.endsAt !== undefined && row.endsAt <= Date.now()) {
-        return row.next ? { ...row.next.subscription, periodEnd: null } : null
+    const { subscription, next, endsAt } = row
+    const now = Date.now()
+    if (endsAt !== undefined && endsAt <= now) {
+        return next
+            ? {
+                  interval: next.interval,
+                  status: 'active' as const,
+                  periodEnd: null,
+                  ending: false,
+                  next: null,
+              }
+            : null
     }
-    return { ...row.subscription, periodEnd: row.endsAt ?? null }
+    return {
+        interval: subscription.interval,
+        status: subscription.status,
+        periodEnd:
+            endsAt ??
+            (subscription.periodEnd > now ? subscription.periodEnd : null),
+        ending: endsAt !== undefined && next === undefined,
+        next: next ?? null,
+    }
 }
 
 export const overview = authedQuery({
@@ -48,18 +169,11 @@ export const overview = authedQuery({
         homeLimit: v.number(),
         subscription: v.union(
             v.object({
-                interval: v.union(
-                    v.literal('month'),
-                    v.literal('annual'),
-                    v.null()
-                ),
-                status: v.union(
-                    v.literal('active'),
-                    v.literal('past_due'),
-                    v.null()
-                ),
+                interval: choiceValidator.fields.interval,
+                status: literals('active', 'past_due'),
                 periodEnd: nullableNumber,
-                canceledAt: nullableNumber,
+                ending: v.boolean(),
+                next: v.union(choiceValidator, v.null()),
             }),
             v.null()
         ),

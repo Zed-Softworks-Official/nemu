@@ -146,7 +146,7 @@ async function claimedHome() {
 }
 
 async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
-    await t.mutation(internal.clerk.setAccountPlan, {
+    await t.mutation(internal.plans.setAccountPlan, {
         accountId,
         plan,
         eventAt: Date.now(),

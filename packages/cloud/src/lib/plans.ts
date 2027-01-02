@@ -1,4 +1,5 @@
 import {
+    BILLING_INTERVALS,
     PLAN_CATALOG,
     PLANS,
     type Plan,
@@ -17,26 +18,40 @@ export { PLANS, type Plan }
 
 export const planValidator = literals(...PLANS)
 
-export const subscriptionValidator = v.object({
-    interval: v.union(v.literal('month'), v.literal('annual'), v.null()),
-    status: v.union(v.literal('active'), v.literal('past_due')),
-    canceledAt: v.union(v.number(), v.null()),
-})
-
-export type AccountSubscription = Infer<typeof subscriptionValidator>
-
-export const nextPlanValidator = v.object({
+export const choiceValidator = v.object({
     plan: planValidator,
-    subscription: subscriptionValidator,
+    interval: literals(...BILLING_INTERVALS),
 })
 
-export type NextPlan = Infer<typeof nextPlanValidator>
+export const standingFields = {
+    plan: planValidator,
+    endsAt: v.optional(v.number()),
+    next: v.optional(choiceValidator),
+    subscription: v.optional(
+        v.object({
+            interval: literals(...BILLING_INTERVALS),
+            status: literals('active', 'past_due'),
+            periodEnd: v.number(),
+        })
+    ),
+}
+
+const standingValidator = v.object(standingFields)
+
+export type PlanStanding = Infer<typeof standingValidator>
 
 export const planRank = (plan: Plan): number => PLANS.indexOf(plan)
 
 export async function planRow(ctx: QueryCtx, accountId: string) {
     return await ctx.db
         .query('accountPlans')
+        .withIndex('by_account', (q) => q.eq('accountId', accountId))
+        .unique()
+}
+
+export async function accountDeletion(ctx: QueryCtx, accountId: string) {
+    return await ctx.db
+        .query('deletedAccounts')
         .withIndex('by_account', (q) => q.eq('accountId', accountId))
         .unique()
 }
