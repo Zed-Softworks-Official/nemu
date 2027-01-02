@@ -10,6 +10,9 @@ BASE_URL=https://get.nemu.sh
 CONVEX_SITE_URL=https://veracious-goat-294.convex.site
 CLERK_ISSUER=https://clerk.nemu.sh
 
+# A drive sold as 32 GB, with room for the ones that are a little smaller.
+MIN_DRIVE_BYTES=$((28 * 1024 * 1024 * 1024))
+
 HOME_DIR=/opt/nemu
 CARRIED=/usr/share/nemu-os/first-start
 RUN=/run/nemu-os
@@ -24,12 +27,19 @@ RUN=/run/nemu-os
 #   finished           first start never runs again
 MARKS=$HOME_DIR/.first-start
 
+# nemu-first-start.service doesn't run this again after this exit status.
+GIVE_UP=78
+
 work=$(mktemp -d)
 failure=''
 stopped() {
   local status=$?
   rm -rf "$work"
-  [ "$status" -eq 0 ] || say "${failure:-Setting up failed}, trying again"
+  case "$status" in
+    0) ;;
+    "$GIVE_UP") say "$failure" ;;
+    *) say "${failure:-Setting up failed}, trying again" ;;
+  esac
 }
 trap stopped EXIT
 
@@ -41,6 +51,7 @@ say() {
   mv "$RUN/first-start.new" "$RUN/first-start"
 }
 fail() { failure=$1; exit 1; }
+give_up() { failure=$1; exit "$GIVE_UP"; }
 
 mark() {
   sync
@@ -61,6 +72,23 @@ place() {
   install -m "$1" "$2" "$3.new"
   sync "$3.new"
   mv -T "$3.new" "$3"
+}
+
+# The whole drive that the Home's partition is on.
+drive_bytes() {
+  local partition drive
+  partition=$(findmnt --noheadings --nofsroot --output SOURCE --mountpoint "$HOME_DIR") &&
+    drive=$(lsblk --noheadings --raw --output PKNAME "$partition" | grep .) &&
+    lsblk --noheadings --raw --nodeps --bytes --output SIZE "/dev/$drive" | grep -xE '[0-9]+'
+}
+
+# Never stops a Home whose database was made, on whatever drive.
+check_drive() {
+  local bytes
+  [ -e "$MARKS/data-incomplete" ] || [ -z "$(ls -A volumes/postgres 2>/dev/null)" ] || return 0
+  bytes=$(drive_bytes) || { echo "Can't tell how large this Controller's drive is"; return 0; }
+  [ "$bytes" -ge "$MIN_DRIVE_BYTES" ] ||
+    give_up "This Controller's drive has $(((bytes + 500000000) / 1000000000)) GB. Nemu needs at least 32 GB"
 }
 
 release_channel() {
@@ -224,6 +252,7 @@ start_home() {
 
 install_home() {
   local channel unit
+  check_drive
   channel=$(release_channel) || fail "The setup file asks for an unknown Release channel"
   [ -e updater/release-public-key ] ||
     place 0644 "$CARRIED/release-public-key" "$HOME_DIR/updater/release-public-key"

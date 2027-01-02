@@ -49,12 +49,16 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
         if let Err(error) = link.sessions.keep_retirement_in(&state.home.db).await {
             warn!(%error, "reading whether this Controller was replaced failed");
         }
-        if let Err(error) = link.sessions.register(&state.home.db).await {
+        if let Err(error) = link
+            .sessions
+            .register(&state.home.db, &state.home.system)
+            .await
+        {
             warn!(%error, "initial Convex registration failed; will retry from relay loop");
         }
         spawn_registration_recorder(state.clone(), link.sessions.clone());
         crate::claim_window::spawn_claim_window_reports(
-            state.home.db.clone(),
+            state.home.clone(),
             &link.site_url,
             link.sessions.clone(),
         );
@@ -142,7 +146,12 @@ impl Relay<'_> {
 
     async fn reregister(&self) {
         let registered = match self.deployment {
-            ConvexDeployment::Production => self.link.sessions.register(&self.state.home.db).await,
+            ConvexDeployment::Production => {
+                self.link
+                    .sessions
+                    .register(&self.state.home.db, &self.state.home.system)
+                    .await
+            }
             ConvexDeployment::Canary => self.link.sessions.register_with_convex().await,
         };
         if let Err(error) = registered {
@@ -155,7 +164,10 @@ fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions
     let sessions = Arc::clone(&convex);
     sessions.spawn_until_retired(async move {
         loop {
-            match convex.record_accepted(&state.home.db).await {
+            match convex
+                .record_accepted(&state.home.db, &state.home.system)
+                .await
+            {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(error) => warn!(%error, "recording the Convex registration failed"),

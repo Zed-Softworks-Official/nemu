@@ -9,7 +9,7 @@ usage() {
   cat <<'EOF'
 Usage: os/vm/vm.sh COMMAND
 
-  new            make a new 24 GB disk from out/vm/nemu-os-vm.img.xz
+  new            make a new 32 GB disk from out/vm/nemu-os-vm.img.xz
   on [SECONDS]   start the VM, with another time for the trial guard than the
                  image's
   run [SECONDS]  run the shell script on stdin as root in the VM [60]
@@ -107,7 +107,7 @@ case "${1:-}" in
     # machine: https://systemd.io/CREDENTIALS.
     in_container 'cd /vm
       xz -dc /out/nemu-os-vm.img.xz | dd of=disk.img bs=4M conv=sparse status=none
-      truncate -s 24G disk.img
+      truncate -s 32GB disk.img
       cp /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd code.fd
       cp /usr/share/AAVMF/AAVMF_VARS.fd vars.fd
       timeout 60 bash -c "until [ -e /convex/ready ]; do sleep 0.2; done"

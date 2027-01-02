@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nemu_system::{Celsius, Host, HostModel, HostReader, HostReadings, Memory, Unavailable};
+use nemu_system::{
+    BootTime, Celsius, Host, HostModel, HostReader, HostReadings, Memory, Unavailable,
+};
 
 fn fixture(name: &str) -> HostReader {
     HostReader::rooted_at(
@@ -50,17 +52,20 @@ fn raspberry_pi_5_reports_its_cpu_temperature() {
 }
 
 #[test]
-fn the_boot_id_is_the_kernels_or_unavailable() {
+fn the_time_since_start_names_the_kernels_boot_or_is_unavailable() {
     assert_eq!(
-        fixture("rpi5").boot_id().unwrap().to_string(),
-        "3c0f5b0e-9d0b-4c53-8d8e-1f4a2b7c6d5e"
+        fixture("rpi5").boot_time().unwrap(),
+        BootTime {
+            boot_id: uuid::uuid!("3c0f5b0e-9d0b-4c53-8d8e-1f4a2b7c6d5e"),
+            uptime: Duration::from_millis(3_600_500),
+        }
     );
     assert!(matches!(
-        fixture("malformed").boot_id(),
+        fixture("malformed").boot_time(),
         Err(Unavailable::Malformed { .. })
     ));
     assert!(matches!(
-        fixture("amd64-thermal").boot_id(),
+        fixture("amd64-thermal").boot_time(),
         Err(Unavailable::Missing { .. })
     ));
 }

@@ -3,8 +3,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use updater::{
-    BootstrapOutcome, HostOps, ReleaseChannel, RemoteManifestHost, UpdaterArch, UpdaterLinks,
-    UpdaterOps, VERSION_BANNER, bind_control_socket, bootstrap, load_release_key,
+    BootstrapOutcome, HostOps, ManifestCaller, ReleaseChannel, RemoteManifestHost, UpdaterArch,
+    UpdaterLinks, UpdaterOps, VERSION_BANNER, bind_control_socket, bootstrap, load_release_key,
     serve_control_socket,
 };
 
@@ -91,7 +91,7 @@ fn run_bootstrap(dir: PathBuf, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let manifests = RemoteManifestHost::from_env(&dir);
+    let manifests = RemoteManifestHost::from_env(&dir, ManifestCaller::AsksOnce);
     let key = load_release_key(&dir);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

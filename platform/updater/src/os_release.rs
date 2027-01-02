@@ -6,7 +6,7 @@ use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
 use crate::build_identity::build_is_declined;
-use crate::files::{create_parent, failed};
+use crate::files;
 use crate::host::DirectoryManifestHost;
 use crate::install::UpdaterArch;
 use crate::manifest::ManifestHost;
@@ -249,16 +249,7 @@ pub(crate) fn offered_os_release(
 const ACCEPTING_LOCK: &str = "updater/manifests/os/accepting.lock";
 
 fn lock_accepted(controller_dir: &Path) -> Result<File, String> {
-    let path = controller_dir.join(ACCEPTING_LOCK);
-    create_parent(&path)?;
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(failed("open", &path))?;
-    file.lock().map_err(failed("lock", &path))?;
-    Ok(file)
+    files::lock(&controller_dir.join(ACCEPTING_LOCK))
 }
 
 pub(crate) fn newest_os_manifest(
@@ -304,7 +295,7 @@ mod tests {
 
     use super::*;
     use crate::build_identity::decline_build;
-    use crate::host::{DirectoryManifestHost, RemoteManifestHost};
+    use crate::host::{DirectoryManifestHost, ManifestCaller, RemoteManifestHost};
     use crate::manifest::ManifestHostError;
     use crate::test_support::*;
 
@@ -728,7 +719,8 @@ mod tests {
             })
         });
         let releases = DirectoryManifestHost::new(home.path());
-        let manifests = RemoteManifestHost::new(home.path(), base_url).for_os_releases();
+        let manifests = RemoteManifestHost::new(home.path(), base_url, ManifestCaller::AsksAgain)
+            .for_os_releases();
 
         let answers = [(); 3].map(|()| manifests.fetch(ReleaseChannel::Canary));
 

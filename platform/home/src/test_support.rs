@@ -384,14 +384,42 @@ impl nemu_system::Host for FakeHost {
             })
     }
 
-    fn boot_id(&self) -> Result<uuid::Uuid, nemu_system::Unavailable> {
-        self.0
-            .lock()
-            .unwrap()
+    fn boot_time(&self) -> Result<nemu_system::BootTime, nemu_system::Unavailable> {
+        let script = self.0.lock().unwrap();
+        script
             .boot_id
+            .zip(script.host_uptime)
+            .map(|(boot_id, uptime)| nemu_system::BootTime { boot_id, uptime })
             .ok_or(nemu_system::Unavailable::Missing {
                 path: "fake".into(),
             })
+    }
+}
+
+pub fn host_time(
+    wall: chrono::DateTime<chrono::Utc>,
+    boot_id: Option<uuid::Uuid>,
+) -> crate::host_time::HostTime {
+    crate::host_time::HostTime {
+        wall,
+        boot: boot_id.map(|boot_id| nemu_system::BootTime {
+            boot_id,
+            uptime: std::time::Duration::from_secs(60),
+        }),
+    }
+}
+
+impl crate::host_time::HostTime {
+    pub fn after(mut self, passed: std::time::Duration) -> Self {
+        if let Some(boot) = &mut self.boot {
+            boot.uptime += passed;
+        }
+        self.with_clock_moved(chrono::Duration::from_std(passed).unwrap())
+    }
+
+    pub fn with_clock_moved(mut self, by: chrono::Duration) -> Self {
+        self.wall += by;
+        self
     }
 }
 

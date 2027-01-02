@@ -20,6 +20,9 @@ printf '127.0.0.1 localhost\n127.0.1.1 nemu\n::1 localhost ip6-localhost ip6-loo
 # Rugix Ctrl mounts everything and keeps the machine ID.
 : >/etc/fstab
 : >/etc/machine-id
+# systemd takes an ID from here when /etc/machine-id is empty, unless it is a
+# link. Every Controller would have the image's.
+ln -sf /etc/machine-id /var/lib/dbus/machine-id
 
 # Core's user in its container (platform/core/Dockerfile).
 useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent \

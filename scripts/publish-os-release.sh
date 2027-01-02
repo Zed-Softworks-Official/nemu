@@ -83,7 +83,7 @@ report() {
       if .action == "withdraw" then
         ["canary", "stable"] - [.channels[].channel] | .[] | "- \(.) serves no OS version."
       else empty end,
-      if .channels == [] then "No channel moves: a later OS version is already out." else empty end
+      if .channels == [] then "No channel moves: the channel already offered a later OS version." else empty end
     ' "$work/plan.json"
     if [ -s "$work/os-manifest.json" ]; then
       echo

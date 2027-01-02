@@ -217,6 +217,19 @@ fi
 exec /usr/bin/sync "$@"
 STUB
 
+cat >/stubs/findmnt <<'STUB'
+#!/bin/bash
+[ "$*" = "--noheadings --nofsroot --output SOURCE --mountpoint /opt/nemu" ] && echo /dev/nvme0n1p6
+STUB
+cat >/stubs/lsblk <<'STUB'
+#!/bin/bash
+case "$*" in
+  "--noheadings --raw --output PKNAME /dev/nvme0n1p6") echo nvme0n1 ;;
+  "--noheadings --raw --nodeps --bytes --output SIZE /dev/nvme0n1") cat /fake/drive-bytes ;;
+  *) echo "unexpected: lsblk $*" >>/fake/unexpected; exit 1 ;;
+esac
+STUB
+
 for command in apt apt-get dpkg snap pip; do
   printf '#!/bin/bash\necho "unexpected: %s $*" >>/fake/unexpected\nexit 1\n' "$command" >"/stubs/$command"
 done
@@ -244,6 +257,7 @@ new_controller() {
   mkdir -p /opt/nemu /etc/systemd/system /etc/avahi/services
   rm -rf /fake/{postgres,core,booting,mosquitto,setting-up,restarts,database-dies,drive,images,installs,bad-core,bad-pull,daemons,answers,registering,claimed,unexpected,was-cut,docker.log,systemctl.log}
   echo stable >/fake/channel
+  echo 64000000000 >/fake/drive-bytes
   restart
 }
 restart() { rm -rf /run/nemu-os; }
@@ -354,6 +368,51 @@ first_id=$core_id
 new_controller
 first_start || true
 if works && [ "$core_id" != "$first_id" ]; then ok "another Controller has other secrets"; else bad "another Controller has other secrets"; fi
+
+echo "== the size of the drive"
+unit=/usr/lib/systemd/system/nemu-first-start.service
+# drive BYTES: a new Controller with a drive of this size.
+drive() {
+  new_controller
+  echo "$1" >/fake/drive-bytes
+  : >/work/log
+}
+# refuses WHAT BYTES SIZE
+refuses() {
+  local status=0
+  drive "$2"
+  first_start || status=$?
+  same "$1: the screen says why, and not that it tries again" \
+    "This Controller's drive has $3 GB. Nemu needs at least 32 GB" "$(state)"
+  same "$1: nothing of a Home is made or downloaded" "" \
+    "$(find /opt/nemu /etc/systemd/system -type f; cat /fake/docker.log /fake/installs 2>/dev/null)"
+  same "$1: systemd doesn't start it again" "RestartPreventExitStatus=$status" "$(grep RestartPreventExitStatus $unit)"
+}
+refuses "a 16 GB drive" 15931539456 16
+refuses "one byte too small" $((28 * 1024 * 1024 * 1024 - 1)) 30
+if next_start; then bad "the next start of the Controller looks again"; fi
+same "the next start of the Controller looks again" \
+  "This Controller's drive has 30 GB. Nemu needs at least 32 GB" "$(state)"
+# accepts WHAT BYTES
+accepts() {
+  drive "$2"
+  if first_start && works; then ok "$1"; else bad "$1" "$(cat /work/log)"; fi
+}
+accepts "exactly 28 GiB is enough" $((28 * 1024 * 1024 * 1024))
+accepts "a drive sold as 32 GB is enough" 32000000000
+accepts "a size that can't be read stops nothing" ""
+same "a size that can't be read is in the log" 1 "$(grep -c "Can't tell how large" /work/log || true)"
+drive 64000000000
+first_start || true
+works || true
+kept=$core_id
+rm -f /opt/nemu/.first-start/installed /opt/nemu/.first-start/finished
+echo 15931539456 >/fake/drive-bytes
+if next_start && works && [ "$core_id" = "$kept" ]; then
+  ok "a Home that is already there stays and starts"
+else
+  bad "a Home that is already there stays and starts" "$(state)"
+fi
 
 echo "== the Release channel"
 new_controller

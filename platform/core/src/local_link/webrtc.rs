@@ -65,7 +65,7 @@ impl LocalLinks {
             &self.relay.home.db,
             &offer.account_id,
             offer.account_email.as_deref(),
-            chrono::Utc::now(),
+            self.relay.home.system.host_time(),
         )
         .await
         .map_err(OfferRefused::Check)?;

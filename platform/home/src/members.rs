@@ -303,7 +303,7 @@ impl From<PairingError> for Error {
 pub(crate) fn resolve_pairing_authority_on(
     conn: &mut diesel::PgConnection,
     account: &AccountIdentity,
-    now: chrono::DateTime<chrono::Utc>,
+    now: crate::host_time::HostTime,
 ) -> Result<PairingAuthority, PairingError> {
     use crate::db::schema::members;
     use diesel::prelude::*;

@@ -1,3 +1,4 @@
+import { ARCHIVE_KEYS, readIndex } from './signed-archive.mjs'
 import {
     compareDebian,
     compareSemver,
@@ -20,9 +21,9 @@ function newest(versions, compare) {
     return versions.sort(compare).at(-1)
 }
 
-async function readArchive(get, archive, index) {
-    const url = `${archive}/${index}`
-    const stanzas = parseControl(await get(url, 'gunzip'))
+async function readArchive(get, archive, index, key, now) {
+    const { url, text } = await readIndex(get, archive, index, key, now)
+    const stanzas = parseControl(text)
     return (name, wanted = () => true) => {
         const found = stanzas.filter((p) => p.Package === name && wanted(p))
         if (found.length === 0) {
@@ -45,11 +46,13 @@ async function readArchive(get, archive, index) {
     }
 }
 
-async function raspberryPiPins(get, pins) {
+async function raspberryPiPins(get, pins, key, now) {
     const find = await readArchive(
         get,
         RASPBERRY_PI,
-        'dists/trixie/main/binary-arm64/Packages.gz'
+        'main/binary-arm64/Packages.gz',
+        key,
+        now
     )
     const { depends } = find('linux-image-rpi-2712')
     const release = depends.match(/\blinux-image-(\S+-rpi-2712)\b/)?.[1]
@@ -62,11 +65,13 @@ async function raspberryPiPins(get, pins) {
     })
 }
 
-async function dockerPins(get, pins, hold) {
+async function dockerPins(get, pins, hold, key, now) {
     const find = await readArchive(
         get,
         DOCKER,
-        'dists/trixie/stable/binary-arm64/Packages.gz'
+        'stable/binary-arm64/Packages.gz',
+        key,
+        now
     )
     return pins.map(({ name, version }) => {
         const line = versionLine(upstreamVersion(version))
@@ -141,19 +146,24 @@ async function newestBakery(get, pinned, hold) {
     return `ghcr.io/${BAKERY}:${chosen}@${digest}`
 }
 
-export async function newestLock(get, lock, now) {
+export async function newestLock(get, lock, now, keys = ARCHIVE_KEYS) {
     const held = []
     const hold = (name, version, latest) => held.push({ name, version, latest })
     const group = (name) => lock.packages.filter((p) => p.group === name)
     const groups = {
         engine: await enginePins(get, group('engine'), hold),
-        pi5: await raspberryPiPins(get, group('pi5')),
-        docker: await dockerPins(get, group('docker'), hold),
+        pi5: await raspberryPiPins(get, group('pi5'), keys.raspberryPi, now),
+        docker: await dockerPins(get, group('docker'), hold, keys.docker, now),
     }
     const taken = { engine: 0, pi5: 0, docker: 0 }
-    const packages = lock.packages.map(({ group, name }) => {
+    const packages = lock.packages.map(({ group, name, version }) => {
         const pin = groups[group]?.[taken[group]++]
         if (!pin) throw new Error(`${name} has the unknown group ${group}`)
+        if (group !== 'engine' && compareDebian(pin.version, version) < 0) {
+            throw new Error(
+                `${name} is pinned to ${version} in os/lock.json, and upstream only has the older ${pin.version}`
+            )
+        }
         return { group, ...pin }
     })
     const bakery = await newestBakery(get, lock.bakery, hold)

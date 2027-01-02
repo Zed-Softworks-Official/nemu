@@ -1800,7 +1800,7 @@ async fn the_convex_loops_end_once_convex_retires_this_controller() {
     let deployment = nemu_home::pairing::outbox::ConvexDeployment::Production;
     let mut loops = Vec::from(crate::client::spawn_publishers(&state, &link, deployment));
     loops.push(crate::claim_window::spawn_claim_window_reports(
-        state.home.db.clone(),
+        state.home.clone(),
         &link.site_url,
         sessions.clone(),
     ));

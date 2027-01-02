@@ -51,6 +51,9 @@ jobs:
       - name: Test local recovery
         run: os/local-recovery.test.sh
 
+      - name: Test the trial guard
+        run: os/trial-guard.test.sh
+
       - name: Build the image and the bundle
         run: os/build.sh ${{ matrix.board }}
 

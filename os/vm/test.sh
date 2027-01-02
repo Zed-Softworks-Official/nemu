@@ -64,6 +64,8 @@ slots() {
 rugix-ctrl system info --json | tee /dev/stderr | jq -e '.boot.activeGroup == "$2" and .boot.defaultGroup == "$3"'
 EOF
 }
+# hook_saved WHAT VALUE: what Rugix's hook left for the trial guard.
+hook_saved() { check "$1" <<<"grep -x $2 /run/nemu-os/requires-commit"; }
 still_running() {
   local uptime
   uptime=$(guest <<<'cut -d. -f1 /proc/uptime')
@@ -536,6 +538,7 @@ echo "== restart"
 restart
 started "restart"
 slots "slot a runs and is confirmed" a a
+hook_saved "Rugix told its hook that slot a is confirmed" false
 survived "restart"
 
 echo "== Trial start that nobody confirms"
@@ -547,6 +550,7 @@ still_running "the trial guard leaves the confirmed system alone"
 restart_into_spare
 started "Trial start"
 slots "slot b runs on trial" b a
+hook_saved "Rugix told its hook that slot b is on trial" true
 survived "Trial start"
 started "after the trial"
 slots "slot a runs again" a a

@@ -22,6 +22,7 @@ mod install;
 mod lan_status;
 mod link;
 mod manifest;
+mod manifest_download;
 mod os_manifest;
 mod os_publish;
 mod os_release;
@@ -59,7 +60,8 @@ pub use gate_service::GateService;
 pub use home_env::{MQTT_PASSWORDS, MQTT_SERVICES, renew_passwords};
 pub use host::{
     DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
-    RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback, with_host_env,
+    ManifestCaller, RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,
+    with_host_env,
 };
 pub use host_binary::HostBinary;
 pub use host_lock::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
