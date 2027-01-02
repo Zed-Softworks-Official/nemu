@@ -2,7 +2,7 @@
 
 A platform Release is published by [`.github/workflows/publish-release.yml`](../../.github/workflows/publish-release.yml):
 
-- A push to `canary` whose `platform/` or `infra/prod/` differs from the newest Release candidate or promoted Release cuts the next candidate, signs the Canary manifest, and tags the commit `v0.MINOR.PATCH-canary.N`. A dashboard-only, marketing-only, or Convex-only push skips the publish. An explicit run on `canary` ignores that skip, but is refused on a commit whose candidate is already fully published.
+- Once a night, [`nightly-release.yml`](../../.github/workflows/nightly-release.yml) starts it on `canary`. If something a Home installs differs from the newest Release candidate or promoted Release, and the release tests pass, the run cuts the next candidate, signs the Canary manifest, and tags the commit `v0.MINOR.PATCH-canary.N`. Otherwise it publishes nothing. A merge to `canary` starts no run. The schedule runs from `master`, so a change to it takes effect after the next promotion. An explicit run on `canary` ignores the skip for unchanged paths, but is refused on a commit whose candidate is already fully published.
 - An explicit run on `master` with channel `stable` either promotes a named candidate, publishing its unchanged build as `v0.MINOR.PATCH`, or builds `master` as a Hotfix Release. Anything else is refused. See [Publishing a Release](install.md#publishing-a-release-maintainers).
 - `core-v*` and `matter-v*` do not publish a platform Release.
 
@@ -71,7 +71,8 @@ These rulesets still protect tags that were created before platform Releases. Th
 ## Publish flow
 
 ```bash
-# Canary: merge a platform/ or infra/prod/ change into canary.
+# Canary: merge a platform/ or infra/prod/ change into canary. The nightly run
+# publishes it. To publish now: Actions → Publish Release → branch canary.
 # A minor bump is a commit message line, or the minor bump input:
 #   Bump-Platform-Minor: true
 #

@@ -212,19 +212,26 @@ This is how Homes receive updates. A Home runs the Updater binary from its own R
 
 The manifest carries the Log reader binaries as the stack files `log-reader/amd64.base64` and `log-reader/arm64.base64`, the Archiver binaries as `archiver/amd64.base64` and `archiver/arm64.base64`, and the Restarter binaries as `restarter/amd64.base64` and `restarter/arm64.base64`, not as new fields. Every Updater since 0.1.0 rejects a manifest field it doesn't know, but it skips a stack file path it doesn't know and never writes one to disk.
 
-A push to `canary` whose `platform/` or `infra/prod/` differs from the newest Release candidate or promoted Release publishes the next Release candidate, such as `0.1.4-canary.1`. The workflow builds the Nemu images, freezes every service image at a digest, signs the Canary manifest, tags those images with the Platform version and `:canary`, and tags the commit `v0.MINOR.PATCH-canary.N`. Its GitHub release is a pre-release. A dashboard-only, marketing-only, or Convex-only push skips the publish. Vercel and Convex deploy on their own.
+Merging to `canary` publishes nothing by itself. Every night at about 21:00 Pacific time, [**Nightly Release**](../../.github/workflows/nightly-release.yml) starts **Publish Release** on `canary`. If something a Home installs differs from the newest Release candidate or promoted Release, that run publishes the next Release candidate, such as `0.1.4-canary.1`. What a Home installs is `platform/`, `infra/prod/`, and the other paths in [`scripts/platform-paths.sh`](../../scripts/platform-paths.sh). After a day of dashboard-only, marketing-only, or Convex-only merges, the run skips the publish. Vercel and Convex deploy on their own.
+
+A Canary build waits for the [release tests](../../.github/workflows/release-tests.yml): the Rust workspace, the migrations and database code, the install and publish scripts, and the Matter adapter. When one fails, the run publishes nothing, GitHub emails the author of the schedule, and the next night tries again with whatever is on `canary` by then. Pull requests don't run these tests. To run them on a branch, start **Actions → Release tests**.
+
+GitHub runs the schedule from `master`, so a change to `nightly-release.yml` takes effect after the next promotion. Everything that it starts runs from `canary`.
+
+The workflow builds the Nemu images, freezes every service image at a digest, signs the Canary manifest, tags those images with the Platform version and `:canary`, and tags the commit `v0.MINOR.PATCH-canary.N`. Its GitHub release is a pre-release.
 
 N counts up within one target, which is the next patch after the newest plain version unless a candidate already chose a higher one. All of the following run from **Actions → Publish Release**:
 
 | Action | Branch | Inputs |
 | --- | --- | --- |
+| Cut a candidate now, if something a Home installs changed | `canary` | channel `canary`, nightly |
 | Cut a candidate although the trees did not change (for example a third-party digest refresh), on a commit without one | `canary` | channel `canary` |
 | Start the next minor target | `canary` | channel `canary`, minor bump |
 | Start the next patch target | `canary` | channel `canary`, advance version |
 | Promote a candidate | `master` | channel `stable`, candidate `0.1.4-canary.3` |
 | Publish a Hotfix Release | `master` | channel `stable`, hotfix |
 
-**Minor bump.** It is explicit: the checkbox, or this line in the message of the pushed commit. It holds while cuts stay on that minor target, so repeating it there changes nothing. Advancing starts a new target, so a minor bump after it selects the next minor.
+**Minor bump.** It is explicit: the checkbox, or this line in the message of a commit merged to `canary` since the last Release. In a pull request merged with a merge commit, it goes in the message of the merge commit. It holds while cuts stay on that minor target, so repeating it there changes nothing. Advancing starts a new target, so a minor bump after it selects the next minor.
 
 ```text
 Bump-Platform-Minor: true
@@ -236,7 +243,7 @@ Bump-Platform-Minor: true
 
 **Hotfix.** For an urgent fix when Canary is not ready. It builds `master` as the next plain patch, moves Stable only, and opens a sync PR into `canary`. Merge that PR. Opening it needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**, which the organization can also disallow. Without it the run still succeeds, with a warning and a link in its summary for opening the PR from the pushed `sync/stable-<version>-to-canary` branch by hand. Candidates for the version it took can no longer be promoted, and the next cut moves past it. Homes running a candidate do not install it. Any other Stable run is refused, so Stable never gets an untested build by accident.
 
-**Retry.** Re-run the workflow run, or start it again with the same inputs on the same commit. It finishes the same version at whatever step was interrupted and never moves a channel backwards. Once Canary serves the candidate, only a re-run is accepted: starting a new Canary run on that commit is refused, because it would be a second candidate. If an interrupted advance cannot be told from a normal first cut, its retry is refused too; finish it without advance version. A draft GitHub release is not a Release; the retry replaces it. Re-running an old run that never published is refused once a later Release contains its commit. A refused request leaves every channel and tag unchanged.
+**Retry.** Re-run the workflow run, or start it again with the same inputs on the same commit. It finishes the same version at whatever step was interrupted and never moves a channel backwards. Once Canary serves the candidate, only a re-run is accepted: starting a new Canary run on that commit is refused, because it would be a second candidate, and the nightly run skips it. The next nightly run finishes an interrupted candidate by itself if `canary` is still at its commit. If `canary` has moved on, it cuts a new candidate instead, even if nothing a Home installs changed. If an interrupted advance cannot be told from a normal first cut, its retry is refused too; finish it without advance version. A draft GitHub release is not a Release; the retry replaces it. Re-running an old run that never published is refused once a later Release contains its commit. A refused request leaves every channel and tag unchanged.
 
 Postgres, Mosquitto, and Zigbee2MQTT are pinned by digest. They do not receive `:canary` or `:latest`. Homes install the signed manifest.
 
@@ -262,7 +269,7 @@ Security controls: [github-release-protections.md](github-release-protections.md
 
 ## Publishing an OS release (maintainers)
 
-An OS release is one publication of nemuOS (ADR-0054). It ships separately from Releases, and every OS release is an explicit run of **Actions → Publish OS release**. A push never cuts one, because each one restarts every Home on its channel. The image has not run on a Raspberry Pi 5 yet. Publish nothing until the hardware proof (NEM-570) ends in a go. Dry runs are fine.
+An OS release is one publication of nemuOS (ADR-0054). It ships separately from Releases, and every OS release is an explicit run of **Actions → Publish OS release**. The nightly run never cuts one, because each one restarts every Home on its channel. The image has not run on a Raspberry Pi 5 yet. Publish nothing until the hardware proof (NEM-570) ends in a go. Dry runs are fine.
 
 When to publish one, and how a security fix gets from upstream to Homes: [Security fixes for nemuOS](os-security-fixes.md).
 
@@ -297,7 +304,7 @@ If the first cut was interrupted and can't be retried, delete its GitHub release
 
 **Several runs.** Only the `publish` jobs wait for each other, so a withdrawal doesn't wait for a build. If two cuts were prepared at once, the first to publish takes the OS version and the other stops. Start that one again.
 
-**Dry run.** Turn on the dry-run input. The run does everything up to publishing and works on any branch. It has no secret and no permission to write, and it signs with a key made for that run. The summary shows the OS version it would take and the size of each file. The files stay for 14 days as the artifacts `nemu-os-pi5` and `nemu-os-manifests`. A pull request that changes the workflow or its scripts makes a dry run of a cut. It doesn't show whether the two secrets are set.
+**Dry run.** Turn on the dry-run input. The run does everything up to publishing and works on any branch. It has no secret and no permission to write, and it signs with a key made for that run. The summary shows the OS version it would take and the size of each file. The files stay for 14 days as the artifacts `nemu-os-pi5` and `nemu-os-manifests`. Start one on your branch to try a change to the workflow or its scripts. It doesn't show whether the two secrets are set.
 
 The run refuses an image or a bundle of 2 GiB or more, which GitHub doesn't accept as a release file. It also refuses to publish a draft whose files differ from the ones that were built, because a published release can't be corrected.
 

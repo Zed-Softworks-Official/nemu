@@ -1,5 +1,6 @@
 # Cuts, promotes and withdraws OS releases (ADR-0054). Each is an explicit run.
-# A push never cuts one, because each one restarts every Home on its channel.
+# The nightly run never cuts one, because each one restarts every Home on its
+# channel.
 #
 # The planner (platform/updater, publish-os-release) makes every decision.
 # prepare asks it before anything is built, and publish asks it again, so a
@@ -11,27 +12,14 @@
 # version that prepare chose.
 #
 # A dry run builds and signs with a key made for that run, has no secret and no
-# permission to write, and keeps its files as workflow artifacts. A pull request
-# that changes this workflow makes a dry run of a cut.
+# permission to write, and keeps its files as workflow artifacts. Start one by
+# hand to try a change to this workflow. release-tests.yml tests its scripts.
 #
 # docs/deployment/install.md, "Publishing an OS release", is the manual.
 
 name: Publish OS release
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/publish-os-release.yml
-      - scripts/os-*
-      - scripts/os-test-source/**
-      - scripts/publish-os-release.sh
-      - scripts/release-facts.sh
-      - scripts/release-public-key.sh
-      - scripts/channel-publisher/**
-      - platform/updater/src/os_manifest.rs
-      - platform/updater/src/os_publish.rs
-      - platform/updater/src/os_test_source.rs
-      - platform/updater/src/bin/publish-os-release.rs
   workflow_dispatch:
     inputs:
       action:
@@ -61,19 +49,18 @@ on:
         default: false
 
 concurrency:
-  group: ${{ (github.event_name == 'pull_request' || inputs.dry_run) && format('os-release-dry-run-{0}', github.ref) || format('os-release-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ inputs.dry_run && format('os-release-dry-run-{0}', github.ref) || format('os-release-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
   # What was asked for. Every job gives these to scripts/os-release-facts.sh.
-  ACTION: ${{ inputs.action || 'cut' }}
-  OS_VERSION: ${{ inputs.os_version || '' }}
-  # 0.0.0 is no minimum. A pull request's manifest is never published.
-  MIN_PLATFORM_VERSION: ${{ github.event_name == 'pull_request' && '0.0.0' || inputs.min_platform_version }}
-  DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
+  ACTION: ${{ inputs.action }}
+  OS_VERSION: ${{ inputs.os_version }}
+  MIN_PLATFORM_VERSION: ${{ inputs.min_platform_version }}
+  DRY_RUN: ${{ inputs.dry_run }}
   BRANCH: ${{ github.ref_type == 'branch' && github.ref_name || '' }}
   COMMIT: ${{ github.sha }}
   PLANNER: platform/target/release/publish-os-release
@@ -100,13 +87,6 @@ jobs:
 
       - name: Build publish-os-release
         run: cargo build --release --locked --bin publish-os-release --manifest-path platform/updater/Cargo.toml
-
-      - name: Test the publish scripts
-        if: github.event_name == 'pull_request'
-        run: |
-          cargo build --release --locked --bin publish-release --manifest-path platform/updater/Cargo.toml
-          ./scripts/os-release.test.sh
-          ./scripts/os-test-source.test.sh
 
       - name: Decide the publish
         id: decide
@@ -154,7 +134,7 @@ jobs:
     needs: [prepare, build]
     if: >-
       !cancelled() &&
-      (github.event_name == 'pull_request' || inputs.dry_run) &&
+      inputs.dry_run &&
       needs.prepare.result == 'success' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: blacksmith
@@ -201,7 +181,7 @@ jobs:
     needs: [prepare, build]
     if: >-
       !cancelled() &&
-      github.event_name == 'workflow_dispatch' && !inputs.dry_run &&
+      !inputs.dry_run &&
       needs.prepare.result == 'success' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     environment: release-signing

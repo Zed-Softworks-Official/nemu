@@ -1,0 +1,66 @@
+# Starts the nightly Canary publish: Publish Release on canary, with the nightly
+# input. That run cuts a candidate only if something a Home installs has changed,
+# and only after the release tests pass.
+#
+# GitHub runs a schedule only from the default branch, so this file takes effect
+# from master. A change to it waits for the next promotion. Everything it starts
+# runs from canary.
+#
+# The job waits for the run that it starts and fails when that run fails. The
+# Actions bot started that run, so GitHub emails nobody about it. GitHub does
+# email the author of this schedule when this run fails.
+#
+# A night that fails its tests publishes nothing. The next night tries again.
+
+name: Nightly Release
+
+on:
+  # Seven minutes past, because GitHub delays or drops scheduled runs at the top
+  # of the hour.
+  schedule:
+    - cron: "7 21 * * *"
+      timezone: America/Los_Angeles
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+
+jobs:
+  publish:
+    # It only waits, and GitHub's own runners are free for a public repository.
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Start Publish Release on canary and wait for it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Before this API version, GitHub answers without the run's ID.
+          gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/publish-release.yml/dispatches" \
+            -f ref=canary -f 'inputs[channel]=canary' -f 'inputs[nightly]=true' >run.json
+          id=$(jq -er .workflow_run_id run.json)
+          url=$(jq -er .html_url run.json)
+          echo "Started [Publish Release]($url)." | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Give up before the job's own timeout, which would cancel this run
+          # instead of failing it.
+          until [ "$SECONDS" -gt $((230 * 60)) ]; do
+            sleep 60
+            # A poll that fails is tried again.
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq '"\(.status) \(.conclusion)"') || continue
+            case "$run" in
+              "completed success") exit 0 ;;
+              "completed "*)
+                echo "::error title=Publish Release ended as ${run#completed }::$url"
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error title=Publish Release is still running::$url"
+          exit 1

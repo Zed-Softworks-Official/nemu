@@ -330,6 +330,25 @@ release_refuses "a Release channel file that another key signed" \
   "the release signature does not verify"$'\n'"the stable channel's manifest was refused"
 rm "$FAKE/public/releases/stable.json"
 
+minor_bump() {
+  release_facts || { cat "$tmp/log" >&2; return 1; }
+  jq .minorBump "$tmp/release.json"
+}
+git switch -q -c minor
+merge() { git commit -q --allow-empty -m "$1"; }
+merge 'feat: nothing to bump'
+expect "a Release without the trailer is no minor bump" false "$(minor_bump)"
+merge $'feat: a new minor\n\nBump-Platform-Minor: true'
+merge 'fix: merged after it'
+expect "the trailer counts on an earlier merge since the last cut" true "$(minor_bump)"
+git tag v0.2.0-canary.1
+expect "a retry on the cut commit reads the same trailer" true "$(minor_bump)"
+merge 'fix: merged after the cut'
+expect "the trailer does not count again after its cut" false "$(minor_bump)"
+git tag -d v0.2.0-canary.1 >/dev/null
+git switch -q canary
+git branch -q -D minor
+
 canary="$FAKE/public/releases/os/canary.json"
 cp "$canary" "$tmp/canary.json"
 forget

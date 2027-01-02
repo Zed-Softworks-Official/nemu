@@ -1,0 +1,109 @@
+# The tests that must pass before a Release candidate is built. Publish Release
+# calls this workflow, so a failure stops the publish before anything is built.
+#
+# No pull request runs them, except one that changes this workflow or the Matter
+# harness it calls. To run them on a branch, use
+# `gh workflow run release-tests.yml --ref <branch>`.
+
+name: Release tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release-tests.yml
+      - .github/workflows/matter-harness.yml
+
+# github.workflow is the caller's name when another workflow calls this one, so a
+# run of its own can't cancel the one inside a release.
+concurrency:
+  group: release-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        # Reads platform/rust-toolchain.toml.
+        working-directory: platform
+        run: rustup toolchain install
+
+      - name: Test the Rust workspace
+        working-directory: platform
+        run: cargo test --workspace --locked
+
+      - name: Build the publishers
+        working-directory: platform
+        run: cargo build --locked -p updater --bin publish-os-release --bin publish-release
+
+      - name: Test the publish scripts
+        env:
+          PLANNER: platform/target/debug/publish-os-release
+        run: |
+          ./scripts/os-release.test.sh
+          ./scripts/os-test-source.test.sh
+
+  database:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install the PostgreSQL 18 client and libpq
+        # Ubuntu's own client is older than the test database, and the script
+        # then skips the Archiver tests. The server package stays out, because
+        # the script uses a local initdb instead of Docker when it finds one.
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-18 libpq-dev
+
+      - name: Install the pinned Rust toolchain
+        # Reads platform/rust-toolchain.toml.
+        working-directory: platform
+        run: rustup toolchain install
+
+      - name: Install the Diesel CLI
+        # The version of diesel in platform/Cargo.lock.
+        working-directory: platform
+        run: cargo install diesel_cli --version 2.3.10 --no-default-features --features postgres --locked
+
+      - name: Test the migrations and the database code
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/18/bin:$PATH"
+          ./platform/core/scripts/verify-capability-migration.sh
+
+  scripts:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test the installer
+        run: ./scripts/install.test.sh
+
+      - name: Test the MQTT broker's rules
+        run: ./scripts/mqtt-broker.test.sh
+
+  matter:
+    uses: ./.github/workflows/matter-harness.yml

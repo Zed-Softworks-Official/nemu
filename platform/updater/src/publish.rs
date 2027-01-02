@@ -47,7 +47,7 @@ pub struct ReleaseRequest {
     pub branch: String,
     pub commit: String,
     pub platform_tree: String,
-    pub push: bool,
+    pub nightly: bool,
     pub resuming: bool,
     pub minor_bump: bool,
     pub advance_version: bool,
@@ -147,7 +147,7 @@ pub enum PublishError {
     #[error("a Canary publish runs on canary, and a Stable publish on master")]
     Branch,
     #[error(
-        "minor bump and advance version are Canary options; candidate and hotfix are Stable options"
+        "minor bump, advance version and nightly are Canary options; candidate and hotfix are Stable options"
     )]
     Options,
     #[error("a Stable publish names either the Release candidate to promote or a hotfix")]
@@ -286,6 +286,12 @@ impl<'a> Facts<'a> {
         Ok((candidate, plain))
     }
 
+    fn serves_newest_candidate(&self) -> bool {
+        self.candidates()
+            .last()
+            .is_none_or(|cut| self.canary.is_some_and(|current| current >= cut.version))
+    }
+
     fn moves_canary(&self, version: PlatformVersion) -> bool {
         self.canary.is_none_or(|current| current <= version)
             && self.canary_line().all(|cut| cut.version <= version)
@@ -389,7 +395,7 @@ pub fn decide(request: &ReleaseRequest) -> Result<PublishDecision, PublishError>
             if request.branch != "master" {
                 return Err(PublishError::Branch);
             }
-            if request.minor_bump || request.advance_version {
+            if request.minor_bump || request.advance_version || request.nightly {
                 return Err(PublishError::Options);
             }
             match (request.hotfix, candidate.is_empty()) {
@@ -408,7 +414,10 @@ fn decide_canary(
     let commit = request.commit.trim();
     let mut decision = if let (Some(cut), _) = facts.at(commit)? {
         let finished = facts.canary.is_some_and(|current| current >= cut.version);
-        let duplicate = finished && !request.push && !request.resuming;
+        if finished && request.nightly && !request.resuming {
+            return Ok(PublishDecision::new(PublishAction::Skip, commit));
+        }
+        let duplicate = finished && !request.resuming;
         let other_target = request.minor_bump && cut.version.patch != 0;
         if duplicate || other_target {
             return Err(PublishError::AlreadyCut(cut.version.to_string()));
@@ -430,7 +439,8 @@ fn decide_canary(
             return Err(PublishError::StaleCommit);
         }
         let baseline = facts.canary_line().last();
-        if request.push
+        if request.nightly
+            && facts.serves_newest_candidate()
             && baseline.is_some_and(|cut| cut.release.platform_tree == request.platform_tree)
         {
             return Ok(PublishDecision::new(PublishAction::Skip, commit));
@@ -939,7 +949,7 @@ mod tests {
             branch: "canary".to_string(),
             commit: commit.to_string(),
             platform_tree: "tree-new".to_string(),
-            push: true,
+            nightly: true,
             resuming: false,
             minor_bump: false,
             advance_version: false,
@@ -955,7 +965,7 @@ mod tests {
             source: PublishSource::Stable,
             branch: "master".to_string(),
             platform_tree: "tree-c".to_string(),
-            push: false,
+            nightly: false,
             candidate: candidate.to_string(),
             ..canary("master-head", prior)
         }
@@ -1268,7 +1278,7 @@ mod tests {
             (&OLD_SCHEME.to_vec(), false, true, "0.1.4-canary.1"),
         ] {
             let mut request = canary("new", prior);
-            request.push = false;
+            request.nightly = false;
             request.minor_bump = minor_bump;
             request.advance_version = advance;
             assert_eq!(
@@ -1283,7 +1293,7 @@ mod tests {
     }
 
     #[test]
-    fn a_push_skips_when_the_newest_candidate_or_promotion_has_its_trees() {
+    fn a_nightly_run_skips_when_the_newest_candidate_or_promotion_has_its_trees() {
         for (prior, expected) in [
             (with(&[]), PublishAction::Build),
             (
@@ -1313,23 +1323,32 @@ mod tests {
                 PublishAction::Build,
             ),
         ] {
-            let mut request = canary("new", &prior);
+            let newest = prior.iter().rfind(|(version, _, _)| version.contains('-'));
+            let served = newest.map_or("0.1.3", |(version, _, _)| *version);
+            let mut request = serving(canary("new", &prior), served, "0.1.3");
             assert_eq!(
                 decide(&request).expect("decision").action,
                 expected,
                 "{prior:?}"
             );
-            request.push = false;
+            request.nightly = false;
             assert_eq!(
                 decide(&request).expect("decision").action,
                 PublishAction::Build
             );
         }
-        let skipped = publish(canary(
-            "new",
-            &with(&[("0.1.4-canary.1", "c1", "tree-new")]),
-        ));
+        let cut = with(&[("0.1.4-canary.1", "c1", "tree-new")]);
+        let skipped = publish(serving(canary("new", &cut), "0.1.4-canary.1", "0.1.3"));
         assert_eq!(plan_publish(&skipped, &key()), Err(PublishError::Skipped));
+    }
+
+    #[test]
+    fn a_nightly_run_replaces_a_candidate_that_canary_never_served() {
+        let cut = with(&[("0.1.4-canary.1", "c1", "tree-new")]);
+        let request = serving(canary("new", &cut), "0.1.3", "0.1.3");
+        let decision = decide(&request).expect("decision");
+        assert_eq!(decision.action, PublishAction::Build);
+        assert_eq!(decision.platform_version, "0.1.4-canary.2");
     }
 
     #[test]
@@ -1368,7 +1387,10 @@ mod tests {
         let prior = with(&[("0.1.4-canary.1", "c1", "t")]);
         for request in [
             canary("c1", &later),
-            serving(canary("c1", &prior), "0.1.4", "0.1.4"),
+            ReleaseRequest {
+                resuming: true,
+                ..serving(canary("c1", &prior), "0.1.4", "0.1.4")
+            },
             serving(
                 hotfix("h", &with(&[("0.1.4!", "h", "t"), ("0.1.5!", "h2", "t")])),
                 "0.1.3",
@@ -1419,7 +1441,7 @@ mod tests {
         }
         let advanced = with(&[("0.1.4-canary.2", "c1", "t"), ("0.1.5-canary.1", "c2", "t")]);
         let mut retry = serving(canary("c2", &advanced), "0.1.4-canary.2", "0.1.3");
-        retry.push = false;
+        retry.nightly = false;
         retry.advance_version = true;
         assert_eq!(version(&retry), "0.1.5-canary.1");
         retry.channels.canary = Some("0.1.5-canary.1".to_string());
@@ -1428,7 +1450,7 @@ mod tests {
         assert_eq!(version(&retry), "0.1.5-canary.1");
 
         let mut forced = canary("old-3", &OLD_SCHEME);
-        forced.push = false;
+        forced.nightly = false;
         assert_eq!(version(&forced), "0.1.4-canary.1");
         let twice = with(&[("0.1.4-canary.1", "old-3", "tree-c")]);
         assert!(matches!(
@@ -1449,37 +1471,40 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_canary_run_on_a_finished_candidate_is_refused() {
+    fn a_run_on_a_finished_candidate_skips_nightly_and_is_refused_otherwise() {
         let cut = with(&[("0.1.4-canary.1", "c1", "t")]);
         for minor in [false, true] {
             let prior = with(&[("0.2.0-canary.1", "c1", "t")]);
             let mut run = serving(canary("c1", &prior), "0.2.0-canary.1", "0.1.3");
-            run.push = false;
             run.minor_bump = minor;
+            assert_eq!(decide(&run).expect("decision").action, PublishAction::Skip);
+            run.nightly = false;
             assert!(matches!(refused(&run), PublishError::AlreadyCut(_)));
         }
         for served in ["0.1.4-canary.1", "0.1.4"] {
             let mut run = serving(canary("c1", &cut), served, "0.1.3");
-            assert_eq!(
-                decide(&run).expect("decision").action,
-                PublishAction::Finish
-            );
-            run.push = false;
+            assert_eq!(decide(&run).expect("decision").action, PublishAction::Skip);
+            run.nightly = false;
             assert_eq!(
                 refused(&run),
                 PublishError::AlreadyCut("0.1.4-canary.1".to_string())
             );
             run.resuming = true;
-            assert_eq!(
-                decide(&run).expect("decision").action,
-                PublishAction::Finish
-            );
+            for nightly in [false, true] {
+                run.nightly = nightly;
+                assert_eq!(
+                    decide(&run).expect("decision").action,
+                    PublishAction::Finish
+                );
+            }
         }
         let mut run = serving(canary("c1", &cut), "0.1.3", "0.1.3");
-        run.push = false;
-        let decision = decide(&run).expect("decision");
-        assert_eq!(decision.action, PublishAction::Finish);
-        assert_eq!(decision.channels, [Canary]);
+        for nightly in [false, true] {
+            run.nightly = nightly;
+            let decision = decide(&run).expect("decision");
+            assert_eq!(decision.action, PublishAction::Finish);
+            assert_eq!(decision.channels, [Canary]);
+        }
     }
 
     #[test]
@@ -1517,7 +1542,7 @@ mod tests {
             ),
         ] {
             let mut run = serving(canary("c", &prior), "0.1.3", "0.1.3");
-            run.push = false;
+            run.nightly = false;
             run.minor_bump = minor_bump;
             run.advance_version = true;
             for resuming in [false, true] {
@@ -1733,6 +1758,10 @@ mod tests {
             },
             ReleaseRequest {
                 advance_version: true,
+                ..hotfix("h", &prior)
+            },
+            ReleaseRequest {
+                nightly: true,
                 ..hotfix("h", &prior)
             },
             ReleaseRequest {
