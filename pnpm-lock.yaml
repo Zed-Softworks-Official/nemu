@@ -557,6 +557,9 @@ importers:
       '@nemu/assets':
         specifier: workspace:*
         version: link:../../packages/assets
+      '@nemu/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@nemu/ui':
         specifier: workspace:*
         version: link:../../packages/ui
