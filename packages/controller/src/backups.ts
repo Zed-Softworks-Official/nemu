@@ -181,7 +181,7 @@ export function cloudBackupNotices(
                 storage.share >= 1
                     ? 'Cloud backup storage is full'
                     : 'Cloud backup storage is almost full',
-            description: `${storage.label}. New backups replace the oldest.`,
+            description: `${storage.label}.`,
         })
     }
     return notices
