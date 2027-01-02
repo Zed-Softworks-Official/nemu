@@ -132,6 +132,21 @@ describe('System page', () => {
         })
     }
 
+    it.each([
+        ['the nemuOS version', '0.2.0', '0.2.0'],
+        ['an unknown nemuOS version', null, 'Unknown'],
+    ])('shows %s beside the Platform version', async (_case, osVersion, shown) => {
+        const controller = home()
+        controller.systemStatus.identity.osVersion = osVersion
+        renderWithController(<SystemDashboard />, controller)
+
+        const label = await screen.findByText('nemuOS version')
+        expect(label.nextElementSibling).toHaveTextContent(shown)
+        expect(
+            screen.getByText('Platform version').nextElementSibling
+        ).toHaveTextContent('0.3.0')
+    })
+
     it('shows a synchronized Controller clock', async () => {
         renderWithController(<SystemDashboard />, home())
 

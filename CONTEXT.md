@@ -76,7 +76,7 @@ An Access Client receiving its Access grant from the Controller over a Local lin
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:
-The period after a new Controller first registers, after an OS-level reset (on NemuOS, a Factory reset), or after an unclaimed Controller restarts, during which an unclaimed Controller accepts a First-Owner claim.
+The period after a new Controller first registers, after an OS-level reset (on nemuOS, a Factory reset), or after an unclaimed Controller restarts, during which an unclaimed Controller accepts a First-Owner claim.
 
 **First-Owner claim**:
 A signed-in Account on the Home network taking ownership of an unclaimed Controller during its Claim window.
@@ -342,7 +342,7 @@ Secrets, protocol network state, and stored Home state that belong to the Home a
 _Avoid_: Volume, local config
 
 **Updater**:
-The part of a Controller installation that installs Releases for that Home. On NemuOS it also installs OS releases.
+The part of a Controller installation that installs Releases for that Home. On nemuOS it also installs OS releases.
 _Avoid_: Watchtower, update service
 
 **Log reader**:
@@ -381,20 +381,20 @@ _Avoid_: Upgrade, deploy
 How the most recent Update ended: the Release was installed, the Home was rolled back (with a reason), or the rollback is stuck.
 _Avoid_: Update log, install status
 
-**NemuOS**:
+**nemuOS**:
 The operating system image Nemu builds for a Controller. It is the only supported way to run one.
-_Avoid_: Nemu OS, Firmware, Nemu image, Ubuntu install
+_Avoid_: NemuOS, Nemu OS, Firmware, Nemu image, Ubuntu install
 
 **OS release**:
-One publication of NemuOS on a Release channel, identified by an OS version. It ships separately from Releases, and a Home's Release channel covers both.
+One publication of nemuOS on a Release channel, identified by an OS version. It ships separately from Releases, and a Home's Release channel covers both.
 _Avoid_: Firmware, image update
 
 **OS version**:
-The identity of one build of NemuOS, separate from the Platform version. Stable gets an OS release under the same OS version Canary ran, so there are no OS candidates.
+The identity of one build of nemuOS, separate from the Platform version. Stable gets an OS release under the same OS version Canary ran, so there are no OS candidates.
 _Avoid_: Platform version, image tag, build number
 
 **System slot**:
-One of the two copies of NemuOS on a Controller's drive. One is active and the other is the spare.
+One of the two copies of nemuOS on a Controller's drive. One is active and the other is the spare.
 _Avoid_: Partition, A/B side, bank
 
 **OS update**:
@@ -414,15 +414,15 @@ The whole Controller powering down and starting again. It is not a Service resta
 _Avoid_: Reboot, Service restart
 
 **Controller Wi-Fi**:
-The Wi-Fi network the Controller itself joins on NemuOS. It is not Wi-Fi setup, which is for Devices, and not Matter Wi-Fi credentials.
+The Wi-Fi network the Controller itself joins on nemuOS. It is not Wi-Fi setup, which is for Devices, and not Matter Wi-Fi credentials.
 _Avoid_: Wi-Fi setup, Wi-Fi settings, Home Wi-Fi
 
 **Factory reset**:
-The OS-level reset on NemuOS, asked for from a USB stick at the Controller. It erases Home data and leaves an unclaimed Controller with a new Controller identity.
+The OS-level reset on nemuOS, asked for from a USB stick at the Controller. It erases Home data and leaves an unclaimed Controller with a new Controller identity.
 _Avoid_: Wipe, reinstall, Controller restart
 
 **Support access**:
-An SSH server on NemuOS that accepts one public key, named in a file on a USB stick. It is on until the stick is removed and the Controller restarts.
+An SSH server on nemuOS that accepts one public key, named in a file on a USB stick. It is on until the stick is removed and the Controller restarts.
 _Avoid_: Remote support, debug mode, backdoor
 
 **Product analytics**:

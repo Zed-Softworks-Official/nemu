@@ -223,7 +223,7 @@ services:
       NEMU_ARCHIVER_SOCKET: /run/nemu-updater/archiver.sock
       # Host Restarter socket (ADR-0053), in the same mount.
       NEMU_RESTARTER_SOCKET: /run/nemu-updater/restarter.sock
-      # The system D-Bus, for NetworkManager (ADR-0054). NemuOS lets this
+      # The system D-Bus, for NetworkManager (ADR-0054). nemuOS lets this
       # container's user change the network. Without this variable Core never
       # opens a bus.
       NEMU_SYSTEM_BUS_SOCKET: /run/dbus/system_bus_socket

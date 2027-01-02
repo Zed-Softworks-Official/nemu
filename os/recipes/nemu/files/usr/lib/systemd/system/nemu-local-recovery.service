@@ -1,5 +1,5 @@
 [Unit]
-Description=NemuOS local recovery
+Description=nemuOS local recovery
 # A reset is settled before anything uses what it erases. The last four come
 # from a Release.
 Before=containerd.service docker.service nemu-first-start.service

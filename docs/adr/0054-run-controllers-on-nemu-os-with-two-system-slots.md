@@ -1,10 +1,10 @@
-# Run Controllers on NemuOS with two System slots
+# Run Controllers on nemuOS with two System slots
 
 Status: accepted, not yet implemented. The items under "Provisional until the proof" can still change.
 
 Decided in NEM-561. This amends ADR-0006, ADR-0010, ADR-0012, ADR-0028, ADR-0033, ADR-0043, ADR-0048, ADR-0049 and ADR-0053.
 
-Owners install and look after Ubuntu Server themselves, and Nemu updates only its Release. Kernel fixes wait for a restart that nobody asks for, Docker Engine is never updated, and a bad host update has no way back. Nemu can't test every host setup that counts as supported. So Nemu builds, tests and updates the operating system too. **NemuOS** is the only way to run Nemu, and Ubuntu is unsupported. There is no transition, because only the maintainer runs Nemu today.
+Owners install and look after Ubuntu Server themselves, and Nemu updates only its Release. Kernel fixes wait for a restart that nobody asks for, Docker Engine is never updated, and a bad host update has no way back. Nemu can't test every host setup that counts as supported. So Nemu builds, tests and updates the operating system too. **nemuOS** is the only way to run Nemu, and Ubuntu is unsupported. There is no transition, because only the maintainer runs Nemu today.
 
 ## Decisions
 
@@ -44,7 +44,7 @@ The hardware proof (NEM-570) is postponed. Nothing below has run on a Raspberry 
 
 ## Considered options
 
-- **Keep supporting Ubuntu beside NemuOS.** Rejected. Every Ubuntu version and host setup would stay supported and untested, and no Home needs it.
+- **Keep supporting Ubuntu beside nemuOS.** Rejected. Every Ubuntu version and host setup would stay supported and untested, and no Home needs it.
 - **An Arch base.** This was the earlier idea, and Debian 13 replaced it. Debian's packages can be pinned to a dated snapshot.
 - **An amd64 or Raspberry Pi 4 image as well.** Not in the first version, which targets one board.
 - **One system partition updated in place.** Rejected. A bad update would have no way back, as on Ubuntu today.

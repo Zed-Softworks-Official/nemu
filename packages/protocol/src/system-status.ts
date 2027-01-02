@@ -50,6 +50,7 @@ export type ZigbeeCoordinator = z.infer<typeof zigbeeCoordinatorSchema>
 export const systemStatusSchema = z.object({
     identity: z.object({
         platformVersion: z.string().nullable(),
+        osVersion: z.string().nullable().default(null),
         releaseChannel: releaseChannelSchema.nullable(),
         coreUptime: readingSchema,
         hostUptime: readingSchema,

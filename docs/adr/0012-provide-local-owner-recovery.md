@@ -1,6 +1,6 @@
 # Provide local Owner recovery
 
-Amended by ADR-0054: on NemuOS, a file on a USB stick is the final local recovery command.
+Amended by ADR-0054: on nemuOS, a file on a USB stick is the final local recovery command.
 
 Nemu creates an offline Recovery Key during first-Owner setup. The key and Home-network access can authorize a new Owner Access Client when every existing Access Client is lost. Operating-system access to the Controller provides a final local recovery command. Convex cannot bypass either recovery check.
 
@@ -25,8 +25,8 @@ An Owner on a Local link can replace the Recovery Key (NEM-461). That makes a ne
 - **An augmented PAKE (OPAQUE, SPAKE2+), so the stored verifier can't run a recovery.** Rejected for now. It needs a second PAKE implementation in Rust and TypeScript, and the stored value only authorizes what database access already allows. Revisit with the external crypto review.
 - **A slow password hash (Argon2) over the Recovery Key.** Not needed. The key is 160 random bits, not a password, so it can't be guessed offline.
 
-## Local recovery on NemuOS
+## Local recovery on nemuOS
 
-Amended on 2026-12-30 by ADR-0054. NemuOS has no terminal for an Owner to use, so the final local recovery command is a file named `nemu-setup.json` on a USB stick. A unit in the image reads it at every start and needs nothing from a Release, so it works when the Home doesn't. Holding the stick at the Controller is the authority, as operating-system access is above, and Convex can't bypass it.
+Amended on 2026-12-30 by ADR-0054. nemuOS has no terminal for an Owner to use, so the final local recovery command is a file named `nemu-setup.json` on a USB stick. A unit in the image reads it at every start and needs nothing from a Release, so it works when the Home doesn't. Holding the stick at the Controller is the authority, as operating-system access is above, and Convex can't bypass it.
 
-An OS-level reset on NemuOS means a Factory reset asked for by that file. It erases Home data and leaves an unclaimed Controller with a new Controller identity. Each request has an ID that the Owner makes up, and a Controller resets once for it, so a stick that stays in never resets a Controller twice. The First-Owner claim that follows makes a new Recovery Key, and Restore a Home brings the old Home back from a Home backup.
+An OS-level reset on nemuOS means a Factory reset asked for by that file. It erases Home data and leaves an unclaimed Controller with a new Controller identity. Each request has an ID that the Owner makes up, and a Controller resets once for it, so a stick that stays in never resets a Controller twice. The First-Owner claim that follows makes a new Recovery Key, and Restore a Home brings the old Home back from a Home backup.

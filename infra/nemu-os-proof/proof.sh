@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drives the NemuOS proof (NEM-570) over SSH.
+# Drives the nemuOS proof (NEM-570) over SSH.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -230,7 +230,7 @@ collect() {
   gzip -f "$dir/journal.txt"
   cp "$log" "$dir/runs.tsv"
   {
-    echo "# NemuOS proof, $(date -u +'%F %T') UTC"
+    echo "# nemuOS proof, $(date -u +'%F %T') UTC"
     echo
     echo "- Machine: $(sed -n 2p "$dir/hardware.txt")"
     echo "- Running: \`$(cat "$dir/release.json")\`"

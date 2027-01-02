@@ -475,10 +475,10 @@ async fn on_nemu_os(home: &Home) -> Result<bool> {
         return Ok(true);
     }
     let status = check_status(&home.updater).await.map_err(|error| {
-        tracing::warn!(%error, "the Updater can't say whether this Controller runs NemuOS");
+        tracing::warn!(%error, "the Updater can't say whether this Controller runs nemuOS");
         Error::service_unavailable(
             UNAVAILABLE,
-            "The Controller can't tell yet whether it runs NemuOS. Try again in a minute.",
+            "The Controller can't tell yet whether it runs nemuOS. Try again in a minute.",
         )
     })?;
     let on_nemu_os = status.os.is_some();
@@ -492,7 +492,7 @@ async fn require_nemu_os(home: &Home) -> Result<()> {
     }
     Err(Error::conflict(
         UNAVAILABLE,
-        "Nemu manages the Controller's network only on NemuOS.",
+        "Nemu manages the Controller's network only on nemuOS.",
     ))
 }
 

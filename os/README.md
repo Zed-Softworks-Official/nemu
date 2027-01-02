@@ -1,6 +1,6 @@
-# NemuOS
+# nemuOS
 
-The recipe for the NemuOS image ([ADR-0054](../docs/adr/0054-run-controllers-on-nemu-os-with-two-system-slots.md)):
+The recipe for the nemuOS image ([ADR-0054](../docs/adr/0054-run-controllers-on-nemu-os-with-two-system-slots.md)):
 Debian 13 with two System slots, updated by [Rugix](https://rugix.org) (provisional).
 Every input is pinned in [lock.json](lock.json), except the Matter roots, which
 [matter-roots.sha256](matter-roots.sha256) pins.
@@ -38,7 +38,7 @@ is `git rev-parse HEAD:os`.
 
 A weekly workflow does this and opens a pull request with the package changes and the
 security advisories they fix
-([Security fixes for NemuOS](../docs/deployment/os-security-fixes.md)). It leaves new
+([Security fixes for nemuOS](../docs/deployment/os-security-fixes.md)). It leaves new
 major versions to you.
 
 By hand, edit [lock.json](lock.json), then build and check both boards. Put the difference
@@ -203,7 +203,7 @@ speed, and `updates` takes about 20 minutes. Anywhere else, CI included, QEMU ru
 in a container and emulates every instruction, which needs only Docker and takes hours.
 `NEMU_VM_EMULATE=1` does that on a Mac too.
 
-A pull request doesn't run it. The weekly refresh does, and so does **Actions → NemuOS**
+A pull request doesn't run it. The weekly refresh does, and so does **Actions → nemuOS**
 when you start it by hand. Run it before you cut an OS release.
 
 [vm/vm.sh](vm/vm.sh) starts, stops and cuts the power of the same machine by hand, and

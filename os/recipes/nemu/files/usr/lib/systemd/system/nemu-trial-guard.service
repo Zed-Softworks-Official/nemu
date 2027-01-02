@@ -1,5 +1,5 @@
 [Unit]
-Description=NemuOS trial guard
+Description=nemuOS trial guard
 # It must run when everything else hangs, so it waits for nothing.
 DefaultDependencies=no
 StartLimitIntervalSec=0

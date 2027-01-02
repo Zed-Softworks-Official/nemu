@@ -119,7 +119,7 @@ function HomeUpdates({
                 {os ? (
                     <VersionRow
                         current={live}
-                        label="NemuOS"
+                        label="nemuOS"
                         version={os.osVersion}
                     />
                 ) : null}

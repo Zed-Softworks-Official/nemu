@@ -346,7 +346,7 @@ function Versions({
             <dd className="break-all font-mono">{platformVersion}</dd>
             {os ? (
                 <>
-                    <dt>NemuOS</dt>
+                    <dt>nemuOS</dt>
                     <dd className="break-all font-mono">{os.osVersion}</dd>
                 </>
             ) : null}

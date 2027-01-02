@@ -171,7 +171,16 @@ impl AnsweringUpdater {
                 }
                 let reply = json!({
                     "ok": true,
-                    "status": { "platformVersion": "0.4.9", "channel": "stable" },
+                    "status": {
+                        "platformVersion": "0.4.9",
+                        "channel": "stable",
+                        "os": {
+                            "osVersion": "0.2.0",
+                            "board": "pi5",
+                            "osRelease": { "result": "notChecked" },
+                            "updateWindow": { "start": "03:00", "end": "05:00", "timezone": "UTC" },
+                        },
+                    },
                 });
                 let _ = writeln!(stream, "{reply}");
             }
@@ -209,16 +218,16 @@ async fn a_down_updater_keeps_the_last_release_it_reported() {
     let updater = AnsweringUpdater::start();
     household.home.state.updater = Arc::new(SocketUpdater::new(&updater.path));
     household.home = household.home.rebuilt();
-    assert_eq!(
-        household.status().await["identity"]["platformVersion"],
-        "0.4.9"
-    );
+    let identity = household.status().await["identity"].clone();
+    assert_eq!(identity["platformVersion"], "0.4.9");
+    assert_eq!(identity["osVersion"], "0.2.0");
 
     drop(updater);
 
     let body = household.status().await;
     assert_eq!(service(&body, "updater")["status"], "down");
     assert_eq!(body["identity"]["platformVersion"], "0.4.9");
+    assert_eq!(body["identity"]["osVersion"], "0.2.0");
     assert_eq!(body["identity"]["releaseChannel"], "stable");
 }
 

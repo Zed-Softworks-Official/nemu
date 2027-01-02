@@ -1,5 +1,5 @@
 [Unit]
-Description=NemuOS trial confirm
+Description=nemuOS trial confirm
 After=docker.service network.target
 
 [Service]

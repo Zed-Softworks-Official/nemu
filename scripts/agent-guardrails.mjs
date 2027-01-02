@@ -331,7 +331,7 @@ export function checkTrialGuard(root) {
     ]
 }
 
-const SPLIT_OS_NAME = /\bNemu(?:\s|&nbsp;)+OS\b/g
+const WRONG_OS_NAME = /\b(?:Nemu(?:\s|&nbsp;)*|nemu(?:\s|&nbsp;)+)OS\b/g
 const AVOID_LINES = /^_Avoid_:.*$/gm
 
 export function checkOsName(root, tracked) {
@@ -343,10 +343,10 @@ export function checkOsName(root, tracked) {
         if (bytes.includes(0)) continue
         let text = bytes.toString('utf8')
         if (file === 'CONTEXT.md') text = text.replace(AVOID_LINES, '')
-        for (const { index } of text.matchAll(SPLIT_OS_NAME)) {
+        for (const { index } of text.matchAll(WRONG_OS_NAME)) {
             const line = text.slice(0, index).split('\n').length
             errors.push(
-                `${file}:${line} splits the operating system's name: write "NemuOS", one word`
+                `${file}:${line} misspells the operating system's name: write "nemuOS"`
             )
         }
     }

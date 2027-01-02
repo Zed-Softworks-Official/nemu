@@ -120,7 +120,7 @@ function useOffer(
                 whatsNew:
                     osRelease?.result === 'available'
                         ? whatsNewIn(
-                              `NemuOS ${osRelease.osVersion}`,
+                              `nemuOS ${osRelease.osVersion}`,
                               osRelease.releaseNotes
                           )
                         : null,

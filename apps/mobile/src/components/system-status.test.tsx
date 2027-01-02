@@ -88,6 +88,7 @@ describe.each([
         ).toBeTruthy()
         expect(screen.getByLabelText('Free-space floor: 8.0 GB')).toBeTruthy()
         expect(screen.getByLabelText('Platform version: 0.3.0')).toBeTruthy()
+        expect(screen.getByLabelText('nemuOS version: 0.2.0')).toBeTruthy()
         expect(screen.getByLabelText('Release channel: Stable')).toBeTruthy()
         expect(screen.getByLabelText('Core uptime: 10 min')).toBeTruthy()
         expect(screen.getByLabelText('Host uptime: 1 h')).toBeTruthy()
@@ -201,6 +202,16 @@ describe('System screen readings', () => {
         ).toBeTruthy()
         expect(tone('CPU temperature')).toContain('text-muted-foreground')
         expect(screen.queryByText(/^0 °C$/)).toBeNull()
+    })
+
+    it('says the nemuOS version is unknown when the Controller sends none', async () => {
+        const controller = lake('member', { lanReachable: true })
+        controller.systemStatus.identity.osVersion = null
+        await renderSystem(controller)
+
+        expect(
+            await screen.findByLabelText('nemuOS version: Unknown')
+        ).toBeTruthy()
     })
 
     it('shows a service it does not know under its own name', async () => {

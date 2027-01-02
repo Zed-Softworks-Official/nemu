@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the NemuOS proof: flashable image A and five update bundles.
+# Builds the nemuOS proof: flashable image A and five update bundles.
 set -euo pipefail
 cd "$(dirname "$0")"
 

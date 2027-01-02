@@ -214,25 +214,28 @@ describe('trial guard', () => {
 
 describe('OS name', () => {
     const split = ['Nemu', 'OS'].join(' ')
+    const capitalized = ['Nemu', 'OS'].join('')
     const check = (files) => checkOsName(repo(files), Object.keys(files))
 
-    it('report each place that splits the name', () => {
+    it('report each place that splits or capitalizes the name', () => {
         const errors = check({
-            'docs/a.md': `# NemuOS\n\nInstall ${split}.\n`,
+            'docs/a.md': `# nemuOS\n\nInstall ${split}.\n`,
             'docs/b.md': split.replace(' ', '\n'),
             'apps/a.tsx': split.replace(' ', '\u00a0'),
             'CONTEXT.md': `_Avoid_: Firmware\n\n**${split}**:\n`,
+            'docs/c.md': `Install ${capitalized}.`,
+            'docs/d.md': split.replace('N', 'n'),
         })
-        assert.equal(errors.length, 4)
-        assert.match(errors[0], /docs\/a\.md:3 .*write "NemuOS"/)
+        assert.equal(errors.length, 6)
+        assert.match(errors[0], /docs\/a\.md:3 .*write "nemuOS"/)
         assert.match(errors[3], /CONTEXT\.md:3 /)
     })
 
     it('accept the name, identifiers, binaries, deleted files and the glossary line', () => {
         const files = {
-            'docs/a.md': 'NemuOS runs nemu-os.service',
+            'docs/a.md': 'nemuOS runs nemu-os.service',
             'image.png': `\0${split}`,
-            'CONTEXT.md': `**NemuOS**:\n_Avoid_: ${split}, Firmware\n`,
+            'CONTEXT.md': `**nemuOS**:\n_Avoid_: ${capitalized}, ${split}, Firmware\n`,
         }
         assert.deepEqual(
             checkOsName(repo(files), [...Object.keys(files), 'deleted.md']),

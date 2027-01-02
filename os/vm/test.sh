@@ -345,7 +345,7 @@ EOF
   reset_stick one read-only
   recovery_again "a read-only stick" "Reset refused: the USB stick can't be written"
   vm/vm.sh stick in <<<'{"version":2,"factoryReset":{"id":"one"}}'
-  recovery_again "version 2" "nemu-setup.json refused: its version is unknown to this NemuOS"
+  recovery_again "version 2" "nemu-setup.json refused: its version is unknown to this nemuOS"
   restart
   started "refused"
   answers "refused"
