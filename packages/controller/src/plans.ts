@@ -28,7 +28,7 @@ export type PlanOverview = {
     trialsEnabled: boolean
     homeLimit: number
     subscription: PlanSubscription | null
-    usedBytes: number
+    usedBytes: number | null
     allowedBytes: number
     homes: Array<{
         controllerId: string
@@ -47,7 +47,7 @@ export type HomePlan = {
     trial: { state: 'available' | 'active' | 'used'; endsAt: number | null }
     backup: {
         retention: number
-        usedBytes: number
+        usedBytes: number | null
         allowedBytes: number
     } | null
 }
@@ -126,10 +126,18 @@ function coverage({ source, paidByYou, role }: HomePlan): string {
     return role === 'owner' ? 'Another Owner’s Plan' : 'An Owner’s Plan'
 }
 
-const storageFact = (usedBytes: number, allowedBytes: number): PlanFact => ({
-    label: 'Cloud backup storage',
-    value: `${formatStorage(usedBytes)} of ${formatStorage(allowedBytes)}`,
-})
+const storageFacts = (
+    usedBytes: number | null,
+    allowedBytes: number
+): PlanFact[] =>
+    usedBytes === null
+        ? []
+        : [
+              {
+                  label: 'Cloud backup storage',
+                  value: `${formatStorage(usedBytes)} of ${formatStorage(allowedBytes)}`,
+              },
+          ]
 
 export function homePlanFacts(
     home: HomePlan,
@@ -152,7 +160,10 @@ export function homePlanFacts(
                       label: 'Cloud backups kept',
                       value: `Newest ${home.backup.retention}`,
                   },
-                  storageFact(home.backup.usedBytes, home.backup.allowedBytes),
+                  ...storageFacts(
+                      home.backup.usedBytes,
+                      home.backup.allowedBytes
+                  ),
               ]
             : []),
     ]
@@ -198,7 +209,7 @@ export function accountPlanFacts(overview: PlanOverview): PlanFact[] {
     if (uncovered.length > 0) {
         facts.push({ label: 'Not covered', value: homeNames(uncovered) })
     }
-    facts.push(storageFact(overview.usedBytes, overview.allowedBytes))
+    facts.push(...storageFacts(overview.usedBytes, overview.allowedBytes))
     return facts
 }
 

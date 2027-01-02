@@ -7,10 +7,9 @@ import {
     useConvex,
     useConvexAuth,
 } from '@nemu/cloud'
-import type { CloudBackupConvex } from '@nemu/controller'
 import { createContext, type ReactNode, useContext } from 'react'
 
-type Provided = { client: CloudBackupConvex | null }
+type Provided = { client: ConvexReactClient | null }
 
 const CloudBackupConvexContext = createContext<Provided | null>(null)
 
@@ -48,7 +47,7 @@ function SignedInCloudBackupConvex(props: {
     )
 }
 
-export function useCloudBackupConvex(): CloudBackupConvex | null {
+export function useCloudBackupConvex(): ConvexReactClient | null {
     const own = useConvex()
     const provided = useContext(CloudBackupConvexContext)
     return provided ? provided.client : own

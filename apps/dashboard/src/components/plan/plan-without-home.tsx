@@ -9,7 +9,8 @@ import { PageHeader } from '~/components/dashboard/page-header'
 import { LoadFailed } from '~/components/states'
 import { AccountPlanCard } from './account-plan-card'
 import { PastDueNotice } from './plan-page'
-import { plansApi } from './plan-provider'
+import { plansApi } from './plans-api'
+import { useBackupStorage } from './use-backup-storage'
 
 function useSignedInPlan() {
     const { isAuthenticated } = useConvexAuth()
@@ -18,6 +19,7 @@ function useSignedInPlan() {
 
 export function PlanWithoutHome() {
     const read = useSignedInPlan()
+    const { inOverview } = useBackupStorage(null)
     return (
         <main className="mx-auto flex min-h-svh w-full max-w-xl flex-col gap-6 p-6">
             <PageHeader
@@ -29,7 +31,7 @@ export function PlanWithoutHome() {
                     {read.overview.subscription?.status === 'past_due' ? (
                         <PastDueNotice />
                     ) : null}
-                    <AccountPlanCard overview={read.overview} />
+                    <AccountPlanCard overview={inOverview(read.overview)} />
                 </>
             ) : read.state === 'failed' ? (
                 <LoadFailed
