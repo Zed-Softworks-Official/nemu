@@ -50,8 +50,8 @@ one appears.
 - Branches follow "Branches" in `AGENTS.md`. Never touch `master` or open a
   `canary` → `master` promotion PR. Where a locked tstack skill says "main"
   or "default branch", read `canary`.
-- Linear follows `docs/agents/issue-tracker.md`. This workflow never marks a
-  ticket Done.
+- Linear follows `docs/agents/issue-tracker.md`. Never mark a
+  ticket Done before its PR merges into `canary`.
 - **Scope** is the spec's (or single ticket's) acceptance criteria. Build
   that, fix what review shows is wrong in it, and decline the rest. Leftover
   work that an agent could do is not built on this branch.
