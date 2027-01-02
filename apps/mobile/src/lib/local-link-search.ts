@@ -11,9 +11,7 @@ export type LocalLinkSearch =
 export type LocalLinkSearchLog = {
     get: () => LocalLinkSearch
     subscribe: (listener: () => void) => () => void
-    record: (
-        open: (onAttempt: (attempt: LinkAttempt) => void) => Promise<LocalLink>
-    ) => Promise<LocalLink>
+    open: (controllerId: string, signal: AbortSignal) => Promise<LocalLink>
     follow: (mode: ConnectionStatus['mode']) => void
 }
 
@@ -21,7 +19,13 @@ type Run = { attempts: LinkAttempt[]; ended: boolean }
 
 const NONE: LocalLinkSearch = { kind: 'none' }
 
-export function createLocalLinkSearchLog(): LocalLinkSearchLog {
+export function createLocalLinkSearchLog(
+    reach: (
+        controllerId: string,
+        signal: AbortSignal,
+        onAttempt: (attempt: LinkAttempt) => void
+    ) => Promise<LocalLink>
+): LocalLinkSearchLog {
     const listeners = new Set<() => void>()
     let search = NONE
     let latest: Run | null = null
@@ -47,7 +51,7 @@ export function createLocalLinkSearchLog(): LocalLinkSearchLog {
                 listeners.delete(listener)
             }
         },
-        async record(open) {
+        async open(controllerId, signal) {
             const run: Run = { attempts: [], ended: false }
             latest = run
             const end = () => {
@@ -55,7 +59,9 @@ export function createLocalLinkSearchLog(): LocalLinkSearchLog {
                 settle()
             }
             try {
-                const link = await open((attempt) => run.attempts.push(attempt))
+                const link = await reach(controllerId, signal, (attempt) =>
+                    run.attempts.push(attempt)
+                )
                 link.closed.addEventListener('abort', end, { once: true })
                 return link
             } catch (error) {

@@ -250,13 +250,18 @@ export function HomeSessionProvider({
     const found =
         joined?.home ?? homes?.find((home) => home.controllerId === selectedId)
     const foundName = found?.name
-    const [typedRevision, setTypedRevision] = useState(0)
-    const foundAddress = useMemo(() => {
-        void typedRevision
-        return selectedId === null
-            ? undefined
-            : (typedAddressStore.get(selectedId) ?? undefined)
-    }, [selectedId, typedAddressStore, typedRevision])
+    const [typed, setTyped] = useState<{
+        controllerId: string
+        address: string | null
+    } | null>(null)
+    const savedAddress = useMemo(
+        () => (selectedId === null ? null : typedAddressStore.get(selectedId)),
+        [selectedId, typedAddressStore]
+    )
+    const foundAddress =
+        (typed !== null && typed.controllerId === selectedId
+            ? typed.address
+            : savedAddress) ?? undefined
     const activeHome = useMemo<MobileHome | null>(
         () =>
             selectedId !== null && foundName !== undefined
@@ -327,7 +332,10 @@ export function HomeSessionProvider({
         (home: MobileHome, kind: JoinKind) => {
             if (home.address) {
                 typedAddressStore.set(home.controllerId, home.address)
-                setTypedRevision((n) => n + 1)
+                setTyped({
+                    controllerId: home.controllerId,
+                    address: home.address,
+                })
             }
             setJoin({ home, kind })
             activeHomeStore.set(home.controllerId)
@@ -341,7 +349,7 @@ export function HomeSessionProvider({
             if (!selectedId) return
             if (address) typedAddressStore.set(selectedId, address)
             else typedAddressStore.clear(selectedId)
-            setTypedRevision((n) => n + 1)
+            setTyped({ controllerId: selectedId, address })
         },
         [selectedId, typedAddressStore]
     )
@@ -547,13 +555,18 @@ export function HomeSessionProvider({
         () => createHomeNetwork(homeSubnetStore, activeId, network),
         [homeSubnetStore, activeId, network]
     )
-    const homeName = activeHome?.name
     const homeAddress = activeHome?.address
-    const searchLog = useMemo(() => {
-        void activeId
-        void homeAddress
-        return createLocalLinkSearchLog()
-    }, [activeId, homeAddress])
+    const searchLog = useMemo(
+        () =>
+            createLocalLinkSearchLog((controllerId, signal, onAttempt) =>
+                reachHome(
+                    { name: '', ...activeHome, controllerId },
+                    signal,
+                    onAttempt
+                )
+            ),
+        [reachHome, activeHome]
+    )
     const localLinkSearch = useSyncExternalStore(
         searchLog.subscribe,
         searchLog.get,
@@ -562,17 +575,7 @@ export function HomeSessionProvider({
     const controllerConnectors = useMemo<Partial<ControllerConnectors>>(
         () => ({
             openLocalLink: ({ controllerId, signal }) =>
-                searchLog.record((onAttempt) =>
-                    reachHome(
-                        {
-                            controllerId,
-                            name: homeName ?? '',
-                            address: homeAddress,
-                        },
-                        signal,
-                        onAttempt
-                    )
-                ),
+                searchLog.open(controllerId, signal),
             readUpdaterStatus: ({ controllerId }) =>
                 readUpdaterStatusNear({
                     controllerId,
@@ -586,8 +589,6 @@ export function HomeSessionProvider({
         [
             connectors,
             homeNetwork,
-            reachHome,
-            homeName,
             homeAddress,
             lastHostStore,
             browseLan,
