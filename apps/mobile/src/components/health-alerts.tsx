@@ -14,6 +14,7 @@ import {
     useRef,
     useState,
 } from 'react'
+import { AppState } from 'react-native'
 
 import { useHomeSession } from '~/components/home-session'
 import {
@@ -93,21 +94,34 @@ export function HealthAlertsProvider({
         [accessClientIds, registrations]
     )
 
+    const [opened, setOpened] = useState(0)
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', (state) => {
+            if (state === 'active') setOpened((count) => count + 1)
+        })
+        return () => subscription.remove()
+    }, [])
+
     const tokenIsFresh = useRef(false)
     useEffect(() => {
         if (tokenIsFresh.current || !canNotify || !onThisPhone?.length) return
         tokenIsFresh.current = true
         const refresh = async () => {
-            if (!(await notificationsAllowed())) return
+            if (!(await notificationsAllowed())) return false
             const expoPushToken = await phonePushToken()
             await Promise.all(
                 onThisPhone.map(({ controllerId, accessClientId }) =>
                     register({ controllerId, accessClientId, expoPushToken })
                 )
             )
+            return true
         }
-        refresh().catch(() => {})
-    }, [onThisPhone, register])
+        refresh()
+            .catch(() => false)
+            .then((refreshed) => {
+                tokenIsFresh.current = refreshed
+            })
+    }, [onThisPhone, opened, register])
 
     const turnOn = useCallback(
         async (controllerId: string) => {

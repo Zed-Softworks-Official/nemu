@@ -421,6 +421,27 @@ describe('A phone with health alerts on', () => {
         expect(cloud.tokens).toEqual(['ExponentPushToken[renewed]'])
     })
 
+    it('sends its push token again when the app is opened after that failed', async () => {
+        mockPhone.allowed = true
+        const change = jest.spyOn(AppState, 'addEventListener')
+        const cloud = await openApp({
+            rows: [registration('lake')],
+            failing: true,
+        })
+        expect(cloud.tokens).toEqual([])
+
+        cloud.failing = false
+        const reopen = () =>
+            act(async () => {
+                for (const [, listener] of change.mock.calls) listener('active')
+            })
+        await reopen()
+        await settle()
+        await reopen()
+        await settle()
+        expect(cloud.tokens).toEqual(['ExponentPushToken[phone]'])
+    })
+
     it('stops them once it is no longer paired with the Home', async () => {
         mockPhone.allowed = true
         const cloud = await openApp({ rows: [registration('lake')] })

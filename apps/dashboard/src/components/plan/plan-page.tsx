@@ -109,7 +109,7 @@ function LoadedPlan({
     )
 }
 
-function PastDueNotice() {
+export function PastDueNotice() {
     const convex = useConvex()
     const { run, busy, refused } = useBillingAction<'payment' | 'cancel'>()
     return (

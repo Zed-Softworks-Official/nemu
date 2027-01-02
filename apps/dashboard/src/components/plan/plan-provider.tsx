@@ -7,7 +7,7 @@ import type { PlansApi } from '@nemu/controller/plans'
 import type { ReactNode } from 'react'
 import { PlansContext } from './plans-context'
 
-const plansApi: PlansApi = {
+export const plansApi: PlansApi = {
     overview: api.plans.overview,
     home: api.plans.home,
 }

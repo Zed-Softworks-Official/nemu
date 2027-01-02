@@ -30,6 +30,7 @@ import {
 } from '~/test/render-with-controller'
 import { UnreachableNotice } from '../states'
 import { PlanPage } from './plan-page'
+import { PlanWithoutHome, SubscriptionLink } from './plan-without-home'
 import { TrialBanner } from './trial-banner'
 
 vi.mock('@clerk/nextjs', () => import('~/test/fake-clerk'))
@@ -452,6 +453,57 @@ describe('A paid Plan', () => {
             },
         ])
         await waitFor(() => expect(button('Change Home')).toHaveFocus())
+    })
+})
+
+describe('Without a Home', () => {
+    const showWithoutHome = (overview: PlanOverview) => {
+        const convex = new FakePlansConvex({
+            overview: { ...overview, homes: [] },
+            home: new Error('no Home') as never,
+        })
+        renderWithController(
+            <PlansHost convex={convex}>
+                <PlanWithoutHome />
+                <SubscriptionLink />
+            </PlansHost>,
+            new FakeController({ controllerId: 'lake' })
+        )
+        return convex
+    }
+
+    it('a Plan can still be canceled', async () => {
+        const convex = showWithoutHome(fakePlanOverview('supporter'))
+        expect((await facts('Your Plan')).Plan).toBe(CLOUD)
+        expect(
+            screen.getByRole('link', { name: 'Manage your Plan' })
+        ).toHaveAttribute('href', '/plan')
+        await userEvent.click(button('Cancel Plan'))
+        await userEvent.click(
+            within(screen.getByRole('alertdialog')).getByRole('button', {
+                name: 'Cancel Plan',
+            })
+        )
+        expect(convex.calls).toEqual([{ name: 'billing:cancel', args: {} }])
+    })
+
+    it('an unpaid Plan can still be paid', async () => {
+        showWithoutHome(
+            fakePlanOverview('community', {
+                subscription: { status: 'past_due' },
+            })
+        )
+        await card('Your Plan')
+        await userEvent.click(button('Update payment'))
+        expect(nav.leave).toHaveBeenCalledWith(PORTAL_URL)
+    })
+
+    it('setup doesn’t link to a Plan nobody pays for', async () => {
+        showWithoutHome(fakePlanOverview('community'))
+        await card('Your Plan')
+        expect(
+            screen.queryByRole('link', { name: 'Manage your Plan' })
+        ).toBeNull()
     })
 })
 

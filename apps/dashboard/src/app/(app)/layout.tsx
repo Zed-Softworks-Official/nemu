@@ -6,6 +6,7 @@ import { ChannelRedirect } from '~/components/channel-redirect'
 import { Header } from '~/components/header/header'
 import { PairingGate } from '~/components/pairing-gate'
 import { PlanProvider } from '~/components/plan/plan-provider'
+import { PlanWithoutHome } from '~/components/plan/plan-without-home'
 import { TrialBanner } from '~/components/plan/trial-banner'
 import { AppSidebar } from '~/components/sidebar/app-sidebar'
 import { SignedOutRedirect } from '~/components/signed-out-redirect'
@@ -19,7 +20,7 @@ export default async function AppLayout({
 
     return (
         <SignedOutRedirect>
-            <PairingGate>
+            <PairingGate withoutHome={{ '/plan': <PlanWithoutHome /> }}>
                 <ChannelRedirect>
                     <UpdateGate>
                         <PlanProvider>
