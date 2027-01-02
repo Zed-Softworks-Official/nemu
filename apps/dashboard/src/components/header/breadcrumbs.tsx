@@ -19,6 +19,7 @@ import {
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Fragment, useEffect, useState } from 'react'
+import { INVITE_LABEL } from '~/lib/settings-sections'
 
 function titleCase(segment: string) {
     return segment.charAt(0).toUpperCase() + segment.slice(1)
@@ -72,6 +73,8 @@ function crumbsFor(pathname: string, automationName: string): Crumb[] {
                 first,
                 { label: second === 'add' ? 'Add Device' : 'Device' },
             ]
+        case 'settings':
+            return [first, { label: INVITE_LABEL }]
         case 'system':
             return [
                 first,

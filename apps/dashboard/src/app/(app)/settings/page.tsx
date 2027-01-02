@@ -32,11 +32,10 @@ import {
     type HouseholdMember,
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
-import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
-import { CopyIcon, KeyRoundIcon, MailIcon, RefreshCwIcon } from 'lucide-react'
+import { KeyRoundIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
@@ -56,9 +55,10 @@ import { SettingsSection } from '~/components/dashboard/settings-section'
 import { ConnectionIcon } from '~/components/header/connection'
 import { TryAgain, UnreachableNotice } from '~/components/states'
 import { UpdatesSettings } from '~/components/updates/updates-settings'
-import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
+    INVITE_LABEL,
+    INVITE_PATH,
     SETTINGS_SECTIONS,
     type SettingsSectionId,
     settingsSectionHref,
@@ -105,7 +105,6 @@ export default function SettingsPage() {
         status,
         reprobe,
         getMembers,
-        inviteMember,
         removeMember,
         listAccessClients,
         revokeAccessClient,
@@ -138,14 +137,9 @@ export default function SettingsPage() {
         action: 'role' | 'remove'
     } | null>(null)
     const [busyClient, setBusyClient] = useState<string | null>(null)
-    const [inviteEmail, setInviteEmail] = useState('')
-    const [inviteHint, setInviteHint] = useState<string | null>(null)
-    const [inviteError, setInviteError] = useState<string | null>(null)
-    const [busyInvite, setBusyInvite] = useState(false)
     const [busyRemoving, setBusyRemoving] = useState<
         'browser' | 'leave' | null
     >(null)
-    const [copied, setCopied] = useState(false)
 
     const members = household?.members ?? []
     const accessClients = household?.accessClients ?? []
@@ -196,49 +190,6 @@ export default function SettingsPage() {
     useEffect(() => {
         void loadHousehold()
     }, [loadHousehold])
-
-    const inviteSteps = useMemo(() => {
-        if (!inviteEmail.trim()) return ''
-        const email = inviteEmail.trim().toLowerCase()
-        return [
-            `Sign in with Google at ${env.NEXT_PUBLIC_DASHBOARD_URL}/sign-in`,
-            `Use this Google account: ${email}`,
-        ].join('\n')
-    }, [inviteEmail])
-
-    async function handleInvite() {
-        const email = inviteEmail.trim().toLowerCase()
-        if (!email.includes('@')) {
-            setInviteError('Enter the Google account email to invite.')
-            return
-        }
-        if (!controllerId) {
-            setInviteError('This dashboard isn’t linked to a Controller yet.')
-            return
-        }
-        setBusyInvite(true)
-        setInviteError(null)
-        try {
-            await inviteMember(email)
-            setInviteHint(email)
-            await loadHousehold()
-        } catch (err) {
-            setInviteError(
-                err instanceof Error
-                    ? err.message
-                    : 'The Controller gave no reason.'
-            )
-        } finally {
-            setBusyInvite(false)
-        }
-    }
-
-    async function copyInvite() {
-        if (!inviteSteps) return
-        await navigator.clipboard.writeText(inviteSteps)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
-    }
 
     async function handleRemoveMember(member: HouseholdMember) {
         setBusyPerson({ id: member.id, action: 'remove' })
@@ -440,6 +391,11 @@ export default function SettingsPage() {
 
                     <SettingsPane shown={section === 'people'}>
                         <SettingsSection
+                            action={
+                                isOwner ? (
+                                    <InviteButton disabled={stale} />
+                                ) : null
+                            }
                             description="Accounts that can sign in to this Home."
                             title="People"
                         >
@@ -509,85 +465,6 @@ export default function SettingsPage() {
                             )}
                             <FailureNotice failed={peopleError} />
                         </SettingsSection>
-                        {isOwner ? (
-                            <SettingsSection
-                                description="They sign in with Google using this email and join from your Home network, on any phone or browser."
-                                title="Invite someone to this Home"
-                            >
-                                <form
-                                    className="space-y-2"
-                                    noValidate
-                                    onSubmit={(event) => {
-                                        event.preventDefault()
-                                        void handleInvite()
-                                    }}
-                                >
-                                    <label
-                                        className="block font-medium text-sm"
-                                        htmlFor="invite-email"
-                                    >
-                                        Google account email
-                                    </label>
-                                    <div className="flex flex-col items-start gap-2 sm:flex-row">
-                                        <Input
-                                            id="invite-email"
-                                            onChange={(e) =>
-                                                setInviteEmail(e.target.value)
-                                            }
-                                            placeholder="family@gmail.com"
-                                            type="email"
-                                            value={inviteEmail}
-                                        />
-                                        <Button
-                                            busy={busyInvite}
-                                            disabled={
-                                                busyInvite ||
-                                                !connected ||
-                                                !inviteEmail.trim()
-                                            }
-                                            type="submit"
-                                            variant="outline"
-                                        >
-                                            {busyInvite
-                                                ? 'Inviting…'
-                                                : 'Send Invitation'}
-                                        </Button>
-                                    </div>
-                                </form>
-                                {inviteHint ? (
-                                    <Notice
-                                        action={
-                                            <Button
-                                                onClick={() =>
-                                                    void copyInvite()
-                                                }
-                                                size="sm"
-                                                variant="outline"
-                                            >
-                                                <CopyIcon data-icon="inline-start" />
-                                                {copied
-                                                    ? 'Copied'
-                                                    : 'Copy instructions'}
-                                            </Button>
-                                        }
-                                        description={
-                                            <p className="whitespace-pre-wrap break-words">
-                                                {inviteSteps}
-                                            </p>
-                                        }
-                                        icon={MailIcon}
-                                        title={`Invited ${inviteHint}`}
-                                    />
-                                ) : null}
-                                {inviteError ? (
-                                    <Notice
-                                        description={inviteError}
-                                        title="Couldn’t send the Invitation"
-                                        tone="destructive"
-                                    />
-                                ) : null}
-                            </SettingsSection>
-                        ) : null}
                     </SettingsPane>
 
                     <SettingsPane shown={section === 'access-clients'}>
@@ -735,6 +612,24 @@ function SettingsNav({
                 </Link>
             ))}
         </nav>
+    )
+}
+
+function InviteButton({ disabled }: { disabled: boolean }) {
+    const label = (
+        <>
+            <PlusIcon data-icon="inline-start" />
+            {INVITE_LABEL}
+        </>
+    )
+    return disabled ? (
+        <Button disabled size="sm" variant="outline">
+            {label}
+        </Button>
+    ) : (
+        <Button asChild size="sm" variant="outline">
+            <Link href={INVITE_PATH}>{label}</Link>
+        </Button>
     )
 }
 

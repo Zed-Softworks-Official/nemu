@@ -81,6 +81,7 @@ describe('Breadcrumbs', () => {
 
     it.each([
         ['/rooms/new', 'New Room', 'Rooms', '/rooms'],
+        ['/settings/invite', 'Invite someone', 'Settings', '/settings'],
     ])('names the page at %s', async (path, page, section, href) => {
         pathname = path
         renderWithController(<DashboardBreadcrumbs />, automationHome())

@@ -275,7 +275,9 @@ describe('Settings page', () => {
         expect(
             within(people).getAllByRole('button', { name: 'Leave' })
         ).toHaveLength(1)
-        expect(section('Invite someone to this Home')).toBeVisible()
+        expect(
+            within(people).getByRole('link', { name: 'Invite someone' })
+        ).toHaveAttribute('href', '/settings/invite')
 
         const accessClients = openAccessClients()
         expect(
@@ -648,9 +650,7 @@ describe('Settings page', () => {
         expect(
             within(people).getAllByRole('button', { name: 'Leave' })
         ).toHaveLength(1)
-        expect(
-            screen.queryByText('Invite someone to this Home')
-        ).not.toBeInTheDocument()
+        expect(screen.queryByText('Invite someone')).not.toBeInTheDocument()
         expect(
             screen.queryByText('Add a device with a code')
         ).not.toBeInTheDocument()
@@ -867,6 +867,9 @@ describe('Settings page', () => {
             within(people).getByRole('button', { name: 'Remove' })
         ).toBeDisabled()
         expect(
+            within(people).getByRole('button', { name: 'Invite someone' })
+        ).toBeDisabled()
+        expect(
             within(openAccessClients()).getByText('Ada’s laptop')
         ).toBeVisible()
     })
@@ -1076,30 +1079,6 @@ describe('Settings categories', () => {
             expect(screen.queryByRole(role)).toBeNull()
         })
     }
-
-    it('keeps a half-typed invitation while another category shows, and checks it on Enter', async () => {
-        window.history.replaceState(null, '', '/settings?section=people')
-        const user = userEvent.setup()
-        const controller = home()
-        renderSettings(controller)
-        const email = () => screen.getByLabelText('Google account email')
-        await user.type(
-            await screen.findByLabelText('Google account email'),
-            'cleo'
-        )
-
-        open('General')
-        expect(email()).not.toBeVisible()
-        openPeople()
-        expect(email()).toBeVisible()
-        expect(email()).toHaveValue('cleo')
-
-        await user.type(email(), '{Enter}')
-        expect(screen.getByRole('alert')).toHaveTextContent(
-            'Enter the Google account email to invite.'
-        )
-        expect(controller.members).toHaveLength(2)
-    })
 
     it('shows a failed OS update above every category except Updates, which shows it itself', async () => {
         window.history.replaceState(null, '', '/settings')
