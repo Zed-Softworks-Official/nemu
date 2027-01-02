@@ -1,79 +1,78 @@
+import { api, useConvex } from '@nemu/cloud'
 import {
     type BillingInterval,
     formatPlanDate,
+    type PlanChoice,
     type PlanOverview,
+    planInSentence,
     planName,
 } from '@nemu/controller/plans'
-import { PLAN_CATALOG, PLANS, type Plan } from '@nemu/protocol/plans'
+import { PLAN_CATALOG, PLANS } from '@nemu/protocol/plans'
 import { Button } from '@nemu/ui/components/button'
 import { Card, CardContent } from '@nemu/ui/components/card'
+import { Notice } from '@nemu/ui/components/notice'
 import { Switch } from '@nemu/ui/components/switch'
-import { type MouseEvent, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { SettingsSection } from '~/components/dashboard/settings-section'
-import type { Billing } from '~/lib/billing'
 import { catalogPrice } from '~/lib/plan-price'
-import { ChangePlanDialog, type PlanChange } from './change-plan-dialog'
-import { CheckoutAction } from './checkout-action'
+import {
+    ChangePlanDialog,
+    type PaidChoice,
+    type PaidPlan,
+    type PlanChange,
+} from './change-plan-dialog'
+import { ChooseHomesDialog } from './choose-homes-dialog'
+import { planPageUrl, useBillingAction } from './use-billing-action'
 
-const PAID_PLANS = PLANS.filter((plan) => PLAN_CATALOG[plan].homes > 0)
-
-type Standing = {
-    plan: Plan
-    interval: BillingInterval | null
-    ending: boolean
-}
-
-function standingOf(
-    { plan, subscription }: PlanOverview,
-    { current }: Billing
-): Standing | null {
-    if (current && !current.pastDue) return current
-    return plan === 'community'
-        ? null
-        : {
-              plan,
-              interval: subscription?.interval ?? null,
-              ending: subscription?.periodEnd != null,
-          }
-}
+const PAID_PLANS = PLANS.filter(
+    (plan): plan is PaidPlan => plan !== 'community'
+)
 
 type Step =
-    | { kind: 'none'; text: string }
-    | { kind: 'checkout' | 'change'; label: string }
+    | { kind: 'none'; text: string | null }
+    | { kind: 'checkout'; label: string }
+    | { kind: 'change'; label: string; from: PlanChoice }
 
-function stepTo(
-    { plan, interval }: PlanChange,
-    standing: Standing | null,
-    next: Billing['next']
-): Step {
-    if (next?.plan === plan && next.interval === interval) {
-        return { kind: 'none', text: `From ${formatPlanDate(next.startsAt)}` }
+function stepTo(to: PaidChoice, { plan, subscription }: PlanOverview): Step {
+    if (plan === 'community' || !subscription) {
+        return { kind: 'checkout', label: 'Subscribe' }
     }
-    if (!standing) return { kind: 'checkout', label: 'Subscribe' }
-    if (standing.plan === plan) {
-        if (standing.interval !== null && standing.interval !== interval) {
-            return {
-                kind: 'change',
-                label:
-                    interval === 'annual'
-                        ? 'Switch to yearly'
-                        : 'Switch to monthly',
-            }
+    const { interval, ending, next, periodEnd } = subscription
+    if (next?.plan === to.plan && next.interval === to.interval) {
+        return {
+            kind: 'none',
+            text:
+                periodEnd === null
+                    ? 'Next'
+                    : `From ${formatPlanDate(periodEnd)}`,
         }
-        return standing.ending
-            ? { kind: 'checkout', label: 'Keep Plan' }
-            : { kind: 'none', text: 'Current' }
+    }
+    if (plan === to.plan && interval === to.interval) {
+        return { kind: 'none', text: 'Current' }
+    }
+    if (ending || next) return { kind: 'none', text: null }
+    const from = { plan, interval }
+    if (plan === to.plan) {
+        return {
+            kind: 'change',
+            label:
+                to.interval === 'annual'
+                    ? 'Switch to yearly'
+                    : 'Switch to monthly',
+            from,
+        }
     }
     return {
         kind: 'change',
         label:
-            PLANS.indexOf(plan) > PLANS.indexOf(standing.plan)
+            PLANS.indexOf(to.plan) > PLANS.indexOf(plan)
                 ? 'Upgrade'
                 : 'Downgrade',
+        from,
     }
 }
 
-function limits(plan: Plan): string {
+function limits(plan: PaidPlan): string {
     const { homes, backupsPerHome } = PLAN_CATALOG[plan]
     return homes === 1
         ? `1 Home · ${backupsPerHome} Cloud backups`
@@ -82,25 +81,44 @@ function limits(plan: Plan): string {
 
 export function PlanOptions({
     overview,
-    billing,
     paused,
     leads,
-    onSubscribed,
 }: {
     overview: PlanOverview
-    billing: Billing
     paused: boolean
     leads: boolean
-    onSubscribed: (plan: Plan, startsNow: boolean) => void
 }) {
     const switchId = useId()
-    const standing = standingOf(overview, billing)
+    const convex = useConvex()
+    const { homes, plan: currentPlan, subscription } = overview
     const [asked, setAsked] = useState<BillingInterval | null>(null)
-    const interval = asked ?? standing?.interval ?? 'month'
+    const interval = asked ?? subscription?.interval ?? 'month'
     const [change, setChange] = useState<PlanChange | null>(null)
+    const [homesFor, setHomesFor] = useState<PaidChoice | null>(null)
+    const { run, busy, refused } = useBillingAction<PaidPlan>()
     const opener = useRef<HTMLElement | null>(null)
-    const returnFocus = () => opener.current?.focus()
-    const disabled = paused || billing.state !== 'ready'
+    const disabled = paused || busy !== null
+    const settled = !subscription?.ending && !subscription?.next
+
+    function checkOut(choice: PaidChoice) {
+        void run(choice.plan, () =>
+            convex.action(api.billing.checkout, {
+                ...choice,
+                returnTo: planPageUrl(),
+            })
+        )
+    }
+
+    function take(to: PaidChoice, step: Step) {
+        if (step.kind === 'change') {
+            const periodEnd = subscription?.periodEnd ?? null
+            setChange({ from: step.from, to, periodEnd })
+        } else if (homes.length > PLAN_CATALOG[to.plan].homes) {
+            setHomesFor(to)
+        } else {
+            checkOut(to)
+        }
+    }
 
     return (
         <SettingsSection
@@ -119,17 +137,18 @@ export function PlanOptions({
                     />
                 </label>
             }
+            description={
+                settled
+                    ? undefined
+                    : `To choose another Plan, keep your ${planInSentence(currentPlan)} first.`
+            }
             title="Plans"
         >
             <Card className="py-0">
                 <CardContent className="divide-y">
                     {PAID_PLANS.map((plan) => {
-                        const step = stepTo(
-                            { plan, interval },
-                            standing,
-                            billing.next
-                        )
-                        const planId = billing.planIds[plan]
+                        const to = { plan, interval }
+                        const step = stepTo(to, overview)
                         return (
                             <div
                                 className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4"
@@ -148,50 +167,38 @@ export function PlanOptions({
                                         {catalogPrice(plan, interval)}
                                     </p>
                                     {step.kind === 'none' ? (
-                                        <p className="flex h-8 items-center text-muted-foreground">
-                                            {step.text}
-                                        </p>
-                                    ) : step.kind === 'checkout' && planId ? (
-                                        <CheckoutAction
-                                            aria-label={`${step.label}: ${planName(plan)}`}
+                                        step.text ? (
+                                            <p className="flex h-8 items-center text-muted-foreground">
+                                                {step.text}
+                                            </p>
+                                        ) : null
+                                    ) : (
+                                        <Button
+                                            aria-label={
+                                                busy === plan
+                                                    ? undefined
+                                                    : `${step.label}: ${planName(plan)}`
+                                            }
+                                            busy={busy === plan}
                                             disabled={disabled}
-                                            interval={interval}
-                                            onClick={(
-                                                event: MouseEvent<HTMLElement>
-                                            ) => {
+                                            onClick={(event) => {
                                                 opener.current =
                                                     event.currentTarget
+                                                take(to, step)
                                             }}
-                                            onClose={returnFocus}
-                                            onComplete={() =>
-                                                onSubscribed(plan, true)
-                                            }
-                                            planId={planId}
                                             size="sm"
+                                            type="button"
                                             variant={
                                                 leads &&
-                                                !standing &&
+                                                step.kind === 'checkout' &&
                                                 plan === PAID_PLANS[0]
                                                     ? 'default'
                                                     : 'outline'
                                             }
                                         >
-                                            {step.label}
-                                        </CheckoutAction>
-                                    ) : (
-                                        <Button
-                                            aria-label={`${step.label}: ${planName(plan)}`}
-                                            disabled={disabled || !planId}
-                                            onClick={(event) => {
-                                                opener.current =
-                                                    event.currentTarget
-                                                setChange({ plan, interval })
-                                            }}
-                                            size="sm"
-                                            type="button"
-                                            variant="outline"
-                                        >
-                                            {step.label}
+                                            {busy === plan
+                                                ? 'Opening checkout…'
+                                                : step.label}
                                         </Button>
                                     )}
                                 </div>
@@ -200,16 +207,68 @@ export function PlanOptions({
                     })}
                 </CardContent>
             </Card>
+            {refused ? (
+                <Notice
+                    description={refused.reason}
+                    title="Couldn’t open checkout"
+                    tone="destructive"
+                />
+            ) : null}
+            {homesFor ? (
+                <CheckoutHomes
+                    choice={homesFor}
+                    homes={homes}
+                    onChosen={() => checkOut(homesFor)}
+                    onClosed={() => {
+                        setHomesFor(null)
+                        opener.current?.focus()
+                    }}
+                />
+            ) : null}
             {change ? (
                 <ChangePlanDialog
-                    billing={billing}
                     change={change}
-                    onDone={() => setChange(null)}
-                    onSubscribed={onSubscribed}
+                    onClosed={() => {
+                        setChange(null)
+                        opener.current?.focus()
+                    }}
                     overview={overview}
-                    returnFocus={returnFocus}
                 />
             ) : null}
         </SettingsSection>
+    )
+}
+
+function CheckoutHomes({
+    choice: { plan },
+    homes,
+    onChosen,
+    onClosed,
+}: {
+    choice: PaidChoice
+    homes: PlanOverview['homes']
+    onChosen: () => void
+    onClosed: () => void
+}) {
+    const limit = PLAN_CATALOG[plan].homes
+    return (
+        <ChooseHomesDialog
+            action="Continue to checkout"
+            changingTo={plan}
+            description={`The ${planInSentence(plan)} covers ${limit === 1 ? '1 Home' : `${limit} Homes`}.`}
+            homes={homes}
+            initial={homes
+                .filter((home) => home.chosen)
+                .map((home) => home.controllerId)
+                .slice(0, limit)}
+            limit={limit}
+            onChosen={onChosen}
+            onClosed={onClosed}
+            title={
+                limit === 1
+                    ? 'Which Home should it cover?'
+                    : 'Which Homes should it cover?'
+            }
+        />
     )
 }

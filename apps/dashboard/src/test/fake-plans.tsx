@@ -15,10 +15,19 @@ const nameOf = (reference: unknown): string =>
 
 type Call = { name: string; args: unknown }
 
+export const CHECKOUT_URL = 'https://polar.test/checkout'
+export const PORTAL_URL = 'https://polar.test/portal'
+
+const PAGES = new Map([
+    [nameOf(api.billing.checkout), { url: CHECKOUT_URL }],
+    [nameOf(api.billing.portal), { url: PORTAL_URL }],
+])
+
 export class FakePlansConvex {
     readonly calls: Call[] = []
     readonly reads: string[] = []
     refusal: Error | null = null
+    private held: Promise<void> | null = null
     private readonly results = new Map<string, unknown>()
     private readonly listeners = new Map<string, Set<() => void>>()
 
@@ -32,6 +41,17 @@ export class FakePlansConvex {
     show(plans: { overview?: unknown; home?: unknown }) {
         if ('overview' in plans) this.set(api.plans.overview, plans.overview)
         if ('home' in plans) this.set(api.plans.home, plans.home)
+    }
+
+    hold(): () => void {
+        let release = () => {}
+        this.held = new Promise((resolve) => {
+            release = resolve
+        })
+        return () => {
+            this.held = null
+            release()
+        }
     }
 
     private set(reference: unknown, result: unknown) {
@@ -59,9 +79,11 @@ export class FakePlansConvex {
     }
 
     private async call(reference: unknown, args: unknown) {
-        this.calls.push({ name: nameOf(reference), args })
+        const name = nameOf(reference)
+        this.calls.push({ name, args })
+        await this.held
         if (this.refusal) throw this.refusal
-        return null
+        return PAGES.get(name) ?? null
     }
 
     mutation(reference: unknown, args: unknown) {
