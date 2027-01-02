@@ -62,8 +62,9 @@ export function EditDialog<Draft>({
         setOpen(next)
     }
 
-    async function save(event: FormEvent) {
+    async function save(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
+        event.currentTarget.focus({ preventScroll: true })
         setSaving(true)
         setError(null)
         try {
@@ -81,8 +82,9 @@ export function EditDialog<Draft>({
             <DialogTrigger asChild>{trigger}</DialogTrigger>
             <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
                 <form
-                    className="min-w-0 space-y-5"
+                    className="min-w-0 space-y-5 outline-none"
                     onSubmit={(event) => void save(event)}
+                    tabIndex={-1}
                 >
                     <DialogHeader className="pr-8">
                         <DialogTitle>{title}</DialogTitle>

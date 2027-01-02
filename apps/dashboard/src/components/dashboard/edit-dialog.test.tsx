@@ -94,6 +94,7 @@ it('can’t close while saving, and keeps the draft when saving fails', async ()
     expect(
         within(dialog()).getByRole('button', { name: 'Cancel' })
     ).toBeDisabled()
+    expect(dialog()).toContainElement(document.activeElement as HTMLElement)
     await user.keyboard('{Escape}')
     await user.click(within(dialog()).getByRole('button', { name: 'Close' }))
     expect(field()).toHaveValue('Den 2')

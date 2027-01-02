@@ -381,7 +381,7 @@ function EditAutomationDialog({
                 </Button>
             </DialogTrigger>
             <DialogContent
-                className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-3xl"
+                className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl"
                 onInteractOutside={(event) => event.preventDefault()}
                 onOpenAutoFocus={(event) => {
                     event.preventDefault()

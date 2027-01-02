@@ -481,9 +481,10 @@ function JoinForm({
         chosen !== undefined &&
         (!chosen.needsPassword || password !== '')
 
-    async function submit(event: FormEvent) {
+    async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault()
         if (!ready) return
+        event.currentTarget.focus({ preventScroll: true })
         onBusy(true)
         setError(null)
         const sent = join(chosen.needsPassword ? { ssid, password } : { ssid })
@@ -514,7 +515,11 @@ function JoinForm({
     )
 
     return (
-        <form className="space-y-4" onSubmit={(event) => void submit(event)}>
+        <form
+            className="space-y-4 outline-none"
+            onSubmit={(event) => void submit(event)}
+            tabIndex={-1}
+        >
             {scanError ? (
                 <Notice
                     action={<TryAgain onClick={scan} />}

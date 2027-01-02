@@ -56,6 +56,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
+import { DialogFooter } from '@nemu/ui/components/dialog'
 import { Input } from '@nemu/ui/components/input'
 import { Notice } from '@nemu/ui/components/notice'
 import { Skeleton } from '@nemu/ui/components/skeleton'
@@ -243,13 +244,40 @@ function EditorForm({
         onSaving?.(false)
     }
 
+    const submitButton = (
+        <Button
+            busy={saving}
+            disabled={
+                saving ||
+                !connected ||
+                problems.length > 0 ||
+                conflict === 'deleted'
+            }
+            type="submit"
+        >
+            {saving ? submit.busy : submit.action}
+        </Button>
+    )
+    const cancelButton = (
+        <Button
+            disabled={saving}
+            onClick={onCancel}
+            type="button"
+            variant={automation ? 'outline' : 'ghost'}
+        >
+            Cancel
+        </Button>
+    )
+
     return (
         <form
-            className="space-y-6"
+            className="space-y-6 outline-none"
             onSubmit={(event) => {
                 event.preventDefault()
+                event.currentTarget.focus({ preventScroll: true })
                 void submitDraft()
             }}
+            tabIndex={-1}
         >
             <Section>
                 <div className="space-y-2">
@@ -470,28 +498,17 @@ function EditorForm({
                     tone="destructive"
                 />
             ) : null}
-            <div className="flex gap-2">
-                <Button
-                    busy={saving}
-                    disabled={
-                        saving ||
-                        !connected ||
-                        problems.length > 0 ||
-                        conflict === 'deleted'
-                    }
-                    type="submit"
-                >
-                    {saving ? submit.busy : submit.action}
-                </Button>
-                <Button
-                    disabled={saving}
-                    onClick={onCancel}
-                    type="button"
-                    variant="ghost"
-                >
-                    Cancel
-                </Button>
-            </div>
+            {automation ? (
+                <DialogFooter>
+                    {cancelButton}
+                    {submitButton}
+                </DialogFooter>
+            ) : (
+                <div className="flex gap-2">
+                    {submitButton}
+                    {cancelButton}
+                </div>
+            )}
         </form>
     )
 }
